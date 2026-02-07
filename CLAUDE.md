@@ -14,10 +14,22 @@
 - Headers in `include/raw_mono/`, sources in `src/`.
 - 32-bit float for all internal pixel processing. 16-bit unsigned integer for DNG output.
 
+## Code Conventions
+- Namespace: `raw_mono`.
+- Free functions preferred over classes where state isn't needed (e.g. `load_raw()`).
+- `RawImage` struct is the central data type — output of stage 1, input to all later stages.
+
 ## Build
 - CMake with pkg-config for dependency discovery.
 - Build directory: `build/`.
 - `cmake -B build && cmake --build build` to build.
+- Tests: `ctest --test-dir build`. Integration tests need `-DTEST_RAW_FILE=<path>` at configure time.
+
+## Testing
+- Tests in `test/`, one file per module (e.g. `test/test_raw_import.cpp`).
+- Lightweight: `assert()` + custom `RUN_TEST` macro, no framework.
+- Unit tests run without external files; integration tests guarded by `#ifdef TEST_RAW_FILE`.
+- Sample RAW: `test/samples/olympus_em10.ORF` (Olympus E-M10, 4640x3472, 12-bit).
 
 ## Dependencies
 - LibRaw (RAW reading), libtiff (DNG writing), exiv2 (EXIF metadata).

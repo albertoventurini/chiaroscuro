@@ -98,7 +98,7 @@ Pixel range:  253 .. 4094
 ### Verified with
 
 ```
-$ ./build/raw-mono /home/alberto/P3120001.ORF
+$ ./build/raw-mono test/samples/olympus_em10.ORF
 libtiff:  LIBTIFF, Version 4.7.1 ...
 exiv2:    0.28.7
 Camera:     Olympus E-M10
