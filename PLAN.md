@@ -342,6 +342,22 @@ Analyse local statistics to decide how to combine pixels:
 This adapts per-pixel: neutral areas get noise reduction, coloured edges get
 artifact suppression.
 
+**Implementation note — reuse demosaic edge-direction techniques:**
+The edge-directed interpolation step (point 4 above) can borrow directly from
+colour demosaicing algorithms like AMaZE and RCD, which already solve the
+problem of "interpolate along edges, never across them." Key differences from
+a standard demosaic:
+- We are NOT reconstructing missing channels — every pixel already has a real
+  luminance measurement. We're *refining* it using neighbours.
+- Same-channel neighbours should be weighted more aggressively (they share
+  noise characteristics and spectral response).
+- Cross-channel blending must be gated on local colour variance: blend freely
+  in neutral regions (noise reduction benefit), preserve differences in
+  coloured regions (those encode the virtual filter response).
+- The output is a single improved luminance estimate, not an RGB triplet.
+
+CLI option: `--fusion direct|edge-directed` (Phase 2, not MVP).
+
 #### Level 3 — Frequency-Domain Fusion (Phase 3)
 
 Decompose the Bayer mosaic into spatial frequency bands (wavelet or Laplacian
@@ -615,7 +631,7 @@ see visibly better luminance detail than "demosaic + desaturate."
 
 - [ ] Stage 2: Hot/dead pixel correction
 - [ ] Highlight recovery (cross-channel reconstruction for clipped pixels)
-- [ ] Stage 7 Level 2: Adaptive local fusion algorithm
+- [ ] Stage 7 Level 2: Adaptive local fusion algorithm (`--fusion direct|edge-directed`)
 - [ ] Complete set of virtual colour filter presets (tuned against real images)
 - [ ] Batch processing mode
 - [ ] Row/column banding correction
