@@ -48,6 +48,51 @@ Design rationale: the tool should be a playground for comparing algorithms.
 Every knob that affects the output image should be exposed on the CLI with
 a sane default. Qt GUI can surface these later.
 
+## 2026-02-07 — Stage 1: RAW import module
+
+### What was built
+
+- `include/raw_mono/raw_image.h` — `RawImage` struct: holds active-area Bayer
+  pixel data (uint16), CFA pattern, black/white levels, WB multipliers,
+  linearisation table, camera info, EXIF parameters.
+- `include/raw_mono/raw_import.h` + `src/raw_import.cpp` — `load_raw()` function:
+  wraps LibRaw `open_file()` + `unpack()`, crops to active area, extracts all
+  metadata, returns populated `RawImage`.
+- `test/test_raw_import.cpp` — 4 unit tests (CFA patterns) + 6 integration
+  tests (real ORF file). Uses `assert()`, no framework.
+- `src/main.cpp` — now uses `load_raw()`, prints full metadata report.
+
+### Gotchas
+
+1. **LibRaw `filters` bitmask encodes G2 as 3, not 1.** The `FC()` formula
+   `(filters >> (((row<<1 & 14) | (col&1)) << 1)) & 3` returns 4 distinct
+   values: 0=R, 1=G, 2=B, 3=G2. The correct RGGB bitmask is `0xB4B4B4B4`
+   (not `0x94949494`, which collapses both greens to 1). Verified against
+   real Olympus E-M10 output.
+
+2. **`cam_mul[3]` is 0 for standard 3-colour Bayer cameras.** LibRaw only
+   populates `cam_mul[0..2]` when `idata.colors == 3`. Fixed in `load_raw()`
+   by copying `cam_mul[1]` to `cam_mul[3]` when the latter is zero.
+   Same fix for `pre_mul[3]`.
+
+3. **Active area vs raw sensor array.** `raw_image` contains the full sensor
+   including masked border pixels. Active imaging area starts at
+   `(top_margin, left_margin)` and has dimensions `(width, height)`. We crop
+   during import so downstream code only sees useful pixels, but store the
+   margins for correct CFA alignment.
+
+### Olympus E-M10 reference values
+
+```
+Black levels: R=254  G=254  B=254  G2=254
+White level:  4095
+CFA pattern:  [R G / G2 B]  (0xB4B4B4B4)
+WB (camera):  R=1.9062  G=1.0000  B=1.8672  G2=1.0000
+WB (daylight):R=2.1556  G=0.9347  B=1.4810  G2=0.9347
+Linearisation: none (linear sensor)
+Pixel range:  253 .. 4094
+```
+
 ---
 
 ### Verified with

@@ -605,7 +605,7 @@ see visibly better luminance detail than "demosaic + desaturate."
 
 **Scope:**
 - [x] Project setup (CMake, dependencies)
-- [ ] Stage 1: RAW import via LibRaw (unpack + metadata extraction)
+- [x] Stage 1: RAW import via LibRaw (unpack + metadata extraction)
 - [ ] Stage 3: Black level subtraction (skip stage 2 for now)
 - [ ] Stage 4: Linearisation
 - [ ] Stage 5: Channel normalisation (camera WB)

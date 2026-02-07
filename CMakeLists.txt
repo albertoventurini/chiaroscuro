@@ -13,7 +13,10 @@ pkg_check_modules(LIBTIFF REQUIRED IMPORTED_TARGET libtiff-4)
 pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
 
 # --- Executable ---
-add_executable(raw-mono src/main.cpp)
+add_executable(raw-mono
+    src/main.cpp
+    src/raw_import.cpp
+)
 
 target_include_directories(raw-mono PRIVATE
     ${CMAKE_SOURCE_DIR}/include
@@ -24,3 +27,30 @@ target_link_libraries(raw-mono PRIVATE
     PkgConfig::LIBTIFF
     PkgConfig::EXIV2
 )
+
+# --- Tests ---
+enable_testing()
+
+# Sample RAW file for integration tests (set to empty to skip)
+set(TEST_RAW_FILE "" CACHE FILEPATH "Path to a RAW file for integration tests")
+
+add_executable(test_raw_import
+    test/test_raw_import.cpp
+    src/raw_import.cpp
+)
+
+target_include_directories(test_raw_import PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_raw_import PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_raw_import PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME raw_import COMMAND test_raw_import)
