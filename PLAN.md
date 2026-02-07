@@ -164,6 +164,9 @@ in floating-point.
 - Some cameras have a more complex `cblack` array (per-row or pattern-based).
   For the MVP, use the simple per-channel form. LibRaw's `subtract_black()`
   can be used as reference, but we want to do it ourselves for full control.
+- Black levels can be overridden via `--black-level` (global) or
+  `--black-level-ch` (per-channel) for cameras with inaccurate metadata,
+  or for creative shadow manipulation.
 
 
 ### Stage 4: Linearisation
@@ -209,6 +212,16 @@ For each pixel i:
   This is expected and is what gives the virtual colour filter its effect.
 - We normalise so that `min(multiplier) = 1.0` to avoid unnecessarily scaling
   up noise. The minimum-gain channel stays as-is; others are boosted to match.
+- Alternative normalisation method: `green` — scale so green channel = 1.0
+  (conventional in colour processing). Selectable via `--normalise-method`.
+
+**Configurable WB modes:**
+- `camera` (default): use `cam_mul[]` — respects photographer's intent.
+- `daylight`: use `pre_mul[]` — a fixed reference illuminant.
+- `none`: skip channel normalisation entirely. Raw channel gains are preserved.
+  Useful for debugging or seeing the sensor's native spectral response.
+- Custom: `--wb-multipliers R,G,B,G2` overrides all of the above with
+  user-specified gain values.
 
 **Bayer-pattern noise concern:** Channel normalisation amplifies noise
 differently per channel. If the red multiplier is 2.0× and green is 1.0×, then
@@ -297,9 +310,16 @@ different-channel pixels) can suppress the grid without meaningful resolution lo
 
 ```
 // Optional: light anti-grid filter
-// Gaussian-weighted 3×3 centred on each pixel
+// Gaussian-weighted 3×3 or 5×5 centred on each pixel
 // Weights: centre=0.5, same-channel neighbours=0.15, cross-channel=0.05
+// Kernel size selectable via --anti-grid-kernel (3 or 5)
+// Weights configurable via --anti-grid-weights <centre,same,cross>
 ```
+
+The kernel weights are the most interesting knob here. The ratio between
+`same` and `cross` controls how much cross-channel blending happens — high
+`cross` weight reduces grid artifacts but softens colour transitions; low
+`cross` preserves the spectral character of each pixel.
 
 This is sufficient for the MVP. With the neutral filter on typical photographs
 (landscapes, portraits, street), the results should already be noticeably sharper
@@ -389,6 +409,17 @@ DNG is an extension of TIFF 6.0. A valid monochrome DNG has a two-IFD structure:
 | BitsPerSample | 0x0102 | 16 | 16-bit unsigned |
 | Compression | 0x0103 | 1 (none) or 8 (deflate) | Uncompressed for simplicity |
 | Orientation | 0x0112 | From original EXIF | Preserve rotation |
+
+**Output parameters:**
+- `--clip clamp` (default): pixels exceeding white level after normalisation
+  are hard-clipped to the maximum value.
+- `--clip scale`: the entire image is scaled so that the brightest pixel
+  maps to the maximum output value. Preserves highlight detail but reduces
+  overall output level.
+- `--output-bits 16` (default): 16-bit unsigned integer (0–65535). Standard
+  for linear DNG.
+- `--output-bits 8`: 8-bit output. Useful for quick previews, not for
+  production work.
 
 **What we do NOT need** (because it's monochrome, not raw mosaic):
 - No `CFAPattern` or `CFARepeatPatternDim`
@@ -488,14 +519,29 @@ OUTPUT:
   --outdir <dir>             Output directory (batch mode)
   --suffix <str>             Suffix for auto-named files (default: "_mono")
 
+BLACK LEVEL:
+  --black-level <value>      Override global black level (default: auto from camera)
+  --black-level-ch <R,G,B,G2> Override per-channel black levels
+
+WHITE BALANCE / NORMALISATION:
+  --wb <mode>                White balance source: camera (default) | daylight | none
+  --wb-multipliers <R,G,B,G2> Custom WB multipliers (overrides --wb)
+  --normalise-method <method> Channel normalisation: min (default) | green
+
 CONVERSION:
   --filter <name>            Virtual colour filter preset
                              (neutral|yellow|orange|red|green|blue|ir)
   --weights <R,G,B>          Custom channel weights (comma-separated floats)
-  --wb <mode>                White balance source: camera (default) | daylight
   --no-defect-correction     Skip hot/dead pixel correction
   --anti-grid <strength>     Bayer grid suppression: 0.0 (off) to 1.0 (full)
                              Default: 0.3
+  --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
+  --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
+                             cross-channel (default: 0.50,0.15,0.05)
+  --clip <mode>              Highlight clipping: clamp (default) | scale
+
+OUTPUT:
+  --output-bits <n>          Output bit depth: 16 (default) | 8
 
 METADATA:
   --info                     Print RAW metadata and exit (no conversion)

@@ -32,6 +32,24 @@
   libtiff and exiv2 versions
 - Directory structure: `src/`, `include/raw_mono/`, `test/`
 
+## 2026-02-07 — PLAN.md: added experimentation parameters
+
+Extended the CLI spec and algorithm descriptions with configurable parameters
+for every pipeline stage, so we can experiment with different settings during
+development.
+
+New parameters added:
+- **Black level:** `--black-level`, `--black-level-ch` (override camera metadata)
+- **WB/normalisation:** `--wb none`, `--wb-multipliers`, `--normalise-method min|green`
+- **Anti-grid filter:** `--anti-grid-kernel 3|5`, `--anti-grid-weights <c,s,x>`
+- **Output:** `--clip clamp|scale`, `--output-bits 16|8`
+
+Design rationale: the tool should be a playground for comparing algorithms.
+Every knob that affects the output image should be exposed on the CLI with
+a sane default. Qt GUI can surface these later.
+
+---
+
 ### Verified with
 
 ```
