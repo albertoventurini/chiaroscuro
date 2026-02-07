@@ -3,6 +3,7 @@
 #include <ctime>
 
 #include "raw_mono/raw_import.h"
+#include "raw_mono/pipeline.h"
 
 static const char* orientation_str(int flip)
 {
@@ -78,15 +79,27 @@ int main(int argc, char* argv[])
         std::printf("Date/time:    %s\n", timebuf);
     }
 
-    // --- Pixel data summary ---
+    // --- Pixel data summary (raw) ---
     uint16_t pmin = img.data[0], pmax = img.data[0];
     for (uint16_t v : img.data) {
         if (v < pmin) pmin = v;
         if (v > pmax) pmax = v;
     }
     std::printf("\nPixel count:  %zu\n", img.data.size());
-    std::printf("Pixel range:  %u .. %u\n",
+    std::printf("Pixel range:  %u .. %u  (raw)\n",
                 static_cast<unsigned>(pmin), static_cast<unsigned>(pmax));
+
+    // --- Pipeline stages 3-4 ---
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+
+    float fmin = buf.data[0], fmax = buf.data[0];
+    for (float v : buf.data) {
+        if (v < fmin) fmin = v;
+        if (v > fmax) fmax = v;
+    }
+    std::printf("Pixel range:  %.1f .. %.1f  (after black sub)\n", fmin, fmax);
+    std::printf("White level:  %.1f  (effective)\n", buf.white_level);
 
     return 0;
 }

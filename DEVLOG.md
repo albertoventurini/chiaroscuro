@@ -110,3 +110,56 @@ Aperture:   f/8.0
 Focal len:  14 mm
 All dependencies OK.
 ```
+
+## 2026-02-07 — Stages 3-4: Black level subtraction + linearisation
+
+### What was built
+
+- `include/raw_mono/pipeline.h` — `ProcessingBuffer` struct (float Bayer mosaic
+  with CFA info) + declarations for `linearise()` and `subtract_black()`.
+- `src/pipeline.cpp` — implementations of both stages.
+- `test/test_pipeline.cpp` — 9 unit tests + 3 integration tests (real ORF file).
+
+### Design decisions
+
+1. **Processing order: linearise BEFORE subtract_black.** The PLAN numbers
+   black subtraction as stage 3 and linearisation as stage 4, but the correct
+   implementation order is the reverse: linearise raw ADC integers first (the
+   LUT is indexed by raw integer values), then subtract black and convert to
+   float. The DNG spec (Chapter 5) explicitly defines this order. It's also
+   physically correct: the dark current passes through the same ADC as the
+   photon signal, so `L[raw - black] ≠ L[raw] - L[black]` for non-linear L.
+
+2. **`linearise()` transforms pixels, black levels, AND white level.** All
+   three must pass through the LUT to stay in the same domain. The initial
+   implementation only transformed pixels and white level — this was a bug
+   that would produce wrong results for cameras with non-linear ADCs
+   (subtracting raw-domain black from linearised pixels). Fixed by also
+   linearising `black_level[0..3]`. Added a regression test with a non-linear
+   LUT (x*2) that verifies the full chain produces correct values.
+
+3. **Effective white level.** `ProcessingBuffer::white_level` is set to
+   `raw.white_level - min(black_level[0..3])`. Using the minimum black ensures
+   we don't underestimate the dynamic range for any channel.
+
+### Gotcha: LibRaw `color.curve[]` is NOT necessarily an ADC linearisation table
+
+LibRaw documents `color.curve[]` as "Camera tone curve. May be read from file
+as is, or calculated, depending on file format." For DNG inputs it's the
+LinearizationTable; for proprietary RAW formats it could be anything. LibRaw's
+own recommended pipeline doesn't include applying `curve[]` — their
+`dcraw_process()` uses it as an output tone curve. In practice, `raw_image`
+from `unpack()` is already linearised for virtually all cameras. Our
+`linearise()` is almost always a no-op, but we keep it for correctness in
+case a non-identity curve is present.
+
+### Olympus E-M10 results
+
+```
+Pixel range:  253 .. 4094  (raw)
+Pixel range:  0.0 .. 3840.0  (after black sub)
+White level:  3841.0  (effective)
+```
+
+Uniform black=254 for all channels, no linearisation table (linear sensor).
+Min raw pixel 253 correctly clamped to 0.0 after subtraction.

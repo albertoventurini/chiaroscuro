@@ -179,6 +179,9 @@ proportional to photon count.
 If linearisation_table exists:
     For each pixel i:
         pixel[i] = linearisation_table[pixel[i]]
+    For each channel ch:
+        black_level[ch] = linearisation_table[black_level[ch]]
+    white_level = linearisation_table[white_level]
 ```
 
 **Notes:**
@@ -186,6 +189,40 @@ If linearisation_table exists:
 - LibRaw provides `imgdata.color.curve[]` if a table exists.
 - After this stage, pixel values are in linear light: doubling photons = doubling
   the value.
+
+**Processing order — linearise BEFORE black subtraction:**
+
+The DNG specification (Chapter 5, "Mapping Raw Values to Linear Reference
+Values") defines the order as: apply LinearizationTable first, then subtract
+BlackLevel.  This is also the physically correct order: the sensor's dark
+current passes through the same (possibly non-linear) ADC as the photon
+signal, so both the pixel values and the black level must be linearised
+before subtraction makes sense.  For a non-linear LUT `L`:
+
+```
+L[raw - black] ≠ L[raw] - L[black]
+```
+
+Therefore `linearise()` must transform pixel data, black levels, AND white
+level through the LUT — keeping everything in the same domain.
+
+Although the PLAN numbers this as "stage 4" (after stage 3 black subtraction),
+the implementation calls `linearise()` first.  The stage numbers reflect
+conceptual ordering in the pipeline description, not execution order.
+
+**Note on LibRaw's `color.curve[]`:**
+
+LibRaw documents `color.curve[]` as "Camera tone curve. May be read from file
+as is, or calculated, depending on file format."  For DNG inputs this is the
+LinearizationTable tag; for proprietary RAW formats it may be an ADC
+correction curve, an output tone curve, or identity.  LibRaw's own recommended
+pipeline (`subtract_black()` → `scale_colors()` → demosaic) does not include
+applying `curve[]` at all — their `dcraw_process()` uses it as an output
+curve late in the pipeline.  In practice, `raw_image` from `unpack()` is
+already linearised for virtually all cameras (LibRaw handles ADC correction
+internally during unpacking), so our `linearise()` is almost always a no-op.
+We keep it as a safety net for the rare case where a non-identity curve is
+present after `unpack()`.
 
 
 ### Stage 5: Channel Normalisation
@@ -606,8 +643,8 @@ see visibly better luminance detail than "demosaic + desaturate."
 **Scope:**
 - [x] Project setup (CMake, dependencies)
 - [x] Stage 1: RAW import via LibRaw (unpack + metadata extraction)
-- [ ] Stage 3: Black level subtraction (skip stage 2 for now)
-- [ ] Stage 4: Linearisation
+- [x] Stage 3: Black level subtraction (skip stage 2 for now)
+- [x] Stage 4: Linearisation
 - [ ] Stage 5: Channel normalisation (camera WB)
 - [ ] Stage 6: Virtual colour filter (neutral + 2-3 presets)
 - [ ] Stage 7: Bayer-to-mono Level 1 (direct readout + light anti-grid filter)

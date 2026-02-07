@@ -1,0 +1,79 @@
+#include "raw_mono/pipeline.h"
+
+#include <algorithm>
+#include <cstdint>
+
+namespace raw_mono {
+
+// ── CFA helper (same formula as RawImage::cfa_color) ────────────────────
+
+int ProcessingBuffer::cfa_color(int row, int col) const
+{
+    int r = row + top_margin;
+    int c = col + left_margin;
+    return static_cast<int>(
+        (filters >> (((r << 1 & 14) | (c & 1)) << 1)) & 3);
+}
+
+// ── Stage 4: Linearisation ──────────────────────────────────────────────
+
+void linearise(RawImage& raw)
+{
+    if (raw.linearisation_table.empty())
+        return;
+
+    const auto& lut = raw.linearisation_table;
+    const size_t lut_size = lut.size();
+
+    // Linearise pixel data.
+    for (uint16_t& v : raw.data) {
+        if (static_cast<size_t>(v) < lut_size)
+            v = lut[v];
+    }
+
+    // Linearise black levels through the same table so they stay in the
+    // same domain as the pixel data.  black_level[] values come from LibRaw
+    // as raw ADC counts; after this they're in the linearised domain.
+    for (int ch = 0; ch < 4; ++ch) {
+        auto bl = static_cast<size_t>(raw.black_level[ch]);
+        if (bl < lut_size)
+            raw.black_level[ch] = static_cast<float>(lut[bl]);
+    }
+
+    // Adjust white level through the same table.
+    auto wl = static_cast<size_t>(raw.white_level);
+    if (wl < lut_size)
+        raw.white_level = static_cast<float>(lut[wl]);
+}
+
+// ── Stage 3: Black level subtraction ────────────────────────────────────
+
+ProcessingBuffer subtract_black(const RawImage& raw)
+{
+    ProcessingBuffer buf;
+    buf.width       = raw.width;
+    buf.height      = raw.height;
+    buf.filters     = raw.filters;
+    buf.top_margin  = raw.top_margin;
+    buf.left_margin = raw.left_margin;
+    buf.data.resize(static_cast<size_t>(raw.width) * raw.height);
+
+    // Effective white level: subtract the minimum black level so that the
+    // output range starts at 0.
+    float min_black = *std::min_element(raw.black_level, raw.black_level + 4);
+    buf.white_level = raw.white_level - min_black;
+
+    for (int row = 0; row < raw.height; ++row) {
+        for (int col = 0; col < raw.width; ++col) {
+            int ch = raw.cfa_color(row, col);
+            float val = static_cast<float>(raw.data[row * raw.width + col]);
+            val -= raw.black_level[ch];
+            if (val < 0.0f) val = 0.0f;
+            buf.data[row * raw.width + col] = val;
+        }
+    }
+
+    return buf;
+}
+
+} // namespace raw_mono

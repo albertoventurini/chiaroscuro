@@ -16,6 +16,7 @@ pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
 add_executable(raw-mono
     src/main.cpp
     src/raw_import.cpp
+    src/pipeline.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -54,3 +55,25 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME raw_import COMMAND test_raw_import)
+
+add_executable(test_pipeline
+    test/test_pipeline.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+)
+
+target_include_directories(test_pipeline PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_pipeline PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_pipeline PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME pipeline COMMAND test_pipeline)
