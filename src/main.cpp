@@ -6,6 +6,7 @@
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/dng_writer.h"
 
 static const char* orientation_str(int exif_orient)
 {
@@ -122,6 +123,22 @@ int main(int argc, char* argv[])
     std::printf("  Image size:  %d x %d\n", mono.width, mono.height);
     std::printf("  Pixel range: %.1f .. %.1f\n", fmin, fmax);
     std::printf("  White level: %.1f\n", mono.white_level);
+
+    // --- DNG output ---
+    // Build output path: replace extension with _mono.dng
+    std::string out_path(input_path);
+    auto dot = out_path.rfind('.');
+    if (dot != std::string::npos)
+        out_path = out_path.substr(0, dot);
+    out_path += "_mono.dng";
+
+    try {
+        raw_mono::write_dng(out_path.c_str(), mono, img);
+        std::printf("\nDNG written: %s\n", out_path.c_str());
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "\nError writing DNG: %s\n", e.what());
+        return 1;
+    }
 
     return 0;
 }

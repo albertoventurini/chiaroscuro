@@ -18,6 +18,7 @@ add_executable(raw-mono
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp
+    src/dng_writer.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -79,3 +80,28 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME pipeline COMMAND test_pipeline)
+
+add_executable(test_dng_writer
+    test/test_dng_writer.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/dng_writer.cpp
+)
+
+target_include_directories(test_dng_writer PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_dng_writer PRIVATE
+    PkgConfig::LIBRAW
+    PkgConfig::LIBTIFF
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_dng_writer PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME dng_writer COMMAND test_dng_writer)

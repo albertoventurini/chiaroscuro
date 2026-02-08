@@ -270,3 +270,62 @@ reports orientation 8 (90° CCW) instead of 5.
 4. **White level preserved unchanged.** The anti-grid filter is a convex
    combination of input values (all weights positive, normalised to 1),
    so output ≤ max(input) ≤ white_level. No adjustment needed.
+
+## 2026-02-08 — DNG writer
+
+### What was built
+
+- `include/raw_mono/dng_writer.h` — `write_dng()` function declaration,
+  `ClipMode` enum (clamp/scale).
+- `src/dng_writer.cpp` — Full DNG writer using libtiff:
+  - Two-IFD structure: IFD0 = 256px thumbnail (8-bit, gamma 2.2 for display),
+    SubIFD = full-resolution main image (16-bit or 8-bit, linear).
+  - DNG identification: DNGVersion 1.4.0.0, DNGBackwardVersion 1.4.0.0,
+    UniqueCameraModel.
+  - Basic TIFF metadata: Make, Model, Software, DateTime, Orientation.
+  - Float→int conversion with clamp (default) or scale mode.
+- `test/test_dng_writer.cpp` — 9 unit tests + 1 integration test (full
+  pipeline on real ORF → DNG → libtiff read-back verification).
+- `src/main.cpp` — now writes `<basename>_mono.dng` output after pipeline.
+
+### Gotchas
+
+1. **libtiff `TIFFSetField` calling convention depends on tag field info.**
+   `TIFFTAG_DNGVERSION` is a fixed-count (4) BYTE tag with `TIFF_SETGET_C0_UINT8`
+   field info. For such tags, `TIFFSetField` expects only the data pointer —
+   NOT a count+pointer pair:
+   ```c
+   // WRONG — passes count (4) as pointer, segfaults:
+   TIFFSetField(tif, TIFFTAG_DNGVERSION, 4, dng_ver);
+   // CORRECT — fixed count, no count parameter:
+   TIFFSetField(tif, TIFFTAG_DNGVERSION, dng_ver);
+   ```
+   Same for `TIFFGetField`: no count output parameter for fixed-count tags.
+   Variable-count tags like `TIFFTAG_SUBIFD` (`TIFF_SETGET_C16_IFD8`) DO
+   take count+pointer. There's no compile-time check — libtiff uses varargs.
+
+2. **Thumbnail needs gamma for display.** The main image is linear (required
+   for Linear DNG), but a linear 8-bit thumbnail would appear extremely dark
+   on screen. Applied gamma 2.2 to the thumbnail only.
+
+3. **SubIFD writing pattern in libtiff.** Set `TIFFTAG_SUBIFD` with placeholder
+   offset (0) in IFD0, call `TIFFWriteDirectory()`, then the next directory
+   written becomes the SubIFD. libtiff patches the offset automatically.
+
+### Verified with
+
+```
+$ tiffinfo test/samples/olympus_em10_mono.dng
+=== TIFF directory 0 ===
+  Subfile Type: reduced-resolution image (1)
+  Image Width: 256  Image Length: 191
+  Bits/Sample: 8
+  Photometric: min-is-black
+  DNGVersion: 1,4,0,0
+  UniqueCameraModel: Olympus E-M10
+--- SubIFD 0 at offset 32269374:
+  Image Width: 4640  Image Length: 3472
+  Bits/Sample: 16
+  Photometric: min-is-black
+  Samples/Pixel: 1
+```
