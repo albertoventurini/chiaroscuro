@@ -28,6 +28,22 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float white_point = 1.0f,
                       float contrast    = 0.0f);
 
+// ── Gaussian blur utility ──────────────────────────────────────────────
+// Separable Gaussian blur. Automatically selects between direct Gaussian
+// convolution (small sigma < 3) and 3-pass box blur approximation
+// (large sigma >= 3). src and dst must be w*h float arrays.
+// dst may NOT alias src. Caller must allocate dst.
+void gaussian_blur(const float* src, float* dst, int w, int h, float sigma);
+
+// ── Stage 12: Local contrast / clarity ────────────────────────────────
+// Large-radius unsharp mask for local contrast enhancement.
+//   amount > 0: increases local contrast ("pop")
+//   amount < 0: decreases local contrast (soft, dreamy)
+//   radius: Gaussian sigma in pixels for the low-pass filter (20-100)
+// Operates on display-referred [0, 1] data. Clamps output to [0, 1].
+// No-op when amount == 0.
+void apply_clarity(MonoImage& img, float amount, float radius);
+
 // ── Stage 16: sRGB gamma encoding ──────────────────────────────────────
 // Applies the piecewise sRGB transfer function (LUT-based).
 // After this, pixel values are perceptually encoded and ready for

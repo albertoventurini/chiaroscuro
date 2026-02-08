@@ -238,6 +238,195 @@ static void test_jpeg_write_quality_affects_size()
 }
 
 // =========================================================================
+// Gaussian blur tests
+// =========================================================================
+
+static void test_blur_tiny_sigma_is_identity()
+{
+    // Sigma near zero should return input unchanged
+    auto img = make_ramp(32, 32, 1.0f);
+    std::vector<float> dst(32 * 32);
+    raw_mono::gaussian_blur(img.data.data(), dst.data(), 32, 32, 0.01f);
+    for (int i = 0; i < 32 * 32; ++i)
+        ASSERT(std::fabs(dst[i] - img.data[i]) < 1e-5f);
+}
+
+static void test_blur_preserves_flat_image()
+{
+    // Blurring a constant image should return the same constant
+    auto img = make_flat(64, 64, 0.42f, 1.0f);
+    std::vector<float> dst(64 * 64);
+
+    // Test both small-sigma (direct) and large-sigma (box) paths
+    raw_mono::gaussian_blur(img.data.data(), dst.data(), 64, 64, 1.5f);
+    for (int i = 0; i < 64 * 64; ++i)
+        ASSERT(std::fabs(dst[i] - 0.42f) < 0.01f);
+
+    raw_mono::gaussian_blur(img.data.data(), dst.data(), 64, 64, 10.0f);
+    for (int i = 0; i < 64 * 64; ++i)
+        ASSERT(std::fabs(dst[i] - 0.42f) < 0.01f);
+}
+
+static void test_blur_impulse_response()
+{
+    // A single bright pixel in a dark field should produce a smooth blob
+    int w = 64, h = 64;
+    std::vector<float> src(w * h, 0.0f);
+    src[32 * w + 32] = 1.0f;
+    std::vector<float> dst(w * h);
+
+    raw_mono::gaussian_blur(src.data(), dst.data(), w, h, 2.0f);
+
+    // Centre should be the brightest
+    float centre = dst[32 * w + 32];
+    ASSERT(centre > 0.0f);
+
+    // A few pixels away should be dimmer
+    float nearby = dst[32 * w + 34];
+    ASSERT(nearby > 0.0f);
+    ASSERT(nearby < centre);
+
+    // Far away should be near zero
+    float far = dst[5 * w + 5];
+    ASSERT(far < 0.001f);
+}
+
+static void test_blur_energy_preservation()
+{
+    // Total energy (sum of pixels) should be preserved by the blur
+    int w = 64, h = 64;
+    auto img = make_ramp(w, h, 1.0f);
+    std::vector<float> dst(w * h);
+
+    float sum_before = 0.0f;
+    for (float v : img.data) sum_before += v;
+
+    // Test small sigma path
+    raw_mono::gaussian_blur(img.data.data(), dst.data(), w, h, 2.0f);
+    float sum_after = 0.0f;
+    for (int i = 0; i < w * h; ++i) sum_after += dst[i];
+    // Allow some tolerance due to boundary effects
+    ASSERT(std::fabs(sum_after - sum_before) / sum_before < 0.02f);
+
+    // Test large sigma path
+    raw_mono::gaussian_blur(img.data.data(), dst.data(), w, h, 8.0f);
+    sum_after = 0.0f;
+    for (int i = 0; i < w * h; ++i) sum_after += dst[i];
+    ASSERT(std::fabs(sum_after - sum_before) / sum_before < 0.02f);
+}
+
+static void test_blur_large_sigma_smooths()
+{
+    // A large-sigma blur on a ramp should flatten it toward the mean
+    int w = 128, h = 1;
+    auto img = make_ramp(w, h, 1.0f);
+    std::vector<float> dst(w * h);
+
+    raw_mono::gaussian_blur(img.data.data(), dst.data(), w, h, 30.0f);
+
+    // The variance of the output should be much less than the input
+    float mean = 0.0f;
+    for (int i = 0; i < w; ++i) mean += dst[i];
+    mean /= w;
+
+    float var = 0.0f;
+    for (int i = 0; i < w; ++i) {
+        float d = dst[i] - mean;
+        var += d * d;
+    }
+    var /= w;
+
+    // Input variance of a uniform ramp [0,1] is 1/12 ≈ 0.083
+    // After heavy blur on a small image it should be noticeably reduced
+    // (boundary effects limit how much a 128px image can flatten with sigma=30)
+    ASSERT(var < 0.05f);
+}
+
+// =========================================================================
+// Clarity tests
+// =========================================================================
+
+static void test_clarity_zero_is_identity()
+{
+    auto img = make_ramp(64, 64, 1.0f);
+    // Tone-map to [0,1] first (clarity operates on display-referred data)
+    raw_mono::ToneCurve tc;
+    raw_mono::apply_tone_curve(img, tc);
+    auto original = img.data;
+
+    raw_mono::apply_clarity(img, 0.0f, 60.0f);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(std::fabs(img.data[i] - original[i]) < 1e-6f);
+}
+
+static void test_clarity_positive_increases_local_contrast()
+{
+    // Create an image with a sharp edge in the middle
+    int w = 128, h = 64;
+    auto img = make_flat(w, h, 0.3f, 1.0f);
+    // Right half is brighter
+    for (int y = 0; y < h; ++y)
+        for (int x = w / 2; x < w; ++x)
+            img.data[y * w + x] = 0.7f;
+    img.white_level = 1.0f;
+
+    auto before = img;
+
+    raw_mono::apply_clarity(img, 0.5f, 20.0f);
+
+    // After positive clarity, the contrast across the edge should increase:
+    // dark side should be darker, bright side should be brighter
+    // Sample well away from the edge
+    float dark_before  = before.data[h / 2 * w + 10];
+    float dark_after   = img.data[h / 2 * w + 10];
+    float bright_before = before.data[h / 2 * w + w - 10];
+    float bright_after  = img.data[h / 2 * w + w - 10];
+
+    float contrast_before = bright_before - dark_before;
+    float contrast_after  = bright_after - dark_after;
+    ASSERT(contrast_after > contrast_before);
+}
+
+static void test_clarity_negative_decreases_local_contrast()
+{
+    int w = 128, h = 64;
+    auto img = make_flat(w, h, 0.3f, 1.0f);
+    for (int y = 0; y < h; ++y)
+        for (int x = w / 2; x < w; ++x)
+            img.data[y * w + x] = 0.7f;
+    img.white_level = 1.0f;
+
+    auto before = img;
+
+    raw_mono::apply_clarity(img, -0.5f, 20.0f);
+
+    float dark_before  = before.data[h / 2 * w + 10];
+    float dark_after   = img.data[h / 2 * w + 10];
+    float bright_before = before.data[h / 2 * w + w - 10];
+    float bright_after  = img.data[h / 2 * w + w - 10];
+
+    float contrast_before = bright_before - dark_before;
+    float contrast_after  = bright_after - dark_after;
+    ASSERT(contrast_after < contrast_before);
+}
+
+static void test_clarity_output_clamped()
+{
+    // With extreme clarity, output should still be in [0, 1]
+    auto img = make_ramp(64, 64, 1.0f);
+    raw_mono::ToneCurve tc;
+    raw_mono::apply_tone_curve(img, tc);
+
+    raw_mono::apply_clarity(img, 1.0f, 20.0f);
+
+    for (float v : img.data) {
+        ASSERT(v >= 0.0f);
+        ASSERT(v <= 1.0f);
+    }
+}
+
+// =========================================================================
 // Main
 // =========================================================================
 
@@ -260,6 +449,19 @@ int main()
     RUN_TEST(test_srgb_known_value);
     RUN_TEST(test_srgb_monotonic);
     RUN_TEST(test_srgb_linear_segment);
+
+    std::printf("\n  Gaussian blur:\n");
+    RUN_TEST(test_blur_tiny_sigma_is_identity);
+    RUN_TEST(test_blur_preserves_flat_image);
+    RUN_TEST(test_blur_impulse_response);
+    RUN_TEST(test_blur_energy_preservation);
+    RUN_TEST(test_blur_large_sigma_smooths);
+
+    std::printf("\n  Clarity:\n");
+    RUN_TEST(test_clarity_zero_is_identity);
+    RUN_TEST(test_clarity_positive_increases_local_contrast);
+    RUN_TEST(test_clarity_negative_decreases_local_contrast);
+    RUN_TEST(test_clarity_output_clamped);
 
     std::printf("\n  JPEG writer:\n");
     RUN_TEST(test_jpeg_write_creates_file);

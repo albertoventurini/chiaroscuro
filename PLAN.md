@@ -672,7 +672,7 @@ Each adds one visual knob. Any order.
 
 - [ ] Exposure compensation (linear multiply, pre-tone-curve)
 - [ ] Auto levels (histogram-based black/white point stretch)
-- [ ] Local contrast / clarity (large-radius USM) — needs Gaussian blur utility
+- [x] Local contrast / clarity (large-radius USM) — needs Gaussian blur utility
 - [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility
 - [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
 - [ ] Vignette (radial falloff)

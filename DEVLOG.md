@@ -492,3 +492,36 @@ Two factors:
    a photograph) + sRGB gamma (correct encoding for display) + JPEG
    writer. Additional stages (exposure, clarity, grain, etc.) are
    independent tasks to be added later.
+
+## 2026-02-08 — Gaussian blur utility + clarity (local contrast)
+
+### What was built
+
+- **Gaussian blur utility** in `jpeg_pipeline.h/.cpp` — `gaussian_blur()`:
+  separable blur with automatic algorithm selection. Small sigma (<3) uses
+  direct Gaussian convolution with truncated kernel (radius = ceil(3*sigma)).
+  Large sigma (>=3) uses 3-pass iterated box blur approximating Gaussian
+  (extended box method from W3C Filter Effects spec). Mirror boundary
+  conditions at all edges.
+
+- **`apply_clarity()`** — large-radius unsharp mask for local contrast:
+  `detail = pixel - blur(pixel, radius); output = pixel + amount * detail`.
+  Amount range [-1, +1], radius (sigma) typically 20-100px. Positive amount
+  increases local contrast ("pop"), negative reduces it (soft/dreamy).
+  Operates on display-referred [0,1] data. Output clamped to [0,1].
+
+- **CLI:** `--clarity <amount>` and `--clarity-radius <px>` options.
+  Wired into JPEG pipeline between tone curve and sRGB gamma (stage 12).
+
+- **Tests:** 9 new unit tests in `test_jpeg_pipeline.cpp`:
+  - Blur: tiny sigma identity, flat image preservation, impulse response
+    shape, energy preservation (small+large sigma), large sigma smoothing.
+  - Clarity: zero amount identity, positive increases local contrast,
+    negative decreases it, output clamped to [0,1].
+
+### Gotcha: mirror boundary for size=1
+
+The naive mirror formula `2*(size-1) - pos` produces negative indices when
+`size == 1` (e.g. vertical blur on a 1-pixel-high image). Fixed with a
+dedicated `mirror()` helper that handles `size <= 1` and adds a safety
+`std::clamp` for very large offsets relative to image size.

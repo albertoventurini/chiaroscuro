@@ -95,6 +95,10 @@ struct Options {
     bool  output_jpeg         = false;
     int   jpeg_quality        = 92;
 
+    // Clarity
+    float clarity             = 0.0f;    // -1.0 to +1.0
+    float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)
+
     // Actions
     bool  info_only           = false;
     bool  list_filters        = false;
@@ -129,6 +133,10 @@ static void print_help(const char* prog)
 "  --suffix <str>               Suffix for auto-named output (default: _mono)\n"
 "  --jpeg                       Output JPEG instead of DNG\n"
 "  --quality <n>                JPEG quality 1-100 (default: 92)\n"
+"\n"
+"LOCAL CONTRAST:\n"
+"  --clarity <amount>           Local contrast (-1.0 to +1.0, default: 0)\n"
+"  --clarity-radius <px>        Clarity blur radius (20-100, default: 60)\n"
 "\n"
 "WHITE BALANCE / NORMALISATION:\n"
 "  --wb <mode>                  WB source: camera (default) | daylight | none\n"
@@ -393,6 +401,28 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             opts.jpeg_quality = std::atoi(val);
             if (opts.jpeg_quality < 1 || opts.jpeg_quality > 100) {
                 std::fprintf(stderr, "Error: --quality must be 1-100.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--clarity") {
+            const char* val = next_arg(argc, argv, i, "--clarity");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.clarity = std::strtof(val, &end);
+            if (end == val || opts.clarity < -1.0f || opts.clarity > 1.0f) {
+                std::fprintf(stderr, "Error: --clarity must be -1.0 to +1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--clarity-radius") {
+            const char* val = next_arg(argc, argv, i, "--clarity-radius");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.clarity_radius = std::strtof(val, &end);
+            if (end == val || opts.clarity_radius < 1.0f || opts.clarity_radius > 500.0f) {
+                std::fprintf(stderr, "Error: --clarity-radius must be 1-500.\n");
                 return false;
             }
             continue;
@@ -666,9 +696,11 @@ int main(int argc, char* argv[])
     // ── Output ──
     try {
         if (opts.output_jpeg) {
-            // JPEG pipeline: tone curve → sRGB gamma → JPEG
+            // JPEG pipeline: tone curve → clarity → sRGB gamma → JPEG
             raw_mono::ToneCurve tc;
             raw_mono::apply_tone_curve(mono, tc);
+            if (opts.clarity != 0.0f)
+                raw_mono::apply_clarity(mono, opts.clarity, opts.clarity_radius);
             raw_mono::apply_srgb_gamma(mono);
             raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
         } else {
