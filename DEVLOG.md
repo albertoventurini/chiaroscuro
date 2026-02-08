@@ -163,3 +163,26 @@ White level:  3841.0  (effective)
 
 Uniform black=254 for all channels, no linearisation table (linear sensor).
 Min raw pixel 253 correctly clamped to 0.0 after subtraction.
+
+## 2026-02-08 — Bug audit + orientation fix
+
+### Bug audit
+
+Audited the codebase against the DNG specification and LibRaw documentation.
+Documented 4 issues in `BUGS.md`:
+
+1. **Orientation encoding mismatch** (fixed) — `sizes.flip` stored directly as
+   EXIF orientation, but the two use different encodings (flip 5 = 90° CCW
+   maps to EXIF 8, not 5).
+2. **cblack pattern-based black levels ignored** — only reads `cblack[0..3]`,
+   ignoring the `cblack[4..5+N]` spatial pattern. Non-issue for Bayer-only
+   scope (pattern is only used by X-Trans, which we reject at import).
+3. **Fractional black level truncation in linearise()** — currently harmless.
+4. **No validation of zero WB multipliers** — defensive check missing.
+
+### Fix: orientation encoding
+
+Converted `sizes.flip` → EXIF orientation at import time via explicit mapping:
+`0→1, 3→3, 5→8, 6→6`. Updated `orientation_str()` in main.cpp to use EXIF
+values. Verified with Olympus E-M10 sample (portrait shot): now correctly
+reports orientation 8 (90° CCW) instead of 5.

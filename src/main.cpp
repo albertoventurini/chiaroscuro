@@ -5,13 +5,17 @@
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 
-static const char* orientation_str(int flip)
+static const char* orientation_str(int exif_orient)
 {
-    switch (flip) {
-    case 0: return "Normal";
+    switch (exif_orient) {
+    case 1: return "Normal";
+    case 2: return "Mirrored";
     case 3: return "180°";
-    case 5: return "90° CCW";
+    case 4: return "Mirrored 180°";
+    case 5: return "Mirrored 90° CW";
     case 6: return "90° CW";
+    case 7: return "Mirrored 90° CCW";
+    case 8: return "90° CCW";
     default: return "Unknown";
     }
 }

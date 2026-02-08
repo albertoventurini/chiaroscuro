@@ -133,7 +133,17 @@ RawImage load_raw(const char* path)
     img.aperture     = other.aperture;
     img.focal_length = other.focal_len;
     img.timestamp    = other.timestamp;
-    img.orientation  = sizes.flip;
+
+    // Convert LibRaw's flip encoding to EXIF Orientation tag values.
+    // flip: 0=normal, 3=180°, 5=90°CCW, 6=90°CW
+    // EXIF: 1=normal, 3=180°, 6=90°CW,  8=90°CCW
+    switch (sizes.flip) {
+    case 0:  img.orientation = 1; break;
+    case 3:  img.orientation = 3; break;
+    case 5:  img.orientation = 8; break;
+    case 6:  img.orientation = 6; break;
+    default: img.orientation = 1; break;
+    }
 
     raw.recycle();
     return img;

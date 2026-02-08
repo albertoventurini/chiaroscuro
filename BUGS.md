@@ -1,0 +1,76 @@
+# Known Bugs & Issues
+
+## Bug 1: `orientation` stores LibRaw `flip`, not EXIF Orientation
+
+**Status:** Fixed (2026-02-08)
+**Severity:** Medium (latent — will cause wrong rotation when DNG writer is implemented)
+**Location:** `include/raw_mono/raw_image.h:50`, `src/raw_import.cpp:136`
+
+The `RawImage::orientation` field is documented as "EXIF orientation tag (1 = normal)"
+with a default of `1`, but actually stores LibRaw's `sizes.flip` value where normal = `0`.
+These are different encodings:
+
+| LibRaw `flip` | Meaning | EXIF Orientation |
+|---------------|---------|------------------|
+| 0             | Normal  | 1                |
+| 3             | 180°    | 3                |
+| 5             | 90° CCW | 8                |
+| 6             | 90° CW  | 6                |
+
+When the DNG writer puts this value into the EXIF Orientation tag, 90° CCW images
+will get orientation 5 (which means "90° CW + horizontal flip") instead of 8.
+
+**Fix:** Convert `sizes.flip` to EXIF orientation at import time.
+
+
+## Bug 2: `cblack[]` pattern-based black levels ignored
+
+**Status:** Open (documented limitation, not urgent)
+**Severity:** Low for Bayer-only scope; High if X-Trans support is added
+**Location:** `src/raw_import.cpp:90-93`
+
+The code reads only `cblack[0..3]` (per-channel correction). LibRaw's `cblack[]` array
+also contains pattern-based black levels in `cblack[4..5+N]`:
+
+- `cblack[4]`: pattern rows
+- `cblack[5]`: pattern columns
+- `cblack[6+]`: spatially-varying pattern data
+
+Full per-pixel formula:
+```
+total = black + cblack[ch] + cblack[6 + (row % cblack[4]) * cblack[5] + (col % cblack[5])]
+```
+
+**Impact:** For standard 2x2 Bayer sensors, `cblack[0..3]` is sufficient — the pattern
+data is only used by X-Trans (6x6 CFA) and unusual DNG configurations. Since we already
+reject X-Trans at import, this is a non-issue for the current Bayer-only scope.
+
+**Action:** Revisit when adding X-Trans support (Phase 3).
+
+
+## Bug 3: `linearise()` truncates fractional black levels
+
+**Status:** Open (currently harmless)
+**Severity:** Low
+**Location:** `src/pipeline.cpp:38-40`
+
+`static_cast<size_t>(raw.black_level[ch])` truncates any fractional part when indexing
+the LUT. Currently harmless because LibRaw black levels are always integers, but would
+silently round down if a user-specified `--black-level` has a fractional value.
+
+**Fix:** Interpolate between `lut[floor(bl)]` and `lut[ceil(bl)]`, or round instead
+of truncating.
+
+
+## Bug 4: No validation of zero WB multipliers
+
+**Status:** Open (defensive check missing)
+**Severity:** Low
+**Location:** `src/raw_import.cpp:99-106`
+
+`cam_mul[]` and `pre_mul[]` are copied without checking for all-zero values. Some
+cameras may not record as-shot WB. If all multipliers are zero, the channel
+normalisation stage will divide by zero.
+
+**Fix:** After copying, check if all values are zero and fall back to `{1,1,1,1}`
+or `pre_mul[]`.
