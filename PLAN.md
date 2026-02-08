@@ -649,7 +649,7 @@ see visibly better luminance detail than "demosaic + desaturate."
 - [x] Stage 6: Virtual colour filter (neutral + 6 presets)
 - [x] Stage 7: Bayer-to-mono Level 1 (direct readout + light anti-grid filter)
 - [x] DNG writer: write valid monochrome Linear DNG via libtiff
-- [ ] EXIF: copy basic metadata via exiv2
+- [x] EXIF: copy basic metadata via exiv2
 - [ ] CLI: basic argument parsing, single-file conversion
 
 **Validation:**

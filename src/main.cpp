@@ -7,6 +7,7 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/dng_writer.h"
+#include "raw_mono/metadata.h"
 
 static const char* orientation_str(int exif_orient)
 {
@@ -134,6 +135,7 @@ int main(int argc, char* argv[])
 
     try {
         raw_mono::write_dng(out_path.c_str(), mono, img);
+        raw_mono::copy_exif(input_path, out_path.c_str());
         std::printf("\nDNG written: %s\n", out_path.c_str());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "\nError writing DNG: %s\n", e.what());

@@ -329,3 +329,50 @@ $ tiffinfo test/samples/olympus_em10_mono.dng
   Photometric: min-is-black
   Samples/Pixel: 1
 ```
+
+## 2026-02-08 — EXIF metadata copying via exiv2
+
+### What was built
+
+- `include/raw_mono/metadata.h` + `src/metadata.cpp` — `copy_exif()` function:
+  reads EXIF from source RAW, writes selected tags to output DNG.
+- `test/test_metadata.cpp` — 3 integration tests (EXIF copy, structure
+  preservation, MakerNote exclusion).
+- Integrated into `main.cpp`: `copy_exif()` called after `write_dng()`.
+
+### Design decisions
+
+1. **Whitelist approach for tag groups.** Only copies tags from `Exif.Photo.*`
+   and `Exif.Image.*` groups. All manufacturer-specific groups (`Exif.Olympus.*`,
+   `Exif.Nikon.*`, `Exif.Canon.*`, etc.) are excluded. This prevents exiv2 from
+   reconstructing MakerNote blobs from expanded manufacturer tags — MakerNote
+   contains internal offsets that break when the file structure changes.
+
+2. **Blacklist for structural/DNG tags within the allowed groups.** Tags that
+   describe image structure (dimensions, bit depth, compression, strip offsets)
+   or DNG identity (DNGVersion, UniqueCameraModel) are skipped to avoid
+   corrupting the DNG we wrote with libtiff. CFA and colour matrix tags are
+   also skipped (not applicable to monochrome).
+
+3. **Tags already set by DNG writer are skipped.** Make, Model, Software,
+   DateTime, Orientation — these are written by libtiff with our values
+   (e.g. Software = "raw-mono 0.1.0") and must not be overwritten by the
+   source RAW's values.
+
+### What gets copied
+
+Key tags verified present in output DNG:
+- `Exif.Photo.ExposureTime`, `FNumber`, `ISOSpeedRatings`
+- `Exif.Photo.DateTimeOriginal`, `DateTimeDigitized`
+- `Exif.Photo.FocalLength`, `FocalLengthIn35mmFilm`
+- `Exif.Photo.LensModel`, `LensSpecification`
+- `Exif.Photo.ExposureProgram`, `MeteringMode`, `Flash`
+- `Exif.Photo.ExposureBiasValue`, `MaxApertureValue`
+- `Exif.Image.ImageDescription`, `Artist`, `XResolution`, `YResolution`
+
+### What is NOT copied (MVP)
+
+- MakerNote (internal offsets break; Phase 2 can add selective handling)
+- Manufacturer-specific expanded tags (Exif.Olympus.*, etc.)
+- XMP and IPTC metadata (Phase 2)
+- GPS data is in `Exif.GPSInfo.*` group — not in the whitelist yet (Phase 2)
