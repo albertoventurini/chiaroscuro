@@ -122,4 +122,108 @@ colours map to grey tones, just like a glass filter on B&W film.
 The downside: boosting a channel by 1.91x also boosts its noise by 1.91x. After
 mono conversion, red pixels carry ~2x the noise of green pixels, creating a
 subtle Bayer-pattern noise texture. This is noted in the plan as a known
-limitation, with per-channel noise equalisation planned for Phase 2.
+limitation, with per-channel noise equalisation planned as a Priority 1 item.
+
+
+## Gaussian Blur
+
+### Why a blur function is fundamental
+
+Gaussian blur is the single most reused building block in the pipeline. It isn't
+a feature in itself — it's an ingredient that makes many other features possible.
+Anywhere the pipeline needs to reason about "what's happening locally" versus
+"what's happening at this exact pixel," it needs a way to separate large-scale
+structure from fine detail. Gaussian blur does that: it produces a smoothed
+version of the image where fine detail has been removed, leaving only broad tonal
+structure.
+
+The key insight: **subtracting the blurred image from the original isolates the
+detail.** This simple operation — `detail = pixel - blur(pixel)` — is the basis
+of unsharp masking, clarity, sharpening, and more.
+
+### Where it's used
+
+**Local contrast / clarity (large-radius blur, sigma ~20–100px):**
+Blur with a large radius extracts the broad tonal structure of the scene (sky
+gradient, light falloff, overall exposure). Subtracting this from the original
+isolates *local* contrast — the tonal variation within a small region. Adding
+this detail back (scaled by an amount) is what makes an image "pop":
+
+```
+blurred = gaussian_blur(image, sigma=60)
+detail  = image - blurred              // local contrast information
+output  = image + amount * detail      // enhance or reduce it
+```
+
+Positive amount increases local contrast (clarity/punch). Negative amount
+decreases it (soft, dreamy look). This is exactly what darktable's "local
+contrast" module and Lightroom's "Clarity" slider do.
+
+**Creative sharpening (small-radius blur, sigma ~0.5–3px):**
+Same principle, smaller radius. A small-radius blur removes only the finest
+detail (pixel-level edges). Subtracting it isolates edges and fine texture.
+Adding it back emphasises them — this is classic unsharp mask (USM) sharpening:
+
+```
+blurred = gaussian_blur(image, sigma=1.0)
+edges   = image - blurred
+output  = image + amount * edges
+```
+
+A threshold parameter can gate the sharpening so it only applies where
+`|edges| > threshold`, preventing noise from being amplified.
+
+**Film grain (blur the noise, sigma ~0.3–3px):**
+Raw white noise (random per-pixel values) doesn't look like film grain — real
+grain has spatial correlation (nearby grains clump together). Blurring the noise
+with a small Gaussian creates that correlation: small sigma produces fine,
+tabular-grain texture (T-Max, Acros), large sigma produces coarser, clumpier
+grain (Tri-X, HP5).
+
+**Highlight / shadow recovery (large-radius blur, sigma ~20–200px):**
+A large-radius blur produces a local average luminance map. This tells you "is
+this region a shadow or a highlight?" without being confused by individual bright
+or dark pixels. The pipeline uses this map to selectively lift shadows or
+compress highlights — pushing pixels toward the local average in dark or bright
+regions respectively.
+
+**Capture / output sharpening:**
+Same as creative sharpening but applied at different points in the pipeline
+(linear data before tone curve, or after resize) with different parameters
+tuned for each purpose.
+
+### Why Gaussian specifically
+
+The Gaussian kernel has unique properties that make it the right choice:
+
+1. **Separable.** A 2D Gaussian blur can be decomposed into a horizontal pass
+   followed by a vertical pass. This reduces the cost from O(n * r^2) to
+   O(n * r) where r is the kernel radius — critical for large radii.
+
+2. **No ringing.** Unlike box filters or sinc filters, the Gaussian has no
+   negative lobes. It doesn't create halos or overshoot artifacts at edges.
+
+3. **Isotropic.** Equal in all directions — it doesn't introduce directional
+   bias.
+
+4. **Scale-space property.** Blurring with sigma=a then sigma=b is equivalent
+   to blurring once with sigma=sqrt(a^2 + b^2). This makes iterated box blur
+   a valid approximation: three box blur passes converge to a Gaussian (central
+   limit theorem).
+
+### Implementation
+
+The pipeline uses two algorithms selected automatically by sigma:
+
+- **Small sigma (<3):** Direct separable Gaussian convolution with a truncated
+  kernel (radius = ceil(3 * sigma)). Exact, and fast for small kernels.
+
+- **Large sigma (>=3):** Three-pass iterated box blur approximating a Gaussian
+  (extended box method from the W3C Filter Effects specification). The box
+  widths are computed to best match the target sigma. Visually
+  indistinguishable from true Gaussian for sigma >= 3, and much faster than
+  direct convolution (O(n) regardless of sigma, since box blur uses a running
+  sum).
+
+Both use mirror-boundary conditions at image edges to avoid dark border
+artifacts.
