@@ -236,3 +236,37 @@ reports orientation 8 (90° CCW) instead of 5.
 3. **White level tracking continues.** Same pattern as channel normalisation:
    `white_level *= max(weight)` to track the worst-case ceiling. The
    cumulative effect of normalise + filter is multiplicative.
+
+## 2026-02-08 — Stage 7: Bayer-to-mono conversion
+
+### What was built
+
+- `include/raw_mono/bayer_to_mono.h` — `MonoImage` struct (single-channel
+  output: float data + dimensions + white level) and `bayer_to_mono()`
+  function declaration.
+- `src/bayer_to_mono.cpp` — Level 1 MVP implementation: direct readout
+  (strength=0) and CFA-aware anti-grid filter with configurable strength,
+  kernel size, and per-category weights.
+- 6 unit tests + 1 integration test added to `test/test_pipeline.cpp`.
+
+### Design decisions
+
+1. **Anti-grid filter is a CFA-aware weighted average.** For each pixel,
+   neighbours are categorised as same-channel or cross-channel based on
+   CFA position. Same-channel neighbours get `same_w`, cross-channel get
+   `cross_w`, centre gets `centre_w`. Weights are normalised by actual
+   sum (handles borders naturally).
+
+2. **No same-channel neighbours in 3×3.** In a standard Bayer pattern,
+   same-channel pixels are at minimum distance 2 in each direction. A 3×3
+   kernel (radius 1) has no same-channel neighbours — all 8 neighbours are
+   cross-channel. The `same_w` parameter only takes effect with 5×5 kernel.
+
+3. **Strength as linear blend.** `output = (1-s)*direct + s*filtered`.
+   This is simple, intuitive, and lets users dial in the exact amount of
+   grid suppression. The function reads from the input buffer and writes to
+   the output (no aliasing issue).
+
+4. **White level preserved unchanged.** The anti-grid filter is a convex
+   combination of input values (all weights positive, normalised to 1),
+   so output ≤ max(input) ≤ white_level. No adjustment needed.

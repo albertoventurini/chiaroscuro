@@ -4,6 +4,8 @@
 
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
+#include "raw_mono/filters.h"
+#include "raw_mono/bayer_to_mono.h"
 
 static const char* orientation_str(int exif_orient)
 {
@@ -93,17 +95,33 @@ int main(int argc, char* argv[])
     std::printf("Pixel range:  %u .. %u  (raw)\n",
                 static_cast<unsigned>(pmin), static_cast<unsigned>(pmax));
 
-    // --- Pipeline stages 3-4 ---
-    raw_mono::linearise(img);
-    auto buf = raw_mono::subtract_black(img);
+    // --- Pipeline ---
+    raw_mono::linearise(img);                                      // Stage 4
+    auto buf = raw_mono::subtract_black(img);                      // Stage 3
 
     float fmin = buf.data[0], fmax = buf.data[0];
     for (float v : buf.data) {
         if (v < fmin) fmin = v;
         if (v > fmax) fmax = v;
     }
-    std::printf("Pixel range:  %.1f .. %.1f  (after black sub)\n", fmin, fmax);
-    std::printf("White level:  %.1f  (effective)\n", buf.white_level);
+    std::printf("\nAfter black subtraction:\n");
+    std::printf("  Pixel range: %.1f .. %.1f\n", fmin, fmax);
+    std::printf("  White level: %.1f\n", buf.white_level);
+
+    raw_mono::normalise_channels(buf, img.cam_mul);                // Stage 5
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights); // Stage 6
+
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);               // Stage 7
+
+    fmin = mono.data[0]; fmax = mono.data[0];
+    for (float v : mono.data) {
+        if (v < fmin) fmin = v;
+        if (v > fmax) fmax = v;
+    }
+    std::printf("\nAfter mono conversion (anti-grid=0.3):\n");
+    std::printf("  Image size:  %d x %d\n", mono.width, mono.height);
+    std::printf("  Pixel range: %.1f .. %.1f\n", fmin, fmax);
+    std::printf("  White level: %.1f\n", mono.white_level);
 
     return 0;
 }

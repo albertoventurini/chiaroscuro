@@ -17,6 +17,7 @@ add_executable(raw-mono
     src/main.cpp
     src/raw_import.cpp
     src/pipeline.cpp
+    src/bayer_to_mono.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -60,6 +61,7 @@ add_executable(test_pipeline
     test/test_pipeline.cpp
     src/raw_import.cpp
     src/pipeline.cpp
+    src/bayer_to_mono.cpp
 )
 
 target_include_directories(test_pipeline PRIVATE

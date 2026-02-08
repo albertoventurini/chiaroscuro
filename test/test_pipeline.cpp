@@ -8,6 +8,7 @@
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
+#include "raw_mono/bayer_to_mono.h"
 
 // =========================================================================
 // Helpers
@@ -521,6 +522,158 @@ static void test_all_filters_have_positive_weights()
 }
 
 // =========================================================================
+// Unit tests — bayer_to_mono()
+// =========================================================================
+
+static void test_bayer_to_mono_direct_copies_data()
+{
+    auto buf = make_test_buffer();
+    auto mono = raw_mono::bayer_to_mono(buf, 0.0f);
+
+    ASSERT(mono.width == buf.width);
+    ASSERT(mono.height == buf.height);
+    ASSERT(mono.white_level == buf.white_level);
+    ASSERT(mono.data.size() == buf.data.size());
+
+    for (size_t i = 0; i < buf.data.size(); ++i)
+        ASSERT(mono.data[i] == buf.data[i]);
+}
+
+static void test_bayer_to_mono_uniform_unchanged()
+{
+    // A uniform buffer should be unchanged by the anti-grid filter,
+    // since all neighbours have the same value.
+    auto buf = make_test_buffer();
+    for (float& v : buf.data)
+        v = 500.0f;
+
+    auto mono = raw_mono::bayer_to_mono(buf, 1.0f);
+
+    for (size_t i = 0; i < mono.data.size(); ++i)
+        ASSERT(std::fabs(mono.data[i] - 500.0f) < 0.01f);
+}
+
+static void test_bayer_to_mono_filter_reduces_variation()
+{
+    // make_test_buffer has different per-channel values (R=400, G=490,
+    // B=580, G2=490).  The anti-grid filter should reduce the pixel-to-
+    // pixel variation within a local neighbourhood.
+    auto buf = make_test_buffer();
+
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f);
+
+    // Compute range (max-min) of the centre 2x2 block (rows 1-2, cols 1-2)
+    // which is fully interior and thus gets the full kernel.
+    float d_min = direct.data[1 * 4 + 1], d_max = d_min;
+    float f_min = filtered.data[1 * 4 + 1], f_max = f_min;
+    for (int r = 1; r <= 2; ++r) {
+        for (int c = 1; c <= 2; ++c) {
+            float dv = direct.data[r * 4 + c];
+            float fv = filtered.data[r * 4 + c];
+            if (dv < d_min) d_min = dv;
+            if (dv > d_max) d_max = dv;
+            if (fv < f_min) f_min = fv;
+            if (fv > f_max) f_max = fv;
+        }
+    }
+
+    float direct_range = d_max - d_min;
+    float filtered_range = f_max - f_min;
+    ASSERT(direct_range > 0.0f);           // sanity: channels differ
+    ASSERT(filtered_range < direct_range); // filter reduced variation
+}
+
+static void test_bayer_to_mono_strength_blend()
+{
+    auto buf = make_test_buffer();
+
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f);
+    auto half     = raw_mono::bayer_to_mono(buf, 0.5f);
+
+    // strength=0.5 should produce the midpoint between direct and filtered.
+    for (size_t i = 0; i < buf.data.size(); ++i) {
+        float expected = 0.5f * direct.data[i] + 0.5f * filtered.data[i];
+        ASSERT(std::fabs(half.data[i] - expected) < 0.01f);
+    }
+}
+
+static void test_bayer_to_mono_white_level_preserved()
+{
+    auto buf = make_test_buffer();
+    float orig_wl = buf.white_level;
+
+    auto mono = raw_mono::bayer_to_mono(buf, 0.5f);
+    ASSERT(mono.white_level == orig_wl);
+}
+
+static void test_bayer_to_mono_5x5_kernel()
+{
+    // Use an 8x8 buffer so interior pixels have a full 5x5 neighbourhood.
+    raw_mono::RawImage img;
+    img.width       = 8;
+    img.height      = 8;
+    img.filters     = 0xB4B4B4B4;  // RGGB
+    img.top_margin  = 0;
+    img.left_margin = 0;
+    img.black_level[0] = 0.0f;
+    img.black_level[1] = 0.0f;
+    img.black_level[2] = 0.0f;
+    img.black_level[3] = 0.0f;
+    img.white_level    = 4095.0f;
+
+    img.data.resize(64);
+    for (int row = 0; row < 8; ++row)
+        for (int col = 0; col < 8; ++col) {
+            int ch = img.cfa_color(row, col);
+            switch (ch) {
+            case 0: img.data[row * 8 + col] = 1000; break;
+            case 1: img.data[row * 8 + col] = 800;  break;
+            case 2: img.data[row * 8 + col] = 600;  break;
+            case 3: img.data[row * 8 + col] = 800;  break;
+            }
+        }
+
+    auto buf = raw_mono::subtract_black(img);
+
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f, 5);
+    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f, 5);
+
+    ASSERT(direct.width == 8);
+    ASSERT(filtered.width == 8);
+
+    // 5×5 kernel should also reduce variation.
+    // Check the centre 2×2 block (rows 3-4, cols 3-4), fully interior.
+    float d_min = direct.data[3 * 8 + 3], d_max = d_min;
+    float f_min = filtered.data[3 * 8 + 3], f_max = f_min;
+    for (int r = 3; r <= 4; ++r) {
+        for (int c = 3; c <= 4; ++c) {
+            float dv = direct.data[r * 8 + c];
+            float fv = filtered.data[r * 8 + c];
+            if (dv < d_min) d_min = dv;
+            if (dv > d_max) d_max = dv;
+            if (fv < f_min) f_min = fv;
+            if (fv > f_max) f_max = fv;
+        }
+    }
+    ASSERT(d_max - d_min > 0.0f);
+    ASSERT(f_max - f_min < d_max - d_min);
+
+    // 5×5 kernel should have same-channel neighbours, producing different
+    // filtering than 3×3.  Verify they're not identical.
+    auto filtered3 = raw_mono::bayer_to_mono(buf, 1.0f, 3);
+    bool any_diff = false;
+    for (size_t i = 0; i < filtered.data.size(); ++i) {
+        if (std::fabs(filtered.data[i] - filtered3.data[i]) > 0.01f) {
+            any_diff = true;
+            break;
+        }
+    }
+    ASSERT(any_diff);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -628,6 +781,40 @@ static void test_colour_filter_real_file_red()
     ASSERT(std::fabs(buf.white_level - pre_wl * 2.0f) < 0.01f);
 }
 
+static void test_bayer_to_mono_real_file()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+
+    // Direct readout.
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
+    ASSERT(direct.width == buf.width);
+    ASSERT(direct.height == buf.height);
+    ASSERT(direct.data.size() == buf.data.size());
+
+    float fmin = direct.data[0], fmax = direct.data[0];
+    for (float v : direct.data) {
+        if (v < fmin) fmin = v;
+        if (v > fmax) fmax = v;
+    }
+    ASSERT(fmin >= 0.0f);
+    ASSERT(fmax > 0.0f);
+
+    // With anti-grid filter (strength=0.3, the recommended default).
+    auto filtered = raw_mono::bayer_to_mono(buf, 0.3f);
+    ASSERT(filtered.width == buf.width);
+    ASSERT(filtered.height == buf.height);
+
+    // Filtered values should be non-negative and bounded by white level.
+    for (float v : filtered.data) {
+        ASSERT(v >= 0.0f);
+        ASSERT(v <= filtered.white_level * 1.01f);
+    }
+}
+
 #endif // TEST_RAW_FILE
 
 // =========================================================================
@@ -659,6 +846,12 @@ int main()
     RUN_TEST(test_colour_filter_after_normalise);
     RUN_TEST(test_find_filter_lookup);
     RUN_TEST(test_all_filters_have_positive_weights);
+    RUN_TEST(test_bayer_to_mono_direct_copies_data);
+    RUN_TEST(test_bayer_to_mono_uniform_unchanged);
+    RUN_TEST(test_bayer_to_mono_filter_reduces_variation);
+    RUN_TEST(test_bayer_to_mono_strength_blend);
+    RUN_TEST(test_bayer_to_mono_white_level_preserved);
+    RUN_TEST(test_bayer_to_mono_5x5_kernel);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);
@@ -668,6 +861,7 @@ int main()
     RUN_TEST(test_normalise_real_file_camera_wb);
     RUN_TEST(test_normalise_real_file_daylight_wb);
     RUN_TEST(test_colour_filter_real_file_red);
+    RUN_TEST(test_bayer_to_mono_real_file);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif
