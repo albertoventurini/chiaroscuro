@@ -186,3 +186,29 @@ Converted `sizes.flip` → EXIF orientation at import time via explicit mapping:
 `0→1, 3→3, 5→8, 6→6`. Updated `orientation_str()` in main.cpp to use EXIF
 values. Verified with Olympus E-M10 sample (portrait shot): now correctly
 reports orientation 8 (90° CCW) instead of 5.
+
+## 2026-02-08 — Stage 5: Channel normalisation
+
+### What was built
+
+- `normalise_channels()` in `pipeline.h/.cpp` — applies per-channel WB gains
+  to a `ProcessingBuffer`, normalising so all channels produce equal values on
+  neutral subjects.
+- `NormMethod` enum: `min_gain` (default, min multiplier = 1.0) and `green`
+  (green channel = 1.0).
+- Returns `false` if all WB multipliers are zero/negative (Bug 4 mitigation).
+- Updates `white_level` by max gain to track the new dynamic range ceiling.
+- 6 unit tests + 2 integration tests (camera WB and daylight WB on real ORF).
+- Concept explanation written to `doc/CONCEPTS.md`.
+
+### Design notes
+
+1. **Bug 4 (zero WB) addressed at the normalisation stage.** Rather than fixing
+   it at import time, `normalise_channels()` validates its input and returns
+   false if unusable. The caller can then decide on fallback behaviour (e.g.
+   try `pre_mul`, or skip normalisation).
+
+2. **White level tracking.** After normalisation, different channels have
+   different saturation ceilings. We set `white_level = old * max(gain)` to
+   represent the worst-case (maximum possible pixel value). This is conservative
+   but safe for downstream clipping decisions.

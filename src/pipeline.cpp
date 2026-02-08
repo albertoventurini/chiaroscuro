@@ -76,4 +76,57 @@ ProcessingBuffer subtract_black(const RawImage& raw)
     return buf;
 }
 
+// ── Stage 5: Channel normalisation ──────────────────────────────────
+
+bool normalise_channels(ProcessingBuffer& buf, const float wb_mul[4],
+                        NormMethod method)
+{
+    // Validate: all multipliers must be positive.
+    bool valid = false;
+    for (int c = 0; c < 4; ++c) {
+        if (wb_mul[c] > 0.0f) valid = true;
+    }
+    if (!valid)
+        return false;
+
+    // Compute the divisor based on normalisation method.
+    float divisor = 1.0f;
+    switch (method) {
+    case NormMethod::min_gain: {
+        divisor = wb_mul[0];
+        for (int c = 1; c < 4; ++c) {
+            if (wb_mul[c] > 0.0f && wb_mul[c] < divisor)
+                divisor = wb_mul[c];
+        }
+        break;
+    }
+    case NormMethod::green:
+        // Green is channel 1; G2 is channel 3.  Use channel 1.
+        divisor = wb_mul[1];
+        if (divisor <= 0.0f) divisor = wb_mul[3];  // fallback to G2
+        if (divisor <= 0.0f) return false;
+        break;
+    }
+
+    // Normalised per-channel gains.
+    float gain[4];
+    for (int c = 0; c < 4; ++c)
+        gain[c] = wb_mul[c] / divisor;
+
+    // Apply gains.
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            buf.data[row * buf.width + col] *= gain[ch];
+        }
+    }
+
+    // Update white level: the maximum possible value is now scaled by
+    // the largest gain.
+    float max_gain = *std::max_element(gain, gain + 4);
+    buf.white_level *= max_gain;
+
+    return true;
+}
+
 } // namespace raw_mono

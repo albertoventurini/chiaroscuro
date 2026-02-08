@@ -270,6 +270,144 @@ static void test_linearise_nonlinear_then_subtract_black()
 }
 
 // =========================================================================
+// Unit tests — normalise_channels()
+// =========================================================================
+
+// Helper: build a ProcessingBuffer from a RawImage via the existing pipeline.
+static raw_mono::ProcessingBuffer make_test_buffer()
+{
+    auto img = make_test_image();
+    return raw_mono::subtract_black(img);
+}
+
+static void test_normalise_min_gain_values()
+{
+    auto buf = make_test_buffer();
+    // After subtract_black on make_test_image():
+    //   R: 500-100=400, G: 600-110=490, B: 700-120=580, G2: 600-110=490
+    // cam_mul = {2.0, 1.0, 1.5, 1.0}
+    // min = 1.0 → gains = {2.0, 1.0, 1.5, 1.0}
+    float wb[4] = {2.0f, 1.0f, 1.5f, 1.0f};
+
+    bool ok = raw_mono::normalise_channels(buf, wb, raw_mono::NormMethod::min_gain);
+    ASSERT(ok);
+
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float base;
+            switch (ch) {
+            case 0: base = 400.0f; break;
+            case 1: base = 490.0f; break;
+            case 2: base = 580.0f; break;
+            case 3: base = 490.0f; break;
+            default: base = 0.0f;
+            }
+            float gain;
+            switch (ch) {
+            case 0: gain = 2.0f; break;
+            case 1: gain = 1.0f; break;
+            case 2: gain = 1.5f; break;
+            case 3: gain = 1.0f; break;
+            default: gain = 1.0f;
+            }
+            float expected = base * gain;
+            ASSERT(std::fabs(buf.data[row * buf.width + col] - expected) < 0.01f);
+        }
+    }
+}
+
+static void test_normalise_green_method()
+{
+    auto buf = make_test_buffer();
+    // wb = {4.0, 2.0, 3.0, 2.0}
+    // green method: divisor = wb[1] = 2.0 → gains = {2.0, 1.0, 1.5, 1.0}
+    // Same effective gains as the min_gain test above (since min==green here).
+    float wb[4] = {4.0f, 2.0f, 3.0f, 2.0f};
+
+    bool ok = raw_mono::normalise_channels(buf, wb, raw_mono::NormMethod::green);
+    ASSERT(ok);
+
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float base;
+            switch (ch) {
+            case 0: base = 400.0f; break;
+            case 1: base = 490.0f; break;
+            case 2: base = 580.0f; break;
+            case 3: base = 490.0f; break;
+            default: base = 0.0f;
+            }
+            float gain;
+            switch (ch) {
+            case 0: gain = 2.0f; break;
+            case 1: gain = 1.0f; break;
+            case 2: gain = 1.5f; break;
+            case 3: gain = 1.0f; break;
+            default: gain = 1.0f;
+            }
+            float expected = base * gain;
+            ASSERT(std::fabs(buf.data[row * buf.width + col] - expected) < 0.01f);
+        }
+    }
+}
+
+static void test_normalise_min_gain_scaling()
+{
+    auto buf = make_test_buffer();
+    // wb = {6.0, 3.0, 4.5, 3.0} → min=3.0 → gains = {2.0, 1.0, 1.5, 1.0}
+    // Verify that the divisor normalisation works (gains identical to above).
+    float wb[4] = {6.0f, 3.0f, 4.5f, 3.0f};
+
+    bool ok = raw_mono::normalise_channels(buf, wb, raw_mono::NormMethod::min_gain);
+    ASSERT(ok);
+
+    // Spot-check R channel pixel at (0,0): 400 * 2.0 = 800
+    ASSERT(std::fabs(buf.data[0] - 800.0f) < 0.01f);
+}
+
+static void test_normalise_white_level()
+{
+    auto buf = make_test_buffer();
+    float orig_wl = buf.white_level;
+    float wb[4] = {2.0f, 1.0f, 1.5f, 1.0f};
+
+    raw_mono::normalise_channels(buf, wb, raw_mono::NormMethod::min_gain);
+
+    // White level scaled by max gain (2.0).
+    ASSERT(std::fabs(buf.white_level - orig_wl * 2.0f) < 0.01f);
+}
+
+static void test_normalise_zero_wb_returns_false()
+{
+    auto buf = make_test_buffer();
+    auto orig_data = buf.data;
+    float wb[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    bool ok = raw_mono::normalise_channels(buf, wb);
+    ASSERT(!ok);
+    // Data should be unchanged.
+    ASSERT(buf.data == orig_data);
+}
+
+static void test_normalise_unity_wb_is_noop()
+{
+    auto buf = make_test_buffer();
+    auto orig_data = buf.data;
+    float orig_wl = buf.white_level;
+    float wb[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+    bool ok = raw_mono::normalise_channels(buf, wb);
+    ASSERT(ok);
+
+    // All gains = 1.0 → data unchanged.
+    for (size_t i = 0; i < buf.data.size(); ++i)
+        ASSERT(std::fabs(buf.data[i] - orig_data[i]) < 0.01f);
+    ASSERT(std::fabs(buf.white_level - orig_wl) < 0.01f);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -320,6 +458,45 @@ static void test_pipeline_real_file_white_level()
     ASSERT(buf.white_level < img.white_level);
 }
 
+static void test_normalise_real_file_camera_wb()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+
+    float orig_wl = buf.white_level;
+    bool ok = raw_mono::normalise_channels(buf, img.cam_mul,
+                                           raw_mono::NormMethod::min_gain);
+    ASSERT(ok);
+
+    // All values should still be non-negative.
+    float fmin = buf.data[0], fmax = buf.data[0];
+    for (float v : buf.data) {
+        if (v < fmin) fmin = v;
+        if (v > fmax) fmax = v;
+    }
+    ASSERT(fmin >= 0.0f);
+    ASSERT(fmax > 0.0f);
+
+    // White level should have increased (max gain > 1 for typical cameras).
+    ASSERT(buf.white_level >= orig_wl);
+}
+
+static void test_normalise_real_file_daylight_wb()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+
+    bool ok = raw_mono::normalise_channels(buf, img.pre_mul,
+                                           raw_mono::NormMethod::min_gain);
+    ASSERT(ok);
+
+    // Sanity: values should be non-negative.
+    for (float v : buf.data)
+        ASSERT(v >= 0.0f);
+}
+
 #endif // TEST_RAW_FILE
 
 // =========================================================================
@@ -338,12 +515,20 @@ int main()
     RUN_TEST(test_linearise_applies_table);
     RUN_TEST(test_linearise_then_subtract_black);
     RUN_TEST(test_linearise_nonlinear_then_subtract_black);
+    RUN_TEST(test_normalise_min_gain_values);
+    RUN_TEST(test_normalise_green_method);
+    RUN_TEST(test_normalise_min_gain_scaling);
+    RUN_TEST(test_normalise_white_level);
+    RUN_TEST(test_normalise_zero_wb_returns_false);
+    RUN_TEST(test_normalise_unity_wb_is_noop);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);
     RUN_TEST(test_pipeline_real_file_output_range);
     RUN_TEST(test_pipeline_real_file_zero_fraction);
     RUN_TEST(test_pipeline_real_file_white_level);
+    RUN_TEST(test_normalise_real_file_camera_wb);
+    RUN_TEST(test_normalise_real_file_daylight_wb);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

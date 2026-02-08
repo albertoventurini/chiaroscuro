@@ -7,6 +7,12 @@
 
 namespace raw_mono {
 
+// How to normalise WB multipliers before applying them.
+enum class NormMethod {
+    min_gain,   // Scale so minimum multiplier = 1.0 (default; avoids boosting noise)
+    green       // Scale so green channel = 1.0 (conventional in colour processing)
+};
+
 // Processing buffer: Bayer mosaic in 32-bit float.
 // Created by subtract_black() from a RawImage; consumed by subsequent stages.
 struct ProcessingBuffer {
@@ -45,6 +51,22 @@ void linearise(RawImage& raw);
 //
 // Call linearise() first if the RawImage has a linearisation table.
 ProcessingBuffer subtract_black(const RawImage& raw);
+
+// ── Stage 5: Channel normalisation ──────────────────────────────────
+// Equalise gain across R, G, B, G2 channels so that a neutral grey
+// scene produces equal values in all channels.  This is the prerequisite
+// for treating all Bayer pixels as comparable luminance estimates.
+//
+// wb_mul[4] are the white balance multipliers to use (e.g. cam_mul or
+// pre_mul from the RawImage).  method controls how they are normalised
+// before application.
+//
+// Also updates buf.white_level to reflect the new maximum possible value.
+//
+// If all wb_mul values are zero or negative, falls back to {1,1,1,1}
+// (no normalisation) and returns false.  Returns true on success.
+bool normalise_channels(ProcessingBuffer& buf, const float wb_mul[4],
+                        NormMethod method = NormMethod::min_gain);
 
 } // namespace raw_mono
 

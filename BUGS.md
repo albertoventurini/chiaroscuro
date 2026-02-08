@@ -64,13 +64,13 @@ of truncating.
 
 ## Bug 4: No validation of zero WB multipliers
 
-**Status:** Open (defensive check missing)
+**Status:** Mitigated (2026-02-08)
 **Severity:** Low
-**Location:** `src/raw_import.cpp:99-106`
+**Location:** `src/pipeline.cpp` — `normalise_channels()`
 
-`cam_mul[]` and `pre_mul[]` are copied without checking for all-zero values. Some
-cameras may not record as-shot WB. If all multipliers are zero, the channel
-normalisation stage will divide by zero.
+`cam_mul[]` and `pre_mul[]` are copied at import without checking for all-zero
+values. Some cameras may not record as-shot WB.
 
-**Fix:** After copying, check if all values are zero and fall back to `{1,1,1,1}`
-or `pre_mul[]`.
+**Mitigation:** `normalise_channels()` validates its input and returns `false`
+if all multipliers are zero or negative, leaving the buffer unchanged. The caller
+can then fall back to `pre_mul[]` or skip normalisation.
