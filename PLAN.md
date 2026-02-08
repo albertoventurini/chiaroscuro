@@ -633,17 +633,24 @@ raw_monochrome/
 ```
 
 
-## 8. Implementation Phases
+## 8. Implementation Roadmap
 
-### Phase 1 — MVP (target: working CLI that proves the concept)
+### Principles
 
-**Goal:** Read a RAW file, produce a monochrome DNG, open it in darktable, and
-see visibly better luminance detail than "demosaic + desaturate."
+- **All tasks are independent.** Any task below can be implemented in any order
+  unless it explicitly depends on another. Groups are thematic, not sequential.
+- **Two tracks.** "Upstream" improves stages 1–7 (RAW → MonoImage), benefiting
+  both DNG and JPEG. "JPEG pipeline" adds display-referred processing on top.
+  The tracks are independent and can be mixed freely.
+- **Detailed JPEG pipeline design** is in `doc/JPEG_PIPELINE_PLAN.md`.
+- **JPEG pipeline research** (film stocks, camera approaches, algorithms) is in
+  `doc/JPEG_PIPELINE_RESEARCH.md`.
 
-**Scope:**
+### Completed — DNG MVP
+
 - [x] Project setup (CMake, dependencies)
 - [x] Stage 1: RAW import via LibRaw (unpack + metadata extraction)
-- [x] Stage 3: Black level subtraction (skip stage 2 for now)
+- [x] Stage 3: Black level subtraction
 - [x] Stage 4: Linearisation
 - [x] Stage 5: Channel normalisation (camera WB)
 - [x] Stage 6: Virtual colour filter (neutral + 6 presets)
@@ -652,42 +659,60 @@ see visibly better luminance detail than "demosaic + desaturate."
 - [x] EXIF: copy basic metadata via exiv2
 - [x] CLI: basic argument parsing, single-file conversion
 
-**Validation:**
-- Open output DNG in darktable → verify it's recognised as monochrome
-- Compare side-by-side: raw-mono output vs. darktable's own "passthrough mono"
-  vs. darktable's "demosaic AMaZE + desaturate"
-- Pixel-peep edges, fine texture, and shadow detail
+### JPEG Pipeline — First Image
 
-**Not in MVP:**
-- Defect correction (stage 2)
-- Highlight recovery (can add as stage 4.5 later)
-- Batch processing
-- GPU acceleration
+Bare minimum to see a viewable JPEG from the existing pipeline:
 
-### Phase 2 — Polish & Quality
+- [ ] Tone curve + sRGB gamma (LUT-based) + JPEG writer (libjpeg-turbo)
+- [ ] CLI: `--jpeg` flag, `--quality`
+
+### JPEG Pipeline — Artistic Controls
+
+Each adds one visual knob. Any order.
+
+- [ ] Exposure compensation (linear multiply, pre-tone-curve)
+- [ ] Auto levels (histogram-based black/white point stretch)
+- [ ] Local contrast / clarity (large-radius USM) — needs Gaussian blur utility
+- [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility
+- [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
+- [ ] Vignette (radial falloff)
+- [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
+- [ ] Capture sharpening (USM on linear data, before tone curve)
+- [ ] Tone curve controls (contrast, black/white point, toe/shoulder parameters)
+- [ ] EXIF copying to JPEG
+
+### JPEG Pipeline — Presets & Batch
+
+- [ ] Film simulation presets (built-in definitions + `--preset` CLI)
+- [ ] Resize (Lanczos-3 downsampling, `--resize WxH`)
+- [ ] Output sharpening (USM after resize)
+- [ ] Batch processing (`--outdir`, `--parallel`)
+- [ ] JSON preset loading (`--preset-file`)
+- [ ] Preset tuning against real film scans and camera JPEGs
+
+### Upstream — Quality Improvements
+
+Improve stages 1–7. Benefits both DNG and JPEG. Any order, as needed.
 
 - [ ] Stage 2: Hot/dead pixel correction
-- [ ] Highlight recovery (cross-channel reconstruction for clipped pixels)
-- [ ] Stage 7 Level 2: Adaptive local fusion algorithm (`--fusion direct|edge-directed`)
-- [ ] Complete set of virtual colour filter presets (tuned against real images)
-- [ ] Batch processing mode
+- [ ] Highlight recovery (cross-channel Bayer reconstruction for clipped pixels)
+- [ ] Stage 7 Level 2: Adaptive local fusion (`--fusion direct|edge-directed`)
 - [ ] Row/column banding correction
-- [ ] Comprehensive EXIF copying (GPS, lens, etc.)
+- [ ] Virtual colour filter preset tuning (against real images)
+- [ ] Comprehensive EXIF copying (GPS, XMP, IPTC, lens data)
 - [ ] Embedded thumbnail in DNG
 
-### Phase 3 — Advanced Algorithms
+### Upstream — Advanced
 
 - [ ] Stage 7 Level 3: Frequency-domain fusion
-- [ ] Optional pre-output noise reduction (wavelet-based, single channel)
+- [ ] Pre-output noise reduction (wavelet-based, single channel)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Camera-specific tuning profiles
 
-### Phase 4 — Performance & Full Pipeline (future)
+### Performance & Platform
 
-- [ ] GPU compute shaders (Vulkan) for the pipeline
-- [ ] Full standalone pipeline (tone mapping, local contrast, sharpening, etc.)
-  for users who want monochrome output without darktable
+- [ ] GPU compute shaders (Vulkan)
 - [ ] GUI (optional)
 
 

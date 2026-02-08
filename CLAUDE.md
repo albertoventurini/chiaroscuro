@@ -9,10 +9,17 @@
 - Record non-obvious implementation decisions, dependency quirks, and gotchas in `DEVLOG.md`.
 - Keep entries short and factual. Date each entry.
 
+## Architecture Principle: Independent Tasks
+- All implementation tasks in the roadmap (PLAN.md §8) are independent unless an explicit dependency is noted.
+- Two tracks exist: "upstream" (stages 1–7, RAW → MonoImage) and "JPEG pipeline" (display-referred processing → JPEG). They can be mixed and matched freely.
+- Never assume a task must wait for another. If a module needs a utility (e.g. clarity needs Gaussian blur), that dependency is noted in the task — but no other ordering is imposed.
+- See `doc/JPEG_PIPELINE_PLAN.md` for detailed JPEG pipeline design.
+- See `doc/JPEG_PIPELINE_RESEARCH.md` for research (film stocks, algorithms, references).
+
 ## Code Style
 - C++17. Prefer clarity over cleverness.
 - Headers in `include/raw_mono/`, sources in `src/`.
-- 32-bit float for all internal pixel processing. 16-bit unsigned integer for DNG output.
+- 32-bit float for all internal pixel processing. 16-bit unsigned integer for DNG output. 8-bit unsigned integer for JPEG output.
 
 ## Code Conventions
 - Namespace: `raw_mono`.
@@ -32,5 +39,6 @@
 - Sample RAW: `test/samples/olympus_em10.ORF` (Olympus E-M10, 4640x3472, 12-bit).
 
 ## Dependencies
-- LibRaw (RAW reading), libtiff (DNG writing), exiv2 (EXIF metadata).
+- LibRaw (RAW reading), libtiff (DNG writing), exiv2 (EXIF metadata), libjpeg-turbo (JPEG output).
 - On Arch Linux: `libtiff` pkg-config module is `libtiff-4`, not `libtiff`.
+- On Arch Linux: `libjpeg-turbo` pkg-config module is `libjpeg`.
