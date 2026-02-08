@@ -445,3 +445,50 @@ Two factors:
   (additive on top of auto value). Typical cameras need +1.5 to +2.5.
 - Also write `WhiteLevel` (65535) and `BlackLevel` (0) tags in SubIFD
   for completeness.
+
+## 2026-02-08 — JPEG Pipeline: First Image
+
+### What was built
+
+- `include/raw_mono/jpeg_pipeline.h` — `ToneCurve` struct and declarations
+  for `apply_tone_curve()`, `apply_srgb_gamma()`, `write_jpeg()`.
+- `src/jpeg_pipeline.cpp` — implementations:
+  - **Tone curve:** Hable Uncharted 2 filmic operator with 65536-entry LUT.
+    `ToneCurve` struct parameters map to Hable's A-F coefficients. Default
+    parameters produce a general-purpose filmic response (lifted midtones,
+    compressed highlights, natural shadow toe). Supports `black_point`,
+    `white_point`, and additional `contrast` (centred sigmoid S-curve).
+  - **sRGB gamma:** Piecewise sRGB transfer function with 4096-entry LUT.
+    Linear interpolation between entries for sub-LSB accuracy.
+  - **JPEG writer:** libjpeg-turbo grayscale output. Float [0,1] → uint8
+    with rounding. Configurable quality. Optimize Huffman coding enabled.
+- `test/test_jpeg_pipeline.cpp` — 14 unit tests: tone curve (7 tests:
+  black/white mapping, monotonicity, midtone lift, output range, black point
+  lift, contrast effect), sRGB gamma (5 tests: black, white, known value
+  0.5→0.735, monotonicity, linear segment), JPEG writer (2 tests: file
+  creation, quality affecting file size).
+- `CMakeLists.txt` — added libjpeg-turbo dependency (`pkg_check_modules
+  libjpeg`), added `jpeg_pipeline.cpp` to raw-mono target, added
+  `test_jpeg_pipeline` test target.
+- `src/main.cpp` — added `--jpeg` flag and `--quality` option. When
+  `--jpeg` is specified, runs tone curve → sRGB gamma → write JPEG
+  instead of DNG output. Auto-generates `.jpg` extension.
+
+### Design decisions
+
+1. **Hable Uncharted 2 operator for tone mapping.** Well-tested, CC0
+   licensed, maps [0,∞) → [0,1) with natural filmic response. The
+   `ToneCurve` struct parameters map to Hable's 6 coefficients (A-F)
+   through a reasonable scaling. This provides artist-friendly controls
+   while using a proven algorithm.
+
+2. **LUT-based tone curve and sRGB gamma.** The tone curve uses a 65536-
+   entry LUT with linear interpolation for sub-entry accuracy. sRGB gamma
+   uses a 4096-entry LUT (sufficient since input is already display-
+   referred [0,1]). Both avoid per-pixel transcendental function calls.
+
+3. **No exposure compensation or other stages in the first image.** The
+   bare minimum for a viewable JPEG is: tone curve (makes it look like
+   a photograph) + sRGB gamma (correct encoding for display) + JPEG
+   writer. Additional stages (exposure, clarity, grain, etc.) are
+   independent tasks to be added later.

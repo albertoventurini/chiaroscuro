@@ -13,6 +13,7 @@
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
+#include "raw_mono/jpeg_pipeline.h"
 
 static constexpr const char* VERSION = "0.1.0";
 
@@ -48,15 +49,16 @@ static bool parse_floats(const char* str, float* out, int n)
     return true;
 }
 
-// Build auto output path: replace extension with suffix + .dng
-static std::string make_output_path(const char* input, const char* suffix)
+// Build auto output path: replace extension with suffix + ext
+static std::string make_output_path(const char* input, const char* suffix,
+                                    const char* ext = ".dng")
 {
     std::string out(input);
     auto dot = out.rfind('.');
     if (dot != std::string::npos)
         out = out.substr(0, dot);
     out += suffix;
-    out += ".dng";
+    out += ext;
     return out;
 }
 
@@ -90,6 +92,8 @@ struct Options {
     raw_mono::ClipMode clip   = raw_mono::ClipMode::clamp;
     int   output_bits         = 16;
     float baseline_exposure   = 0.0f;   // additional EV offset for DNG
+    bool  output_jpeg         = false;
+    int   jpeg_quality        = 92;
 
     // Actions
     bool  info_only           = false;
@@ -121,8 +125,10 @@ static void print_help(const char* prog)
 "Usage: %s [OPTIONS] <input-file>\n"
 "\n"
 "OUTPUT:\n"
-"  -o, --output <path>          Output DNG file path\n"
+"  -o, --output <path>          Output file path\n"
 "  --suffix <str>               Suffix for auto-named output (default: _mono)\n"
+"  --jpeg                       Output JPEG instead of DNG\n"
+"  --quality <n>                JPEG quality 1-100 (default: 92)\n"
 "\n"
 "WHITE BALANCE / NORMALISATION:\n"
 "  --wb <mode>                  WB source: camera (default) | daylight | none\n"
@@ -235,6 +241,10 @@ static bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "-q" || arg == "--quiet") {
             opts.quiet = true;
             opts.verbose = false;
+            continue;
+        }
+        if (arg == "--jpeg") {
+            opts.output_jpeg = true;
             continue;
         }
 
@@ -377,6 +387,16 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             }
             continue;
         }
+        if (arg == "--quality") {
+            const char* val = next_arg(argc, argv, i, "--quality");
+            if (!val) return false;
+            opts.jpeg_quality = std::atoi(val);
+            if (opts.jpeg_quality < 1 || opts.jpeg_quality > 100) {
+                std::fprintf(stderr, "Error: --quality must be 1-100.\n");
+                return false;
+            }
+            continue;
+        }
         if (arg == "-E" || arg == "--baseline-exposure") {
             const char* val = next_arg(argc, argv, i, argv[i]);
             if (!val) return false;
@@ -506,7 +526,8 @@ int main(int argc, char* argv[])
     if (opts.output_path) {
         out_path = opts.output_path;
     } else {
-        out_path = make_output_path(opts.input_path, opts.suffix);
+        const char* ext = opts.output_jpeg ? ".jpg" : ".dng";
+        out_path = make_output_path(opts.input_path, opts.suffix, ext);
     }
 
     if (!opts.quiet) {
@@ -642,13 +663,22 @@ int main(int argc, char* argv[])
                     auto_baseline, opts.baseline_exposure, baseline_exp);
     }
 
-    // ── DNG output ──
+    // ── Output ──
     try {
-        raw_mono::write_dng(out_path.c_str(), mono, img,
-                            opts.clip, opts.output_bits, baseline_exp);
-        raw_mono::copy_exif(opts.input_path, out_path.c_str());
+        if (opts.output_jpeg) {
+            // JPEG pipeline: tone curve → sRGB gamma → JPEG
+            raw_mono::ToneCurve tc;
+            raw_mono::apply_tone_curve(mono, tc);
+            raw_mono::apply_srgb_gamma(mono);
+            raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
+        } else {
+            // DNG output (existing behaviour)
+            raw_mono::write_dng(out_path.c_str(), mono, img,
+                                opts.clip, opts.output_bits, baseline_exp);
+            raw_mono::copy_exif(opts.input_path, out_path.c_str());
+        }
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "Error writing DNG: %s\n", e.what());
+        std::fprintf(stderr, "Error writing output: %s\n", e.what());
         return 1;
     }
 

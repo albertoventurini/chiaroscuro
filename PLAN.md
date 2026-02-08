@@ -663,8 +663,8 @@ raw_monochrome/
 
 Bare minimum to see a viewable JPEG from the existing pipeline:
 
-- [ ] Tone curve + sRGB gamma (LUT-based) + JPEG writer (libjpeg-turbo)
-- [ ] CLI: `--jpeg` flag, `--quality`
+- [x] Tone curve + sRGB gamma (LUT-based) + JPEG writer (libjpeg-turbo)
+- [x] CLI: `--jpeg` flag, `--quality`
 
 ### JPEG Pipeline — Artistic Controls
 

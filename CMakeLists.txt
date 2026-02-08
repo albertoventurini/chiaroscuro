@@ -11,6 +11,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBRAW REQUIRED IMPORTED_TARGET libraw)
 pkg_check_modules(LIBTIFF REQUIRED IMPORTED_TARGET libtiff-4)
 pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
+pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 
 # --- Executable ---
 add_executable(raw-mono
@@ -20,6 +21,7 @@ add_executable(raw-mono
     src/bayer_to_mono.cpp
     src/dng_writer.cpp
     src/metadata.cpp
+    src/jpeg_pipeline.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -30,6 +32,7 @@ target_link_libraries(raw-mono PRIVATE
     PkgConfig::LIBRAW
     PkgConfig::LIBTIFF
     PkgConfig::EXIV2
+    PkgConfig::LIBJPEG
 )
 
 # --- Tests ---
@@ -133,3 +136,24 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME metadata COMMAND test_metadata)
+
+add_executable(test_jpeg_pipeline
+    test/test_jpeg_pipeline.cpp
+    src/jpeg_pipeline.cpp
+)
+
+target_include_directories(test_jpeg_pipeline PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_jpeg_pipeline PRIVATE
+    PkgConfig::LIBJPEG
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_jpeg_pipeline PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME jpeg_pipeline COMMAND test_jpeg_pipeline)
