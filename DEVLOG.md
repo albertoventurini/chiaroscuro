@@ -376,3 +376,72 @@ Key tags verified present in output DNG:
 - Manufacturer-specific expanded tags (Exif.Olympus.*, etc.)
 - XMP and IPTC metadata (Phase 2)
 - GPS data is in `Exif.GPSInfo.*` group — not in the whitelist yet (Phase 2)
+
+## 2026-02-08 — CLI argument parsing (Phase 1 complete)
+
+### What was built
+
+- Rewrote `src/main.cpp` with full CLI argument parsing. Manual parsing
+  (no external dependency), using `string_view` for option matching.
+- All MVP options from the PLAN spec are implemented:
+  - `-o`/`--output`, `--suffix` — output path control
+  - `--wb camera|daylight|none`, `--wb-multipliers` — WB selection
+  - `--normalise-method min|green` — normalisation method
+  - `--filter <preset>`, `--weights R,G,B` — virtual colour filter
+  - `--anti-grid`, `--anti-grid-kernel`, `--anti-grid-weights` — grid suppression
+  - `--clip clamp|scale`, `--output-bits 16|8` — output format
+  - `--info` — metadata-only mode (no conversion)
+  - `--list-filters` — list presets with descriptions
+  - `-v`/`--verbose`, `-q`/`--quiet` — verbosity control
+  - `-h`/`--help`, `--version`
+- Comprehensive error messages for all invalid arguments.
+- Default mode prints one-line input/output summary. Verbose mode prints
+  each pipeline stage's parameters. Quiet mode prints nothing on success.
+
+### Design notes
+
+1. **No external arg-parsing library.** The option set is small and stable
+   enough that manual parsing is simpler and has zero dependencies. Each
+   option is a straightforward if/else chain with early-return on error.
+
+2. **`--weights R,G,B` auto-sets G2=G.** The user specifies 3 values; G2
+   is always equal to G (same spectral response). This matches the preset
+   filter convention.
+
+3. **`--list-filters` doesn't require an input file.** It's a pure
+   information command. All other modes require an input file.
+
+4. **Phase 1 is now complete.** All checklist items in the MVP section of
+   PLAN.md are checked off. The tool can read any LibRaw-supported RAW
+   file and produce a monochrome Linear DNG with configurable WB, colour
+   filter, anti-grid strength, clip mode, and bit depth.
+
+## 2026-02-08 — DNG BaselineExposure tag (dark image fix)
+
+### Problem
+
+Output DNG appeared ~2.5-3 EV too dark in darktable, requiring manual
+exposure compensation. RawTherapee displayed it correctly (auto-exposes
+by default).
+
+### Root cause
+
+Two factors:
+1. **Missing BaselineExposure metadata.** darktable uses camera-specific
+   exposure offsets from its internal database for native RAW files. Our
+   DNG has a custom UniqueCameraModel, so darktable defaults to 0 EV.
+2. **WB gain inflation of white_level.** `normalise_channels()` with
+   `min_gain` multiplies `white_level` by `max(gain)`, but the average
+   Bayer pixel is scaled by `avg(gain)`. For E-M10 cam_mul [1.91, 1.0,
+   1.87, 1.0], this darkens the output by ~0.4 EV since green pixels
+   (50% of Bayer) are at gain 1.0 but the output is scaled for gain 1.91.
+
+### Fix
+
+- Write `BaselineExposure` (tag 50730, SRATIONAL) in IFD0.
+- Auto-compute WB compensation: `log2(max_gain / avg_gain)` from the
+  combined WB + filter per-channel gains (~0.4 EV for E-M10 camera WB).
+- Added `-E`/`--baseline-exposure <EV>` CLI option for additional offset
+  (additive on top of auto value). Typical cameras need +1.5 to +2.5.
+- Also write `WhiteLevel` (65535) and `BlackLevel` (0) tags in SubIFD
+  for completeness.

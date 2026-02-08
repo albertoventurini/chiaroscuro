@@ -19,15 +19,18 @@ enum class ClipMode {
 // from the source RawImage; full EXIF copy requires a separate step
 // via exiv2.
 //
-// clip:        How to handle values exceeding white_level.
-// output_bits: Output bit depth (16 or 8).
+// clip:               How to handle values exceeding white_level.
+// output_bits:        Output bit depth (16 or 8).
+// baseline_exposure:  DNG BaselineExposure tag (EV).  Tells readers how
+//                     much exposure compensation to apply.
 //
 // Throws std::runtime_error on failure.
 void write_dng(const char* path,
                const MonoImage& mono,
                const RawImage& raw,
                ClipMode clip = ClipMode::clamp,
-               int output_bits = 16);
+               int output_bits = 16,
+               float baseline_exposure = 0.0f);
 
 } // namespace raw_mono
 

@@ -1,6 +1,11 @@
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <string>
+#include <string_view>
 
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
@@ -9,45 +14,407 @@
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
 
+static constexpr const char* VERSION = "0.1.0";
+
+// ── Helpers ──────────────────────────────────────────────────────────────
+
 static const char* orientation_str(int exif_orient)
 {
     switch (exif_orient) {
     case 1: return "Normal";
     case 2: return "Mirrored";
-    case 3: return "180°";
-    case 4: return "Mirrored 180°";
-    case 5: return "Mirrored 90° CW";
-    case 6: return "90° CW";
-    case 7: return "Mirrored 90° CCW";
-    case 8: return "90° CCW";
+    case 3: return "180\xC2\xB0";
+    case 4: return "Mirrored 180\xC2\xB0";
+    case 5: return "Mirrored 90\xC2\xB0 CW";
+    case 6: return "90\xC2\xB0 CW";
+    case 7: return "Mirrored 90\xC2\xB0 CCW";
+    case 8: return "90\xC2\xB0 CCW";
     default: return "Unknown";
     }
 }
 
-int main(int argc, char* argv[])
+// Parse a comma-separated list of N floats.  Returns true on success.
+static bool parse_floats(const char* str, float* out, int n)
 {
-    if (argc < 2) {
-        std::fprintf(stderr, "Usage: %s <raw-file>\n", argv[0]);
-        return 1;
+    for (int i = 0; i < n; ++i) {
+        char* end = nullptr;
+        out[i] = std::strtof(str, &end);
+        if (end == str) return false;
+        if (i < n - 1) {
+            if (*end != ',') return false;
+            str = end + 1;
+        }
+    }
+    return true;
+}
+
+// Build auto output path: replace extension with suffix + .dng
+static std::string make_output_path(const char* input, const char* suffix)
+{
+    std::string out(input);
+    auto dot = out.rfind('.');
+    if (dot != std::string::npos)
+        out = out.substr(0, dot);
+    out += suffix;
+    out += ".dng";
+    return out;
+}
+
+// ── CLI options ──────────────────────────────────────────────────────────
+
+struct Options {
+    const char* input_path    = nullptr;
+    const char* output_path   = nullptr;
+    const char* suffix        = "_mono";
+
+    // White balance
+    enum class WbMode { camera, daylight, none };
+    WbMode wb_mode            = WbMode::camera;
+    bool   has_wb_mul         = false;
+    float  wb_mul[4]          = {1, 1, 1, 1};
+    raw_mono::NormMethod norm_method = raw_mono::NormMethod::min_gain;
+
+    // Filter
+    const raw_mono::ColourFilter* filter = &raw_mono::filter_neutral;
+    bool  has_custom_weights  = false;
+    float custom_weights[4]   = {1, 1, 1, 1};
+
+    // Anti-grid
+    float anti_grid           = 0.3f;
+    int   anti_grid_kernel    = 3;
+    float ag_centre_w         = 0.50f;
+    float ag_same_w           = 0.15f;
+    float ag_cross_w          = 0.05f;
+
+    // Output
+    raw_mono::ClipMode clip   = raw_mono::ClipMode::clamp;
+    int   output_bits         = 16;
+    float baseline_exposure   = 0.0f;   // additional EV offset for DNG
+
+    // Actions
+    bool  info_only           = false;
+    bool  list_filters        = false;
+
+    // Verbosity
+    bool  verbose             = false;
+    bool  quiet               = false;
+};
+
+// ── Usage / help ─────────────────────────────────────────────────────────
+
+static void print_usage(const char* prog)
+{
+    std::fprintf(stderr,
+        "Usage: %s [OPTIONS] <input-file>\n"
+        "Try '%s --help' for more information.\n",
+        prog, prog);
+}
+
+static void print_help(const char* prog)
+{
+    std::printf(
+"raw-mono %s — Monochrome RAW processor\n"
+"\n"
+"Converts Bayer sensor RAW files to luminance-optimised monochrome\n"
+"Linear DNG, bypassing colour demosaicing entirely.\n"
+"\n"
+"Usage: %s [OPTIONS] <input-file>\n"
+"\n"
+"OUTPUT:\n"
+"  -o, --output <path>          Output DNG file path\n"
+"  --suffix <str>               Suffix for auto-named output (default: _mono)\n"
+"\n"
+"WHITE BALANCE / NORMALISATION:\n"
+"  --wb <mode>                  WB source: camera (default) | daylight | none\n"
+"  --wb-multipliers <R,G,B,G2> Custom WB multipliers (overrides --wb)\n"
+"  --normalise-method <method>  Normalisation: min (default) | green\n"
+"\n"
+"CONVERSION:\n"
+"  --filter <name>              Virtual colour filter preset\n"
+"                               (neutral|yellow|orange|red|green|blue|ir)\n"
+"  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
+"  --anti-grid <strength>       Bayer grid suppression: 0.0-1.0 (default: 0.3)\n"
+"  --anti-grid-kernel <size>    Filter kernel size: 3 or 5 (default: 3)\n"
+"  --anti-grid-weights <c,s,x>  Kernel weights: centre,same,cross\n"
+"                               (default: 0.50,0.15,0.05)\n"
+"  --clip <mode>                Highlight handling: clamp (default) | scale\n"
+"  --output-bits <n>            Output bit depth: 16 (default) | 8\n"
+"  -E, --baseline-exposure <EV> Additional DNG exposure offset (default: 0)\n"
+"                               Added on top of auto-computed WB compensation.\n"
+"                               Typical values: 1.5-2.5 for most cameras.\n"
+"\n"
+"INFORMATION:\n"
+"  --info                       Print RAW metadata and exit (no conversion)\n"
+"  --list-filters               List available filter presets and exit\n"
+"\n"
+"GENERAL:\n"
+"  -v, --verbose                Verbose output\n"
+"  -q, --quiet                  Suppress all output except errors\n"
+"  -h, --help                   Show this help\n"
+"  --version                    Show version\n",
+        VERSION, prog);
+}
+
+static void print_version()
+{
+    std::printf("raw-mono %s\n", VERSION);
+}
+
+static void print_filter_list()
+{
+    std::printf("Available filter presets:\n\n");
+    std::printf("  %-10s  %5s  %5s  %5s  %s\n",
+                "Name", "R", "G", "B", "Description");
+    std::printf("  %-10s  %5s  %5s  %5s  %s\n",
+                "----", "---", "---", "---", "-----------");
+
+    struct FilterDesc {
+        std::string_view name;
+        const char* desc;
+    };
+    static constexpr FilterDesc descs[] = {
+        {"neutral",  "Equal weighting, no filter"},
+        {"yellow",   "Subtle sky darkening, natural tones"},
+        {"orange",   "Classic landscape, moderate contrast"},
+        {"red",      "Dramatic dark skies, bright skin"},
+        {"green",    "Bright foliage, dark skin"},
+        {"blue",     "Bright skies, dark foliage, ethereal"},
+        {"ir",       "Simulated infrared: white foliage, black sky"},
+    };
+
+    for (const auto& f : raw_mono::all_filters) {
+        const char* desc = "";
+        for (const auto& d : descs) {
+            if (d.name == f.name) { desc = d.desc; break; }
+        }
+        std::printf("  %-10.*s  %5.2f  %5.2f  %5.2f  %s\n",
+                    static_cast<int>(f.name.size()), f.name.data(),
+                    f.weights[0], f.weights[1], f.weights[2], desc);
+    }
+}
+
+// ── Argument parsing ─────────────────────────────────────────────────────
+
+// Consume the next argument value; returns nullptr if missing.
+static const char* next_arg(int argc, char* argv[], int& i, const char* opt)
+{
+    if (i + 1 >= argc) {
+        std::fprintf(stderr, "Error: %s requires an argument.\n", opt);
+        return nullptr;
+    }
+    return argv[++i];
+}
+
+static bool parse_args(int argc, char* argv[], Options& opts)
+{
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg(argv[i]);
+
+        // ── Flags (no argument) ──
+        if (arg == "-h" || arg == "--help") {
+            print_help(argv[0]);
+            std::exit(0);
+        }
+        if (arg == "--version") {
+            print_version();
+            std::exit(0);
+        }
+        if (arg == "--list-filters") {
+            opts.list_filters = true;
+            return true;
+        }
+        if (arg == "--info") {
+            opts.info_only = true;
+            continue;
+        }
+        if (arg == "-v" || arg == "--verbose") {
+            opts.verbose = true;
+            opts.quiet = false;
+            continue;
+        }
+        if (arg == "-q" || arg == "--quiet") {
+            opts.quiet = true;
+            opts.verbose = false;
+            continue;
+        }
+
+        // ── Options with argument ──
+        if (arg == "-o" || arg == "--output") {
+            opts.output_path = next_arg(argc, argv, i, argv[i]);
+            if (!opts.output_path) return false;
+            continue;
+        }
+        if (arg == "--suffix") {
+            opts.suffix = next_arg(argc, argv, i, "--suffix");
+            if (!opts.suffix) return false;
+            continue;
+        }
+        if (arg == "--wb") {
+            const char* val = next_arg(argc, argv, i, "--wb");
+            if (!val) return false;
+            if (std::strcmp(val, "camera") == 0)
+                opts.wb_mode = Options::WbMode::camera;
+            else if (std::strcmp(val, "daylight") == 0)
+                opts.wb_mode = Options::WbMode::daylight;
+            else if (std::strcmp(val, "none") == 0)
+                opts.wb_mode = Options::WbMode::none;
+            else {
+                std::fprintf(stderr, "Error: unknown --wb mode '%s'"
+                             " (use: camera, daylight, none).\n", val);
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--wb-multipliers") {
+            const char* val = next_arg(argc, argv, i, "--wb-multipliers");
+            if (!val) return false;
+            if (!parse_floats(val, opts.wb_mul, 4)) {
+                std::fprintf(stderr, "Error: --wb-multipliers expects 4 "
+                             "comma-separated floats (R,G,B,G2).\n");
+                return false;
+            }
+            opts.has_wb_mul = true;
+            continue;
+        }
+        if (arg == "--normalise-method") {
+            const char* val = next_arg(argc, argv, i, "--normalise-method");
+            if (!val) return false;
+            if (std::strcmp(val, "min") == 0)
+                opts.norm_method = raw_mono::NormMethod::min_gain;
+            else if (std::strcmp(val, "green") == 0)
+                opts.norm_method = raw_mono::NormMethod::green;
+            else {
+                std::fprintf(stderr, "Error: unknown --normalise-method '%s'"
+                             " (use: min, green).\n", val);
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--filter") {
+            const char* val = next_arg(argc, argv, i, "--filter");
+            if (!val) return false;
+            opts.filter = raw_mono::find_filter(val);
+            if (!opts.filter) {
+                std::fprintf(stderr, "Error: unknown filter '%s'."
+                             " Use --list-filters to see available presets.\n",
+                             val);
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--weights") {
+            const char* val = next_arg(argc, argv, i, "--weights");
+            if (!val) return false;
+            float w[3];
+            if (!parse_floats(val, w, 3)) {
+                std::fprintf(stderr, "Error: --weights expects 3 "
+                             "comma-separated floats (R,G,B).\n");
+                return false;
+            }
+            opts.custom_weights[0] = w[0];  // R
+            opts.custom_weights[1] = w[1];  // G
+            opts.custom_weights[2] = w[2];  // B
+            opts.custom_weights[3] = w[1];  // G2 = G
+            opts.has_custom_weights = true;
+            continue;
+        }
+        if (arg == "--anti-grid") {
+            const char* val = next_arg(argc, argv, i, "--anti-grid");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.anti_grid = std::strtof(val, &end);
+            if (end == val || opts.anti_grid < 0.0f || opts.anti_grid > 1.0f) {
+                std::fprintf(stderr, "Error: --anti-grid must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--anti-grid-kernel") {
+            const char* val = next_arg(argc, argv, i, "--anti-grid-kernel");
+            if (!val) return false;
+            opts.anti_grid_kernel = std::atoi(val);
+            if (opts.anti_grid_kernel != 3 && opts.anti_grid_kernel != 5) {
+                std::fprintf(stderr, "Error: --anti-grid-kernel must be 3 or 5.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--anti-grid-weights") {
+            const char* val = next_arg(argc, argv, i, "--anti-grid-weights");
+            if (!val) return false;
+            float w[3];
+            if (!parse_floats(val, w, 3)) {
+                std::fprintf(stderr, "Error: --anti-grid-weights expects 3 "
+                             "comma-separated floats (centre,same,cross).\n");
+                return false;
+            }
+            opts.ag_centre_w = w[0];
+            opts.ag_same_w   = w[1];
+            opts.ag_cross_w  = w[2];
+            continue;
+        }
+        if (arg == "--clip") {
+            const char* val = next_arg(argc, argv, i, "--clip");
+            if (!val) return false;
+            if (std::strcmp(val, "clamp") == 0)
+                opts.clip = raw_mono::ClipMode::clamp;
+            else if (std::strcmp(val, "scale") == 0)
+                opts.clip = raw_mono::ClipMode::scale;
+            else {
+                std::fprintf(stderr, "Error: unknown --clip mode '%s'"
+                             " (use: clamp, scale).\n", val);
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--output-bits") {
+            const char* val = next_arg(argc, argv, i, "--output-bits");
+            if (!val) return false;
+            opts.output_bits = std::atoi(val);
+            if (opts.output_bits != 16 && opts.output_bits != 8) {
+                std::fprintf(stderr, "Error: --output-bits must be 16 or 8.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "-E" || arg == "--baseline-exposure") {
+            const char* val = next_arg(argc, argv, i, argv[i]);
+            if (!val) return false;
+            char* end = nullptr;
+            opts.baseline_exposure = std::strtof(val, &end);
+            if (end == val) {
+                std::fprintf(stderr, "Error: --baseline-exposure requires a number.\n");
+                return false;
+            }
+            continue;
+        }
+
+        // ── Positional argument (input file) ──
+        if (arg[0] == '-') {
+            std::fprintf(stderr, "Error: unknown option '%s'.\n", argv[i]);
+            return false;
+        }
+
+        if (opts.input_path) {
+            std::fprintf(stderr, "Error: multiple input files not supported "
+                         "(got '%s' and '%s').\n", opts.input_path, argv[i]);
+            return false;
+        }
+        opts.input_path = argv[i];
     }
 
-    const char* input_path = argv[1];
+    return true;
+}
 
-    raw_mono::RawImage img;
-    try {
-        img = raw_mono::load_raw(input_path);
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "Error: %s\n", e.what());
-        return 1;
-    }
+// ── --info command ───────────────────────────────────────────────────────
 
-    // --- Camera ---
+static void print_info(const raw_mono::RawImage& img)
+{
     std::printf("Camera:       %s %s\n", img.make.c_str(), img.model.c_str());
     std::printf("Image size:   %d x %d\n", img.width, img.height);
-    std::printf("Orientation:  %s (%d)\n", orientation_str(img.orientation),
-                img.orientation);
+    std::printf("Orientation:  %s (%d)\n",
+                orientation_str(img.orientation), img.orientation);
 
-    // --- Sensor levels ---
     std::printf("\nBlack levels: R=%.0f  G=%.0f  B=%.0f  G2=%.0f\n",
                 img.black_level[0], img.black_level[1],
                 img.black_level[2], img.black_level[3]);
@@ -56,7 +423,6 @@ int main(int argc, char* argv[])
                 img.linearisation_table.empty() ? "none (linear sensor)"
                                                 : "present");
 
-    // --- White balance ---
     std::printf("\nWB (camera):  R=%.4f  G=%.4f  B=%.4f  G2=%.4f\n",
                 img.cam_mul[0], img.cam_mul[1],
                 img.cam_mul[2], img.cam_mul[3]);
@@ -64,14 +430,11 @@ int main(int argc, char* argv[])
                 img.pre_mul[0], img.pre_mul[1],
                 img.pre_mul[2], img.pre_mul[3]);
 
-    // --- CFA pattern (show 2x2 top-left of active area) ---
     const char* ch_name[] = {"R", "G", "B", "G2"};
     std::printf("\nCFA pattern:  [%s %s / %s %s]\n",
                 ch_name[img.cfa_color(0, 0)], ch_name[img.cfa_color(0, 1)],
                 ch_name[img.cfa_color(1, 0)], ch_name[img.cfa_color(1, 1)]);
-    std::printf("Filter bits:  0x%08X\n", img.filters);
 
-    // --- EXIF ---
     std::printf("\nISO:          %.0f\n", img.iso);
     if (img.shutter >= 1.0f)
         std::printf("Shutter:      %.1f s\n", img.shutter);
@@ -87,59 +450,210 @@ int main(int argc, char* argv[])
         std::printf("Date/time:    %s\n", timebuf);
     }
 
-    // --- Pixel data summary (raw) ---
     uint16_t pmin = img.data[0], pmax = img.data[0];
     for (uint16_t v : img.data) {
         if (v < pmin) pmin = v;
         if (v > pmax) pmax = v;
     }
     std::printf("\nPixel count:  %zu\n", img.data.size());
-    std::printf("Pixel range:  %u .. %u  (raw)\n",
+    std::printf("Pixel range:  %u .. %u\n",
                 static_cast<unsigned>(pmin), static_cast<unsigned>(pmax));
+}
 
-    // --- Pipeline ---
-    raw_mono::linearise(img);                                      // Stage 4
-    auto buf = raw_mono::subtract_black(img);                      // Stage 3
+// ── Main ─────────────────────────────────────────────────────────────────
 
-    float fmin = buf.data[0], fmax = buf.data[0];
-    for (float v : buf.data) {
-        if (v < fmin) fmin = v;
-        if (v > fmax) fmax = v;
-    }
-    std::printf("\nAfter black subtraction:\n");
-    std::printf("  Pixel range: %.1f .. %.1f\n", fmin, fmax);
-    std::printf("  White level: %.1f\n", buf.white_level);
-
-    raw_mono::normalise_channels(buf, img.cam_mul);                // Stage 5
-    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights); // Stage 6
-
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);               // Stage 7
-
-    fmin = mono.data[0]; fmax = mono.data[0];
-    for (float v : mono.data) {
-        if (v < fmin) fmin = v;
-        if (v > fmax) fmax = v;
-    }
-    std::printf("\nAfter mono conversion (anti-grid=0.3):\n");
-    std::printf("  Image size:  %d x %d\n", mono.width, mono.height);
-    std::printf("  Pixel range: %.1f .. %.1f\n", fmin, fmax);
-    std::printf("  White level: %.1f\n", mono.white_level);
-
-    // --- DNG output ---
-    // Build output path: replace extension with _mono.dng
-    std::string out_path(input_path);
-    auto dot = out_path.rfind('.');
-    if (dot != std::string::npos)
-        out_path = out_path.substr(0, dot);
-    out_path += "_mono.dng";
-
-    try {
-        raw_mono::write_dng(out_path.c_str(), mono, img);
-        raw_mono::copy_exif(input_path, out_path.c_str());
-        std::printf("\nDNG written: %s\n", out_path.c_str());
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "\nError writing DNG: %s\n", e.what());
+int main(int argc, char* argv[])
+{
+    if (argc < 2) {
+        print_usage(argv[0]);
         return 1;
+    }
+
+    Options opts;
+    if (!parse_args(argc, argv, opts))
+        return 1;
+
+    // --list-filters: print and exit (no input file needed)
+    if (opts.list_filters) {
+        print_filter_list();
+        return 0;
+    }
+
+    // All other modes require an input file
+    if (!opts.input_path) {
+        std::fprintf(stderr, "Error: no input file specified.\n");
+        print_usage(argv[0]);
+        return 1;
+    }
+
+    // ── Load RAW ──
+    raw_mono::RawImage img;
+    try {
+        img = raw_mono::load_raw(opts.input_path);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error: %s\n", e.what());
+        return 1;
+    }
+
+    // --info: print metadata and exit
+    if (opts.info_only) {
+        print_info(img);
+        return 0;
+    }
+
+    // ── Determine output path ──
+    std::string out_path;
+    if (opts.output_path) {
+        out_path = opts.output_path;
+    } else {
+        out_path = make_output_path(opts.input_path, opts.suffix);
+    }
+
+    if (!opts.quiet) {
+        std::printf("Input:  %s (%s %s, %dx%d)\n",
+                    opts.input_path, img.make.c_str(), img.model.c_str(),
+                    img.width, img.height);
+    }
+
+    // ── Pipeline ──
+
+    // Stage 4: Linearisation (before black subtraction — see PLAN.md)
+    raw_mono::linearise(img);
+
+    // Stage 3: Black level subtraction
+    auto buf = raw_mono::subtract_black(img);
+
+    if (opts.verbose) {
+        std::printf("  Black sub:  levels R=%.0f G=%.0f B=%.0f G2=%.0f,"
+                    " white=%.1f\n",
+                    img.black_level[0], img.black_level[1],
+                    img.black_level[2], img.black_level[3],
+                    buf.white_level);
+    }
+
+    // Stage 5: Channel normalisation
+    const float* wb = nullptr;
+    bool wb_applied = false;
+
+    if (opts.has_wb_mul) {
+        wb = opts.wb_mul;
+    } else {
+        switch (opts.wb_mode) {
+        case Options::WbMode::camera:   wb = img.cam_mul; break;
+        case Options::WbMode::daylight: wb = img.pre_mul; break;
+        case Options::WbMode::none:     break;
+        }
+    }
+
+    if (wb) {
+        wb_applied = raw_mono::normalise_channels(buf, wb, opts.norm_method);
+        if (!wb_applied && !opts.quiet) {
+            std::fprintf(stderr, "Warning: WB multipliers unusable, "
+                         "skipping channel normalisation.\n");
+        }
+        if (opts.verbose && wb_applied) {
+            std::printf("  WB:         %.4f, %.4f, %.4f, %.4f (%s)\n",
+                        wb[0], wb[1], wb[2], wb[3],
+                        opts.has_wb_mul ? "custom" :
+                        opts.wb_mode == Options::WbMode::camera ?
+                        "camera" : "daylight");
+        }
+    } else if (opts.verbose) {
+        std::printf("  WB:         none (skipped)\n");
+    }
+
+    // Stage 6: Virtual colour filter
+    const float* filter_weights = opts.has_custom_weights
+        ? opts.custom_weights
+        : opts.filter->weights;
+
+    raw_mono::apply_colour_filter(buf, filter_weights);
+
+    if (opts.verbose) {
+        if (opts.has_custom_weights) {
+            std::printf("  Filter:     custom (%.2f, %.2f, %.2f)\n",
+                        filter_weights[0], filter_weights[1], filter_weights[2]);
+        } else {
+            std::printf("  Filter:     %.*s (%.2f, %.2f, %.2f)\n",
+                        static_cast<int>(opts.filter->name.size()),
+                        opts.filter->name.data(),
+                        filter_weights[0], filter_weights[1], filter_weights[2]);
+        }
+    }
+
+    // Stage 7: Bayer-to-mono conversion
+    auto mono = raw_mono::bayer_to_mono(buf,
+                                        opts.anti_grid,
+                                        opts.anti_grid_kernel,
+                                        opts.ag_centre_w,
+                                        opts.ag_same_w,
+                                        opts.ag_cross_w);
+
+    if (opts.verbose) {
+        std::printf("  Anti-grid:  strength=%.2f, kernel=%d, "
+                    "weights=%.2f,%.2f,%.2f\n",
+                    opts.anti_grid, opts.anti_grid_kernel,
+                    opts.ag_centre_w, opts.ag_same_w, opts.ag_cross_w);
+        std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
+                    mono.width, mono.height, opts.output_bits,
+                    opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
+    }
+
+    // ── Compute DNG BaselineExposure ──
+    // Auto-component: compensate for WB gain inflation of white_level.
+    // After normalisation, white_level is scaled by max_gain, but the
+    // average Bayer pixel (across RGGB) is scaled by avg_gain.  The
+    // difference makes the image appear darker than expected in readers
+    // that don't auto-expose (e.g. darktable).
+    float auto_baseline = 0.0f;
+    {
+        float eff[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+        if (wb && wb_applied) {
+            float divisor = 1.0f;
+            switch (opts.norm_method) {
+            case raw_mono::NormMethod::min_gain:
+                divisor = wb[0];
+                for (int c = 1; c < 4; ++c)
+                    if (wb[c] > 0.0f && wb[c] < divisor) divisor = wb[c];
+                break;
+            case raw_mono::NormMethod::green:
+                divisor = wb[1];
+                if (divisor <= 0.0f) divisor = wb[3];
+                break;
+            }
+            for (int c = 0; c < 4; ++c)
+                eff[c] = wb[c] / divisor;
+        }
+
+        for (int c = 0; c < 4; ++c)
+            eff[c] *= filter_weights[c];
+
+        float max_g = *std::max_element(eff, eff + 4);
+        float avg_g = (eff[0] + eff[1] + eff[2] + eff[3]) / 4.0f;
+        if (max_g > avg_g && avg_g > 0.0f)
+            auto_baseline = std::log2f(max_g / avg_g);
+    }
+
+    float baseline_exp = auto_baseline + opts.baseline_exposure;
+
+    if (opts.verbose) {
+        std::printf("  Baseline:   auto=%.2f + user=%.2f = %.2f EV\n",
+                    auto_baseline, opts.baseline_exposure, baseline_exp);
+    }
+
+    // ── DNG output ──
+    try {
+        raw_mono::write_dng(out_path.c_str(), mono, img,
+                            opts.clip, opts.output_bits, baseline_exp);
+        raw_mono::copy_exif(opts.input_path, out_path.c_str());
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error writing DNG: %s\n", e.what());
+        return 1;
+    }
+
+    if (!opts.quiet) {
+        std::printf("Output: %s\n", out_path.c_str());
     }
 
     return 0;

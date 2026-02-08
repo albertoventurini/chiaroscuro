@@ -64,7 +64,8 @@ void write_dng(const char* path,
                const MonoImage& mono,
                const RawImage& raw,
                ClipMode clip,
-               int output_bits)
+               int output_bits,
+               float baseline_exposure)
 {
     if (mono.data.empty() || mono.width <= 0 || mono.height <= 0)
         throw std::runtime_error("write_dng: empty image");
@@ -136,6 +137,10 @@ void write_dng(const char* path,
     std::string unique_model = raw.make + " " + raw.model;
     TIFFSetField(tif, TIFFTAG_UNIQUECAMERAMODEL, unique_model.c_str());
 
+    // Exposure compensation hint for DNG readers (e.g. darktable).
+    TIFFSetField(tif, TIFFTAG_BASELINEEXPOSURE,
+                 static_cast<double>(baseline_exposure));
+
     // Standard TIFF metadata
     if (!raw.make.empty())
         TIFFSetField(tif, TIFFTAG_MAKE, raw.make.c_str());
@@ -176,6 +181,12 @@ void write_dng(const char* path,
     TIFFSetField(tif, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
     TIFFSetField(tif, TIFFTAG_ORIENTATION, static_cast<uint16_t>(raw.orientation));
     TIFFSetField(tif, TIFFTAG_ROWSPERSTRIP, static_cast<uint32_t>(1));
+
+    // DNG black/white level (our pipeline already subtracts black).
+    uint32_t white_lvl = static_cast<uint32_t>(max_out);
+    TIFFSetField(tif, TIFFTAG_WHITELEVEL, static_cast<uint16_t>(1), &white_lvl);
+    float black_lvl = 0.0f;
+    TIFFSetField(tif, TIFFTAG_BLACKLEVEL, static_cast<uint16_t>(1), &black_lvl);
 
     // Write main image scanlines
     for (int row = 0; row < mono.height; ++row) {
