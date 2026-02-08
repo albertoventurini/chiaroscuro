@@ -393,7 +393,7 @@ a standard demosaic:
   coloured regions (those encode the virtual filter response).
 - The output is a single improved luminance estimate, not an RGB triplet.
 
-CLI option: `--fusion direct|edge-directed` (Phase 2, not MVP).
+CLI option: `--fusion direct|adaptive` (default: `adaptive` once implemented).
 
 #### Level 3 — Frequency-Domain Fusion (Phase 3)
 
@@ -638,15 +638,18 @@ raw_monochrome/
 ### Principles
 
 - **All tasks are independent.** Any task below can be implemented in any order
-  unless it explicitly depends on another. Groups are thematic, not sequential.
-- **Two tracks.** "Upstream" improves stages 1–7 (RAW → MonoImage), benefiting
-  both DNG and JPEG. "JPEG pipeline" adds display-referred processing on top.
-  The tracks are independent and can be mixed freely.
+  unless it explicitly depends on another. Two tracks exist: "upstream" (stages
+  1–7, RAW → MonoImage) and "JPEG pipeline" (scene-referred and display-referred
+  processing → JPEG). They can be mixed and matched freely.
+- **Priority groups signal impact, not ordering.** Priority 1 items deliver
+  the biggest quality improvements — they exploit sensor information that
+  conventional tools discard. But any task from any group can be picked up
+  at any time.
 - **Detailed JPEG pipeline design** is in `doc/JPEG_PIPELINE_PLAN.md`.
 - **JPEG pipeline research** (film stocks, camera approaches, algorithms) is in
   `doc/JPEG_PIPELINE_RESEARCH.md`.
 
-### Completed — DNG MVP
+### Completed
 
 - [x] Project setup (CMake, dependencies)
 - [x] Stage 1: RAW import via LibRaw (unpack + metadata extraction)
@@ -658,21 +661,52 @@ raw_monochrome/
 - [x] DNG writer: write valid monochrome Linear DNG via libtiff
 - [x] EXIF: copy basic metadata via exiv2
 - [x] CLI: basic argument parsing, single-file conversion
+- [x] JPEG pipeline: tone curve + sRGB gamma + JPEG writer (libjpeg-turbo)
+- [x] JPEG pipeline: local contrast / clarity (large-radius USM)
 
-### JPEG Pipeline — First Image
+### Priority 1 — Core Quality (Information Extraction)
 
-Bare minimum to see a viewable JPEG from the existing pipeline:
+These are the features that make this tool genuinely superior. Each one exploits
+information that conventional colour-then-desaturate pipelines discard.
 
-- [x] Tone curve + sRGB gamma (LUT-based) + JPEG writer (libjpeg-turbo)
-- [x] CLI: `--jpeg` flag, `--quality`
+- [ ] **Stage 7 Level 2: Adaptive local fusion** — the single biggest quality
+  jump. Neutral areas: average all 4 Bayer samples per 2×2 block for ~2×
+  noise reduction (better than a native mono sensor). Coloured edges:
+  edge-directed interpolation to suppress grid artifacts while preserving
+  detail. See §3.7 Level 2 for algorithm. CLI: `--fusion direct|adaptive`.
+- [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
+  pixels. When one channel saturates, unclipped channels at adjacent positions
+  still have valid luminance measurements. Unique advantage: neither native
+  mono sensors nor colour-desaturate pipelines can do this.
+- [ ] **Per-channel noise variance equalisation** — after WB normalisation,
+  amplified channels carry proportionally more noise, creating a Bayer-pattern
+  noise texture invisible in colour but visible in monochrome. Lightweight
+  per-channel attenuation (not full denoising) to equalise noise floor.
+  Only we can fix this — downstream tools don't know the CFA layout.
+- [ ] **Stage 2: Hot/dead pixel correction** — defect correction in the Bayer
+  domain (comparing against same-channel neighbours) is strictly more correct
+  than post-conversion correction.
 
-### JPEG Pipeline — Artistic Controls
+### Priority 2 — Upstream Refinements
 
-Each adds one visual knob. Any order.
+Further upstream improvements. Lower urgency but still benefit core quality.
+
+- [ ] Row/column banding correction
+- [ ] Stage 7 Level 3: Frequency-domain fusion
+- [ ] Virtual colour filter preset tuning (against real images)
+- [ ] Pre-output noise reduction (wavelet-based, single channel)
+- [ ] Support for X-Trans sensors (Fujifilm)
+- [ ] Support for CFA-removed (monochrome-converted) cameras
+- [ ] Camera-specific tuning profiles
+
+### Priority 3 — JPEG Pipeline & Convenience
+
+Delivery mechanism. Useful but doesn't improve core information extraction.
+
+JPEG artistic controls (each adds one visual knob, any order):
 
 - [ ] Exposure compensation (linear multiply, pre-tone-curve)
 - [ ] Auto levels (histogram-based black/white point stretch)
-- [x] Local contrast / clarity (large-radius USM) — needs Gaussian blur utility
 - [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility
 - [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
 - [ ] Vignette (radial falloff)
@@ -681,7 +715,7 @@ Each adds one visual knob. Any order.
 - [ ] Tone curve controls (contrast, black/white point, toe/shoulder parameters)
 - [ ] EXIF copying to JPEG
 
-### JPEG Pipeline — Presets & Batch
+JPEG presets & batch:
 
 - [ ] Film simulation presets (built-in definitions + `--preset` CLI)
 - [ ] Resize (Lanczos-3 downsampling, `--resize WxH`)
@@ -690,28 +724,10 @@ Each adds one visual knob. Any order.
 - [ ] JSON preset loading (`--preset-file`)
 - [ ] Preset tuning against real film scans and camera JPEGs
 
-### Upstream — Quality Improvements
+### Priority 4 — Infrastructure
 
-Improve stages 1–7. Benefits both DNG and JPEG. Any order, as needed.
-
-- [ ] Stage 2: Hot/dead pixel correction
-- [ ] Highlight recovery (cross-channel Bayer reconstruction for clipped pixels)
-- [ ] Stage 7 Level 2: Adaptive local fusion (`--fusion direct|edge-directed`)
-- [ ] Row/column banding correction
-- [ ] Virtual colour filter preset tuning (against real images)
 - [ ] Comprehensive EXIF copying (GPS, XMP, IPTC, lens data)
 - [ ] Embedded thumbnail in DNG
-
-### Upstream — Advanced
-
-- [ ] Stage 7 Level 3: Frequency-domain fusion
-- [ ] Pre-output noise reduction (wavelet-based, single channel)
-- [ ] Support for CFA-removed (monochrome-converted) cameras
-- [ ] Support for X-Trans sensors (Fujifilm)
-- [ ] Camera-specific tuning profiles
-
-### Performance & Platform
-
 - [ ] GPU compute shaders (Vulkan)
 - [ ] GUI (optional)
 

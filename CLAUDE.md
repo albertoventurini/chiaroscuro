@@ -1,5 +1,23 @@
 # Project Instructions
 
+## Mission
+
+raw-mono exists to build a specialised monochrome development workflow that
+extracts every last bit of information from Bayer sensor data in order to produce
+superior monochrome images. The core insight: conventional tools demosaic for
+colour fidelity, interpolate 2/3 of each pixel, then throw away the result when
+desaturating — discarding real sensor data and spectral overlap in the process.
+By treating every Bayer pixel as a direct luminance sample and fusing them
+intelligently, we can surpass what any general-purpose RAW developer (darktable,
+RawTherapee, Lightroom) achieves for monochrome.
+
+**This is non-negotiable.** Every design decision, every feature priority, every
+algorithm choice must be evaluated against: *does this use more of the sensor's
+information, or produce a better monochrome image?* Upstream quality (stages 1–7:
+RAW → MonoImage) always takes priority over downstream convenience (JPEG pipeline,
+presets, batch processing), because upstream is where the information advantage
+lives.
+
 ## Plan File
 - **Always read `PLAN.md` before starting any implementation task.** It contains the full pipeline design, algorithms, API details, and references.
 - **Update `PLAN.md` after completing each task.** Mark the corresponding checklist item as `[x]` and note any design changes that emerged during implementation.
@@ -11,7 +29,7 @@
 
 ## Architecture Principle: Independent Tasks
 - All implementation tasks in the roadmap (PLAN.md §8) are independent unless an explicit dependency is noted.
-- Two tracks exist: "upstream" (stages 1–7, RAW → MonoImage) and "JPEG pipeline" (display-referred processing → JPEG). They can be mixed and matched freely.
+- Two tracks exist: "upstream" (stages 1–7, RAW → MonoImage) and "JPEG pipeline" (scene-referred and display-referred processing → JPEG). They can be mixed and matched freely.
 - Never assume a task must wait for another. If a module needs a utility (e.g. clarity needs Gaussian blur), that dependency is noted in the task — but no other ordering is imposed.
 - See `doc/JPEG_PIPELINE_PLAN.md` for detailed JPEG pipeline design.
 - See `doc/JPEG_PIPELINE_RESEARCH.md` for research (film stocks, algorithms, references).
