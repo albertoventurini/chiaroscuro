@@ -364,36 +364,224 @@ than colour-demosaic-then-desaturate.
 
 #### Level 2 — Adaptive Local Fusion (Phase 2)
 
-Analyse local statistics to decide how to combine pixels:
+Adapt the pixel-combining strategy based on local image content. Neutral areas
+get noise reduction (average all 4 Bayer samples per 2×2 block ≈ 2× SNR
+improvement). Coloured edges get edge-directed interpolation to suppress grid
+artifacts while preserving detail.
 
-1. In a local window (e.g. 5×5), compute:
-   - `var_within`: variance among pixels of the same channel (spatial noise)
-   - `var_between`: variance between different channels (colour content)
-2. Compute `colour_ratio = var_between / (var_within + epsilon)`
-3. If `colour_ratio` is low (neutral area): average all pixels → noise reduction
-   benefit (effectively 4 estimates per 2×2 block).
-4. If `colour_ratio` is high (coloured area): use edge-directed interpolation
-   biased toward the dominant channel to suppress Bayer artifacts while preserving
-   the edge.
+Theoretical basis: Alleysson et al. (2005) proved that a Bayer CFA image
+decomposes into a full-resolution baseband luminance L = 0.25R + 0.5G + 0.25B
+plus chrominance components modulated at Nyquist. In neutral areas the
+chrominance vanishes and all pixels are pure luminance samples. In coloured
+areas the chrominance corrupts the luminance estimate — adaptive fusion handles
+both cases optimally. See `doc/BAYER_TO_MONO_RESEARCH.md` for full references.
 
-This adapts per-pixel: neutral areas get noise reduction, coloured edges get
-artifact suppression.
+**Input:** `ProcessingBuffer` (after stages 3–6: black sub, linearisation,
+channel normalisation, virtual colour filter). Each pixel is a 32-bit float
+luminance estimate. CFA position known via `buf.cfa_color(row, col)`.
 
-**Implementation note — reuse demosaic edge-direction techniques:**
-The edge-directed interpolation step (point 4 above) can borrow directly from
-colour demosaicing algorithms like AMaZE and RCD, which already solve the
-problem of "interpolate along edges, never across them." Key differences from
-a standard demosaic:
-- We are NOT reconstructing missing channels — every pixel already has a real
-  luminance measurement. We're *refining* it using neighbours.
-- Same-channel neighbours should be weighted more aggressively (they share
-  noise characteristics and spectral response).
-- Cross-channel blending must be gated on local colour variance: blend freely
-  in neutral regions (noise reduction benefit), preserve differences in
-  coloured regions (those encode the virtual filter response).
-- The output is a single improved luminance estimate, not an RGB triplet.
+**Output:** `MonoImage` at full sensor resolution (one output pixel per input
+pixel).
+
+##### Step 1: Compute Gaussian-weighted per-channel means in a local window
+
+For each pixel (r, c), consider a window of radius `window_radius` centred on
+(r, c). Each sample is weighted by its Gaussian distance from the centre.
+This ensures the colour_ratio decision is dominated by what's happening near
+the centre pixel, even with a large window — peripheral pixels contribute to
+statistical stability without diluting fine local features.
+
+```
+// sigma_stats controls the effective "decision radius":
+//   - Small sigma_stats (≈ 1.0): tight spatial precision, fewer effective
+//     samples.  Good for clean images with fine coloured detail.
+//   - Larger sigma_stats (≈ 1.5–2.0): broader context, more stable
+//     statistics.  Better for noisy images (high ISO).
+//
+// window_radius should cover the Gaussian tail:
+//   window_radius >= ceil(2.5 * sigma_stats)
+// Default: sigma_stats = 1.2, window_radius = 3 (7×7 window).
+
+For each pixel (r', c') in the window:
+    dr = r' - r
+    dc = c' - c
+    g  = exp(-(dr*dr + dc*dc) / (2 * sigma_stats * sigma_stats))
+    ch = cfa_color(r', c')
+    // accumulate into per-channel Gaussian-weighted sums
+
+For ch in {R, G, B, G2}:
+    mean_ch = gw_sum_ch / gw_total_ch
+
+    // In a 7×7 window on a RGGB Bayer pattern:
+    //   G/G2 channels: ~12 raw samples each (varies by centre position)
+    //   R/B channels:  ~6 raw samples each
+    // Effective sample count is lower due to Gaussian weighting, but the
+    // statistics are spatially precise.
+    // Some channels may have 0 samples at certain positions — skip them.
+```
+
+Note: G and G2 are treated as separate channels for variance computation
+(they occupy different spatial positions in the CFA), but they share the same
+spectral response. This distinction matters for `var_within` (spatial noise
+should be measured among spatially-separated samples of the same filter) but
+not for `var_between` (G and G2 should be grouped when measuring colour content).
+
+##### Step 2: Compute Gaussian-weighted variance metrics
+
+```
+// var_within: Gaussian-weighted spatial variance within each channel.
+// Measures noise + spatial texture at the scale of same-channel spacing (2px).
+// Each sample's squared deviation is weighted by the same Gaussian weight
+// used in Step 1.
+For ch in {R, G, B, G2}:
+    var_ch = sum(g_i * (x_i - mean_ch)^2) / gw_total_ch    // for samples in ch
+var_within = weighted_mean(var_ch for each ch, weighted by gw_total_ch)
+
+// var_between: variance of the Gaussian-weighted channel means.
+// Measures colour content — how much the different CFA filters disagree.
+// Group G and G2 into a single green mean for this computation (they have
+// the same spectral response; keeping them separate would dilute the metric).
+green_mean = (mean_G * gw_total_G + mean_G2 * gw_total_G2)
+           / (gw_total_G + gw_total_G2)
+channel_means = { mean_R, green_mean, mean_B }   // 3 values
+var_between = variance(channel_means)
+```
+
+##### Step 3: Colour ratio and blend weight
+
+```
+epsilon = 1e-6   // or scale-relative: e.g. 1e-4 * white_level^2
+colour_ratio = var_between / (var_within + epsilon)
+
+// Map colour_ratio to a blend weight alpha in [0, 1].
+// alpha = 0 → full averaging (neutral path)
+// alpha = 1 → full edge-directed (coloured path)
+//
+// Smooth sigmoid transition avoids hard switching artifacts:
+//   alpha = smoothstep(lo, hi, colour_ratio)
+//
+// Threshold parameters (tunable, good starting point):
+//   lo = 2.0    — below this, region is confidently neutral
+//   hi = 8.0    — above this, region has significant colour content
+//
+// smoothstep(lo, hi, x):
+//   t = clamp((x - lo) / (hi - lo), 0, 1)
+//   return t * t * (3 - 2 * t)
+```
+
+The lo/hi thresholds should be exposed as tuning parameters during development,
+then locked to good defaults. They may need adjustment based on the virtual
+colour filter strength (stronger filter → larger var_between even on moderate
+colours).
+
+##### Step 4a: Neutral path (alpha ≈ 0) — neighbourhood average
+
+Average all pixels in a small neighbourhood, weighted by distance. This
+exploits the fact that in neutral areas all CFA channels measure the same
+luminance, giving up to 4× the sample density of a native mono sensor.
+
+```
+// Gaussian-weighted average of ALL pixels in the window (all channels).
+// Reuses the same Gaussian weights already computed in Step 1.
+neutral_value = sum(g_i * x_i for all pixels in window) / sum(g_i)
+```
+
+This is essentially the existing anti-grid filter (Level 1) applied at full
+strength. The key difference from Level 1 is that this is now *gated* — it
+only applies where the colour ratio confirms the region is neutral.
+
+##### Step 4b: Coloured path (alpha ≈ 1) — edge-directed interpolation
+
+When colour content is high, naive averaging would blur colour boundaries
+(which encode the virtual filter response) and create grid artifacts at
+edges. Instead, interpolate directionally along edges.
+
+**Gradient-based direction detection:**
+
+```
+// Compute horizontal and vertical gradients from same-channel neighbours.
+// Same-channel pixels are spaced 2 apart in each direction on a Bayer grid.
+//
+// For pixel at (r, c) with channel ch:
+//   H neighbours: same-channel pixels at (r, c-2) and (r, c+2)
+//   V neighbours: same-channel pixels at (r-2, c) and (r+2, c)
+//
+// Gradient magnitude (absolute difference of same-channel neighbours):
+dH = |buf[r][c-2] - buf[r][c+2]|     // if both exist; else use one-sided
+dV = |buf[r-2][c] - buf[r+2][c]|     // if both exist; else use one-sided
+```
+
+**Directional weighting:**
+
+```
+// If dH >> dV: vertical edge detected → interpolate vertically (along edge)
+// If dV >> dH: horizontal edge detected → interpolate horizontally
+// If dH ≈ dV: diagonal or no clear edge → use isotropic same-channel average
+
+// Weight for horizontal vs vertical interpolation:
+wH = 1.0 / (dH + epsilon)    // large when dH is small (smooth horizontally)
+wV = 1.0 / (dV + epsilon)    // large when dV is small (smooth vertically)
+
+// Directional interpolants (same-channel only, to preserve spectral character):
+val_H = weighted average of same-channel pixels along horizontal axis
+val_V = weighted average of same-channel pixels along vertical axis
+
+edge_value = (wH * val_H + wV * val_V) / (wH + wV)
+```
+
+**Same-channel emphasis:** In the coloured path, same-channel neighbours are
+strongly preferred because they share spectral response. Cross-channel
+neighbours are included only with low weight (attenuated by `1 - alpha`
+from the blend). This preserves the virtual colour filter response at colour
+boundaries.
+
+**Practical note:** The coloured path primarily refines the centre pixel's
+own measurement using its same-channel neighbours. Since same-channel pixels
+are 2 apart on the Bayer grid, the effective kernel reaches ±2 pixels —
+hence the 5×5 window.
+
+##### Step 5: Blend and output
+
+```
+output[r][c] = (1 - alpha) * neutral_value + alpha * edge_value
+```
+
+This produces a smooth, per-pixel transition between full neighbourhood
+averaging (best noise reduction) and directional same-channel interpolation
+(best artifact suppression).
+
+##### Border handling
+
+Pixels within `window_radius` rows/columns of the image edge: fall back to
+Level 1 behaviour (direct readout with optional anti-grid filter). The border
+is a negligible fraction of the image and not worth complicating the kernel
+logic.
+
+##### Summary of tunable parameters
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `window_radius` | 3 (7×7) | Radius of the analysis/averaging window |
+| `sigma_stats` | 1.2 | Gaussian sigma for statistics and neutral-path averaging |
+| `lo_threshold` | 2.0 | colour_ratio below this → fully neutral |
+| `hi_threshold` | 8.0 | colour_ratio above this → fully edge-directed |
+| `epsilon` | 1e-6 | Numerical stability term |
 
 CLI option: `--fusion direct|adaptive` (default: `adaptive` once implemented).
+
+##### Key differences from colour demosaicing
+
+This is NOT a demosaic algorithm. Critical distinctions:
+- We are not reconstructing missing channels — every pixel already has a real
+  luminance measurement. We are *refining* it using neighbours.
+- Same-channel neighbours are weighted more aggressively (they share noise
+  characteristics and spectral response).
+- Cross-channel blending is gated on local colour variance: blend freely in
+  neutral regions (noise reduction benefit), preserve differences in coloured
+  regions (those encode the virtual filter response).
+- The output is a single improved luminance estimate, not an RGB triplet.
+- Edge direction is detected from same-channel gradients (2-pixel spacing),
+  not from cross-channel colour differences as in standard demosaicing.
 
 #### Level 3 — Frequency-Domain Fusion (Phase 3)
 
