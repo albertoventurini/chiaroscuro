@@ -212,3 +212,27 @@ reports orientation 8 (90° CCW) instead of 5.
    different saturation ceilings. We set `white_level = old * max(gain)` to
    represent the worst-case (maximum possible pixel value). This is conservative
    but safe for downstream clipping decisions.
+
+## 2026-02-08 — Stage 6: Virtual colour filter
+
+### What was built
+
+- `include/raw_mono/filters.h` — `ColourFilter` struct and 7 presets: neutral,
+  yellow (#8), orange (#21), red (#25), green (#11), blue (#47), IR (approx).
+  Includes `find_filter()` lookup by name and `all_filters[]` array for iteration.
+- `apply_colour_filter()` in `pipeline.h/.cpp` — applies per-channel weights
+  {R, G, B, G2} to every Bayer pixel, updates white level by max weight.
+- 7 unit tests + 1 integration test (red filter on real ORF).
+
+### Design notes
+
+1. **G2 weight equals G weight in all presets.** Both green sub-pixels have
+   identical spectral response — they differ only in spatial position. Treating
+   them differently would introduce a spatial artifact at the Bayer grid frequency.
+
+2. **Presets are `inline constexpr`.** Zero runtime cost, no static initialisation
+   order issues, usable in both `constexpr` and runtime contexts.
+
+3. **White level tracking continues.** Same pattern as channel normalisation:
+   `white_level *= max(weight)` to track the worst-case ceiling. The
+   cumulative effect of normalise + filter is multiplicative.

@@ -7,6 +7,7 @@
 #include "raw_mono/raw_image.h"
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
+#include "raw_mono/filters.h"
 
 // =========================================================================
 // Helpers
@@ -408,6 +409,118 @@ static void test_normalise_unity_wb_is_noop()
 }
 
 // =========================================================================
+// Unit tests — apply_colour_filter()
+// =========================================================================
+
+static void test_colour_filter_neutral_is_noop()
+{
+    auto buf = make_test_buffer();
+    auto orig_data = buf.data;
+    float orig_wl = buf.white_level;
+
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+
+    for (size_t i = 0; i < buf.data.size(); ++i)
+        ASSERT(std::fabs(buf.data[i] - orig_data[i]) < 0.01f);
+    ASSERT(std::fabs(buf.white_level - orig_wl) < 0.01f);
+}
+
+static void test_colour_filter_applies_weights()
+{
+    auto buf = make_test_buffer();
+    // After subtract_black: R=400, G=490, B=580, G2=490
+    float weights[4] = {2.0f, 1.0f, 0.5f, 1.0f};
+
+    raw_mono::apply_colour_filter(buf, weights);
+
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float base;
+            switch (ch) {
+            case 0: base = 400.0f; break;
+            case 1: base = 490.0f; break;
+            case 2: base = 580.0f; break;
+            case 3: base = 490.0f; break;
+            default: base = 0.0f;
+            }
+            float expected = base * weights[ch];
+            ASSERT(std::fabs(buf.data[row * buf.width + col] - expected) < 0.01f);
+        }
+    }
+}
+
+static void test_colour_filter_white_level()
+{
+    auto buf = make_test_buffer();
+    float orig_wl = buf.white_level;
+    float weights[4] = {2.0f, 1.0f, 0.5f, 1.0f};
+
+    raw_mono::apply_colour_filter(buf, weights);
+
+    // White level scaled by max weight (2.0).
+    ASSERT(std::fabs(buf.white_level - orig_wl * 2.0f) < 0.01f);
+}
+
+static void test_colour_filter_red_preset()
+{
+    auto buf = make_test_buffer();
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
+
+    // Red pixels boosted (2.0x), green attenuated (0.7x), blue attenuated (0.25x).
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float base;
+            switch (ch) {
+            case 0: base = 400.0f; break;
+            case 1: base = 490.0f; break;
+            case 2: base = 580.0f; break;
+            case 3: base = 490.0f; break;
+            default: base = 0.0f;
+            }
+            float expected = base * raw_mono::filter_red.weights[ch];
+            ASSERT(std::fabs(buf.data[row * buf.width + col] - expected) < 0.01f);
+        }
+    }
+}
+
+static void test_colour_filter_after_normalise()
+{
+    auto buf = make_test_buffer();
+    float wb[4] = {2.0f, 1.0f, 1.5f, 1.0f};
+    raw_mono::normalise_channels(buf, wb);
+
+    float pre_filter_wl = buf.white_level;
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_orange.weights);
+
+    // White level should be scaled by max orange weight (1.5).
+    ASSERT(std::fabs(buf.white_level - pre_filter_wl * 1.5f) < 0.01f);
+
+    // Spot-check: R pixel at (0,0).
+    // base=400, after normalise (gain 2.0)=800, after orange (weight 1.5)=1200.
+    ASSERT(std::fabs(buf.data[0] - 1200.0f) < 0.01f);
+}
+
+static void test_find_filter_lookup()
+{
+    auto* f = raw_mono::find_filter("red");
+    ASSERT(f != nullptr);
+    ASSERT(f->name == "red");
+    ASSERT(std::fabs(f->weights[0] - 2.00f) < 0.01f);
+
+    ASSERT(raw_mono::find_filter("nonexistent") == nullptr);
+}
+
+static void test_all_filters_have_positive_weights()
+{
+    for (int i = 0; i < raw_mono::num_filters; ++i) {
+        for (int c = 0; c < 4; ++c)
+            ASSERT(raw_mono::all_filters[i].weights[c] > 0.0f);
+    }
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -497,6 +610,24 @@ static void test_normalise_real_file_daylight_wb()
         ASSERT(v >= 0.0f);
 }
 
+static void test_colour_filter_real_file_red()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+
+    float pre_wl = buf.white_level;
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
+
+    // All values should still be non-negative.
+    for (float v : buf.data)
+        ASSERT(v >= 0.0f);
+
+    // White level should be scaled by max red weight (2.0).
+    ASSERT(std::fabs(buf.white_level - pre_wl * 2.0f) < 0.01f);
+}
+
 #endif // TEST_RAW_FILE
 
 // =========================================================================
@@ -521,6 +652,13 @@ int main()
     RUN_TEST(test_normalise_white_level);
     RUN_TEST(test_normalise_zero_wb_returns_false);
     RUN_TEST(test_normalise_unity_wb_is_noop);
+    RUN_TEST(test_colour_filter_neutral_is_noop);
+    RUN_TEST(test_colour_filter_applies_weights);
+    RUN_TEST(test_colour_filter_white_level);
+    RUN_TEST(test_colour_filter_red_preset);
+    RUN_TEST(test_colour_filter_after_normalise);
+    RUN_TEST(test_find_filter_lookup);
+    RUN_TEST(test_all_filters_have_positive_weights);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);
@@ -529,6 +667,7 @@ int main()
     RUN_TEST(test_pipeline_real_file_white_level);
     RUN_TEST(test_normalise_real_file_camera_wb);
     RUN_TEST(test_normalise_real_file_daylight_wb);
+    RUN_TEST(test_colour_filter_real_file_red);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

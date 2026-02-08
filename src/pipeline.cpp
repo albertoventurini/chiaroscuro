@@ -129,4 +129,24 @@ bool normalise_channels(ProcessingBuffer& buf, const float wb_mul[4],
     return true;
 }
 
+// ── Stage 6: Virtual colour filter ──────────────────────────────────
+
+void apply_colour_filter(ProcessingBuffer& buf, const float weights[4])
+{
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            buf.data[row * buf.width + col] *= weights[ch];
+        }
+    }
+
+    // Update white level: the maximum possible value is now scaled by
+    // the largest weight.
+    float max_w = weights[0];
+    for (int c = 1; c < 4; ++c) {
+        if (weights[c] > max_w) max_w = weights[c];
+    }
+    buf.white_level *= max_w;
+}
+
 } // namespace raw_mono

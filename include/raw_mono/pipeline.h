@@ -68,6 +68,17 @@ ProcessingBuffer subtract_black(const RawImage& raw);
 bool normalise_channels(ProcessingBuffer& buf, const float wb_mul[4],
                         NormMethod method = NormMethod::min_gain);
 
+// ── Stage 6: Virtual colour filter ──────────────────────────────────
+// Apply per-channel weights to control how scene colours map to grey
+// tones.  This is the digital equivalent of shooting B&W film with a
+// coloured glass filter (e.g. red filter darkens blue skies).
+//
+// weights[4] = {R, G, B, G2} channel multipliers.  The neutral filter
+// is {1, 1, 1, 1} (no effect).
+//
+// Also updates buf.white_level to reflect the new maximum possible value.
+void apply_colour_filter(ProcessingBuffer& buf, const float weights[4]);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_PIPELINE_H

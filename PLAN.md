@@ -646,7 +646,7 @@ see visibly better luminance detail than "demosaic + desaturate."
 - [x] Stage 3: Black level subtraction (skip stage 2 for now)
 - [x] Stage 4: Linearisation
 - [x] Stage 5: Channel normalisation (camera WB)
-- [ ] Stage 6: Virtual colour filter (neutral + 2-3 presets)
+- [x] Stage 6: Virtual colour filter (neutral + 6 presets)
 - [ ] Stage 7: Bayer-to-mono Level 1 (direct readout + light anti-grid filter)
 - [ ] DNG writer: write valid monochrome Linear DNG via libtiff
 - [ ] EXIF: copy basic metadata via exiv2
