@@ -42,6 +42,27 @@ MonoImage bayer_to_mono(const ProcessingBuffer& buf,
                         float same_w      = 0.15f,
                         float cross_w     = 0.05f);
 
+// ── Stage 7 Level 2: Adaptive local fusion ───────────────────────────
+// Adapt the pixel-combining strategy based on local image content.
+// Neutral areas: Gaussian-weighted averaging of all channels for ~2×
+// SNR improvement.  Coloured edges: edge-directed same-channel
+// interpolation to suppress grid artifacts while preserving detail.
+//
+// Border pixels (within window_radius of image edge) fall back to
+// direct readout (Level 1 with no anti-grid filter).
+//
+// See PLAN.md §3.7 Level 2 for full algorithm description.
+struct AdaptiveFusionParams {
+    int   window_radius = 3;      // Analysis/averaging window radius (7×7)
+    float sigma_stats   = 1.2f;   // Gaussian sigma for statistics weighting
+    float lo_threshold  = 2.0f;   // colour_ratio below this → fully neutral
+    float hi_threshold  = 8.0f;   // colour_ratio above this → fully edge-directed
+    float epsilon       = 1e-6f;  // Numerical stability term
+};
+
+MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
+                                 const AdaptiveFusionParams& params = {});
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_BAYER_TO_MONO_H

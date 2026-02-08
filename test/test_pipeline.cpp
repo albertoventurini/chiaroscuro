@@ -674,6 +674,191 @@ static void test_bayer_to_mono_5x5_kernel()
 }
 
 // =========================================================================
+// Unit tests — bayer_to_mono_adaptive()
+// =========================================================================
+
+static void test_adaptive_dimensions_and_white_level()
+{
+    auto buf = make_test_buffer();
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+
+    ASSERT(mono.width == buf.width);
+    ASSERT(mono.height == buf.height);
+    ASSERT(mono.white_level == buf.white_level);
+    ASSERT(mono.data.size() == buf.data.size());
+}
+
+static void test_adaptive_uniform_unchanged()
+{
+    // A uniform buffer (all channels equal) should produce uniform output.
+    auto buf = make_test_buffer();
+    for (float& v : buf.data)
+        v = 500.0f;
+
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+
+    for (size_t i = 0; i < mono.data.size(); ++i)
+        ASSERT(std::fabs(mono.data[i] - 500.0f) < 1.0f);
+}
+
+static void test_adaptive_neutral_averages()
+{
+    // When all channels have the same value after normalisation (neutral
+    // scene), var_between ≈ 0, so alpha ≈ 0 and the neutral path dominates.
+    // The output at interior pixels should be close to the uniform value.
+    //
+    // Use an 8×8 buffer so we have interior pixels (window_radius=3 needs
+    // at least 7 rows/cols of border on each side — but our 8×8 has only
+    // rows 3-4 and cols 3-4 as interior).
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+    for (float& v : buf.data)
+        v = 1000.0f;
+
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+
+    // Interior pixels (rows 3-6, cols 3-6) should be ≈ 1000.
+    for (int r = 3; r <= 6; ++r)
+        for (int c = 3; c <= 6; ++c)
+            ASSERT(std::fabs(mono.data[r * 10 + c] - 1000.0f) < 1.0f);
+}
+
+static void test_adaptive_coloured_preserves_centre()
+{
+    // When channels differ strongly, alpha → 1 and the coloured path
+    // (edge-directed, centre-weighted) dominates.  The output should be
+    // closer to the centre pixel's value than to the all-channel mean.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    // Strongly coloured: R=2000, G=500, B=200, G2=500
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            switch (ch) {
+            case 0: buf.data[r * 10 + c] = 2000.0f; break;
+            case 1: buf.data[r * 10 + c] = 500.0f;  break;
+            case 2: buf.data[r * 10 + c] = 200.0f;  break;
+            case 3: buf.data[r * 10 + c] = 500.0f;  break;
+            }
+        }
+
+    // Force high sensitivity: lo=0.1, hi=0.5 so colour differences trigger alpha≈1
+    raw_mono::AdaptiveFusionParams params;
+    params.lo_threshold = 0.1f;
+    params.hi_threshold = 0.5f;
+
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf, params);
+
+    // Check an interior R pixel at (4, 4) — should be much closer to 2000
+    // than to the all-channel mean (~800).
+    float all_mean = (2000.0f + 500.0f + 200.0f + 500.0f) / 4.0f;  // 800
+    int r = 4, c = 4;
+    ASSERT(buf.cfa_color(r, c) == 0);  // confirm it's R
+    float out_val = mono.data[r * 10 + c];
+    float dist_to_centre = std::fabs(out_val - 2000.0f);
+    float dist_to_mean   = std::fabs(out_val - all_mean);
+    ASSERT(dist_to_centre < dist_to_mean);
+}
+
+static void test_adaptive_border_is_direct()
+{
+    // Border pixels (within window_radius of edge) should be direct readout.
+    auto buf = make_test_buffer();
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+
+    // On a 4×4 buffer with window_radius=3, ALL pixels are border pixels,
+    // so ALL should equal the input (direct readout).
+    for (size_t i = 0; i < buf.data.size(); ++i)
+        ASSERT(mono.data[i] == buf.data[i]);
+}
+
+static void test_adaptive_reduces_grid_vs_direct()
+{
+    // On a near-neutral buffer with spatial noise, adaptive fusion should
+    // reduce pixel-to-pixel variation (grid texture) at interior pixels
+    // compared to direct readout.
+    //
+    // Note: with spatially uniform per-channel data (zero noise), var_within
+    // = 0 and colour_ratio → ∞, so the algorithm correctly treats it as
+    // fully coloured and preserves values.  Real sensor data always has noise,
+    // so we add deterministic spatial variation to exercise the neutral path.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 14;
+    buf.height      = 14;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(196);
+
+    // Near-neutral channels with spatial noise (±30).
+    // Small channel differences (R=520, G=500, B=480) ensure var_between
+    // is small relative to var_within from the noise → alpha ≈ 0 → averaging.
+    for (int r = 0; r < 14; ++r)
+        for (int c = 0; c < 14; ++c) {
+            int ch = buf.cfa_color(r, c);
+            float base;
+            switch (ch) {
+            case 0: base = 520.0f; break;
+            case 1: base = 500.0f; break;
+            case 2: base = 480.0f; break;
+            case 3: base = 500.0f; break;
+            }
+            float noise = static_cast<float>(((r * 7 + c * 13 + 37) % 61) - 30);
+            buf.data[r * 14 + c] = base + noise;
+        }
+
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf);
+
+    // Compare variation in a small interior 2×2 block.
+    int r0 = 6, c0 = 6;
+    float d_min = direct.data[r0 * 14 + c0], d_max = d_min;
+    float a_min = adaptive.data[r0 * 14 + c0], a_max = a_min;
+    for (int r = r0; r <= r0 + 1; ++r)
+        for (int c = c0; c <= c0 + 1; ++c) {
+            float dv = direct.data[r * 14 + c];
+            float av = adaptive.data[r * 14 + c];
+            if (dv < d_min) d_min = dv;
+            if (dv > d_max) d_max = dv;
+            if (av < a_min) a_min = av;
+            if (av > a_max) a_max = av;
+        }
+
+    float direct_range   = d_max - d_min;
+    float adaptive_range = a_max - a_min;
+    ASSERT(direct_range > 0.0f);
+    ASSERT(adaptive_range < direct_range);
+}
+
+static void test_adaptive_non_negative_output()
+{
+    // Output should always be non-negative.
+    auto buf = make_test_buffer();
+    // Include some near-zero values.
+    buf.data[0] = 0.0f;
+    buf.data[3] = 1.0f;
+
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+
+    for (size_t i = 0; i < mono.data.size(); ++i)
+        ASSERT(mono.data[i] >= 0.0f);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -815,6 +1000,50 @@ static void test_bayer_to_mono_real_file()
     }
 }
 
+static void test_adaptive_real_file()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    ASSERT(mono.width == buf.width);
+    ASSERT(mono.height == buf.height);
+    ASSERT(mono.data.size() == buf.data.size());
+
+    // All values should be non-negative and bounded.
+    float fmin = mono.data[0], fmax = mono.data[0];
+    for (float v : mono.data) {
+        if (v < fmin) fmin = v;
+        if (v > fmax) fmax = v;
+    }
+    ASSERT(fmin >= 0.0f);
+    ASSERT(fmax > 0.0f);
+    ASSERT(fmax <= mono.white_level * 1.01f);
+}
+
+static void test_adaptive_real_file_red_filter()
+{
+    // Adaptive fusion with red filter: the strong colour weighting should
+    // produce higher alpha values, exercising the coloured path more.
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
+
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    ASSERT(mono.width == buf.width);
+    ASSERT(mono.height == buf.height);
+
+    for (float v : mono.data) {
+        ASSERT(v >= 0.0f);
+        ASSERT(v <= mono.white_level * 1.01f);
+    }
+}
+
 #endif // TEST_RAW_FILE
 
 // =========================================================================
@@ -853,6 +1082,15 @@ int main()
     RUN_TEST(test_bayer_to_mono_white_level_preserved);
     RUN_TEST(test_bayer_to_mono_5x5_kernel);
 
+    std::printf("\nUnit tests — adaptive fusion:\n");
+    RUN_TEST(test_adaptive_dimensions_and_white_level);
+    RUN_TEST(test_adaptive_uniform_unchanged);
+    RUN_TEST(test_adaptive_neutral_averages);
+    RUN_TEST(test_adaptive_coloured_preserves_centre);
+    RUN_TEST(test_adaptive_border_is_direct);
+    RUN_TEST(test_adaptive_reduces_grid_vs_direct);
+    RUN_TEST(test_adaptive_non_negative_output);
+
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);
     RUN_TEST(test_pipeline_real_file_output_range);
@@ -862,6 +1100,8 @@ int main()
     RUN_TEST(test_normalise_real_file_daylight_wb);
     RUN_TEST(test_colour_filter_real_file_red);
     RUN_TEST(test_bayer_to_mono_real_file);
+    RUN_TEST(test_adaptive_real_file);
+    RUN_TEST(test_adaptive_real_file_red_filter);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

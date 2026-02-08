@@ -857,7 +857,7 @@ raw_monochrome/
 These are the features that make this tool genuinely superior. Each one exploits
 information that conventional colour-then-desaturate pipelines discard.
 
-- [ ] **Stage 7 Level 2: Adaptive local fusion** — the single biggest quality
+- [x] **Stage 7 Level 2: Adaptive local fusion** — the single biggest quality
   jump. Neutral areas: average all 4 Bayer samples per 2×2 block for ~2×
   noise reduction (better than a native mono sensor). Coloured edges:
   edge-directed interpolation to suppress grid artifacts while preserving

@@ -525,3 +525,64 @@ The naive mirror formula `2*(size-1) - pos` produces negative indices when
 `size == 1` (e.g. vertical blur on a 1-pixel-high image). Fixed with a
 dedicated `mirror()` helper that handles `size <= 1` and adds a safety
 `std::clamp` for very large offsets relative to image size.
+
+## 2026-02-08 — Stage 7 Level 2: Adaptive local fusion
+
+### What was built
+
+- `AdaptiveFusionParams` struct and `bayer_to_mono_adaptive()` function added
+  to `bayer_to_mono.h/.cpp`.
+- 5-step per-pixel algorithm:
+  1. Single-pass Gaussian-weighted per-channel statistics (sum + sum-of-squares
+     for E[x²]-E[x]² variance).
+  2. `var_within` (spatial noise within each channel, weighted mean) and
+     `var_between` (variance of {R, green, B} channel means, G/G2 merged).
+  3. `colour_ratio = var_between / (var_within + eps)` → `alpha` via smoothstep.
+  4a. Neutral path (alpha≈0): Gaussian-weighted average of all pixels.
+  4b. Coloured path (alpha≈1): edge-directed same-channel interpolation using
+      gradient-based direction detection and 1-2-1 directional kernels.
+  5. Blend: `(1-alpha) * neutral + alpha * edge`.
+- CLI: `--fusion direct|adaptive` (default: adaptive), `--fusion-sigma`,
+  `--fusion-lo`, `--fusion-hi` tuning parameters.
+- 7 unit tests + 2 integration tests (neutral + red filter on real ORF).
+
+### Design decisions
+
+1. **Single-pass statistics** using E[x²]-E[x]² instead of two-pass (compute
+   mean, then compute variance). Slightly less numerically stable but halves
+   the per-pixel work (only one scan of the 7×7 window). For our use case
+   (comparing relative magnitudes, not absolute precision) this is fine.
+   Added `v < 0` clamp for the rare case of floating-point cancellation.
+
+2. **Precomputed Gaussian weight table.** The 7×7 (or W×W) Gaussian weights
+   depend only on (dr, dc), not on pixel position. Computed once, indexed by
+   `(dr+R)*W+(dc+R)` for O(1) lookup per window sample.
+
+3. **1-2-1 directional kernels for edge path.** Same-channel neighbours at
+   distance 2 (Bayer spacing) weighted 0.25, centre pixel weighted 0.5.
+   This is the same kernel used in Hamilton-Adams demosaicing. Conservative
+   smoothing that preserves the centre pixel's own measurement.
+
+4. **Border fallback to direct readout.** Pixels within `window_radius` of
+   the image edge use Level 1 direct readout (no filtering). The border is
+   a negligible fraction of the image (6 pixels on each side for radius=3
+   on a 4640×3472 image = 0.4% of pixels).
+
+5. **window_radius derived from sigma** when `--fusion-sigma` is specified:
+   `radius = ceil(2.5 * sigma)`. This ensures the Gaussian tail is captured.
+   Manual radius override not exposed on CLI (unlikely to need tuning
+   independently of sigma).
+
+6. **Default mode is adaptive.** The plan specifies `--fusion adaptive` as
+   the default once implemented. The `--anti-grid*` options still work but
+   only apply in `--fusion direct` mode.
+
+### Gotcha: zero-noise data produces colour_ratio = ∞
+
+With spatially uniform per-channel data (no noise), `var_within = 0` and
+`colour_ratio → ∞`, so the algorithm always selects the coloured path.
+This is correct behaviour — the algorithm cannot distinguish "different
+channels, no noise" from "genuinely coloured region." Real sensor data
+always has shot noise + read noise, giving `var_within > 0`. Discovered
+when a unit test with uniform per-channel data expected neutral-path
+averaging. Fixed by adding deterministic noise to the test data.

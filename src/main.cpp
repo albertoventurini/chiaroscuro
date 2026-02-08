@@ -81,7 +81,12 @@ struct Options {
     bool  has_custom_weights  = false;
     float custom_weights[4]   = {1, 1, 1, 1};
 
-    // Anti-grid
+    // Fusion mode
+    enum class FusionMode { direct, adaptive };
+    FusionMode fusion         = FusionMode::adaptive;
+    raw_mono::AdaptiveFusionParams adaptive_params;
+
+    // Anti-grid (Level 1 / direct mode only)
     float anti_grid           = 0.3f;
     int   anti_grid_kernel    = 3;
     float ag_centre_w         = 0.50f;
@@ -147,9 +152,13 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
-"  --anti-grid <strength>       Bayer grid suppression: 0.0-1.0 (default: 0.3)\n"
-"  --anti-grid-kernel <size>    Filter kernel size: 3 or 5 (default: 3)\n"
-"  --anti-grid-weights <c,s,x>  Kernel weights: centre,same,cross\n"
+"  --fusion <mode>              Bayer-to-mono method: adaptive (default) | direct\n"
+"  --fusion-sigma <f>           Adaptive fusion Gaussian sigma (default: 1.2)\n"
+"  --fusion-lo <f>              Adaptive: neutral threshold (default: 2.0)\n"
+"  --fusion-hi <f>              Adaptive: coloured threshold (default: 8.0)\n"
+"  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
+"  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
+"  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
 "                               (default: 0.50,0.15,0.05)\n"
 "  --clip <mode>                Highlight handling: clamp (default) | scale\n"
 "  --output-bits <n>            Output bit depth: 16 (default) | 8\n"
@@ -334,6 +343,56 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             opts.custom_weights[2] = w[2];  // B
             opts.custom_weights[3] = w[1];  // G2 = G
             opts.has_custom_weights = true;
+            continue;
+        }
+        if (arg == "--fusion") {
+            const char* val = next_arg(argc, argv, i, "--fusion");
+            if (!val) return false;
+            if (std::strcmp(val, "adaptive") == 0)
+                opts.fusion = Options::FusionMode::adaptive;
+            else if (std::strcmp(val, "direct") == 0)
+                opts.fusion = Options::FusionMode::direct;
+            else {
+                std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
+                             " (use: adaptive, direct).\n", val);
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--fusion-sigma") {
+            const char* val = next_arg(argc, argv, i, "--fusion-sigma");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.adaptive_params.sigma_stats = std::strtof(val, &end);
+            if (end == val || opts.adaptive_params.sigma_stats <= 0.0f) {
+                std::fprintf(stderr, "Error: --fusion-sigma must be > 0.\n");
+                return false;
+            }
+            // Derive window_radius from sigma: >= ceil(2.5 * sigma)
+            opts.adaptive_params.window_radius = static_cast<int>(
+                std::ceil(2.5f * opts.adaptive_params.sigma_stats));
+            continue;
+        }
+        if (arg == "--fusion-lo") {
+            const char* val = next_arg(argc, argv, i, "--fusion-lo");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.adaptive_params.lo_threshold = std::strtof(val, &end);
+            if (end == val || opts.adaptive_params.lo_threshold < 0.0f) {
+                std::fprintf(stderr, "Error: --fusion-lo must be >= 0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--fusion-hi") {
+            const char* val = next_arg(argc, argv, i, "--fusion-hi");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.adaptive_params.hi_threshold = std::strtof(val, &end);
+            if (end == val || opts.adaptive_params.hi_threshold < 0.0f) {
+                std::fprintf(stderr, "Error: --fusion-hi must be >= 0.\n");
+                return false;
+            }
             continue;
         }
         if (arg == "--anti-grid") {
@@ -633,18 +692,33 @@ int main(int argc, char* argv[])
     }
 
     // Stage 7: Bayer-to-mono conversion
-    auto mono = raw_mono::bayer_to_mono(buf,
-                                        opts.anti_grid,
-                                        opts.anti_grid_kernel,
-                                        opts.ag_centre_w,
-                                        opts.ag_same_w,
-                                        opts.ag_cross_w);
+    raw_mono::MonoImage mono;
+    if (opts.fusion == Options::FusionMode::adaptive) {
+        mono = raw_mono::bayer_to_mono_adaptive(buf, opts.adaptive_params);
+        if (opts.verbose) {
+            std::printf("  Fusion:     adaptive (sigma=%.1f, lo=%.1f, hi=%.1f,"
+                        " radius=%d)\n",
+                        opts.adaptive_params.sigma_stats,
+                        opts.adaptive_params.lo_threshold,
+                        opts.adaptive_params.hi_threshold,
+                        opts.adaptive_params.window_radius);
+        }
+    } else {
+        mono = raw_mono::bayer_to_mono(buf,
+                                       opts.anti_grid,
+                                       opts.anti_grid_kernel,
+                                       opts.ag_centre_w,
+                                       opts.ag_same_w,
+                                       opts.ag_cross_w);
+        if (opts.verbose) {
+            std::printf("  Fusion:     direct (anti-grid=%.2f, kernel=%d, "
+                        "weights=%.2f,%.2f,%.2f)\n",
+                        opts.anti_grid, opts.anti_grid_kernel,
+                        opts.ag_centre_w, opts.ag_same_w, opts.ag_cross_w);
+        }
+    }
 
     if (opts.verbose) {
-        std::printf("  Anti-grid:  strength=%.2f, kernel=%d, "
-                    "weights=%.2f,%.2f,%.2f\n",
-                    opts.anti_grid, opts.anti_grid_kernel,
-                    opts.ag_centre_w, opts.ag_same_w, opts.ag_cross_w);
         std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
                     mono.width, mono.height, opts.output_bits,
                     opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
