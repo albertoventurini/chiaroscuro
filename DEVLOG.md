@@ -779,6 +779,26 @@ noise equalisation). Use these as a baseline when evaluating algorithm changes.
 | hf_rms_flat | 3.883 | |
 | cb_at_edges | 0.0001 | No CB at edges |
 
+### Algorithm variant ranking (Olympus E-M10, ISO 200, full frame)
+
+All variants from `temp/mono-comparison/normalized/`. Ranked by overall
+quality balance (low CB + high sharpness + clean edges).
+
+| Rank | Variant | cb/hf | p99 sharp | hf_rms_edges | Notes |
+|------|---------|-------|-----------|--------------|-------|
+| 1 | `_v2` / `_mono` / `_no_noise_profile*` | 0.0099 | 69.9 | 6.98 | Current best — identical output |
+| 2 | `_denoise_0` / `_no_noise` | 0.0186 | 69.6 | 6.87 | No noise EQ, no noise-aware thresholds |
+| 3 | `_adaptive_v3` | 0.0267 | 69.2 | 6.78 | base_blend=0.15 — costs sharpness for no real CB gain |
+| 4 | `_denoise_0_5` / `_noise_profile_new` | 0.0172 | 64.5 | 6.45 | Noise EQ with noise-aware thresholds — smooths more |
+| 5 | `_denoise` | 0.0142 | 60.2 | 6.24 | Strongest denoising — lowest sharpness |
+| 6 | `_adaptive` (original) | 0.0164 | 52.5 | 3.58 | Pre-rewrite — blurry (the 3 bugs) |
+| 7 | `_direct` | 0.0210 | 73.4 | 15.1 | Sharpest but has real CB artifacts + noise |
+
+**Note:** `_v2` and `_mono` are metrically identical (all metrics match to 4th
+decimal place). The file size difference (5.6 MB vs 3.6 MB) is due to different
+JPEG quality settings: `_v2` was encoded at ~q98-99 (quant table sum=151),
+`_mono` at the current default q92 (quant table sum=592).
+
 ## 2026-02-09 — Noise profile support (3 parts)
 
 ### Problem
