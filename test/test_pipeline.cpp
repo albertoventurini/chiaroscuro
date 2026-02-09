@@ -858,7 +858,9 @@ static void test_adaptive_base_blend_reduces_grid()
         }
 
     auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf);  // base_blend=0.15
+    raw_mono::AdaptiveFusionParams params;
+    params.base_blend = 0.15f;  // explicitly test base blend feature
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, params);
 
     // Compare variation in a 2×2 interior block — adaptive should have
     // less pixel-to-pixel variation (grid suppressed by base blend).

@@ -156,7 +156,6 @@ static void print_help(const char* prog)
 "  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
-"  --base-blend <f>             Adaptive: base grid suppression 0-1 (default: 0.15)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"

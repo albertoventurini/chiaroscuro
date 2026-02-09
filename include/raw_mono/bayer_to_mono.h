@@ -69,7 +69,7 @@ struct AdaptiveFusionParams {
     float lo_threshold   = 0.05f;  // colour_strength below → base blend only
     float hi_threshold   = 0.20f;  // colour_strength above → full suppression
     float grid_suppress  = 0.5f;   // Additional cross-channel blend for colour (0–1)
-    float base_blend     = 0.15f;  // Always-on base grid suppression (0–1)
+    float base_blend     = 0.0f;   // Always-on base grid suppression (0–1)
     float epsilon        = 1e-6f;  // Numerical stability term
 };
 

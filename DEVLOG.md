@@ -683,3 +683,72 @@ while preserving ~100% of all lower-frequency detail (real image content).
 This targets exactly the frequency band where the grid artifact lives.
 
 Added `--base-blend` CLI option. Set to 0 for pure direct readout behavior.
+
+### Fourth revision: revert base_blend default to 0
+
+Quantitative comparison of all algorithm variants using `compare_images.py`
+revealed that `base_blend=0.15` (v3) was strictly worse than `base_blend=0`
+(v2) on every metric except flat-area smoothness:
+
+| Metric         | v2 (base=0) | v3 (base=0.15) |
+|----------------|-------------|----------------|
+| cb/hf          | 0.0098      | 0.0266         |
+| nyquist%       | 0.000057    | 0.000438       |
+| p99 sharpness  | 69.72       | 69.03          |
+| hf_rms_edges   | 7.400       | 7.044          |
+
+Both are effectively checkerboard-free (darktable with visible artifacts scores
+0.80 cb/hf vs our 0.01). The base blend was costing edge fidelity without
+meaningful benefit. Reverted default to `base_blend=0`. The `--base-blend`
+option remains available for experimentation.
+
+## Comparison script: compare_images.py
+
+Added `compare_images.py` in the project root for quantitative image comparison.
+Used to evaluate algorithm variants and tune CLI parameters.
+
+### What it measures
+
+- **Checkerboard artifacts:** global CB correlation, CB-to-HF ratio, Nyquist
+  corner energy in the 2D FFT. Higher values mean more checkerboard.
+- **Noise:** standard deviation in the 20 flattest 8×8 blocks (avoids edges
+  and texture biasing the measurement).
+- **Sharpness:** gradient magnitude percentiles (mean, p90, p99). Mean captures
+  overall HF energy (dominated by noise in flat areas). P90/p99 capture real
+  edge acutance.
+- **Frequency spectrum:** LF/MF/HF power distribution from 2D FFT.
+- **Edge-region analysis:** HF RMS and CB component measured separately at
+  strong edges (top 10% gradient) and flat areas, using the first image as
+  the edge reference.
+
+### Usage
+
+```bash
+# Compare all images in a directory
+python3 compare_images.py /path/to/images/
+
+# Compare specific files
+python3 compare_images.py image_a.jpg image_b.jpg image_c.png
+
+# Focus on a crop region (x,y,w,h)
+python3 compare_images.py --crop 1200,800,400,400 img1.jpg img2.jpg
+```
+
+### Typical workflow for algorithm tuning
+
+1. Generate outputs with different parameters:
+   ```bash
+   ./build/raw-mono --jpeg -o out_a.jpg test/samples/olympus_em10.ORF
+   ./build/raw-mono --jpeg --base-blend 0.2 -o out_b.jpg test/samples/olympus_em10.ORF
+   ```
+2. Run the comparison:
+   ```bash
+   python3 compare_images.py out_a.jpg out_b.jpg
+   ```
+3. Key metrics to watch:
+   - **cb/hf < 0.01** → no visible checkerboard
+   - **p99 sharpness** → higher is sharper (compare relative to direct readout)
+   - **hf_rms_edges** → higher means more edge detail preserved
+   - **hf_rms_flat** → lower means smoother flat areas (noise suppressed)
+4. Use `--crop` to zoom into regions of interest (e.g. high-contrast edges,
+   coloured subjects, flat sky).
