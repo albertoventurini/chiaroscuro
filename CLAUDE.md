@@ -21,6 +21,7 @@ lives.
 ## Plan File
 - **Always read `PLAN.md` before starting any implementation task.** It contains the full pipeline design, algorithms, API details, and references.
 - **Update `PLAN.md` after completing each task.** Mark the corresponding checklist item as `[x]` and note any design changes that emerged during implementation.
+- **Compact completed stages.** Once a stage is implemented, collapse its detailed algorithm/pseudocode to a 3–6 line summary: purpose in one sentence, pointer to source file, and only critical notes that affect future work (gotchas, parameter tables referenced elsewhere). The code is the source of truth for completed work.
 - If a task reveals that the plan needs revision (new gotcha, changed approach, additional step), update the relevant section of `PLAN.md` — not just the checklist.
 
 ## Dev Log
@@ -31,8 +32,17 @@ lives.
 - All implementation tasks in the roadmap (PLAN.md §8) are independent unless an explicit dependency is noted.
 - Two tracks exist: "upstream" (stages 1–7, RAW → MonoImage) and "JPEG pipeline" (scene-referred and display-referred processing → JPEG). They can be mixed and matched freely.
 - Never assume a task must wait for another. If a module needs a utility (e.g. clarity needs Gaussian blur), that dependency is noted in the task — but no other ordering is imposed.
-- See `doc/JPEG_PIPELINE_PLAN.md` for detailed JPEG pipeline design.
-- See `doc/JPEG_PIPELINE_RESEARCH.md` for research (film stocks, algorithms, references).
+
+## Documentation (`doc/`)
+- `doc/` contains reference material and task specifications for specific features.
+- **Do NOT read files in `doc/` during general codebase exploration.** They are
+  large research/design documents (1,000+ lines each) and reading them wastes
+  context. Only read a specific `doc/` file when the current task explicitly
+  references it (e.g. a PLAN.md roadmap item links to a task spec).
+- Key docs (read only when needed for the relevant task):
+  - `doc/JPEG_PIPELINE_PLAN.md` — detailed JPEG pipeline design
+  - `doc/JPEG_PIPELINE_RESEARCH.md` — research (film stocks, algorithms, references)
+  - `doc/TASK_*.md` — self-contained task specifications for individual features
 
 ## Code Style
 - C++17. Prefer clarity over cleverness.

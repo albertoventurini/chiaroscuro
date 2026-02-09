@@ -81,41 +81,11 @@ Linear DNG that can be developed further in darktable or any DNG-compatible tool
 
 ## 3. Processing Pipeline — Detailed Design
 
-### Stage 1: RAW Import (LibRaw)
+### Stage 1: RAW Import (implemented)
 
-**Purpose:** Read the raw sensor data and camera metadata from any supported camera.
-
-**Implementation:**
-- Use LibRaw C++ API: `open_file()` → `unpack()`.
-- Do NOT call `dcraw_process()` — we take the raw data and run our own pipeline.
-- Access raw Bayer data via `imgdata.rawdata.raw_image` (single array, one value
-  per pixel, in Bayer mosaic pattern).
-
-**Metadata to extract:**
-
-| Field | LibRaw path | Purpose |
-|-------|-------------|---------|
-| Image dimensions | `imgdata.sizes.raw_width`, `raw_height` | Array size |
-| Active area | `imgdata.sizes.top_margin`, `left_margin`, `width`, `height` | Usable sensor area (excludes masked/dark pixels) |
-| CFA pattern | `imgdata.idata.cdesc`, `COLOR(row,col)` | Identifies R/G/B/G2 at each position |
-| Black levels | `imgdata.color.black` + `imgdata.color.cblack[]` | Per-channel dark current baseline |
-| White level | `imgdata.color.maximum` | Sensor saturation point |
-| WB multipliers | `imgdata.color.cam_mul[]` or `pre_mul[]` | Per-channel gain for neutral response |
-| Linearisation table | `imgdata.color.curve[]` | ADC non-linearity correction (if present) |
-| Camera model | `imgdata.idata.make`, `model` | EXIF preservation, noise profiling |
-| ISO | `imgdata.other.iso_speed` | EXIF preservation |
-| Exposure time | `imgdata.other.shutter` | EXIF preservation |
-| Aperture | `imgdata.other.aperture` | EXIF preservation |
-| Focal length | `imgdata.other.focal_len` | EXIF preservation |
-| Timestamp | `imgdata.other.timestamp` | EXIF preservation |
-
-**Notes:**
-- `cam_mul[]` is "as shot" white balance (from camera metering).
-- `pre_mul[]` is daylight white balance (a sensible default).
-- For monochrome purposes, either works — we're normalising channel gains, not
-  correcting colour cast.
-- Use `cam_mul[]` with `use_camera_wb=1` as the default (respects the photographer's
-  intent), with `pre_mul[]` as fallback.
+Read raw sensor data and camera metadata via LibRaw (`open_file()` → `unpack()`).
+Extracts Bayer mosaic, black/white levels, WB multipliers, CFA pattern, and EXIF.
+See `src/raw_import.cpp`.
 
 
 ### Stage 2: Defect Correction
@@ -143,177 +113,54 @@ accept an external defect map (some cameras provide one).
 in-camera defect correction. Add in phase 2.
 
 
-### Stage 3: Black Level Subtraction
+### Stage 3: Black Level Subtraction (implemented)
 
-**Purpose:** Remove the sensor's dark current baseline so that 0 = no light.
-
-**Algorithm:**
-```
-For each pixel i:
-    channel = CFA_color_at(row, col)    // 0=R, 1=G, 2=B, 3=G2
-    black = imgdata.color.black + imgdata.color.cblack[channel]
-    pixel[i] = raw[i] - black
-    pixel[i] = max(pixel[i], 0.0)       // clamp negatives
-```
-
-**Output:** Convert to 32-bit float at this point. All subsequent processing is
-in floating-point.
-
-**Notes:**
-- `cblack[]` is a per-channel correction on top of the base `black` value.
-- Some cameras have a more complex `cblack` array (per-row or pattern-based).
-  For the MVP, use the simple per-channel form. LibRaw's `subtract_black()`
-  can be used as reference, but we want to do it ourselves for full control.
-- Black levels can be overridden via `--black-level` (global) or
-  `--black-level-ch` (per-channel) for cameras with inaccurate metadata,
-  or for creative shadow manipulation.
+Per-channel dark current subtraction, converting to 32-bit float. Supports
+CLI override via `--black-level` / `--black-level-ch`. See `src/pipeline.cpp`.
 
 
-### Stage 4: Linearisation
+### Stage 4: Linearisation (implemented)
 
-**Purpose:** Correct non-linear ADC response curves so pixel values are linearly
-proportional to photon count.
+Applies linearisation LUT (if present) to correct non-linear ADC response.
+No-op for most cameras. See `src/pipeline.cpp`.
 
-**Algorithm:**
-```
-If linearisation_table exists:
-    For each pixel i:
-        pixel[i] = linearisation_table[pixel[i]]
-    For each channel ch:
-        black_level[ch] = linearisation_table[black_level[ch]]
-    white_level = linearisation_table[white_level]
-```
-
-**Notes:**
-- Many cameras are already linear — this is a no-op for them.
-- LibRaw provides `imgdata.color.curve[]` if a table exists.
-- After this stage, pixel values are in linear light: doubling photons = doubling
-  the value.
-
-**Processing order — linearise BEFORE black subtraction:**
-
-The DNG specification (Chapter 5, "Mapping Raw Values to Linear Reference
-Values") defines the order as: apply LinearizationTable first, then subtract
-BlackLevel.  This is also the physically correct order: the sensor's dark
-current passes through the same (possibly non-linear) ADC as the photon
-signal, so both the pixel values and the black level must be linearised
-before subtraction makes sense.  For a non-linear LUT `L`:
-
-```
-L[raw - black] ≠ L[raw] - L[black]
-```
-
-Therefore `linearise()` must transform pixel data, black levels, AND white
-level through the LUT — keeping everything in the same domain.
-
-Although the PLAN numbers this as "stage 4" (after stage 3 black subtraction),
-the implementation calls `linearise()` first.  The stage numbers reflect
-conceptual ordering in the pipeline description, not execution order.
-
-**Note on LibRaw's `color.curve[]`:**
-
-LibRaw documents `color.curve[]` as "Camera tone curve. May be read from file
-as is, or calculated, depending on file format."  For DNG inputs this is the
-LinearizationTable tag; for proprietary RAW formats it may be an ADC
-correction curve, an output tone curve, or identity.  LibRaw's own recommended
-pipeline (`subtract_black()` → `scale_colors()` → demosaic) does not include
-applying `curve[]` at all — their `dcraw_process()` uses it as an output
-curve late in the pipeline.  In practice, `raw_image` from `unpack()` is
-already linearised for virtually all cameras (LibRaw handles ADC correction
-internally during unpacking), so our `linearise()` is almost always a no-op.
-We keep it as a safety net for the rare case where a non-identity curve is
-present after `unpack()`.
+**Execution order gotcha:** Despite the stage numbering, `linearise()` runs
+BEFORE `subtract_black()`. The DNG spec requires linearisation first because
+`L[raw - black] ≠ L[raw] - L[black]`. The LUT transforms pixel data, black
+levels, AND white level.
 
 
-### Stage 5: Channel Normalisation
+### Stage 5: Channel Normalisation (implemented)
 
-**Purpose:** Equalise the gain across R, G, B, G2 channels so that a neutral
-grey scene produces equal values in all channels. This is the prerequisite for
-treating all Bayer pixels as comparable luminance estimates.
+Equalise per-channel gain so neutral grey produces equal values across all CFA
+channels. Normalise so `min(multiplier) = 1.0` to avoid amplifying noise.
+See `src/pipeline.cpp`.
 
-**Algorithm:**
-```
-// Normalise WB multipliers so minimum = 1.0
-scale = min(cam_mul[0], cam_mul[1], cam_mul[2], cam_mul[3])
-norm_mul[c] = cam_mul[c] / scale    for c in {R, G, B, G2}
+**WB modes** (referenced by CLI and future tasks):
+- `camera` (default): `cam_mul[]` — respects photographer's intent.
+- `daylight`: `pre_mul[]` — fixed reference illuminant.
+- `none`: skip normalisation (raw channel gains preserved).
+- Custom: `--wb-multipliers R,G,B,G2`.
+- Normalisation method: `--normalise-method min|green`.
 
-For each pixel i:
-    channel = CFA_color_at(row, col)
-    pixel[i] = pixel[i] * norm_mul[channel]
-```
-
-**Notes:**
-- After normalisation, a neutral 18% grey card would produce equal values at
-  every pixel regardless of CFA colour.
-- Coloured subjects will still produce different values under different filters.
-  This is expected and is what gives the virtual colour filter its effect.
-- We normalise so that `min(multiplier) = 1.0` to avoid unnecessarily scaling
-  up noise. The minimum-gain channel stays as-is; others are boosted to match.
-- Alternative normalisation method: `green` — scale so green channel = 1.0
-  (conventional in colour processing). Selectable via `--normalise-method`.
-
-**Configurable WB modes:**
-- `camera` (default): use `cam_mul[]` — respects photographer's intent.
-- `daylight`: use `pre_mul[]` — a fixed reference illuminant.
-- `none`: skip channel normalisation entirely. Raw channel gains are preserved.
-  Useful for debugging or seeing the sensor's native spectral response.
-- Custom: `--wb-multipliers R,G,B,G2` overrides all of the above with
-  user-specified gain values.
-
-**Bayer-pattern noise concern:** Channel normalisation amplifies noise
-differently per channel. If the red multiplier is 2.0× and green is 1.0×, then
-red pixels carry 2× the noise amplitude after normalisation. In the final
-monochrome image this creates a subtle checkerboard/grid noise texture at pixel
-level — a Bayer-pattern noise artifact distinct from normal image noise.
-Downstream tools (darktable, etc.) cannot fix this because they don't know
-the CFA layout of the original sensor — they only see a flat monochrome image.
-
-**Mitigation:** Stage 5.5 — Per-channel noise variance equalisation (implemented).
-See Stage 5.5 below.
+**Note:** Differential WB amplification creates Bayer-pattern noise; mitigated
+by Stage 5.5 (noise equalisation).
 
 
-### Stage 5.5: Per-Channel Noise Equalisation
+### Stage 5.5: Per-Channel Noise Equalisation (implemented)
 
-**Purpose:** Attenuate excess noise on WB-amplified channels so the mono output
-has a spatially uniform noise floor. Not full denoising — just channel equalisation.
-
-**Dependencies:** Requires a matching noise profile from darktable's
-`noiseprofiles.json` (Poisson-Gaussian model: `var(x) = a[ch]*x + b[ch]`).
-Uses the noise profile parser to match camera make+model and interpolate ISO.
-
-**Algorithm:**
-1. At mid-tone (x=0.18 normalised), compute noise stddev per channel:
-   `sigma[ch] = sqrt(a[ch]*0.18 + b[ch]) * eff_gain[ch]`
-2. Target = min sigma across channels (typically green).
-3. Attenuation: `atten[ch] = min(target/sigma[ch], 1.0)` — never amplifies.
-4. For each pixel with CFA channel `ch` where `atten[ch] < 1.0`:
-   local_mean from 4 same-channel neighbours at distance 2;
-   `output = local_mean + atten[ch] * (pixel - local_mean)`.
-5. Border pixels (within 2 of edge): unchanged.
-
-Uses WB gains only (not filter weights) because filter weights are a creative
-choice while WB gains are a technical correction introducing unwanted disparity.
-
-**Pipeline position:** After `normalise_channels()`, before `apply_colour_filter()`.
-
-**CLI:** `--noise-eq <strength>` (default 1.0), `--no-noise-eq` to disable.
+Attenuate excess noise on WB-amplified channels using darktable noise profiles.
+Blends toward same-channel local mean with per-channel attenuation factors.
+CLI: `--noise-eq <strength>`, `--no-noise-eq`. See `src/pipeline.cpp`.
 
 
-### Stage 6: Virtual Colour Filter
+### Stage 6: Virtual Colour Filter (implemented)
 
-**Purpose:** Apply user-specified per-channel weights to control how scene colours
-map to grey tones. This is the digital equivalent of shooting B&W film with a
-coloured glass filter (red filter darkens skies, orange filter enhances skin
-tones, etc.).
+Per-channel weights applied in the Bayer domain (before mono conversion) to
+control how scene colours map to grey tones. See `src/pipeline.cpp` and
+`include/raw_mono/filters.h`.
 
-**Algorithm:**
-```
-For each pixel i:
-    channel = CFA_color_at(row, col)
-    pixel[i] = pixel[i] * filter_weight[channel]
-```
-
-**Preset filters:**
+**Preset filters** (quick reference):
 
 | Filter      | R    | G    | B    | Photographic effect |
 |-------------|------|------|------|---------------------|
@@ -325,167 +172,25 @@ For each pixel i:
 | Blue #47    | 0.30 | 0.60 | 2.00 | Bright skies, dark foliage, ethereal |
 | IR (approx) | 2.50 | 0.50 | 0.10 | Simulates infrared: white foliage, black sky |
 
-**Notes:**
-- Weights are applied BEFORE the Bayer-to-mono conversion, so they affect which
-  pixels contribute more to the final luminance.
-- The neutral filter (1.0, 1.0, 1.0) means "equal contribution from all channels"
-  — this already gives a luminance response that differs from standard L* conversion
-  because it equally weights all Bayer positions (50% green, 25% red, 25% blue
-  by pixel count).
-- Users can also specify arbitrary weights via CLI flags.
-- These preset values are starting points — they'll need tuning against real
-  images to match the visual character of real glass filters on B&W film.
+CLI: `--filter <name>` or `--weights R,G,B`.
 
 
 ### Stage 7: Bayer-to-Mono Conversion (Core Innovation)
 
-**Purpose:** Fuse the gain-normalised, filter-weighted Bayer pixels into a single
-monochrome channel at full sensor resolution. This is the stage that differentiates
-this tool from "develop colour then desaturate."
+Fuse gain-normalised, filter-weighted Bayer pixels into a single monochrome
+channel at full sensor resolution. See `src/bayer_to_mono.cpp`.
 
-Three levels of sophistication, implemented progressively:
+#### Level 1 — Direct Readout (implemented)
 
-#### Level 1 — Direct Readout (MVP)
+Direct pixel passthrough — each normalised/weighted pixel is already a luminance
+estimate. Optional light anti-grid filter. See `src/bayer_to_mono.cpp`.
 
-Simply take each pixel value at its native position. After channel normalisation
-and filter weighting, every pixel is already a luminance estimate. Output the
-full-resolution single-channel image directly.
+#### Level 2 — Adaptive Local Fusion (implemented)
 
-```
-mono[row][col] = pixel[row][col]    // already normalised and weighted
-```
-
-**Pros:** Maximum resolution. Zero interpolation. Extremely simple. Fast.
-**Cons:** On strongly coloured subjects, adjacent pixels with different CFA
-colours will have different values even after normalisation, creating a subtle
-Bayer-pattern grid texture. For weakly-coloured or neutral subjects (which is
-much of the tonal range in most photographs), this is negligible.
-
-**Mitigation:** A very light low-pass filter at the Nyquist frequency of the
-Bayer pattern (essentially a 3×3 or 5×5 weighted average that blends adjacent
-different-channel pixels) can suppress the grid without meaningful resolution loss.
-
-```
-// Optional: light anti-grid filter
-// Gaussian-weighted 3×3 or 5×5 centred on each pixel
-// Weights: centre=0.5, same-channel neighbours=0.15, cross-channel=0.05
-// Kernel size selectable via --anti-grid-kernel (3 or 5)
-// Weights configurable via --anti-grid-weights <centre,same,cross>
-```
-
-The kernel weights are the most interesting knob here. The ratio between
-`same` and `cross` controls how much cross-channel blending happens — high
-`cross` weight reduces grid artifacts but softens colour transitions; low
-`cross` preserves the spectral character of each pixel.
-
-This is sufficient for the MVP. With the neutral filter on typical photographs
-(landscapes, portraits, street), the results should already be noticeably sharper
-than colour-demosaic-then-desaturate.
-
-#### Level 2 — Adaptive Local Fusion (Phase 2)
-
-Suppress the Bayer-pattern grid artifact using edge-directed cross-channel
-blending, with intensity adapted to local colour content. A base blend level
-suppresses the ever-present base grid (small inter-channel residuals after WB),
-while additional adaptive suppression ramps up in coloured areas where the grid
-is stronger. Edge-directed weighting preserves detail at all blend levels.
-
-Theoretical basis: Alleysson et al. (2005) proved that a Bayer CFA image
-decomposes into a full-resolution baseband luminance L = 0.25R + 0.5G + 0.25B
-plus chrominance components modulated at Nyquist. In neutral areas the
-chrominance vanishes and all pixels are pure luminance samples. In coloured
-areas the chrominance corrupts the luminance estimate — adaptive fusion handles
-both cases optimally. See `doc/BAYER_TO_MONO_RESEARCH.md` for full references.
-
-**Input:** `ProcessingBuffer` (after stages 3–6: black sub, linearisation,
-channel normalisation, virtual colour filter). Each pixel is a 32-bit float
-luminance estimate. CFA position known via `buf.cfa_color(row, col)`.
-
-**Output:** `MonoImage` at full sensor resolution (one output pixel per input
-pixel).
-
-##### Step 1: Local 2×2 Bayer cell colour estimate
-
-For each pixel (r, c), extract the R, G, B, G2 values from the 2×2 RGGB cell
-containing this pixel (aligned to even row/col boundaries). All 4 pixels are
-within 1 pixel of each other — a sharp spatial edge does NOT create a false
-colour signal because the cell sees the same luminance for all channels.
-
-```
-r0 = r & ~1     // even-aligned row
-c0 = c & ~1     // even-aligned col
-ch_val[cfa_color(r0,   c0)]   = buf[r0][c0]
-ch_val[cfa_color(r0,   c0+1)] = buf[r0][c0+1]
-ch_val[cfa_color(r0+1, c0)]   = buf[r0+1][c0]
-ch_val[cfa_color(r0+1, c0+1)] = buf[r0+1][c0+1]
-
-green = 0.5 * (ch_val[G] + ch_val[G2])
-cm[3] = { ch_val[R], green, ch_val[B] }
-```
-
-**Why 2×2 instead of a large Gaussian window:** A large statistics window
-(e.g. 7×7 Gaussian-weighted means) suffers from edge contamination — near a
-sharp neutral edge, different CFA channels sit at different column positions,
-so they sample different proportions of bright/dark pixels. This creates a
-false colour signal that triggers unwanted grid suppression (= edge blur).
-The 2×2 cell confines any edge contamination to at most 1 pixel on each side
-of the edge, and the edge-directed blend (Step 3) naturally handles that case.
-
-##### Step 2: Colour strength and blend weight
-
-```
-grand = (cm[R] + cm[G] + cm[B]) / 3
-colour_strength = max(|cm[i] - grand| for i in {R, G, B}) / (grand + epsilon)
-
-// smoothstep transition: 0 below lo, 1 above hi
-alpha = smoothstep(lo_threshold, hi_threshold, colour_strength)
-
-// Two-layer blend: base (always-on) + colour-adaptive
-blend = base_blend + (1 - base_blend) * alpha * grid_suppress
-
-// blend < 0.001 → direct readout (fast path when both layers are zero)
-```
-
-colour_strength measures the fractional deviation of the most extreme channel
-from the mean — 0 for neutral, large for saturated colour. This is independent
-of spatial texture and luminance level.
-
-##### Step 3: Edge-directed cross-channel blend (coloured path)
-
-When blend > 0, suppress the grid artifact by blending with cross-channel
-neighbours along edges.
-
-```
-// Same-channel gradients (distance 2) for direction detection:
-dH = |buf[r][c-2] - buf[r][c+2]|
-dV = |buf[r-2][c] - buf[r+2][c]|
-
-// Inverse-gradient weights: prefer blending along edges.
-wH = 1.0 / (dH + epsilon)
-wV = 1.0 / (dV + epsilon)
-
-// Cross-channel neighbours (distance 1) for grid suppression:
-cross_H = 0.5 * (buf[r][c-1] + buf[r][c+1])
-cross_V = 0.5 * (buf[r-1][c] + buf[r+1][c])
-
-cross_avg = (wH * cross_H + wV * cross_V) / (wH + wV)
-
-output[r][c] = (1 - blend) * buf[r][c] + blend * cross_avg
-```
-
-**Why cross-channel, not same-channel:** The grid artifact IS the alternating
-pattern of different CFA channels (R vs G or G vs B) at Nyquist frequency.
-Suppressing it requires averaging across channels — same-channel neighbours
-(distance 2) cannot cancel the inter-channel difference. The edge-directed
-weighting ensures blending follows edges rather than crossing them.
-
-##### Border handling
-
-Pixels within 2 rows/columns of the image edge use direct readout. The border
-is a negligible fraction of the image (4 pixels on each side for border=2 on a
-4640×3472 image = 0.2% of pixels).
-
-##### Summary of tunable parameters
+Edge-directed cross-channel blending adapted to local colour content. Uses 2×2
+Bayer cell colour metric, smoothstep transition, and edge-directed cross-channel
+neighbours. Includes noise-aware thresholds when a noise profile is available.
+See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -493,34 +198,9 @@ is a negligible fraction of the image (4 pixels on each side for border=2 on a
 | `grid_suppress` | 0.5 | Additional cross-channel blend for coloured areas (0–1) |
 | `lo_threshold` | 0.05 | colour_strength below this → base blend only |
 | `hi_threshold` | 0.20 | colour_strength above this → full suppression |
-| `epsilon` | 1e-6 | Numerical stability term |
 
-CLI: `--fusion direct|adaptive` (default: `adaptive`), `--base-blend`,
-`--grid-suppress`, `--fusion-lo`, `--fusion-hi`.
-
-##### Noise-aware thresholds (implemented)
-
-When a noise profile is available (from darktable's `noiseprofiles.json`), the
-fixed `lo_threshold`/`hi_threshold` are replaced with per-pixel noise-derived
-thresholds. For each 2×2 cell, the algorithm computes the expected variance of
-`(cm[i] - grand)` from the Poisson-Gaussian noise model, derives
-`lo = sigma_factor * sqrt(max_var_diff) / (grand + eps)`, and scales `hi`
-proportionally. This prevents the algorithm from misjudging noise as colour in
-dark areas and missing real colour in bright areas.
-
-CLI: `--noise-sigma <n>` (default 3.0), `--no-noise-profile` to disable.
-
-##### Key differences from colour demosaicing
-
-This is NOT a demosaic algorithm. Critical distinctions:
-- We are not reconstructing missing channels — every pixel already has a real
-  luminance measurement. We are *refining* it using neighbours.
-- Cross-channel blending is gated on local colour content: neutral areas get
-  zero filtering (preserving full detail), coloured areas get edge-directed
-  cross-channel blending (suppressing the grid artifact).
-- Edge direction is detected from same-channel gradients (2-pixel spacing,
-  clean spatial signal with no colour contamination).
-- The output is a single improved luminance estimate, not an RGB triplet.
+CLI: `--fusion direct|adaptive`, `--base-blend`, `--grid-suppress`,
+`--fusion-lo`, `--fusion-hi`, `--noise-sigma <n>`, `--no-noise-profile`.
 
 #### Level 3 — Frequency-Domain Fusion (Phase 3)
 
@@ -537,100 +217,16 @@ high-frequency detail. It's similar in spirit to how the best colour demosaicing
 algorithms work, but optimised for a luminance-only output.
 
 
-## 4. Output: Linear Monochrome DNG
+## 4. Output: Linear Monochrome DNG (implemented)
 
-### DNG File Structure
+Two-IFD DNG: IFD0 = thumbnail (NewSubFileType=1, 8-bit), SubIFD = main image
+(NewSubFileType=0, 16-bit). Key tags: DNGVersion 1.4, UniqueCameraModel,
+PhotometricInterpretation=1 (BlackIsZero), SamplesPerPixel=1. No CFA/ColorMatrix
+tags needed. EXIF copied via exiv2. See `src/dng_writer.cpp` and `src/metadata.cpp`.
 
-DNG is an extension of TIFF 6.0. A valid monochrome DNG has a two-IFD structure:
+CLI: `--clip clamp|scale`, `--output-bits 16|8`.
 
-```
-┌────────────────────────────────────────┐
-│ IFD 0 — Thumbnail / Preview           │
-│                                        │
-│   NewSubFileType = 1                   │
-│   ImageWidth / ImageLength = (small)   │
-│   BitsPerSample = 8                    │
-│   SamplesPerPixel = 1                  │
-│   PhotometricInterpretation = 1        │  ← BlackIsZero (grayscale)
-│   Compression = 1 (none) or 7 (JPEG)  │
-│                                        │
-│   DNGVersion = 1.4.0.0                │
-│   DNGBackwardVersion = 1.4.0.0        │
-│   UniqueCameraModel = "..."           │
-│   SubIFDs = [offset to IFD 1]         │
-│                                        │
-│   EXIF SubIFD (ISO, exposure, etc.)   │
-│                                        │
-│   [thumbnail pixel data]               │
-├────────────────────────────────────────┤
-│ IFD 1 (SubIFD) — Main Image           │
-│                                        │
-│   NewSubFileType = 0                   │
-│   ImageWidth / ImageLength = (full)    │
-│   BitsPerSample = 16                   │  ← 16-bit unsigned integer
-│   SamplesPerPixel = 1                  │
-│   PhotometricInterpretation = 1        │  ← BlackIsZero (grayscale)
-│   Compression = 1 (none) or 8 (deflate)│
-│                                        │
-│   [full resolution monochrome data]    │
-└────────────────────────────────────────┘
-```
-
-### Key DNG Tags
-
-| Tag | ID | Value | Notes |
-|-----|----|-------|-------|
-| DNGVersion | 0xC612 | 1.4.0.0 | Minimum for good compatibility |
-| DNGBackwardVersion | 0xC613 | 1.4.0.0 | Readers must support at least this |
-| UniqueCameraModel | 0xC614 | Original camera model | From LibRaw metadata |
-| NewSubFileType | 0x00FE | 0 (main) or 1 (thumbnail) | Identifies IFD purpose |
-| PhotometricInterpretation | 0x0106 | 1 (BlackIsZero) | Grayscale image |
-| SamplesPerPixel | 0x0115 | 1 | Single channel |
-| BitsPerSample | 0x0102 | 16 | 16-bit unsigned |
-| Compression | 0x0103 | 1 (none) or 8 (deflate) | Uncompressed for simplicity |
-| Orientation | 0x0112 | From original EXIF | Preserve rotation |
-
-**Output parameters:**
-- `--clip clamp` (default): pixels exceeding white level after normalisation
-  are hard-clipped to the maximum value.
-- `--clip scale`: the entire image is scaled so that the brightest pixel
-  maps to the maximum output value. Preserves highlight detail but reduces
-  overall output level.
-- `--output-bits 16` (default): 16-bit unsigned integer (0–65535). Standard
-  for linear DNG.
-- `--output-bits 8`: 8-bit output. Useful for quick previews, not for
-  production work.
-
-**What we do NOT need** (because it's monochrome, not raw mosaic):
-- No `CFAPattern` or `CFARepeatPatternDim`
-- No `ColorMatrix1/2` (no colour space conversion needed)
-- No `AsShotNeutral` or `AsShotWhiteXY`
-- No `BayerGreenSplit`
-
-### EXIF Preservation
-
-Copy key EXIF tags from the original RAW to the output DNG using **exiv2**:
-- Camera make/model
-- ISO, shutter speed, aperture, focal length
-- Date/time of capture
-- Lens model
-- GPS data (if present)
-
-This ensures darktable can still use camera-specific noise profiles and lens
-correction data.
-
-### How Darktable Handles This
-
-When darktable opens a monochrome DNG (`SamplesPerPixel=1`,
-`PhotometricInterpretation=1`):
-- It auto-detects it as monochrome
-- Demosaic module is disabled (nothing to demosaic)
-- White balance module is disabled (single channel)
-- Colour calibration is disabled
-- Flags the image with `darktable|mode|monochrome` tag
-- All luminance-based modules work normally: exposure, filmic/sigmoid, tone
-  equaliser, local contrast, noise reduction (using camera's ISO profile),
-  sharpening, etc.
+darktable auto-detects monochrome DNG and disables demosaic/WB/colour modules.
 
 
 ## 5. Dependencies
@@ -763,7 +359,9 @@ raw_monochrome/
 │   ├── test_pipeline.cpp    # Unit tests for pipeline stages
 │   └── samples/             # Sample RAW files for testing
 └── doc/
-    └── filters.md           # Documentation of filter presets
+    ├── filters.md           # Documentation of filter presets
+    ├── TASK_LUMINANCE_WEIGHTS.md    # Task: luminance-optimal channel weights from ColorMatrix
+    └── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
 ```
 
 
@@ -825,6 +423,30 @@ information that conventional colour-then-desaturate pipelines discard.
 - [ ] **Stage 2: Hot/dead pixel correction** — defect correction in the Bayer
   domain (comparing against same-channel neighbours) is strictly more correct
   than post-conversion correction.
+- [ ] **Luminance-optimal channel weights from ColorMatrix** — currently the
+  neutral filter weights all channels 1:1:1 after WB normalisation, but each
+  CFA channel carries different luminance content depending on its spectral
+  response. LibRaw provides `imgdata.color.cam_xyz[4][3]` (camera → XYZ
+  matrix); the Y row (row 1) directly encodes each channel's luminance
+  contribution for that specific sensor. Using these as fusion weights instead
+  of equal weighting gives physically correct luminance response, improves
+  tonal accuracy on coloured subjects, and implicitly down-weights noisier
+  channels. Can be a new `--normalise-method luminance` mode or the default
+  neutral behaviour. No calibration images needed — works for every camera
+  LibRaw supports. Applies to Stage 5 (normalisation) and/or Stage 7 (fusion
+  weighting). See `doc/TASK_LUMINANCE_WEIGHTS.md` for detailed design.
+- [ ] **Noise-variance-weighted Bayer-to-mono fusion** — in the adaptive fusion
+  (Stage 7 Level 2), all pixels currently contribute equally to the fused
+  output. Instead, weight each pixel's contribution by its inverse noise
+  variance: a red pixel at high ISO with 2× WB gain carries much more noise
+  than a green pixel and should contribute proportionally less. The per-channel
+  Poisson-Gaussian noise model (`var = a*signal + b`) is already available from
+  darktable's noise profiles and the WB effective gains. At each 2×2 cell,
+  compute per-channel weight `w[ch] = 1 / (a[ch]*signal + b[ch]) / gain[ch]²`,
+  normalise, and use in the cross-channel blend. Sensor+ISO specific;
+  leverages existing noise profile infrastructure. Biggest impact at high ISO
+  where channel noise disparity is largest. See `doc/TASK_NOISE_WEIGHTED_FUSION.md`
+  for detailed design.
 
 ### Priority 2 — Upstream Refinements
 
@@ -836,7 +458,14 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [ ] Pre-output noise reduction (wavelet-based, single channel)
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
-- [ ] Camera-specific tuning profiles
+- [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters
+  (`lo_threshold`, `hi_threshold`, `grid_suppress`, `base_blend`) are currently
+  generic. Different sensors produce different amounts of Bayer grid artifact
+  depending on CFA dye separation characteristics. Per-sensor tuning from
+  calibration images (neutral grey card, colour checker, high-contrast edges
+  at multiple ISOs) could optimise these thresholds. Lower priority than the
+  ColorMatrix and noise-weighted approaches above because those are
+  physics-based and automatic, while this requires manual calibration.
 
 ### Priority 3 — JPEG Pipeline & Convenience
 
