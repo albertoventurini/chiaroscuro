@@ -148,7 +148,72 @@ MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
             }
             float colour_strength = max_dev / (grand + eps);
 
-            float alpha = smoothstep(lo, hi, colour_strength);
+            // ── Noise-aware thresholds ──
+            // When a noise profile is available, replace the fixed lo/hi
+            // with per-pixel thresholds derived from noise variance.
+            float eff_lo = lo;
+            float eff_hi = hi;
+
+            if (params.noise_aware) {
+                const auto& na = *params.noise_aware;
+                const auto& coeff = na.coeffs;
+                float wl = na.raw_white_level;
+
+                // Map CFA channels 0-3 to RGB channels 0-2 (G2=3 → G=1)
+                auto cfa_to_rgb = [](int cfa) { return (cfa == 3) ? 1 : cfa; };
+
+                // Get CFA channels for the 4 pixels in this 2×2 cell
+                int cfa[4] = {
+                    buf.cfa_color(r0, c0),     buf.cfa_color(r0, c0 + 1),
+                    buf.cfa_color(r0 + 1, c0), buf.cfa_color(r0 + 1, c0 + 1)
+                };
+
+                // Per-channel variance in buffer domain
+                // x_norm = cm[ch] / (wl * eff_gain[cfa])
+                // var_buf = (a*x_norm + b) * (wl * g)^2
+                float var_buf[3] = {};
+                for (int i = 0; i < 3; ++i) {
+                    // Find CFA index for this RGB channel
+                    int cfa_idx = -1;
+                    for (int k = 0; k < 4; ++k) {
+                        if (cfa_to_rgb(cfa[k]) == i) { cfa_idx = cfa[k]; break; }
+                    }
+                    if (cfa_idx < 0) continue;  // shouldn't happen
+
+                    float g = na.eff_gain[cfa_idx];
+                    float x_norm = cm[i] / (wl * g + eps);
+                    x_norm = std::clamp(x_norm, 0.0f, 1.0f);
+                    float var_raw = static_cast<float>(
+                        coeff.a[i] * x_norm + coeff.b[i]);
+                    if (var_raw < 0.0f) var_raw = 0.0f;
+                    var_buf[i] = var_raw * (wl * g) * (wl * g);
+                }
+
+                // Variance of (cm[i] - grand) for each channel
+                // grand = (cm0 + cm1 + cm2)/3, so cm[i] - grand has variance:
+                //   (4/9)*var_buf[i] + (1/9)*sum(var_buf[j!=i])
+                float sum_var = var_buf[0] + var_buf[1] + var_buf[2];
+                float max_var_diff = 0.0f;
+                for (int i = 0; i < 3; ++i) {
+                    float vd = (4.0f / 9.0f) * var_buf[i]
+                             + (1.0f / 9.0f) * (sum_var - var_buf[i]);
+                    if (vd > max_var_diff) max_var_diff = vd;
+                }
+
+                // Threshold = sigma_factor * sigma / (grand + eps)
+                float noise_lo = na.sigma_factor
+                               * std::sqrt(max_var_diff) / (grand + eps);
+
+                // Clamp
+                noise_lo = std::clamp(noise_lo, 0.005f, 0.30f);
+                float noise_hi = noise_lo * (hi / (lo + eps));
+                noise_hi = std::clamp(noise_hi, noise_lo + 0.01f, 0.50f);
+
+                eff_lo = noise_lo;
+                eff_hi = noise_hi;
+            }
+
+            float alpha = smoothstep(eff_lo, eff_hi, colour_strength);
             float blend = base + (1.0f - base) * alpha * gs;
 
             if (blend < 0.001f) {

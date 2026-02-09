@@ -11,6 +11,7 @@
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
@@ -85,6 +86,14 @@ struct Options {
     enum class FusionMode { direct, adaptive };
     FusionMode fusion         = FusionMode::adaptive;
     raw_mono::AdaptiveFusionParams adaptive_params;
+
+    // Noise profile
+    const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
+    bool  noise_profile       = false;         // enable noise-aware processing
+    float noise_sigma         = 3.0f;          // threshold factor (1.0–6.0)
+
+    // Noise equalisation
+    float noise_eq            = 0.5f;          // 0.0 = off, 1.0 = full
 
     // Anti-grid (Level 1 / direct mode only)
     float anti_grid           = 0.3f;
@@ -165,6 +174,14 @@ static void print_help(const char* prog)
 "  -E, --baseline-exposure <EV> Additional DNG exposure offset (default: 0)\n"
 "                               Added on top of auto-computed WB compensation.\n"
 "                               Typical values: 1.5-2.5 for most cameras.\n"
+"\n"
+"NOISE (off by default, useful for high-ISO files):\n"
+"  --noise-profile [path]       Enable profiled noise reduction. Optional path to\n"
+"                               noiseprofiles.json (auto-detected if omitted).\n"
+"                               Enables noise-aware fusion thresholds and channel\n"
+"                               noise equalisation.\n"
+"  --noise-sigma <n>            Noise threshold factor (default: 3.0, range 1-6)\n"
+"  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
 "INFORMATION:\n"
 "  --info                       Print RAW metadata and exit (no conversion)\n"
@@ -507,6 +524,36 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             }
             continue;
         }
+        if (arg == "--noise-profile") {
+            opts.noise_profile = true;
+            // Optional path argument: use next arg if it doesn't look like a flag
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                opts.noise_profile_path = argv[++i];
+            }
+            continue;
+        }
+        if (arg == "--noise-sigma") {
+            const char* val = next_arg(argc, argv, i, "--noise-sigma");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.noise_sigma = std::strtof(val, &end);
+            if (end == val || opts.noise_sigma < 1.0f || opts.noise_sigma > 6.0f) {
+                std::fprintf(stderr, "Error: --noise-sigma must be 1.0-6.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--noise-eq") {
+            const char* val = next_arg(argc, argv, i, "--noise-eq");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.noise_eq = std::strtof(val, &end);
+            if (end == val || opts.noise_eq < 0.0f || opts.noise_eq > 1.0f) {
+                std::fprintf(stderr, "Error: --noise-eq must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
 
         // ── Positional argument (input file) ──
         if (arg[0] == '-') {
@@ -642,6 +689,7 @@ int main(int argc, char* argv[])
 
     // Stage 3: Black level subtraction
     auto buf = raw_mono::subtract_black(img);
+    const float raw_white_level = buf.white_level;  // before WB/filter gains
 
     if (opts.verbose) {
         std::printf("  Black sub:  levels R=%.0f G=%.0f B=%.0f G2=%.0f,"
@@ -682,6 +730,67 @@ int main(int argc, char* argv[])
         std::printf("  WB:         none (skipped)\n");
     }
 
+    // Stage 5.5: Per-channel noise equalisation
+    // Applied after WB normalisation, before colour filter.
+    // Uses WB gains only (not filter weights).
+    if (opts.noise_profile && opts.noise_eq > 0.0f && wb_applied) {
+        auto np = raw_mono::match_noise_profile(
+            img.make, img.model, img.iso, opts.noise_profile_path);
+
+        if (np.found) {
+            raw_mono::NoiseEqParams neq;
+            neq.coeffs = np.coeffs;
+            neq.raw_white_level = raw_white_level;
+            neq.strength = opts.noise_eq;
+
+            // WB gains only (not filter weights)
+            float divisor = 1.0f;
+            switch (opts.norm_method) {
+            case raw_mono::NormMethod::min_gain:
+                divisor = wb[0];
+                for (int c = 1; c < 4; ++c)
+                    if (wb[c] > 0.0f && wb[c] < divisor) divisor = wb[c];
+                break;
+            case raw_mono::NormMethod::green:
+                divisor = wb[1];
+                if (divisor <= 0.0f) divisor = wb[3];
+                break;
+            }
+            for (int c = 0; c < 4; ++c)
+                neq.eff_gain[c] = wb[c] / divisor;
+
+            raw_mono::equalise_channel_noise(buf, neq);
+
+            if (opts.verbose) {
+                // Show attenuation factors for user info
+                auto cfa_to_rgb = [](int cfa) { return (cfa == 3) ? 1 : cfa; };
+                float sigma[4];
+                for (int c = 0; c < 4; ++c) {
+                    int rgb = cfa_to_rgb(c);
+                    double var = neq.coeffs.a[rgb] * 0.18 + neq.coeffs.b[rgb];
+                    if (var < 0.0) var = 0.0;
+                    sigma[c] = static_cast<float>(std::sqrt(var)) * neq.eff_gain[c];
+                }
+                float target = sigma[0];
+                for (int c = 1; c < 4; ++c)
+                    if (sigma[c] < target) target = sigma[c];
+                float atten[4];
+                for (int c = 0; c < 4; ++c)
+                    atten[c] = (sigma[c] > 0.0f) ? std::min(target / sigma[c], 1.0f) : 1.0f;
+
+                std::printf("  Noise EQ:   strength=%.1f, atten R=%.3f G=%.3f B=%.3f G2=%.3f\n",
+                            opts.noise_eq, atten[0], atten[1], atten[2], atten[3]);
+            }
+        } else if (opts.verbose) {
+            std::printf("  Noise EQ:   no profile found, skipping\n");
+        }
+    } else if (opts.verbose) {
+        if (!opts.noise_profile)
+            std::printf("  Noise EQ:   disabled (no --noise-profile)\n");
+        else if (!wb_applied)
+            std::printf("  Noise EQ:   skipped (no WB applied)\n");
+    }
+
     // Stage 6: Virtual colour filter
     const float* filter_weights = opts.has_custom_weights
         ? opts.custom_weights
@@ -701,17 +810,79 @@ int main(int argc, char* argv[])
         }
     }
 
+    // ── Noise profile lookup ──
+    raw_mono::NoiseAwareParams noise_aware;
+    bool noise_profile_loaded = false;
+
+    if (opts.noise_profile && opts.fusion == Options::FusionMode::adaptive) {
+        auto np = raw_mono::match_noise_profile(
+            img.make, img.model, img.iso, opts.noise_profile_path);
+
+        if (np.found) {
+            noise_profile_loaded = true;
+            noise_aware.coeffs = np.coeffs;
+            noise_aware.raw_white_level = raw_white_level;
+            noise_aware.sigma_factor = opts.noise_sigma;
+
+            // Compute effective gains: wb_gain[ch] * filter_weight[ch]
+            float wb_gain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            if (wb && wb_applied) {
+                float divisor = 1.0f;
+                switch (opts.norm_method) {
+                case raw_mono::NormMethod::min_gain:
+                    divisor = wb[0];
+                    for (int c = 1; c < 4; ++c)
+                        if (wb[c] > 0.0f && wb[c] < divisor) divisor = wb[c];
+                    break;
+                case raw_mono::NormMethod::green:
+                    divisor = wb[1];
+                    if (divisor <= 0.0f) divisor = wb[3];
+                    break;
+                }
+                for (int c = 0; c < 4; ++c)
+                    wb_gain[c] = wb[c] / divisor;
+            }
+            for (int c = 0; c < 4; ++c)
+                noise_aware.eff_gain[c] = wb_gain[c] * filter_weights[c];
+
+            if (opts.verbose) {
+                std::printf("  Noise:      %s %s, ISO %.0f"
+                            " (bracket %.0f–%.0f)\n",
+                            np.maker.c_str(), np.model.c_str(),
+                            img.iso, np.iso_lo, np.iso_hi);
+                std::printf("              a=[%.2e, %.2e, %.2e]"
+                            " b=[%.2e, %.2e, %.2e]\n",
+                            np.coeffs.a[0], np.coeffs.a[1], np.coeffs.a[2],
+                            np.coeffs.b[0], np.coeffs.b[1], np.coeffs.b[2]);
+                std::printf("              sigma_factor=%.1f"
+                            " eff_gain=[%.2f, %.2f, %.2f, %.2f]\n",
+                            opts.noise_sigma,
+                            noise_aware.eff_gain[0], noise_aware.eff_gain[1],
+                            noise_aware.eff_gain[2], noise_aware.eff_gain[3]);
+            }
+        } else if (opts.verbose) {
+            std::printf("  Noise:      no profile found for %s %s\n",
+                        img.make.c_str(), img.model.c_str());
+        }
+    } else if (opts.verbose && !opts.noise_profile) {
+        std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
+    }
+
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
     if (opts.fusion == Options::FusionMode::adaptive) {
+        if (noise_profile_loaded)
+            opts.adaptive_params.noise_aware = &noise_aware;
+
         mono = raw_mono::bayer_to_mono_adaptive(buf, opts.adaptive_params);
         if (opts.verbose) {
             std::printf("  Fusion:     adaptive (base=%.2f, gs=%.2f,"
-                        " lo=%.2f, hi=%.2f)\n",
+                        " lo=%.2f, hi=%.2f%s)\n",
                         opts.adaptive_params.base_blend,
                         opts.adaptive_params.grid_suppress,
                         opts.adaptive_params.lo_threshold,
-                        opts.adaptive_params.hi_threshold);
+                        opts.adaptive_params.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
         }
     } else {
         mono = raw_mono::bayer_to_mono(buf,

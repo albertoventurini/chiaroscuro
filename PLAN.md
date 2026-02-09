@@ -268,15 +268,35 @@ level — a Bayer-pattern noise artifact distinct from normal image noise.
 Downstream tools (darktable, etc.) cannot fix this because they don't know
 the CFA layout of the original sensor — they only see a flat monochrome image.
 
-**Mitigation (Phase 2):** Per-channel noise variance equalisation. Since we know
-the CFA position and gain factor of every pixel, we can estimate the expected
-noise variance per channel (from sensor read noise + shot noise model, scaled by
-the gain²) and apply a targeted per-channel attenuation so that the output noise
-floor is spatially uniform. This is NOT full denoising — it's a lightweight
-correction that ensures downstream denoisers see a clean, homogeneous noise
-profile to work with. General denoising is best left to darktable's profiled
-denoise module, which has camera+ISO specific noise models and interactive
-non-destructive controls.
+**Mitigation:** Stage 5.5 — Per-channel noise variance equalisation (implemented).
+See Stage 5.5 below.
+
+
+### Stage 5.5: Per-Channel Noise Equalisation
+
+**Purpose:** Attenuate excess noise on WB-amplified channels so the mono output
+has a spatially uniform noise floor. Not full denoising — just channel equalisation.
+
+**Dependencies:** Requires a matching noise profile from darktable's
+`noiseprofiles.json` (Poisson-Gaussian model: `var(x) = a[ch]*x + b[ch]`).
+Uses the noise profile parser to match camera make+model and interpolate ISO.
+
+**Algorithm:**
+1. At mid-tone (x=0.18 normalised), compute noise stddev per channel:
+   `sigma[ch] = sqrt(a[ch]*0.18 + b[ch]) * eff_gain[ch]`
+2. Target = min sigma across channels (typically green).
+3. Attenuation: `atten[ch] = min(target/sigma[ch], 1.0)` — never amplifies.
+4. For each pixel with CFA channel `ch` where `atten[ch] < 1.0`:
+   local_mean from 4 same-channel neighbours at distance 2;
+   `output = local_mean + atten[ch] * (pixel - local_mean)`.
+5. Border pixels (within 2 of edge): unchanged.
+
+Uses WB gains only (not filter weights) because filter weights are a creative
+choice while WB gains are a technical correction introducing unwanted disparity.
+
+**Pipeline position:** After `normalise_channels()`, before `apply_colour_filter()`.
+
+**CLI:** `--noise-eq <strength>` (default 1.0), `--no-noise-eq` to disable.
 
 
 ### Stage 6: Virtual Colour Filter
@@ -469,7 +489,7 @@ is a negligible fraction of the image (4 pixels on each side for border=2 on a
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `base_blend` | 0.15 | Always-on base grid suppression (0–1) |
+| `base_blend` | 0.0 | Always-on base grid suppression (0–1) |
 | `grid_suppress` | 0.5 | Additional cross-channel blend for coloured areas (0–1) |
 | `lo_threshold` | 0.05 | colour_strength below this → base blend only |
 | `hi_threshold` | 0.20 | colour_strength above this → full suppression |
@@ -477,6 +497,18 @@ is a negligible fraction of the image (4 pixels on each side for border=2 on a
 
 CLI: `--fusion direct|adaptive` (default: `adaptive`), `--base-blend`,
 `--grid-suppress`, `--fusion-lo`, `--fusion-hi`.
+
+##### Noise-aware thresholds (implemented)
+
+When a noise profile is available (from darktable's `noiseprofiles.json`), the
+fixed `lo_threshold`/`hi_threshold` are replaced with per-pixel noise-derived
+thresholds. For each 2×2 cell, the algorithm computes the expected variance of
+`(cm[i] - grand)` from the Poisson-Gaussian noise model, derives
+`lo = sigma_factor * sqrt(max_var_diff) / (grand + eps)`, and scales `hi`
+proportionally. This prevents the algorithm from misjudging noise as colour in
+dark areas and missing real colour in bright areas.
+
+CLI: `--noise-sigma <n>` (default 3.0), `--no-noise-profile` to disable.
 
 ##### Key differences from colour demosaicing
 
@@ -688,6 +720,13 @@ CONVERSION:
                              cross-channel (default: 0.50,0.15,0.05)
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
+NOISE:
+  --noise-profile <path>     Explicit path to noiseprofiles.json
+  --no-noise-profile         Disable noise-aware adaptive fusion thresholds
+  --noise-sigma <n>          Noise threshold factor (default: 3.0, range 1-6)
+  --noise-eq <strength>      Noise equalisation 0.0-1.0 (default: 1.0)
+  --no-noise-eq              Disable noise equalisation
+
 OUTPUT:
   --output-bits <n>          Output bit depth: 16 (default) | 8
 
@@ -758,6 +797,9 @@ raw_monochrome/
 - [x] CLI: basic argument parsing, single-file conversion
 - [x] JPEG pipeline: tone curve + sRGB gamma + JPEG writer (libjpeg-turbo)
 - [x] JPEG pipeline: local contrast / clarity (large-radius USM)
+- [x] Noise profile parser (darktable noiseprofiles.json, maker+model match, ISO interpolation)
+- [x] Stage 5.5: Per-channel noise variance equalisation
+- [x] Stage 7 Level 2: Noise-aware adaptive fusion thresholds
 
 ### Priority 1 — Core Quality (Information Extraction)
 
@@ -769,15 +811,17 @@ information that conventional colour-then-desaturate pipelines discard.
   noise reduction (better than a native mono sensor). Coloured edges:
   edge-directed interpolation to suppress grid artifacts while preserving
   detail. See §3.7 Level 2 for algorithm. CLI: `--fusion direct|adaptive`.
+  Now includes noise-aware thresholds: when a noise profile is available,
+  replaces fixed lo/hi with per-pixel noise-derived thresholds.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
   pixels. When one channel saturates, unclipped channels at adjacent positions
   still have valid luminance measurements. Unique advantage: neither native
   mono sensors nor colour-desaturate pipelines can do this.
-- [ ] **Per-channel noise variance equalisation** — after WB normalisation,
-  amplified channels carry proportionally more noise, creating a Bayer-pattern
-  noise texture invisible in colour but visible in monochrome. Lightweight
-  per-channel attenuation (not full denoising) to equalise noise floor.
-  Only we can fix this — downstream tools don't know the CFA layout.
+- [x] **Per-channel noise variance equalisation** — Stage 5.5, after WB
+  normalisation, before colour filter. Uses darktable's per-channel noise
+  profiles to attenuate excess noise on amplified channels. Per-channel
+  constant attenuation at mid-tone: blend toward same-channel local mean.
+  CLI: `--noise-eq`, `--no-noise-eq`.
 - [ ] **Stage 2: Hot/dead pixel correction** — defect correction in the Bayer
   domain (comparing against same-channel neighbours) is strictly more correct
   than post-conversion correction.

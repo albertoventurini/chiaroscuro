@@ -22,6 +22,7 @@ add_executable(raw-mono
     src/dng_writer.cpp
     src/metadata.cpp
     src/jpeg_pipeline.cpp
+    src/noise_profile.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -67,6 +68,7 @@ add_executable(test_pipeline
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp
+    src/noise_profile.cpp
 )
 
 target_include_directories(test_pipeline PRIVATE
@@ -157,3 +159,14 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME jpeg_pipeline COMMAND test_jpeg_pipeline)
+
+add_executable(test_noise_profile
+    test/test_noise_profile.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_noise_profile PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+add_test(NAME noise_profile COMMAND test_noise_profile)

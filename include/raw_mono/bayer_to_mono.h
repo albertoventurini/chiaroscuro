@@ -3,6 +3,7 @@
 
 #include <vector>
 
+#include "raw_mono/noise_profile.h"
 #include "raw_mono/pipeline.h"
 
 namespace raw_mono {
@@ -65,12 +66,22 @@ MonoImage bayer_to_mono(const ProcessingBuffer& buf,
 // for colour.
 //
 // Border pixels (within 2 pixels of image edge) use direct readout.
+// Noise-aware threshold parameters.  When provided to bayer_to_mono_adaptive,
+// replaces the fixed lo_threshold with a per-pixel noise-derived threshold.
+struct NoiseAwareParams {
+    NoiseCoeffs coeffs;              // from match_noise_profile()
+    float raw_white_level = 0.0f;   // buf.white_level BEFORE WB/filter gains
+    float eff_gain[4] = {1,1,1,1};  // wb_gain[ch] * filter_weight[ch]
+    float sigma_factor = 3.0f;      // threshold = sigma_factor * noise_sigma
+};
+
 struct AdaptiveFusionParams {
     float lo_threshold   = 0.05f;  // colour_strength below → base blend only
     float hi_threshold   = 0.20f;  // colour_strength above → full suppression
     float grid_suppress  = 0.5f;   // Additional cross-channel blend for colour (0–1)
     float base_blend     = 0.0f;   // Always-on base grid suppression (0–1)
     float epsilon        = 1e-6f;  // Numerical stability term
+    const NoiseAwareParams* noise_aware = nullptr;  // null = use fixed lo/hi
 };
 
 MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,

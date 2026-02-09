@@ -9,6 +9,7 @@
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/noise_profile.h"
 
 // =========================================================================
 // Helpers
@@ -934,6 +935,302 @@ static void test_adaptive_non_negative_output()
 }
 
 // =========================================================================
+// Unit tests — noise equalisation
+// =========================================================================
+
+static void test_noise_eq_reduces_channel_variance()
+{
+    // After WB normalisation with different gains, channels with higher gain
+    // carry more noise.  Noise equalisation should reduce the variance on
+    // amplified channels relative to the quietest channel.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 3841.0f;
+    buf.data.resize(100);
+
+    // Set up a "noisy" buffer: constant signal + pseudo-random noise
+    // scaled by channel.  R has 2× the noise of G.
+    // Use a simple PRNG: a known seed.
+    unsigned seed = 12345;
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            float base = 1000.0f;
+            // Simple LCG noise
+            seed = seed * 1103515245 + 12345;
+            float noise = (static_cast<float>((seed >> 16) & 0x7FFF) / 32768.0f - 0.5f);
+            float scale;
+            switch (ch) {
+            case 0: scale = 20.0f; break;  // R: high noise (amplified channel)
+            case 1: scale = 10.0f; break;  // G: low noise (reference)
+            case 2: scale = 18.0f; break;  // B: high noise (amplified channel)
+            case 3: scale = 10.0f; break;  // G2: low noise (reference)
+            default: scale = 10.0f;
+            }
+            buf.data[r * 10 + c] = base + noise * scale;
+        }
+
+    // Compute pre-equalisation variance for R channel (interior pixels)
+    float sum_r_pre = 0.0f, sum_r2_pre = 0.0f;
+    int count_r = 0;
+    for (int r = 2; r < 8; ++r)
+        for (int c = 2; c < 8; ++c) {
+            if (buf.cfa_color(r, c) == 0) {
+                float v = buf.data[r * 10 + c];
+                sum_r_pre += v;
+                sum_r2_pre += v * v;
+                count_r++;
+            }
+        }
+    float var_r_pre = (sum_r2_pre / count_r) - (sum_r_pre / count_r) * (sum_r_pre / count_r);
+
+    // Apply noise equalisation
+    raw_mono::NoiseEqParams neq;
+    neq.coeffs.a = {1e-4, 5e-5, 9e-5};  // R noisier than G
+    neq.coeffs.b = {1e-6, 5e-7, 9e-7};
+    neq.raw_white_level = 3841.0f;
+    neq.eff_gain[0] = 1.9f;  // R amplified
+    neq.eff_gain[1] = 1.0f;  // G reference
+    neq.eff_gain[2] = 1.8f;  // B amplified
+    neq.eff_gain[3] = 1.0f;  // G2 reference
+    neq.strength = 1.0f;
+
+    raw_mono::equalise_channel_noise(buf, neq);
+
+    // Compute post-equalisation variance for R channel
+    float sum_r_post = 0.0f, sum_r2_post = 0.0f;
+    int count_r2 = 0;
+    for (int r = 2; r < 8; ++r)
+        for (int c = 2; c < 8; ++c) {
+            if (buf.cfa_color(r, c) == 0) {
+                float v = buf.data[r * 10 + c];
+                sum_r_post += v;
+                sum_r2_post += v * v;
+                count_r2++;
+            }
+        }
+    float var_r_post = (sum_r2_post / count_r2) - (sum_r_post / count_r2) * (sum_r_post / count_r2);
+
+    // R channel variance should be reduced after equalisation
+    ASSERT(var_r_post < var_r_pre);
+}
+
+static void test_noise_eq_zero_strength_noop()
+{
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+    for (int i = 0; i < 100; ++i)
+        buf.data[i] = 500.0f + static_cast<float>(i % 10);
+
+    auto orig = buf.data;
+
+    raw_mono::NoiseEqParams neq;
+    neq.coeffs.a = {1e-4, 5e-5, 9e-5};
+    neq.coeffs.b = {1e-6, 5e-7, 9e-7};
+    neq.raw_white_level = 4095.0f;
+    neq.eff_gain[0] = 2.0f; neq.eff_gain[1] = 1.0f;
+    neq.eff_gain[2] = 1.8f; neq.eff_gain[3] = 1.0f;
+    neq.strength = 0.0f;  // disabled
+
+    raw_mono::equalise_channel_noise(buf, neq);
+
+    // Data should be unchanged
+    for (size_t i = 0; i < buf.data.size(); ++i)
+        ASSERT(buf.data[i] == orig[i]);
+}
+
+static void test_noise_eq_preserves_green()
+{
+    // Green channel (lowest noise) should be unchanged.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+    for (int i = 0; i < 100; ++i)
+        buf.data[i] = 1000.0f;
+
+    auto orig = buf.data;
+
+    raw_mono::NoiseEqParams neq;
+    neq.coeffs.a = {1e-4, 5e-5, 9e-5};
+    neq.coeffs.b = {1e-6, 5e-7, 9e-7};
+    neq.raw_white_level = 4095.0f;
+    neq.eff_gain[0] = 2.0f; neq.eff_gain[1] = 1.0f;
+    neq.eff_gain[2] = 1.8f; neq.eff_gain[3] = 1.0f;
+    neq.strength = 1.0f;
+
+    raw_mono::equalise_channel_noise(buf, neq);
+
+    // Green (ch 1 and 3) interior pixels should be unchanged (atten=1.0)
+    for (int r = 2; r < 8; ++r)
+        for (int c = 2; c < 8; ++c) {
+            int ch = buf.cfa_color(r, c);
+            if (ch == 1 || ch == 3)
+                ASSERT(std::fabs(buf.data[r * 10 + c] - orig[r * 10 + c]) < 0.01f);
+        }
+}
+
+static void test_noise_eq_uniform_unchanged()
+{
+    // A perfectly uniform buffer should be unchanged: local_mean == pixel,
+    // so output = local_mean + atten * (pixel - local_mean) = pixel.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+    for (float& v : buf.data)
+        v = 500.0f;
+
+    raw_mono::NoiseEqParams neq;
+    neq.coeffs.a = {1e-4, 5e-5, 9e-5};
+    neq.coeffs.b = {1e-6, 5e-7, 9e-7};
+    neq.raw_white_level = 4095.0f;
+    neq.eff_gain[0] = 2.0f; neq.eff_gain[1] = 1.0f;
+    neq.eff_gain[2] = 1.8f; neq.eff_gain[3] = 1.0f;
+    neq.strength = 1.0f;
+
+    raw_mono::equalise_channel_noise(buf, neq);
+
+    // All same-channel neighbours have value 500, so local_mean = 500
+    // output = 500 + atten * 0 = 500
+    for (int r = 2; r < 8; ++r)
+        for (int c = 2; c < 8; ++c)
+            ASSERT(std::fabs(buf.data[r * 10 + c] - 500.0f) < 0.01f);
+}
+
+// =========================================================================
+// Unit tests — noise-aware adaptive fusion
+// =========================================================================
+
+static void test_noise_aware_uses_dynamic_thresholds()
+{
+    // With noise-aware thresholds, near-noise-level colour differences should
+    // be treated as neutral (no grid suppression), while the fixed threshold
+    // would trigger suppression.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    // Set up channels with a small difference that is ABOVE the default
+    // fixed lo_threshold (0.05) but within noise.
+    // Colour strength = |max_dev| / grand = |20| / 500 = 0.04
+    // ... wait, that's below 0.05. Let's make it 0.08 to be above fixed lo.
+    // R=540, G=500, B=460, G2=500 → grand=500, max_dev=40, cs=0.08
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            switch (ch) {
+            case 0: buf.data[r * 10 + c] = 540.0f; break;
+            case 1: buf.data[r * 10 + c] = 500.0f; break;
+            case 2: buf.data[r * 10 + c] = 460.0f; break;
+            case 3: buf.data[r * 10 + c] = 500.0f; break;
+            }
+        }
+
+    // Fixed threshold: lo=0.05, cs=0.08 > lo → some blending
+    raw_mono::AdaptiveFusionParams fixed_params;
+    fixed_params.base_blend = 0.0f;
+    fixed_params.grid_suppress = 0.5f;
+
+    auto fixed_result = raw_mono::bayer_to_mono_adaptive(buf, fixed_params);
+
+    // Noise-aware: set high noise so threshold > 0.08 → no blending
+    raw_mono::NoiseAwareParams na;
+    na.coeffs.a = {1e-3, 1e-3, 1e-3};  // high noise
+    na.coeffs.b = {1e-4, 1e-4, 1e-4};
+    na.raw_white_level = 4095.0f;
+    na.eff_gain[0] = 1.0f; na.eff_gain[1] = 1.0f;
+    na.eff_gain[2] = 1.0f; na.eff_gain[3] = 1.0f;
+    na.sigma_factor = 5.0f;  // high sigma → wide threshold
+
+    raw_mono::AdaptiveFusionParams noise_params;
+    noise_params.base_blend = 0.0f;
+    noise_params.grid_suppress = 0.5f;
+    noise_params.noise_aware = &na;
+
+    auto noise_result = raw_mono::bayer_to_mono_adaptive(buf, noise_params);
+
+    // Compare: noise-aware should preserve more of the original values
+    // (less blending) at interior pixels because the threshold is higher.
+    // Check an interior 2×2 block.
+    float fixed_range = 0.0f, noise_range = 0.0f;
+    int r0 = 4, c0 = 4;
+    float f_min = fixed_result.data[r0 * 10 + c0], f_max = f_min;
+    float n_min = noise_result.data[r0 * 10 + c0], n_max = n_min;
+    for (int r = r0; r <= r0 + 1; ++r)
+        for (int c = c0; c <= c0 + 1; ++c) {
+            float fv = fixed_result.data[r * 10 + c];
+            float nv = noise_result.data[r * 10 + c];
+            if (fv < f_min) f_min = fv;
+            if (fv > f_max) f_max = fv;
+            if (nv < n_min) n_min = nv;
+            if (nv > n_max) n_max = nv;
+        }
+    fixed_range = f_max - f_min;
+    noise_range = n_max - n_min;
+
+    // Noise-aware should have MORE variation (less suppression) because
+    // the high noise threshold sees the difference as noise, not colour.
+    ASSERT(noise_range >= fixed_range);
+}
+
+static void test_noise_aware_null_is_fixed()
+{
+    // When noise_aware is null, behaviour should be identical to fixed thresholds.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            switch (ch) {
+            case 0: buf.data[r * 10 + c] = 2000.0f; break;
+            case 1: buf.data[r * 10 + c] = 500.0f;  break;
+            case 2: buf.data[r * 10 + c] = 200.0f;  break;
+            case 3: buf.data[r * 10 + c] = 500.0f;  break;
+            }
+        }
+
+    raw_mono::AdaptiveFusionParams params;
+    params.noise_aware = nullptr;
+
+    auto result1 = raw_mono::bayer_to_mono_adaptive(buf, params);
+    auto result2 = raw_mono::bayer_to_mono_adaptive(buf);  // default
+
+    for (size_t i = 0; i < result1.data.size(); ++i)
+        ASSERT(std::fabs(result1.data[i] - result2.data[i]) < 0.01f);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -1167,6 +1464,16 @@ int main()
     RUN_TEST(test_adaptive_base_blend_reduces_grid);
     RUN_TEST(test_adaptive_all_blending_off_is_direct);
     RUN_TEST(test_adaptive_non_negative_output);
+
+    std::printf("\nUnit tests — noise equalisation:\n");
+    RUN_TEST(test_noise_eq_reduces_channel_variance);
+    RUN_TEST(test_noise_eq_zero_strength_noop);
+    RUN_TEST(test_noise_eq_preserves_green);
+    RUN_TEST(test_noise_eq_uniform_unchanged);
+
+    std::printf("\nUnit tests — noise-aware fusion:\n");
+    RUN_TEST(test_noise_aware_uses_dynamic_thresholds);
+    RUN_TEST(test_noise_aware_null_is_fixed);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);

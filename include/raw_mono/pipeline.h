@@ -3,6 +3,7 @@
 
 #include <vector>
 
+#include "raw_mono/noise_profile.h"
 #include "raw_mono/raw_image.h"
 
 namespace raw_mono {
@@ -67,6 +68,25 @@ ProcessingBuffer subtract_black(const RawImage& raw);
 // (no normalisation) and returns false.  Returns true on success.
 bool normalise_channels(ProcessingBuffer& buf, const float wb_mul[4],
                         NormMethod method = NormMethod::min_gain);
+
+// ── Stage 5.5: Per-channel noise equalisation ──────────────────────
+// Attenuate excess noise on WB-amplified channels so the mono output
+// has a spatially uniform noise floor.  Not full denoising — just
+// channel equalisation.
+//
+// Uses WB gains only (not filter weights) because filter weights are
+// a creative choice; WB gains are a technical correction that introduces
+// unwanted noise disparity.
+//
+// Call after normalise_channels(), before apply_colour_filter().
+struct NoiseEqParams {
+    NoiseCoeffs coeffs;              // from match_noise_profile()
+    float raw_white_level = 0.0f;   // buf.white_level BEFORE WB gains
+    float eff_gain[4] = {1,1,1,1};  // WB gains only (not filter weights)
+    float strength = 1.0f;          // 0.0 = off, 1.0 = full equalisation
+};
+
+void equalise_channel_noise(ProcessingBuffer& buf, const NoiseEqParams& params);
 
 // ── Stage 6: Virtual colour filter ──────────────────────────────────
 // Apply per-channel weights to control how scene colours map to grey

@@ -121,8 +121,139 @@ colours map to grey tones, just like a glass filter on B&W film.
 
 The downside: boosting a channel by 1.91x also boosts its noise by 1.91x. After
 mono conversion, red pixels carry ~2x the noise of green pixels, creating a
-subtle Bayer-pattern noise texture. This is noted in the plan as a known
-limitation, with per-channel noise equalisation planned as a Priority 1 item.
+subtle Bayer-pattern noise texture. This is addressed by profiled noise
+equalisation (see below).
+
+
+## Profiled Denoise
+
+### The problem
+
+After channel normalisation, the amplified channels (typically R and B, boosted
+~1.9x on the E-M10) carry proportionally more noise than green. When these
+pixels are merged into the monochrome output, the result has a Bayer-pattern
+noise texture: red and blue pixel sites are noisier than green sites, creating a
+faint grid visible in smooth areas at high ISO.
+
+A fixed threshold can't solve this properly because noise is signal-dependent:
+dark areas are noisier (relative to signal) than bright areas. A threshold that
+works for midtones will misjudge noise as colour in shadows and miss real colour
+in highlights.
+
+### Noise model
+
+Real sensor noise follows a Poisson-Gaussian model. For each colour channel, the
+variance of the noise at a given signal level x (normalised to [0, 1]) is:
+
+```
+variance(x) = a * x + b
+```
+
+- **a** (shot noise coefficient): proportional to signal — brighter pixels have
+  more absolute noise. This is photon counting statistics (Poisson process).
+- **b** (read noise coefficient): constant — the electronic noise floor present
+  even with no light.
+
+The standard deviation (what you'd perceive as "how noisy") is `sqrt(a*x + b)`.
+Each channel (R, G, B) has its own pair of (a, b) coefficients because the
+colour filters and underlying photodiodes have different characteristics.
+
+### Where the profiles come from
+
+darktable ships a file called `noiseprofiles.json` (~1.7 MB) containing measured
+noise coefficients for 420+ camera models across multiple ISO values. Each entry
+was measured by the darktable team using controlled flat-field exposures. The
+file is organised by maker → model → ISO profiles, with each profile containing
+the six coefficients (a and b for R, G, B).
+
+raw-mono reads this file automatically, matches the camera make and model from
+the RAW file's EXIF data, and interpolates the (a, b) coefficients for the
+exact ISO used. No user input needed — the camera identifies itself.
+
+### How it's used: noise-aware fusion thresholds
+
+The adaptive fusion algorithm (Stage 7) classifies each 2×2 Bayer cell as
+"neutral" or "coloured" based on how much the channel values differ. This
+classification uses a threshold — below it, the cell is treated as neutral
+(direct readout, no interpolation needed); above it, as coloured (cross-channel
+interpolation to suppress grid artifacts).
+
+Without a noise profile, this threshold is a fixed constant. With a noise
+profile, it becomes **per-pixel**: at each 2×2 cell, the algorithm computes the
+expected noise standard deviation given the actual signal level and channel
+gains, then sets the threshold at a multiple of that noise level (default 3σ).
+
+This means:
+- **Dark areas** get a higher relative threshold (noise is large relative to
+  signal), so normal noise fluctuations aren't mistaken for colour.
+- **Bright areas** get a lower relative threshold, so real colour differences
+  aren't masked by an overly conservative threshold.
+
+The cost is one `sqrt` and a few multiplies per 2×2 cell — negligible.
+
+### How it's used: channel noise equalisation (Stage 5.5)
+
+Even with noise-aware thresholds, the adaptive fusion still blends channels that
+carry different noise levels. The monochrome output inherits this disparity as a
+Bayer-pattern noise texture.
+
+Noise equalisation, inserted between channel normalisation (Stage 5) and the
+virtual colour filter (Stage 6), attenuates the excess noise on amplified
+channels so all four Bayer channels have approximately the same noise floor
+*before* they're merged.
+
+The algorithm:
+1. Compute per-channel noise σ at a representative mid-tone level (18% grey).
+2. Find the quietest channel (typically green, since it has the lowest gain).
+3. For each noisier channel, compute an attenuation factor: `target_σ / actual_σ`.
+4. Apply the attenuation by blending each pixel toward its same-channel local
+   mean: `output = local_mean + atten * (pixel - local_mean)`.
+
+This is **not** full spatial denoising. It doesn't try to remove all noise — it
+only equalises the noise floor across channels so that the final monochrome
+image has spatially uniform noise rather than a Bayer-pattern texture. The local
+mean uses same-channel neighbours at distance 2 (the nearest pixels behind the
+same colour filter), so it operates purely within the Bayer grid.
+
+Importantly, equalisation uses only the WB gains (technical correction), not the
+virtual colour filter weights (creative choice). If the user intentionally boosts
+red via the colour filter, that's an artistic decision — equalisation doesn't
+undo it.
+
+### Why not just denoise afterwards?
+
+You could denoise the final monochrome image in darktable or any other tool. But
+that operates on the *merged* output where the Bayer-pattern noise texture is
+already baked in. A general denoiser doesn't know that the pattern comes from
+channel gain mismatch — it treats it as regular noise and may need aggressive
+settings that also destroy real detail.
+
+By equalising *before* the mono merge, we remove the structural cause (unequal
+channel noise) rather than treating the symptom (pattern in the output). The
+merged image then has clean, uniform noise that downstream denoisers can handle
+efficiently with gentler settings.
+
+### When to use it
+
+Noise profile processing (`--noise-profile`) is off by default because at low
+ISO it costs more than it gains. Testing with the Olympus E-M10 at ISO 200
+showed:
+
+- Sharpness drops ~5–10% depending on equalisation strength
+- Mid-frequency detail (real texture) decreases measurably
+- JPEG file size drops ~40% (5.3 MB → 3.3 MB), confirming the compressor sees
+  less information — not just less noise
+- Flat-area noise improvement is negligible (<1%)
+
+At low ISO the channel noise disparity is small enough that the same-channel
+blur in the equalisation step destroys more real detail than noise it removes.
+The current quality baseline for low-ISO files is default parameters with no
+`--noise-profile` flag.
+
+The feature is intended for high-ISO files (800+) where channel noise disparity
+is pronounced and the Bayer-pattern noise texture becomes objectionable. In that
+regime the trade-off shifts: there's more noise to remove and the detail loss is
+less visible relative to the noise floor.
 
 
 ## Gaussian Blur

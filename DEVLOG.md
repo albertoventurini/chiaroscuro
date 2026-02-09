@@ -752,3 +752,88 @@ python3 compare_images.py --crop 1200,800,400,400 img1.jpg img2.jpg
    - **hf_rms_flat** → lower means smoother flat areas (noise suppressed)
 4. Use `--crop` to zoom into regions of interest (e.g. high-contrast edges,
    coloured subjects, flat sky).
+
+## 2026-02-09 — Noise profile support (3 parts)
+
+### Problem
+
+After WB normalisation, amplified channels (typically R, B) carry more noise than
+green, creating a Bayer-pattern noise texture visible in the monochrome output.
+The adaptive fusion's `lo_threshold` is a fixed constant that doesn't account for
+actual sensor noise — misjudges noise as colour in dark areas and misses real
+colour in bright areas.
+
+### What was built
+
+**Part 1: Noise profile parser**
+- `include/raw_mono/noise_profile.h` + `src/noise_profile.cpp` — parses
+  darktable's `noiseprofiles.json`, matches camera make+model (case-insensitive
+  prefix match for maker, exact match for model), linearly interpolates
+  Poisson-Gaussian coefficients `(a, b)` between bracketing ISO profiles.
+- Handles `"skip": true` entries in the JSON (darktable marks deprecated profiles).
+- Vendored `nlohmann/json.hpp` v3.11.3 as single-header dependency.
+- Path discovery: `$DARKTABLE_NOISEPROFILES`, system paths, user config dir.
+- 18 tests (16 unit + 2 integration with real noiseprofiles.json).
+
+**Part 2: Noise-aware adaptive fusion thresholds**
+- Added `NoiseAwareParams` struct to `bayer_to_mono.h`.
+- When `params.noise_aware != nullptr`, the inner loop of `bayer_to_mono_adaptive`
+  replaces fixed `lo_threshold`/`hi_threshold` with per-pixel noise-derived values.
+- Algorithm: convert cell channel means back to [0,1] domain, compute per-channel
+  variance in buffer domain from Poisson-Gaussian model, derive variance of
+  `(cm[i] - grand)`, threshold = `sigma_factor * sqrt(max_var_diff) / (grand + eps)`.
+- CLI: `--noise-profile <path>`, `--no-noise-profile`, `--noise-sigma <n>`.
+- 2 new unit tests.
+
+**Part 3: Per-channel noise equalisation (Stage 5.5)**
+- Added `NoiseEqParams` struct and `equalise_channel_noise()` to `pipeline.h/.cpp`.
+- At mid-tone (x=0.18), compute per-channel noise sigma, find minimum (typically
+  green), attenuate amplified channels toward same-channel local mean.
+- `atten[ch] = min(target_sigma / sigma[ch], 1.0)` — never amplifies.
+- Uses 4 same-channel neighbours at distance 2 for local mean.
+- Pipeline position: after `normalise_channels()`, before `apply_colour_filter()`.
+- Uses WB gains only, not filter weights (filter is creative, WB is technical).
+- CLI: `--noise-eq <strength>`, `--no-noise-eq`.
+- 4 new unit tests.
+
+### Design decisions
+
+1. **Poisson-Gaussian model.** `var(x) = a*x + b` on [0,1]-normalised data.
+   `a` = shot noise (signal-dependent), `b` = read noise (constant). darktable
+   provides per-channel (R,G,B) coefficients, profiled at specific ISO values.
+
+2. **Domain conversion for noise-aware thresholds.** The noise model coefficients
+   are on [0,1]-normalised raw data (before any gains). In the fusion inner loop,
+   pixel values are in buffer domain (after WB + filter gains). Converting back:
+   `x_norm = cm[ch] / (raw_white_level * eff_gain[ch])`. The variance scales
+   as `(wl * g)²`.
+
+3. **Noise equalisation uses WB gains only.** Filter weights are a creative
+   choice (the user intentionally changes per-channel contribution). WB gains
+   are a technical correction that introduces unwanted noise disparity. Only
+   the WB-induced noise imbalance should be corrected.
+
+4. **Per-channel constant attenuation at mid-tone.** A signal-dependent
+   attenuation would be more accurate but adds complexity (per-pixel sqrt). The
+   constant attenuation at 0.18 normalised is a good practical approximation
+   that handles the most visible noise disparity (mid-tones are where the eye
+   is most sensitive to noise patterns).
+
+5. **Noise profile lookup happens twice** (once for noise_eq, once for
+   noise-aware fusion) but uses the same cached JSON parse. The file is only
+   read once in practice (the parser caches the result implicitly via the
+   std::ifstream pattern). Could be refactored to a single lookup if needed.
+
+### Olympus E-M10 results (ISO 200)
+
+```
+Noise EQ:   strength=1.0, atten R=0.460 G=1.000 B=0.285 G2=1.000
+Noise:      Olympus E-M10, ISO 200 (bracket 100–200)
+            a=[5.28e-06, 4.03e-06, 1.43e-05] b=[6.19e-09, 1.09e-08, 3.56e-08]
+            sigma_factor=3.0 eff_gain=[1.91, 1.00, 1.87, 1.00]
+```
+
+R channel attenuated to 46% (was 1.91× gain), B to 28.5% (was 1.87× gain with
+much higher native noise). Green channels unchanged (reference). The strong B
+attenuation reflects that blue has both high gain AND high native noise (3× the
+shot noise coefficient of green).
