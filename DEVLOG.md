@@ -753,6 +753,32 @@ python3 compare_images.py --crop 1200,800,400,400 img1.jpg img2.jpg
 4. Use `--crop` to zoom into regions of interest (e.g. high-contrast edges,
    coloured subjects, flat sky).
 
+### Reference benchmark (Olympus E-M10, ISO 200, full frame, JPEG-normalised)
+
+These are the current best-in-class results, from `adaptive_v2` / default
+settings (`base_blend=0`, adaptive fusion with noise-aware thresholds and
+noise equalisation). Use these as a baseline when evaluating algorithm changes.
+
+| Metric | Value | Notes |
+|------------------|----------|-------------------------------|
+| global_cb | 0.0218 | Very low checkerboard |
+| cb_ratio | 0.000546 | |
+| hf_rms | 4.3627 | |
+| cb_component | 0.0426 | |
+| cb/hf | 0.0098 | Target: < 0.01 |
+| flat_noise_std | 0.000 | Flattest blocks noise-free |
+| flat_mean_lum | 4.3 | |
+| mean_gradient | 9.97 | |
+| p90_gradient | 25.18 | |
+| p99_gradient | 69.72 | Edge acutance reference |
+| LF% | 97.62 | |
+| MF% | 1.88 | |
+| HF% | 0.50 | |
+| nyquist% | 0.000057 | Target: as low as possible |
+| hf_rms_edges | 7.400 | Edge detail preserved |
+| hf_rms_flat | 3.883 | |
+| cb_at_edges | 0.0001 | No CB at edges |
+
 ## 2026-02-09 — Noise profile support (3 parts)
 
 ### Problem
