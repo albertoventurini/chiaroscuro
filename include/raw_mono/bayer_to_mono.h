@@ -42,22 +42,35 @@ MonoImage bayer_to_mono(const ProcessingBuffer& buf,
                         float same_w      = 0.15f,
                         float cross_w     = 0.05f);
 
-// ── Stage 7 Level 2: Adaptive local fusion ───────────────────────────
-// Adapt the pixel-combining strategy based on local image content.
-// Neutral areas: Gaussian-weighted averaging of all channels for ~2×
-// SNR improvement.  Coloured edges: edge-directed same-channel
-// interpolation to suppress grid artifacts while preserving detail.
+// ── Stage 7 Level 2: Adaptive grid suppression ───────────────────────
+// Suppress the Bayer-pattern grid artifact using edge-directed cross-
+// channel blending, with intensity adapted to local colour content.
 //
-// Border pixels (within window_radius of image edge) fall back to
-// direct readout (Level 1 with no anti-grid filter).
+// Two layers of grid suppression:
+//   1. Base blend (base_blend): always-on edge-directed cross-channel
+//      average that suppresses the base Bayer grid (small inter-channel
+//      residuals present even after WB normalisation).
+//   2. Colour blend (grid_suppress): additional suppression ramped up
+//      in coloured areas where the grid is stronger.
 //
-// See PLAN.md §3.7 Level 2 for full algorithm description.
+// Effective blend = base_blend + (1 - base_blend) * alpha * grid_suppress
+//   where alpha = smoothstep(lo, hi, colour_strength).
+//
+// Edge-directed weighting (same-channel gradients at distance 2) ensures
+// blending follows edges rather than crossing them, preserving detail.
+//
+// Colour metric: max fractional deviation of R/G/B values in the local
+// 2×2 Bayer cell from their mean.  Using the 2×2 cell (not a large
+// window) ensures that sharp edges in neutral scenes are NOT mistaken
+// for colour.
+//
+// Border pixels (within 2 pixels of image edge) use direct readout.
 struct AdaptiveFusionParams {
-    int   window_radius = 3;      // Analysis/averaging window radius (7×7)
-    float sigma_stats   = 1.2f;   // Gaussian sigma for statistics weighting
-    float lo_threshold  = 2.0f;   // colour_ratio below this → fully neutral
-    float hi_threshold  = 8.0f;   // colour_ratio above this → fully edge-directed
-    float epsilon       = 1e-6f;  // Numerical stability term
+    float lo_threshold   = 0.05f;  // colour_strength below → base blend only
+    float hi_threshold   = 0.20f;  // colour_strength above → full suppression
+    float grid_suppress  = 0.5f;   // Additional cross-channel blend for colour (0–1)
+    float base_blend     = 0.15f;  // Always-on base grid suppression (0–1)
+    float epsilon        = 1e-6f;  // Numerical stability term
 };
 
 MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,

@@ -586,3 +586,100 @@ channels, no noise" from "genuinely coloured region." Real sensor data
 always has shot noise + read noise, giving `var_within > 0`. Discovered
 when a unit test with uniform per-channel data expected neutral-path
 averaging. Fixed by adding deterministic noise to the test data.
+
+## 2026-02-09 — Adaptive fusion rewrite: three bugs + edge contamination fix
+
+### Problem
+
+Real-world testing revealed the adaptive fusion algorithm **blurred the image**
+rather than preserving detail. Comparison with direct readout showed adaptive
+fusion lost sharpness everywhere — the opposite of its design goal.
+
+### Root causes (3 bugs in original implementation)
+
+1. **F-ratio colour metric (var_between/var_within) conflates spatial texture
+   with neutrality.** On textured neutral areas (tree bark, fabric), high
+   spatial variance → high `var_within` → low ratio → neutral path selected.
+   The neutral path was a Gaussian blur → textured areas get blurred.
+
+2. **Neutral path was a 7×7 Gaussian average.** Even where the classification
+   was correct (truly neutral, flat areas), the neutral path applied a
+   non-trivial blur kernel. This is unnecessary — if the area is neutral,
+   there's no grid artifact to suppress.
+
+3. **Coloured path used same-channel-only neighbours (distance 2).** The grid
+   artifact is the alternating pattern of *different* CFA channels at Nyquist
+   frequency. Averaging same-channel pixels cannot cancel the inter-channel
+   difference — it just smooths the spatial pattern without addressing the
+   cross-channel grid.
+
+### Fix (first revision)
+
+- **New colour metric:** `max(|channel_mean - grand_mean|) / grand_mean` —
+  measures colour content independently of spatial texture. Uses Gaussian-
+  weighted per-channel means over a 7×7 window.
+- **Neutral path → direct readout.** No blur, no filtering.
+- **Coloured path → edge-directed cross-channel blend.** Same-channel gradients
+  (distance 2) detect edge direction; cross-channel neighbours (distance 1)
+  provide the grid suppression.
+
+### Problem with first revision: edge contamination
+
+Testing revealed the Gaussian-weighted colour metric misclassifies neutral
+edges as coloured. Near a sharp edge, different CFA channels sit at different
+spatial positions within the 7×7 window, sampling different proportions of the
+bright/dark sides. This creates a false colour signal → unnecessary blending →
+edge softening. Severity depends on window size and edge sharpness.
+
+### Fix (second revision — current implementation)
+
+Replaced the 7×7 Gaussian window with a **local 2×2 Bayer cell** for colour
+estimation. All 4 pixels in the RGGB cell are within 1 pixel of each other,
+so a sharp spatial edge creates minimal false colour (at most 1 pixel of edge
+contamination, handled naturally by the edge-directed blend).
+
+**Changes:**
+- Removed `window_radius` and `sigma_stats` parameters (no longer needed).
+- Colour metric: extract R, G, B from the 2×2 RGGB block containing the pixel.
+  `colour_strength = max(|ch - grand|) / grand`. Purely local, not susceptible
+  to edge contamination.
+- Border reduced from `window_radius` (3) to 2 pixels (for ±2 same-channel
+  gradient access).
+- Removed `--fusion-sigma` CLI option.
+- Performance improved: eliminated the O(W²) inner loop per pixel. The 2×2
+  cell lookup is O(1). Pipeline test time dropped from 21s to 9s.
+- Updated PLAN.md §3.7 Level 2 to reflect the new algorithm.
+
+### Key insight
+
+The colour metric must be as spatially local as possible to avoid confusing
+spatial edges with colour content. The 2×2 Bayer cell is the most local
+colour estimate available — it cannot be contaminated by edges outside the
+cell. Trade-off: fewer samples (4 vs 49 in a 7×7 window) makes the metric
+noisier, but since it's only used for classification (not output values) and
+the smoothstep provides gradual transitions, this is acceptable.
+
+### Third revision: base blend for always-on grid suppression
+
+Real-world testing showed the 2×2 cell algorithm preserved sharpness perfectly
+but produced output indistinguishable from direct readout on typical scenes.
+The problem: the Bayer grid artifact comes from small inter-channel residuals
+(1-3%) present even after WB normalisation. These fall below the colour
+detection threshold (lo=0.05), so the colour-adaptive component never fires
+on most pixels.
+
+**Fix:** Added `base_blend` parameter (default 0.15) — always-on edge-directed
+cross-channel blending that suppresses the base grid everywhere. The effective
+blend is now:
+```
+blend = base_blend + (1 - base_blend) * alpha * grid_suppress
+```
+- Neutral areas: blend = 0.15 (light base grid suppression)
+- Coloured areas: blend up to ~0.57 (base + colour suppression)
+- Edges: blending follows edge direction at all levels
+
+The base blend at 0.15 attenuates the Bayer-frequency checkerboard by ~30%
+while preserving ~100% of all lower-frequency detail (real image content).
+This targets exactly the frequency band where the grid artifact lives.
+
+Added `--base-blend` CLI option. Set to 0 for pure direct readout behavior.

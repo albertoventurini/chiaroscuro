@@ -81,7 +81,7 @@ MonoImage bayer_to_mono(const ProcessingBuffer& buf,
     return out;
 }
 
-// ── Level 2: Adaptive local fusion ────────────────────────────────────
+// ── Level 2: Adaptive grid suppression ────────────────────────────────
 
 static float smoothstep(float lo, float hi, float x)
 {
@@ -98,124 +98,96 @@ MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
     out.white_level = buf.white_level;
     out.data.resize(static_cast<size_t>(buf.width) * buf.height);
 
-    const int R = std::max(params.window_radius, 2);
-    const int W = 2 * R + 1;
-    const float sigma2 = 2.0f * params.sigma_stats * params.sigma_stats;
-    const float lo  = params.lo_threshold;
-    const float hi  = params.hi_threshold;
-    const float eps = params.epsilon;
+    const float lo   = params.lo_threshold;
+    const float hi   = params.hi_threshold;
+    const float gs   = std::clamp(params.grid_suppress, 0.0f, 1.0f);
+    const float base = std::clamp(params.base_blend, 0.0f, 1.0f);
+    const float eps  = params.epsilon;
     const int width  = buf.width;
     const int height = buf.height;
 
-    // Precompute Gaussian weights for the window.
-    std::vector<float> gauss(W * W);
-    for (int dr = -R; dr <= R; ++dr)
-        for (int dc = -R; dc <= R; ++dc)
-            gauss[(dr + R) * W + (dc + R)] =
-                std::exp(static_cast<float>(-(dr * dr + dc * dc)) / sigma2);
+    // Border radius: Step 3 accesses pixels at distance 2.
+    constexpr int R = 2;
 
     for (int r = 0; r < height; ++r) {
         for (int c = 0; c < width; ++c) {
+            const float val_c = buf.data[r * width + c];
 
-            // Border: fall back to direct readout.
+            // Border: direct readout.
             if (r < R || r >= height - R || c < R || c >= width - R) {
-                out.data[r * width + c] = buf.data[r * width + c];
+                out.data[r * width + c] = val_c;
                 continue;
             }
 
-            // ── Step 1: Single-pass Gaussian-weighted per-channel statistics ──
-            float ch_sum[4]  = {};
-            float ch_sum2[4] = {};
-            float ch_wt[4]   = {};
-            float all_sum    = 0.0f;
-            float all_wt     = 0.0f;
+            // ── Step 1: Local 2×2 Bayer cell colour estimate ──
+            // The 2×2 RGGB cell containing this pixel.  All 4 pixels
+            // are within 1 pixel of each other, so a sharp spatial edge
+            // does NOT create a false colour signal — the cell sees the
+            // same luminance for all channels.
+            int r0 = r & ~1;
+            int c0 = c & ~1;
 
-            for (int dr = -R; dr <= R; ++dr) {
-                const int r2 = r + dr;
-                for (int dc = -R; dc <= R; ++dc) {
-                    const int c2 = c + dc;
-                    const float g   = gauss[(dr + R) * W + (dc + R)];
-                    const int   ch  = buf.cfa_color(r2, c2);
-                    const float val = buf.data[r2 * width + c2];
+            float ch_val[4] = {};
+            ch_val[buf.cfa_color(r0,     c0)]     = buf.data[r0       * width + c0];
+            ch_val[buf.cfa_color(r0,     c0 + 1)] = buf.data[r0       * width + (c0 + 1)];
+            ch_val[buf.cfa_color(r0 + 1, c0)]     = buf.data[(r0 + 1) * width + c0];
+            ch_val[buf.cfa_color(r0 + 1, c0 + 1)] = buf.data[(r0 + 1) * width + (c0 + 1)];
 
-                    ch_sum[ch]  += g * val;
-                    ch_sum2[ch] += g * val * val;
-                    ch_wt[ch]   += g;
-                    all_sum     += g * val;
-                    all_wt      += g;
-                }
-            }
+            // Merge the two green channels into a single estimate.
+            float green_val = 0.5f * (ch_val[1] + ch_val[3]);
+            float cm[3] = { ch_val[0], green_val, ch_val[2] };
 
-            // Per-channel means.
-            float mean[4];
-            for (int ch = 0; ch < 4; ++ch)
-                mean[ch] = (ch_wt[ch] > 0.0f) ? ch_sum[ch] / ch_wt[ch] : 0.0f;
+            // ── Step 2: Colour strength ──
+            // Max fractional deviation of any RGB channel from the grand mean.
+            float grand = (cm[0] + cm[1] + cm[2]) / 3.0f;
 
-            // ── Step 2: Variance metrics ──
-
-            // var_within: weighted mean of per-channel spatial variances.
-            // Using E[x²] - E[x]² (single-pass).
-            float var_within  = 0.0f;
-            float total_ch_wt = 0.0f;
-            for (int ch = 0; ch < 4; ++ch) {
-                if (ch_wt[ch] > 0.0f) {
-                    float v = ch_sum2[ch] / ch_wt[ch] - mean[ch] * mean[ch];
-                    if (v < 0.0f) v = 0.0f;  // numerical guard
-                    var_within  += ch_wt[ch] * v;
-                    total_ch_wt += ch_wt[ch];
-                }
-            }
-            if (total_ch_wt > 0.0f)
-                var_within /= total_ch_wt;
-
-            // var_between: variance of {mean_R, green_mean, mean_B}.
-            // Merge G (ch=1) and G2 (ch=3) into a single green mean.
-            float green_wt = ch_wt[1] + ch_wt[3];
-            float green_mean = (green_wt > 0.0f)
-                ? (ch_sum[1] + ch_sum[3]) / green_wt : 0.0f;
-
-            float cm[3] = { mean[0], green_mean, mean[2] };
-            float grand  = (cm[0] + cm[1] + cm[2]) / 3.0f;
-            float var_between = 0.0f;
+            float max_dev = 0.0f;
             for (int i = 0; i < 3; ++i) {
-                float d = cm[i] - grand;
-                var_between += d * d;
+                float d = std::fabs(cm[i] - grand);
+                if (d > max_dev) max_dev = d;
             }
-            var_between /= 3.0f;
+            float colour_strength = max_dev / (grand + eps);
 
-            // ── Step 3: colour_ratio → alpha via smoothstep ──
-            float colour_ratio = var_between / (var_within + eps);
-            float alpha = smoothstep(lo, hi, colour_ratio);
+            float alpha = smoothstep(lo, hi, colour_strength);
+            float blend = base + (1.0f - base) * alpha * gs;
 
-            // ── Step 4a: Neutral path — Gaussian-weighted average of all ──
-            float neutral_value = all_sum / all_wt;
+            if (blend < 0.001f) {
+                out.data[r * width + c] = val_c;
+                continue;
+            }
 
-            // ── Step 4b: Coloured path — edge-directed same-channel ──
-            // Same-channel neighbours are at distance 2 on the Bayer grid.
-            // Border check already guarantees r >= R >= 2, c >= R >= 2.
-            float val_c = buf.data[r * width + c];
-            float left  = buf.data[r * width + (c - 2)];
-            float right = buf.data[r * width + (c + 2)];
-            float above = buf.data[(r - 2) * width + c];
-            float below = buf.data[(r + 2) * width + c];
+            // ── Step 3: Edge-directed cross-channel blend ──
+            // Edge direction from same-channel gradients (distance 2,
+            // clean spatial signal with no colour contamination).
+            float sc_left  = buf.data[r * width + (c - 2)];
+            float sc_right = buf.data[r * width + (c + 2)];
+            float sc_above = buf.data[(r - 2) * width + c];
+            float sc_below = buf.data[(r + 2) * width + c];
 
-            // Gradient magnitudes for direction detection.
-            float dH = std::fabs(left - right);
-            float dV = std::fabs(above - below);
+            float gH = std::fabs(sc_left - sc_right);
+            float gV = std::fabs(sc_above - sc_below);
 
-            // Inverse-gradient weights: smooth direction gets more weight.
-            float wH = 1.0f / (dH + eps);
-            float wV = 1.0f / (dV + eps);
+            // Inverse-gradient weights: prefer blending along edges.
+            float wH = 1.0f / (gH + eps);
+            float wV = 1.0f / (gV + eps);
 
-            // 1-2-1 directional interpolants (same-channel only).
-            float val_H = 0.25f * left + 0.5f * val_c + 0.25f * right;
-            float val_V = 0.25f * above + 0.5f * val_c + 0.25f * below;
+            // Cross-channel neighbours (distance 1) for grid suppression.
+            float cx_left  = buf.data[r * width + (c - 1)];
+            float cx_right = buf.data[r * width + (c + 1)];
+            float cx_above = buf.data[(r - 1) * width + c];
+            float cx_below = buf.data[(r + 1) * width + c];
 
-            float edge_value = (wH * val_H + wV * val_V) / (wH + wV);
+            float cross_H = 0.5f * (cx_left + cx_right);
+            float cross_V = 0.5f * (cx_above + cx_below);
 
-            // ── Step 5: Blend ──
+            float cross_avg = (wH * cross_H + wV * cross_V) / (wH + wV);
+
+            // ── Step 4: Output ──
+            // Blend pixel with cross-channel average proportional to
+            // colour strength.  Neutral areas: unchanged.  Coloured: grid
+            // suppressed.
             out.data[r * width + c] =
-                (1.0f - alpha) * neutral_value + alpha * edge_value;
+                (1.0f - blend) * val_c + blend * cross_avg;
         }
     }
 

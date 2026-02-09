@@ -153,9 +153,10 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono method: adaptive (default) | direct\n"
-"  --fusion-sigma <f>           Adaptive fusion Gaussian sigma (default: 1.2)\n"
-"  --fusion-lo <f>              Adaptive: neutral threshold (default: 2.0)\n"
-"  --fusion-hi <f>              Adaptive: coloured threshold (default: 8.0)\n"
+"  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
+"  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
+"  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
+"  --base-blend <f>             Adaptive: base grid suppression 0-1 (default: 0.15)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
@@ -359,20 +360,6 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             }
             continue;
         }
-        if (arg == "--fusion-sigma") {
-            const char* val = next_arg(argc, argv, i, "--fusion-sigma");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.adaptive_params.sigma_stats = std::strtof(val, &end);
-            if (end == val || opts.adaptive_params.sigma_stats <= 0.0f) {
-                std::fprintf(stderr, "Error: --fusion-sigma must be > 0.\n");
-                return false;
-            }
-            // Derive window_radius from sigma: >= ceil(2.5 * sigma)
-            opts.adaptive_params.window_radius = static_cast<int>(
-                std::ceil(2.5f * opts.adaptive_params.sigma_stats));
-            continue;
-        }
         if (arg == "--fusion-lo") {
             const char* val = next_arg(argc, argv, i, "--fusion-lo");
             if (!val) return false;
@@ -391,6 +378,30 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             opts.adaptive_params.hi_threshold = std::strtof(val, &end);
             if (end == val || opts.adaptive_params.hi_threshold < 0.0f) {
                 std::fprintf(stderr, "Error: --fusion-hi must be >= 0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--base-blend") {
+            const char* val = next_arg(argc, argv, i, "--base-blend");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.adaptive_params.base_blend = std::strtof(val, &end);
+            if (end == val || opts.adaptive_params.base_blend < 0.0f
+                           || opts.adaptive_params.base_blend > 1.0f) {
+                std::fprintf(stderr, "Error: --base-blend must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--grid-suppress") {
+            const char* val = next_arg(argc, argv, i, "--grid-suppress");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.adaptive_params.grid_suppress = std::strtof(val, &end);
+            if (end == val || opts.adaptive_params.grid_suppress < 0.0f
+                           || opts.adaptive_params.grid_suppress > 1.0f) {
+                std::fprintf(stderr, "Error: --grid-suppress must be 0.0-1.0.\n");
                 return false;
             }
             continue;
@@ -696,12 +707,12 @@ int main(int argc, char* argv[])
     if (opts.fusion == Options::FusionMode::adaptive) {
         mono = raw_mono::bayer_to_mono_adaptive(buf, opts.adaptive_params);
         if (opts.verbose) {
-            std::printf("  Fusion:     adaptive (sigma=%.1f, lo=%.1f, hi=%.1f,"
-                        " radius=%d)\n",
-                        opts.adaptive_params.sigma_stats,
+            std::printf("  Fusion:     adaptive (base=%.2f, gs=%.2f,"
+                        " lo=%.2f, hi=%.2f)\n",
+                        opts.adaptive_params.base_blend,
+                        opts.adaptive_params.grid_suppress,
                         opts.adaptive_params.lo_threshold,
-                        opts.adaptive_params.hi_threshold,
-                        opts.adaptive_params.window_radius);
+                        opts.adaptive_params.hi_threshold);
         }
     } else {
         mono = raw_mono::bayer_to_mono(buf,
