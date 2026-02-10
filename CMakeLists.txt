@@ -23,6 +23,7 @@ add_executable(raw-mono
     src/metadata.cpp
     src/jpeg_pipeline.cpp
     src/noise_profile.cpp
+    src/freq_fusion.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -170,3 +171,28 @@ target_include_directories(test_noise_profile PRIVATE
 )
 
 add_test(NAME noise_profile COMMAND test_noise_profile)
+
+add_executable(test_freq_fusion
+    test/test_freq_fusion.cpp
+    src/freq_fusion.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_freq_fusion PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_freq_fusion PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_freq_fusion PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME freq_fusion COMMAND test_freq_fusion)

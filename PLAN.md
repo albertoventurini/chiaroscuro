@@ -202,19 +202,18 @@ See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 CLI: `--fusion direct|adaptive`, `--base-blend`, `--grid-suppress`,
 `--fusion-lo`, `--fusion-hi`, `--noise-sigma <n>`, `--no-noise-profile`.
 
-#### Level 3 — Frequency-Domain Fusion (Phase 3)
+#### Level 3 — Frequency-Domain Fusion (implemented)
 
-Decompose the Bayer mosaic into spatial frequency bands (wavelet or Laplacian
-pyramid):
+À trous wavelet decomposition with spatially-adaptive channel weighting.  Low
+frequencies: all channels averaged (noise reduction).  High frequencies in
+coloured areas: green dominant (grid suppressed).  High frequencies in neutral
+areas: all channels full weight (max detail).  Uses the same 2×2 Bayer cell
+colour-strength metric as Level 2 for spatial adaptivity.  Optional noise-aware
+mode derives per-channel weights from noise variance.  See `src/freq_fusion.cpp`
+and `doc/TASK_FREQUENCY_FUSION.md` for the full design.
 
-- **Low frequencies** (large-scale tonal structure): average all channels. This
-  gives maximum noise reduction and smooth tonality.
-- **High frequencies** (fine detail and texture): use primarily the green channel
-  (50% of pixels = highest spatial sampling rate) with edge-aware interpolation.
-
-This gives the best of both worlds: clean low-frequency tonality and sharp
-high-frequency detail. It's similar in spirit to how the best colour demosaicing
-algorithms work, but optimised for a luminance-only output.
+CLI: `--fusion frequency`, `--freq-scales <N>`, `--freq-detail <f>`.
+Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
 
 
 ## 4. Output: Linear Monochrome DNG (implemented)
@@ -314,6 +313,9 @@ CONVERSION:
   --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
+  --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency
+  --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
+  --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
 NOISE:
@@ -349,7 +351,8 @@ raw_monochrome/
 │   ├── raw_import.h/.cpp    # Stage 1: LibRaw wrapper
 │   ├── defect.h/.cpp        # Stage 2: Hot/dead pixel correction
 │   ├── pipeline.h/.cpp      # Stages 3-7: The processing pipeline
-│   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm
+│   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (L1/L2)
+│   ├── freq_fusion.h/.cpp  # Stage 7 Level 3: Frequency-domain fusion
 │   ├── dng_writer.h/.cpp    # DNG output via libtiff
 │   └── metadata.h/.cpp      # EXIF copying via exiv2
 ├── include/
@@ -451,7 +454,7 @@ information that conventional colour-then-desaturate pipelines discard.
 Further upstream improvements. Lower urgency but still benefit core quality.
 
 - [ ] Row/column banding correction
-- [ ] Stage 7 Level 3: Frequency-domain fusion
+- [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
 - [ ] Pre-output noise reduction (wavelet-based, single channel)
 - [ ] Support for X-Trans sensors (Fujifilm)

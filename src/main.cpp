@@ -11,6 +11,7 @@
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/freq_fusion.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -83,9 +84,10 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive };
+    enum class FusionMode { direct, adaptive, frequency };
     FusionMode fusion         = FusionMode::adaptive;
     raw_mono::AdaptiveFusionParams adaptive_params;
+    raw_mono::FreqFusionParams freq_params;
 
     // Noise profile
     const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
@@ -161,7 +163,9 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
-"  --fusion <mode>              Bayer-to-mono method: adaptive (default) | direct\n"
+"  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct | frequency\n"
+"  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
+"  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
@@ -369,9 +373,11 @@ static bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::adaptive;
             else if (std::strcmp(val, "direct") == 0)
                 opts.fusion = Options::FusionMode::direct;
+            else if (std::strcmp(val, "frequency") == 0)
+                opts.fusion = Options::FusionMode::frequency;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct).\n", val);
+                             " (use: adaptive, direct, frequency).\n", val);
                 return false;
             }
             continue;
@@ -394,6 +400,28 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             opts.adaptive_params.hi_threshold = std::strtof(val, &end);
             if (end == val || opts.adaptive_params.hi_threshold < 0.0f) {
                 std::fprintf(stderr, "Error: --fusion-hi must be >= 0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--freq-scales") {
+            const char* val = next_arg(argc, argv, i, "--freq-scales");
+            if (!val) return false;
+            opts.freq_params.num_scales = std::atoi(val);
+            if (opts.freq_params.num_scales < 2 || opts.freq_params.num_scales > 6) {
+                std::fprintf(stderr, "Error: --freq-scales must be 2-6.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--freq-detail") {
+            const char* val = next_arg(argc, argv, i, "--freq-detail");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.freq_params.rb_base = std::strtof(val, &end);
+            if (end == val || opts.freq_params.rb_base < 0.0f
+                           || opts.freq_params.rb_base > 1.0f) {
+                std::fprintf(stderr, "Error: --freq-detail must be 0.0-1.0.\n");
                 return false;
             }
             continue;
@@ -814,7 +842,8 @@ int main(int argc, char* argv[])
     raw_mono::NoiseAwareParams noise_aware;
     bool noise_profile_loaded = false;
 
-    if (opts.noise_profile && opts.fusion == Options::FusionMode::adaptive) {
+    if (opts.noise_profile && (opts.fusion == Options::FusionMode::adaptive
+                              || opts.fusion == Options::FusionMode::frequency)) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -870,7 +899,24 @@ int main(int argc, char* argv[])
 
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::adaptive) {
+    if (opts.fusion == Options::FusionMode::frequency) {
+        // Wire shared thresholds and noise profile
+        opts.freq_params.lo_threshold = opts.adaptive_params.lo_threshold;
+        opts.freq_params.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            opts.freq_params.noise_aware = &noise_aware;
+
+        mono = raw_mono::bayer_to_mono_frequency(buf, opts.freq_params);
+        if (opts.verbose) {
+            std::printf("  Fusion:     frequency (scales=%d, rb_base=%.2f,"
+                        " lo=%.2f, hi=%.2f%s)\n",
+                        opts.freq_params.num_scales,
+                        opts.freq_params.rb_base,
+                        opts.freq_params.lo_threshold,
+                        opts.freq_params.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
+    } else if (opts.fusion == Options::FusionMode::adaptive) {
         if (noise_profile_loaded)
             opts.adaptive_params.noise_aware = &noise_aware;
 

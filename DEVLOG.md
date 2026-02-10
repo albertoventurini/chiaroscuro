@@ -1,5 +1,42 @@
 # Development Log
 
+## 2026-02-10 — Stage 7 Level 3: Frequency-domain fusion
+
+### What was built
+
+- `include/raw_mono/freq_fusion.h` — `FreqFusionParams` struct and
+  `bayer_to_mono_frequency()` declaration.
+- `src/freq_fusion.cpp` — full implementation:
+  - **Step 1:** Per-pixel colour-strength alpha map using 2×2 Bayer cell
+    metric (same as Level 2), with noise-aware thresholds when available.
+  - **Step 2:** À trous stationary wavelet decomposition using separable
+    B3-spline kernel `[1/16, 1/4, 3/8, 1/4, 1/16]` with mirror boundary.
+  - **Step 3:** Spatially-adaptive channel-weighted reconstruction. Per-scale
+    R/B weight schedule interpolated from `rb_base` (finest) to 1.0 (coarsest),
+    modulated by local alpha: `w = 1.0 - alpha * (1.0 - rb_schedule[j])`.
+    Noise-aware mode derives per-channel weights from inverse noise variance.
+  - Memory: 4 × W×H float buffers (smooth, blurred, tmp, alpha_map) + output.
+- `test/test_freq_fusion.cpp` — 11 unit tests + 2 integration tests.
+- CLI: `--fusion frequency`, `--freq-scales <N>`, `--freq-detail <f>`.
+  Shares `--fusion-lo`, `--fusion-hi`, `--noise-profile` with adaptive mode.
+
+### Design notes
+
+1. **Spatially-adaptive channel weighting** is the key design decision. A purely
+   frequency-domain approach would attenuate R/B detail everywhere, losing
+   information in neutral areas (the majority of typical photographs). The hybrid
+   uses Level 2's colour-strength metric to apply attenuation only where needed.
+
+2. **Auto-clamping of num_scales.** The dilated kernel at scale N reaches
+   `2 * 2^(N-1)` pixels. For small images, num_scales is automatically reduced
+   so the kernel stays within half the image dimension.
+
+3. **Cross-channel mixing in the lowpass is intentional.** After Stage 5
+   normalisation, channels are similar for neutral subjects. The B3-spline
+   kernel on the interleaved mosaic approximates the luminance baseband.
+   In coloured regions, the contaminated detail coefficients are attenuated
+   by the spatially-adaptive weighting.
+
 ## 2026-02-10 — Luminance weights: cam_xyz is the wrong tool
 
 Attempted to derive per-channel luminance weights from LibRaw's `cam_xyz`

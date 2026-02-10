@@ -681,3 +681,81 @@ red-dominant fine detail.  We choose not to do this because:
 
 4. **`--freq-detail` gives the user explicit control** over the trade-off,
    which is preferable to opaque automatic behaviour for a creative tool.
+
+
+## Results (2026-02-10)
+
+### Implementation
+
+Implemented as specified: à trous wavelet on the interleaved Bayer mosaic,
+spatially-adaptive channel weighting from the 2×2 colour-strength metric.
+CLI: `--fusion frequency`, `--freq-scales`, `--freq-detail`.  All unit and
+integration tests pass.
+
+### Bug found and fixed during testing
+
+The original design weighted green detail at 1.0 at all scales and only
+attenuated R/B.  This cannot suppress the Bayer grid below 50% because the
+grid is a **cross-channel** phenomenon: at G positions the detail is
+`0.5*(G-R)`, at R positions it is `0.5*(R-G)`.  Keeping green at full weight
+preserves the green side of the grid intact.
+
+**Fix:** apply the same per-scale weight to ALL channels (including green)
+in coloured areas.  Grid suppression then works correctly: with `rb_base=0`,
+all detail in coloured areas is suppressed → grid eliminated.  Neutral areas
+(alpha≈0) still keep all channels at full weight.
+
+### Benchmark (Olympus E-M10, ISO 200, neutral filter, camera WB)
+
+Compared against Level 2 adaptive fusion (current best, `adaptive_v2` with
+`base_blend=0`, no noise profile).
+
+| Setting | cb/hf | p99 sharp | nyquist% | hf_rms_edges | hf_rms_flat |
+|---------|-------|-----------|----------|--------------|-------------|
+| **Level 2 adaptive (v2)** | **0.0097** | **69.81** | **0.000057** | 7.41 | 3.88 |
+| freq rb=0.25 (default) | 0.0136 | 47.41 | 0.000839 | 5.69 | **2.86** |
+| freq rb=0.50 | 0.0144 | 54.74 | 0.004736 | 9.28 | 4.38 |
+| freq rb=0.75 | 0.0113 | 64.54 | 0.011331 | 13.52 | 6.07 |
+
+### Assessment
+
+**The frequency fusion does not improve on Level 2.**  No `rb_base` setting
+matches Level 2's combined sharpness + grid suppression balance:
+
+- **rb=0.25:** Good grid suppression (cb/hf 0.014) but **32% less sharp**
+  (p99 47.4 vs 69.8).  The only measurable advantage is 27% lower flat-area
+  noise (hf_rms_flat 2.86 vs 3.88) from the wavelet low-frequency averaging.
+- **rb=0.50:** Moderate on both axes — neither sharp enough nor clean enough.
+- **rb=0.75:** Closest to Level 2's sharpness (64.5 vs 69.8) but 200× worse
+  Nyquist energy (0.011 vs 0.00006) — it's trading grid artifacts back to
+  recover sharpness.
+
+### Root cause: wavelet detail bands mix grid and real detail
+
+The fundamental limitation is that the à trous wavelet detail bands at fine
+scales contain **both** the Bayer grid energy and real spatial detail
+(edges, texture).  Attenuating the band to suppress the grid also destroys
+real detail indiscriminately.
+
+Level 2's spatial approach (edge-directed cross-channel blending) is more
+surgical: it specifically replaces each pixel with a weighted average of its
+cross-channel neighbours, which cancels the inter-channel grid component
+while preserving same-direction spatial detail.  The wavelet approach has no
+equivalent mechanism to separate grid from detail within a frequency band.
+
+### What the frequency approach offers
+
+The one clear advantage is **low-frequency noise averaging** from the wavelet
+residual.  At low `rb_base`, all channels contribute equally to the coarse
+scales, giving up to ~2× SNR improvement in smooth areas.  This could be
+valuable at high ISO where flat-area noise dominates.  However, the sharpness
+cost makes it unsuitable as a general-purpose replacement for Level 2.
+
+### Conclusion
+
+Level 2 adaptive fusion remains the default and recommended mode.  The
+frequency fusion is available via `--fusion frequency` for experimentation
+and may have niche value at high ISO, but it is **not** a step forward for
+general use.  Future improvements to grid suppression should focus on
+enhancing Level 2 (e.g. noise-variance-weighted fusion) rather than
+revisiting the wavelet approach.
