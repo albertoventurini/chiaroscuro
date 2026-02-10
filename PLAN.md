@@ -365,7 +365,9 @@ raw_monochrome/
     ├── filters.md           # Documentation of filter presets
     ├── TASK_LUMINANCE_WEIGHTS.md    # Research: cam_xyz analysis (superseded, see below)
     ├── TASK_LUMINANCE_FILTER.md     # Task: luminance filter preset using sRGB Y coefficients
-    └── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
+    ├── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
+    ├── TASK_ADAPTIVE_FUSION_TUNING.md # Task: incremental improvements to adaptive fusion
+    └── TASK_ADVANCED_FUSION.md      # Task: new algorithmic approaches (guided, residual, notch, LMMSE)
 ```
 
 
@@ -448,6 +450,24 @@ information that conventional colour-then-desaturate pipelines discard.
   leverages existing noise profile infrastructure. Biggest impact at high ISO
   where channel noise disparity is largest. See `doc/TASK_NOISE_WEIGHTED_FUSION.md`
   for detailed design.
+- [ ] **Adaptive fusion tuning (Avenue 1)** — incremental improvements to the
+  existing adaptive fusion inner loop to recover mid-frequency detail lost
+  during cross-channel blending. Five sub-tasks: (A) Hamilton-Adams Laplacian
+  correction to the cross-channel estimate, (B) gradient-modulated blend
+  strength to reduce over-smoothing at strong edges, (C) diagonal cross-channel
+  interpolation directions, (D) bilateral range weighting for intensity-aware
+  blending, (E) capture sharpening via Richardson-Lucy deconvolution as a
+  post-fusion step. Sub-tasks A+B+E are highest priority. See
+  `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
+- [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
+  for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
+  sub-tasks: (A) guided filter fusion (transfer edges from direct readout to
+  adaptive output), (B) residual correction (add back notch-filtered detail
+  lost during fusion), (C) frequency-domain notch filter (surgically remove
+  chrominance at modulation frequencies), (D) LMMSE luminance estimation
+  (statistically optimal linear fusion), (E) green-channel detail injection
+  (exploit 2× green sampling density). Sub-tasks B+A are lowest risk. See
+  `doc/TASK_ADVANCED_FUSION.md` for detailed design.
 
 ### Priority 2 — Upstream Refinements
 
