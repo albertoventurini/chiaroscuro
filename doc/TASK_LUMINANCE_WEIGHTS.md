@@ -1,181 +1,129 @@
-# Task: Luminance-Optimal Channel Weights from ColorMatrix
+# Research: Luminance Weights from cam_xyz — Why It Doesn't Work
 
-## Goal
+**Status: Superseded.** The original plan to derive per-channel luminance weights
+from LibRaw's `cam_xyz` matrix was abandoned after investigation revealed
+fundamental problems. The replacement approach is a `luminance` colour filter
+preset using sRGB Y coefficients — see `doc/TASK_LUMINANCE_FILTER.md`.
 
-Add a new normalisation method (`luminance`) that uses the camera's colour
-matrix to derive per-channel luminance weights. Instead of treating all Bayer
-channels equally (1:1:1) after WB normalisation, weight each channel by its
-actual luminance contribution for the specific sensor. This gives physically
-correct greyscale rendering and implicitly down-weights noisier channels.
+This document preserves the analysis for future reference.
 
-## Background
+## Original Goal
 
-LibRaw provides `imgdata.color.cam_xyz[4][3]` — a 4×3 matrix mapping camera
-RGB(G2) to CIE XYZ. Row 1 (Y) of this matrix encodes each channel's
-contribution to luminance. For example, a typical sensor might have Y-row
-coefficients like `[0.22, 0.67, 0.11, 0.67]` (R, G, B, G2), meaning green
-contributes 3× the luminance of red and 6× the luminance of blue.
+Weight each CFA channel (R, G, B, G2) by its true luminance contribution using
+the camera's colour matrix, so the monochrome output reflects physically correct
+luminance proportions rather than equal 1:1:1 weighting after WB normalisation.
 
-Currently, `normalise_channels()` applies WB multipliers and normalises them
-so that a neutral scene produces equal values across channels. The `luminance`
-method would additionally weight each channel by its Y-row coefficient, so the
-final fused monochrome image reflects actual luminance proportions rather than
-equal channel weighting.
+## What Went Wrong
 
-This is conceptually the same as what a proper CIE Y conversion does: weight
-channels by their spectral luminous efficiency. The difference is that we do it
-per-pixel in the Bayer domain rather than after demosaicing.
+### 1. cam_xyz is XYZ-to-Camera, not Camera-to-XYZ
 
-## Design Decision
+Despite the misleading field name, LibRaw's `cam_xyz[4][3]` is a 4x3 matrix
+that maps **XYZ to camera RGB** — the same as the DNG ColorMatrix tag. This is
+confirmed by:
 
-Implement as a new `NormMethod::luminance` option. Do NOT change the default
-behaviour — `min_gain` remains the default. The new method:
+- **Matrix dimensions**: 4x3 maps a 3-vector (XYZ) to a 4-vector (camera
+  RGBG2). A Camera-to-XYZ matrix would be 3x4.
+- **LibRaw developer statements**: Alex Tutubalin (LibRaw forum) explicitly
+  states it "converts from XYZ to camera space."
+- **DNG specification**: ColorMatrix "defines a transformation matrix that
+  converts XYZ values to reference camera native colour space values."
 
-1. Normalises WB gains (same as `min_gain`) so channels are white-balanced.
-2. Then multiplies each channel by its Y-row coefficient from `cam_xyz`.
-3. The combined gain is: `gain[ch] = (wb[ch] / divisor) * y_weight[ch]`.
+Therefore `cam_xyz[c][1]` answers: "how much does a pure CIE Y stimulus
+contribute to camera channel c?" — NOT "how much luminance does camera channel c
+capture." These are different questions.
 
-The Y-row weights should be normalised so that `max(y_weight) = 1.0` (same
-philosophy as `min_gain`: avoid unnecessarily amplifying noise).
+### 2. Negative entries are the norm, not the exception
 
-If `cam_xyz` is not available (all zeros — some rare cameras), fall back to
-`min_gain` with a warning.
+Camera sensors violate the Luther-Ives condition: their spectral sensitivities
+are not linear combinations of the CIE colour matching functions. The 3x3 matrix
+compensates for spectral cross-talk between channels, requiring negative
+correction terms.
 
-## Files to Modify
+Real-world Y-column values (cam_xyz[c][1]):
 
-### 1. `include/raw_mono/raw_image.h` — Add cam_xyz field
+| Camera | R | G | B |
+|--------|-------|-------|-------|
+| Olympus E-M10 | -0.263 | 1.073 | 0.143 |
+| Canon 6D | -0.220 | 1.136 | 0.240 |
+| Sony A7R3 | -0.185 | 1.301 | 0.167 |
 
-Add to the `RawImage` struct, after `pre_mul`:
+**Negative R is universal across consumer cameras.** Using these directly as
+per-pixel weights produces negative gains that corrupt the image (red pixels are
+inverted, clamped to zero, killing 25% of sensor data).
 
-```cpp
-// Camera → XYZ colour matrix (from DNG ColorMatrix or LibRaw internal).
-// cam_xyz[ch][xyz]: ch=0..3 (R,G,B,G2), xyz=0..2 (X,Y,Z).
-// Row 1 (Y) gives per-channel luminance weights.
-// All zeros if not available.
-float cam_xyz[4][3] = {};
-```
+### 3. Per-pixel luminance weights cannot come from a 3x3 matrix
 
-### 2. `src/raw_import.cpp` — Extract cam_xyz from LibRaw
-
-In `load_raw()`, after the WB multiplier extraction (around line 106), add:
-
-```cpp
-// --- Camera → XYZ colour matrix ---
-for (int ch = 0; ch < 4; ++ch)
-    for (int xyz = 0; xyz < 3; ++xyz)
-        img.cam_xyz[ch][xyz] = color.cam_xyz[ch][xyz];
-```
-
-Note: LibRaw's `color.cam_xyz` is `float[4][3]`. Channel 3 is G2. For
-3-colour sensors (most), row 3 may be all zeros — if so, copy row 1 (G) to
-row 3 (G2), same as we do for `cam_mul`/`pre_mul`.
-
-### 3. `include/raw_mono/pipeline.h` — Add enum value
-
-```cpp
-enum class NormMethod {
-    min_gain,   // Scale so minimum multiplier = 1.0 (default)
-    green,      // Scale so green channel = 1.0
-    luminance   // Scale by WB + Y-row of cam_xyz (luminance-optimal)
-};
-```
-
-### 4. `src/pipeline.cpp` — Implement luminance normalisation
-
-In `normalise_channels()`, add a new case to the switch:
-
-```cpp
-case NormMethod::luminance: {
-    // The cam_xyz Y-row (row 1) gives per-channel luminance coefficients.
-    // These must be passed in — see function signature change below.
-    // Fallback: if Y-row is all zeros, behave like min_gain.
-    // ...
-}
-```
-
-**Function signature change:** `normalise_channels()` currently takes
-`(ProcessingBuffer& buf, const float wb_mul[4], NormMethod method)`.
-It needs access to `cam_xyz` for the luminance path. Options:
-
-- **(Preferred) Pass cam_xyz as an additional parameter:**
-  `normalise_channels(ProcessingBuffer& buf, const float wb_mul[4],
-  NormMethod method, const float cam_xyz[4][3] = nullptr)`
-  Use a `const float (*cam_xyz)[3] = nullptr` pointer — null means not
-  available. If luminance method is requested and cam_xyz is null/zero,
-  fall back to min_gain with a warning on stderr.
-
-The luminance normalisation algorithm:
+The correct per-channel luminance weight for independent per-pixel weighting in
+the Bayer domain would be:
 
 ```
-1. Extract Y-row: y_weight[ch] = cam_xyz[ch][1]   for ch in 0..3
-2. If y_weight[3] == 0, set y_weight[3] = y_weight[1]  (G2 = G)
-3. If all y_weight == 0, fallback to min_gain
-4. Normalise: y_max = max(y_weight[0..3]); y_weight[ch] /= y_max
-5. Combined gain: gain[ch] = (wb_mul[ch] / min_wb) * y_weight[ch]
-   where min_wb = min(wb_mul[0..3]) (same as min_gain normalisation)
-6. Apply to pixels and scale white_level by max(gain)
+w_ch = integral( S_ch(lambda) * V(lambda) * E(lambda) d_lambda )
+       / integral( S_ch(lambda) * E(lambda) d_lambda )
 ```
 
-### 5. `src/main.cpp` — CLI parsing and plumbing
+where `S_ch` is the channel's spectral sensitivity, `V` is the CIE luminous
+efficiency function, and `E` is the illuminant spectrum. This integral is
+**always non-negative** (product of non-negative functions).
 
-a) Add `"luminance"` option to `--normalise-method` parsing (around line 323):
-```cpp
-else if (std::strcmp(val, "luminance") == 0)
-    opts.norm_method = raw_mono::NormMethod::luminance;
-```
+This quantity cannot be extracted from a 3x3 colour matrix. The matrix is a
+finite-dimensional approximation that conflates spectral sensitivity with
+cross-talk correction. Computing the true per-channel luminance integral
+requires full spectral sensitivity curves, which camera manufacturers do not
+publish.
 
-b) Update help text (around line 158):
-```
-"  --normalise-method <method>  Normalisation: min (default) | green | luminance\n"
-```
+### 4. The wrong problem was being solved
 
-c) Pass `img.cam_xyz` to `normalise_channels()` call (around line 716):
-```cpp
-wb_applied = raw_mono::normalise_channels(buf, wb, opts.norm_method, img.cam_xyz);
-```
+The fundamental insight: after WB normalisation with `min_gain`, every Bayer
+pixel's post-WB value is already its best estimate of scene radiance through
+that filter. Weighting them 1:1:1 uses every photon equally — **that IS maximum
+information extraction.**
 
-d) If verbose, print the Y-row weights being used.
+Any non-equal weighting (whether from cam_xyz, sRGB Y, or anything else)
+deliberately de-emphasises some channels, discarding information. Luminance
+weighting is a **tonal rendering** choice (making the monochrome image match
+human-perceived brightness), not an information extraction optimisation.
 
-### 6. `test/test_pipeline.cpp` — Unit tests
+This is analogous to virtual colour filters: a red filter doesn't "extract more
+information" — it shapes tonal rendering by emphasising red and suppressing blue.
+Luminance weighting does the same, shaped by the CIE luminous efficiency function.
 
-Add tests:
+## Approaches Evaluated
 
-- **test_normalise_luminance_basic**: Build a 4×4 synthetic image with known
-  cam_xyz (e.g. Y-row = `[0.3, 0.6, 0.1, 0.6]`). Run normalise with
-  `NormMethod::luminance`. Verify that channel values are scaled by both WB
-  gain and Y-row weight. Specifically: a uniform-intensity scene should NOT
-  produce equal values across channels — green should be highest, blue lowest.
+| Approach | Description | Sign issue | Camera-specific |
+|----------|------------|------------|----------------|
+| cam_xyz Y-column | XYZ→Camera response to pure Y | Negative (broken) | Yes |
+| inv(cam_xyz) Y-row | Camera→XYZ luminance decomposition | Negative | Yes |
+| sRGB Y coefficients | Standard human luminance perception | Always positive | No |
+| cam_xyz row sums | Total broadband sensitivity | Always positive | Yes |
+| Spectral integrals | True per-channel luminance fraction | Always positive | Yes (needs curves) |
 
-- **test_normalise_luminance_fallback**: Set cam_xyz to all zeros. Verify it
-  produces the same result as `min_gain`.
+## Recommendation (adopted)
 
-- **test_normalise_luminance_wb_interaction**: Use non-trivial WB multipliers
-  AND cam_xyz. Verify the combined gain is `(wb/min_wb) * (y/max_y)`.
+Use **sRGB Y coefficients** `{0.2126, 0.7152, 0.0722}` (normalised to max=1:
+`{0.297, 1.0, 0.101, 1.0}`) as a colour filter preset in Stage 6, alongside
+the existing colour filters. This:
 
-## Acceptance Criteria
+- Is always non-negative, camera-independent, well-established
+- Matches photographer expectations for B&W tonal rendering
+- Correctly lives in Stage 6 (creative tonal shaping) rather than Stage 5
+  (technical WB normalisation)
+- Does not require cam_xyz at all
 
-1. `--normalise-method luminance` produces visually different output from
-   `--normalise-method min` on coloured subjects (blue sky should be darker,
-   matching a proper luminance response).
-2. On neutral subjects, the difference is minimal (WB already equalises
-   channels; Y-weights just change relative contribution).
-3. If cam_xyz is unavailable, graceful fallback to `min_gain` with a stderr
-   warning.
-4. All existing tests pass unchanged.
-5. New unit tests pass.
-6. Build: `cmake -B build && cmake --build build && ctest --test-dir build`.
+See `doc/TASK_LUMINANCE_FILTER.md` for the implementation specification.
 
-## What NOT to Do
+## What was kept from the original implementation
 
-- Do NOT change the default normalisation method. `min_gain` remains default.
-- Do NOT modify the adaptive fusion algorithm (Stage 7) in this task.
-- Do NOT modify the virtual colour filter logic.
-- Do NOT add cam_xyz to `ProcessingBuffer` — it's a per-image property, not a
-  per-pixel property. It stays on `RawImage` and is passed explicitly.
+- `cam_xyz[4][3]` field on `RawImage` and extraction in `raw_import.cpp` — cheap
+  to keep and useful for `--info` diagnostics.
+- `NormMethod::luminance` was removed (it conflated normalisation with tonal
+  rendering).
 
 ## References
 
-- LibRaw `color.cam_xyz[4][3]`: camera→XYZ matrix, documented in
-  [LibRaw data structures](https://www.libraw.org/docs/API-datastruct-eng.html)
-  under `libraw_colordata_t`.
-- CIE luminance (Y): the second row of any XYZ transform matrix.
+- LibRaw data structures: https://www.libraw.org/docs/API-datastruct-eng.html
+- LibRaw forum (matrix direction): https://www.libraw.org/node/2194
+- LibRaw forum (cam_xyz = ColorMatrix): https://www.libraw.org/node/2563
+- DNG Specification 1.6 (ColorMatrix definition)
+- darktable Bayer-to-monochrome PR #4816 (uses sRGB-like Y coefficients)
+- Rowlands (2020), "Color conversion matrices in digital cameras: a tutorial",
+  Optical Engineering 59(11)

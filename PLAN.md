@@ -360,7 +360,8 @@ raw_monochrome/
 │   └── samples/             # Sample RAW files for testing
 └── doc/
     ├── filters.md           # Documentation of filter presets
-    ├── TASK_LUMINANCE_WEIGHTS.md    # Task: luminance-optimal channel weights from ColorMatrix
+    ├── TASK_LUMINANCE_WEIGHTS.md    # Research: cam_xyz analysis (superseded, see below)
+    ├── TASK_LUMINANCE_FILTER.md     # Task: luminance filter preset using sRGB Y coefficients
     └── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
 ```
 
@@ -423,18 +424,15 @@ information that conventional colour-then-desaturate pipelines discard.
 - [ ] **Stage 2: Hot/dead pixel correction** — defect correction in the Bayer
   domain (comparing against same-channel neighbours) is strictly more correct
   than post-conversion correction.
-- [ ] **Luminance-optimal channel weights from ColorMatrix** — currently the
-  neutral filter weights all channels 1:1:1 after WB normalisation, but each
-  CFA channel carries different luminance content depending on its spectral
-  response. LibRaw provides `imgdata.color.cam_xyz[4][3]` (camera → XYZ
-  matrix); the Y row (row 1) directly encodes each channel's luminance
-  contribution for that specific sensor. Using these as fusion weights instead
-  of equal weighting gives physically correct luminance response, improves
-  tonal accuracy on coloured subjects, and implicitly down-weights noisier
-  channels. Can be a new `--normalise-method luminance` mode or the default
-  neutral behaviour. No calibration images needed — works for every camera
-  LibRaw supports. Applies to Stage 5 (normalisation) and/or Stage 7 (fusion
-  weighting). See `doc/TASK_LUMINANCE_WEIGHTS.md` for detailed design.
+- [ ] **Luminance filter preset** — add `--filter luminance` using sRGB Y
+  coefficients `{0.297, 1.0, 0.101, 1.0}` as a Stage 6 colour filter preset.
+  This is a tonal rendering choice (perceptual luminance), not an information
+  extraction optimisation — 1:1:1 (neutral filter) already maximises sensor
+  information. The original plan to derive weights from `cam_xyz` was abandoned:
+  `cam_xyz` is XYZ→Camera (not Camera→XYZ), and per-pixel luminance weights
+  cannot be extracted from a 3×3 matrix. See `doc/TASK_LUMINANCE_WEIGHTS.md`
+  for the full analysis and `doc/TASK_LUMINANCE_FILTER.md` for the implementation
+  spec.
 - [ ] **Noise-variance-weighted Bayer-to-mono fusion** — in the adaptive fusion
   (Stage 7 Level 2), all pixels currently contribute equally to the fused
   output. Instead, weight each pixel's contribution by its inverse noise

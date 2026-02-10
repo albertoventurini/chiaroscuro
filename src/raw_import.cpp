@@ -105,6 +105,17 @@ RawImage load_raw(const char* path)
     if (img.cam_mul[3] == 0.0f) img.cam_mul[3] = img.cam_mul[1];
     if (img.pre_mul[3] == 0.0f) img.pre_mul[3] = img.pre_mul[1];
 
+    // --- Camera → XYZ colour matrix ---
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 3; ++c)
+            img.cam_xyz[r][c] = color.cam_xyz[r][c];
+    // G2 (row 3) fallback: if all zeros, copy G (row 1).
+    if (img.cam_xyz[3][0] == 0.0f && img.cam_xyz[3][1] == 0.0f
+        && img.cam_xyz[3][2] == 0.0f) {
+        for (int c = 0; c < 3; ++c)
+            img.cam_xyz[3][c] = img.cam_xyz[1][c];
+    }
+
     // --- Linearisation table ---
     // Check if a non-identity curve exists.  If curve[i] == i for all i
     // up to the white level, there's no useful linearisation to store.

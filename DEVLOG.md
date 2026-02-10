@@ -1,5 +1,24 @@
 # Development Log
 
+## 2026-02-10 — Luminance weights: cam_xyz is the wrong tool
+
+Attempted to derive per-channel luminance weights from LibRaw's `cam_xyz`
+matrix. Key findings:
+
+1. **cam_xyz is XYZ→Camera** (not Camera→XYZ). The 4×3 dimensions confirm it:
+   maps 3-vector (XYZ) to 4-vector (camera RGBG2). Same as DNG ColorMatrix.
+2. **Y-column has negative entries for all tested cameras** (Olympus E-M10:
+   R=-0.263). These are spectral cross-talk corrections, not luminance weights.
+   Using them directly produces negative pixel gains — corrupts the image.
+3. **Per-pixel luminance weights can't come from a 3×3 matrix.** Would need
+   spectral sensitivity curves (not published by manufacturers).
+4. **1:1:1 weighting (min_gain) already maximises information extraction.**
+   Non-equal weighting is a tonal rendering choice, not an information gain.
+
+Redesigned: luminance weighting moved from Stage 5 (normalisation) to Stage 6
+(colour filter preset) using sRGB Y coefficients {0.30, 1.00, 0.10, 1.00}.
+See `doc/TASK_LUMINANCE_WEIGHTS.md` for full analysis.
+
 ## 2026-02-07 — Task 1: Project skeleton and dependency smoke test
 
 ### Setup

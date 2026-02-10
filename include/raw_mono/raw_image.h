@@ -33,6 +33,7 @@ struct RawImage {
     // White balance multipliers.
     float cam_mul[4] = {};   // camera (as-shot) WB
     float pre_mul[4] = {};   // daylight WB
+    float cam_xyz[4][3] = {};  // Camera → XYZ colour matrix
 
     // Linearisation LUT. Empty if the sensor is already linear.
     std::vector<uint16_t> linearisation_table;
