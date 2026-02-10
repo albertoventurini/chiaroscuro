@@ -1,5 +1,30 @@
 # Development Log
 
+## 2026-02-10 — Adaptive fusion tuning: Sub-Tasks A + B (discarded)
+
+Implemented and tested, then reverted — neither approach improved real output.
+
+- **Sub-Task A: Hamilton-Adams Laplacian correction** — same-channel second
+  derivative added to cross-channel directional estimates. Result: *reduces*
+  sharpness (p99 69.9→64.6 at alpha=0.25) and MF% (1.89→1.51). Root cause:
+  the Laplacian pushes cross_avg closer to val_c, which weakens the overall
+  blend magnitude. The correction reduces the *contrast* between direct and
+  cross-channel paths, so both grid suppression and tonal contrast decrease.
+
+- **Sub-Task B: Gradient-modulated blend strength** — reduces blend at strong
+  edges via `blend *= 1/(1 + grad_mag * grad_scale)`. Result: increases p99
+  sharpness (69.9→75.0) but reintroduces grid at edges (cb/hf 0.011→0.031,
+  cb_at_edges goes from +0.001 to -1.86). Root cause: at edge locations, the
+  Bayer grid artifact and real edge detail occupy the same spatial position and
+  similar frequencies. Reducing blend at edges lets both through — there's no
+  way to separate them at the blend site.
+
+**Key insight:** the grid/detail trade-off in adaptive fusion cannot be broken
+by modulating the blend strength (either globally or locally). The blend
+operates on the raw cross-channel difference, which contains both grid artifact
+and real spatial detail inseparably. Approaches that work at a different stage
+(frequency domain, post-fusion sharpening) are more promising.
+
 ## 2026-02-10 — Stage 7 Level 3: Frequency-domain fusion
 
 ### What was built

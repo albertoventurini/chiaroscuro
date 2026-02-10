@@ -452,13 +452,14 @@ information that conventional colour-then-desaturate pipelines discard.
   for detailed design.
 - [ ] **Adaptive fusion tuning (Avenue 1)** — incremental improvements to the
   existing adaptive fusion inner loop to recover mid-frequency detail lost
-  during cross-channel blending. Five sub-tasks: (A) Hamilton-Adams Laplacian
-  correction to the cross-channel estimate, (B) gradient-modulated blend
-  strength to reduce over-smoothing at strong edges, (C) diagonal cross-channel
-  interpolation directions, (D) bilateral range weighting for intensity-aware
-  blending, (E) capture sharpening via Richardson-Lucy deconvolution as a
-  post-fusion step. Sub-tasks A+B+E are highest priority. See
-  `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
+  during cross-channel blending. Five sub-tasks: ~~(A) Hamilton-Adams Laplacian
+  correction~~ (tested, reduces sharpness — Laplacian pushes cross_avg toward
+  val_c, weakening the blend), ~~(B) gradient-modulated blend strength~~ (tested,
+  reintroduces grid at edges — grid and edge detail are inseparable at blend
+  site), (C) diagonal cross-channel interpolation directions, (D) bilateral
+  range weighting for intensity-aware blending, (E) capture sharpening via
+  Richardson-Lucy deconvolution as a post-fusion step. See DEVLOG.md for A+B
+  findings. See `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
 - [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
   for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
   sub-tasks: (A) guided filter fusion (transfer edges from direct readout to
