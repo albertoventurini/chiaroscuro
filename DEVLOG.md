@@ -1,5 +1,35 @@
 # Development Log
 
+## 2026-02-11 — Direct-source wavelet notch fusion
+
+### What was built
+
+- Single-pass fusion: decompose direct readout into wavelet scales,
+  notch-filter only scale 1 in coloured areas, reassemble.
+- No adaptive fusion needed — operates directly on the raw sensor values
+  where the CFA grid has a clean alternating pattern.
+- Extracted `notch_filter_3tap` from static in `residual_fusion.cpp` to
+  shared `wavelet_utils.h/.cpp` (used by both residual and direct-notch).
+- CLI: `--fusion direct-notch`. Reuses `--fusion-lo`, `--fusion-hi`,
+  `--noise-profile` for the alpha map.
+- 8 unit tests + 3 integration tests in `test/test_direct_notch_fusion.cpp`.
+
+### Observation: gradient loss from notch filter roll-off
+
+The notch filter `[1/4, 1/2, 1/4]` has transfer function `0.5 + 0.5·cos(ω)`,
+which rolls off gradually from DC to Nyquist. Applied to scale 1 in coloured
+areas, it attenuates not just the grid carriers but also nearby real detail.
+
+Measured on olympus_em10 test image:
+- gradient ratio notch/adaptive = 0.63 (37% reduction)
+- gradient ratio notch/direct = 0.41
+
+This is the "potential limitation" described in the task spec. The approach
+works as designed but trades significant fine-detail sharpness for grid
+removal. Evaluate with `compare_images.py` to assess cb/hf vs sharpness
+tradeoff for specific images.
+
+
 ## 2026-02-11 — Wavelet-scale-selective residual fusion
 
 ### What was built

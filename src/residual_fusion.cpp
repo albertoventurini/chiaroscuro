@@ -7,36 +7,6 @@
 
 namespace raw_mono {
 
-// ── Notch filter ─────────────────────────────────────────────────────
-
-// Separable 3-tap notch filter: [1/4, 1/2, 1/4].
-// Unity gain at DC, zero at Nyquist (π).
-// src → horizontal pass → tmp → vertical pass → dst.
-static void notch_filter_3tap(const float* src, float* dst, float* tmp,
-                               int width, int height)
-{
-    // Horizontal pass: src → tmp
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            int xl = (x > 0) ? x - 1 : 1;                // mirror at border
-            int xr = (x < width - 1) ? x + 1 : width - 2;
-            tmp[y * width + x] = 0.25f * src[y * width + xl]
-                               + 0.50f * src[y * width + x]
-                               + 0.25f * src[y * width + xr];
-        }
-    }
-    // Vertical pass: tmp → dst
-    for (int y = 0; y < height; ++y) {
-        int ya = (y > 0) ? y - 1 : 1;
-        int yb = (y < height - 1) ? y + 1 : height - 2;
-        for (int x = 0; x < width; ++x) {
-            dst[y * width + x] = 0.25f * tmp[ya * width + x]
-                               + 0.50f * tmp[y * width + x]
-                               + 0.25f * tmp[yb * width + x];
-        }
-    }
-}
-
 // ── Public API ───────────────────────────────────────────────────────
 
 MonoImage bayer_to_mono_residual(const ProcessingBuffer& buf,
@@ -117,7 +87,7 @@ MonoImage bayer_to_mono_residual(const ProcessingBuffer& buf,
     if (s1_str > 0.0f) {
         // Notch filter scale 1: removes Nyquist-frequency grid artifact
         std::vector<float> notched(npix);
-        notch_filter_3tap(scale1.data(), notched.data(), tmp.data(), W, H);
+        detail::notch_filter_3tap(scale1.data(), notched.data(), tmp.data(), W, H);
 
         // Spatially-adaptive blend: neutral → raw scale1, coloured → notched
         for (size_t i = 0; i < npix; ++i) {

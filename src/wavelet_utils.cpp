@@ -19,6 +19,31 @@ float smoothstep(float lo, float hi, float x)
     return t * t * (3.0f - 2.0f * t);
 }
 
+void notch_filter_3tap(const float* src, float* dst, float* tmp,
+                       int width, int height)
+{
+    // Horizontal pass: src → tmp
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            int xl = (x > 0) ? x - 1 : 1;                // mirror at border
+            int xr = (x < width - 1) ? x + 1 : width - 2;
+            tmp[y * width + x] = 0.25f * src[y * width + xl]
+                               + 0.50f * src[y * width + x]
+                               + 0.25f * src[y * width + xr];
+        }
+    }
+    // Vertical pass: tmp → dst
+    for (int y = 0; y < height; ++y) {
+        int ya = (y > 0) ? y - 1 : 1;
+        int yb = (y < height - 1) ? y + 1 : height - 2;
+        for (int x = 0; x < width; ++x) {
+            dst[y * width + x] = 0.25f * tmp[ya * width + x]
+                               + 0.50f * tmp[y * width + x]
+                               + 0.25f * tmp[yb * width + x];
+        }
+    }
+}
+
 // B3-spline kernel coefficients: [1/16, 1/4, 3/8, 1/4, 1/16]
 static constexpr float K0 = 1.0f / 16.0f;
 static constexpr float K1 = 4.0f / 16.0f;

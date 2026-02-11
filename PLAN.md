@@ -229,6 +229,22 @@ CLI: `--fusion residual`, `--residual-strength <f>`, `--residual-scales <N>`.
 Shared: `--fusion-lo`, `--fusion-hi`, `--base-blend`, `--grid-suppress`,
 `--range-sigma`, `--noise-profile`.
 
+#### Direct-Source Wavelet Notch Fusion (implemented)
+
+Single-pass fusion: decompose the direct readout into wavelet scales,
+notch-filter scale 1 (where the Bayer grid has a clean alternating pattern
+the notch is mathematically designed to remove), alpha-modulate to preserve
+detail in neutral areas, and reassemble.  No adaptive fusion needed.
+See `src/direct_notch_fusion.cpp` and `doc/TASK_DIRECT_NOTCH_FUSION.md`.
+
+Note: the notch filter's gradual roll-off attenuates some real detail along
+with the grid in coloured areas (~37% gradient reduction vs adaptive on test
+images).  Evaluate with `compare_images.py` to assess cb/hf vs sharpness
+tradeoff for specific images.
+
+CLI: `--fusion direct-notch`.
+Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+
 
 ## 4. Output: Linear Monochrome DNG (implemented)
 
@@ -327,7 +343,8 @@ CONVERSION:
   --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
-  --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency | residual
+  --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency
+                             | residual | direct-notch
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -370,7 +387,8 @@ raw_monochrome/
 │   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (L1/L2)
 │   ├── freq_fusion.h/.cpp  # Stage 7 Level 3: Frequency-domain fusion
 │   ├── residual_fusion.h/.cpp # Stage 7: Residual wavelet fusion
-│   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map)
+│   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
+│   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
 │   ├── dng_writer.h/.cpp    # DNG output via libtiff
 │   └── metadata.h/.cpp      # EXIF copying via exiv2
 ├── include/

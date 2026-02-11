@@ -26,6 +26,7 @@ add_executable(raw-mono
     src/freq_fusion.cpp
     src/wavelet_utils.cpp
     src/residual_fusion.cpp
+    src/direct_notch_fusion.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -229,3 +230,30 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME residual_fusion COMMAND test_residual_fusion)
+
+add_executable(test_direct_notch_fusion
+    test/test_direct_notch_fusion.cpp
+    src/direct_notch_fusion.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_direct_notch_fusion PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_direct_notch_fusion PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_direct_notch_fusion PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME direct_notch_fusion COMMAND test_direct_notch_fusion)

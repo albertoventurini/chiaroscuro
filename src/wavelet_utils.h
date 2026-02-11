@@ -18,6 +18,12 @@ float smoothstep(float lo, float hi, float x);
 void atrous_blur(const float* src, float* dst, float* tmp,
                  int width, int height, int spacing);
 
+// Separable 3-tap notch filter: [1/4, 1/2, 1/4].
+// Unity gain at DC, zero at Nyquist (π).
+// src → horizontal pass → tmp → vertical pass → dst.
+void notch_filter_3tap(const float* src, float* dst, float* tmp,
+                       int width, int height);
+
 // Compute per-pixel colour-strength alpha map from the Bayer mosaic.
 // Same 2×2 cell metric as Level 2 adaptive fusion.
 // Each 2×2 cell gets a single alpha value shared by all 4 pixels.

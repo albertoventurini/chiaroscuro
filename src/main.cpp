@@ -13,6 +13,7 @@
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/freq_fusion.h"
 #include "raw_mono/residual_fusion.h"
+#include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -85,11 +86,12 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency, residual };
+    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch };
     FusionMode fusion         = FusionMode::adaptive;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
     raw_mono::ResidualFusionParams residual_params;
+    raw_mono::DirectNotchParams direct_notch_params;
 
     // Noise profile
     const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
@@ -166,7 +168,7 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct |\n"
-"                               frequency | residual\n"
+"                               frequency | residual | direct-notch\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
@@ -383,9 +385,11 @@ static bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::frequency;
             else if (std::strcmp(val, "residual") == 0)
                 opts.fusion = Options::FusionMode::residual;
+            else if (std::strcmp(val, "direct-notch") == 0)
+                opts.fusion = Options::FusionMode::direct_notch;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch).\n", val);
                 return false;
             }
             continue;
@@ -898,7 +902,8 @@ int main(int argc, char* argv[])
 
     if (opts.noise_profile && (opts.fusion == Options::FusionMode::adaptive
                               || opts.fusion == Options::FusionMode::frequency
-                              || opts.fusion == Options::FusionMode::residual)) {
+                              || opts.fusion == Options::FusionMode::residual
+                              || opts.fusion == Options::FusionMode::direct_notch)) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -954,7 +959,23 @@ int main(int argc, char* argv[])
 
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::residual) {
+    if (opts.fusion == Options::FusionMode::direct_notch) {
+        // Wire shared thresholds and noise profile
+        opts.direct_notch_params.lo_threshold = opts.adaptive_params.lo_threshold;
+        opts.direct_notch_params.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            opts.direct_notch_params.noise_aware = &noise_aware;
+
+        mono = raw_mono::bayer_to_mono_direct_notch(buf, opts.direct_notch_params);
+        if (opts.verbose) {
+            std::printf("  Fusion:     direct-notch (scales=%d, lo=%.2f,"
+                        " hi=%.2f%s)\n",
+                        opts.direct_notch_params.num_scales,
+                        opts.direct_notch_params.lo_threshold,
+                        opts.direct_notch_params.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
+    } else if (opts.fusion == Options::FusionMode::residual) {
         // Wire shared adaptive params and noise profile
         opts.residual_params.adaptive = opts.adaptive_params;
         if (noise_profile_loaded)
