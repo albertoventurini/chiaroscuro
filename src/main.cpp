@@ -12,6 +12,7 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/freq_fusion.h"
+#include "raw_mono/residual_fusion.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -84,10 +85,11 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency };
+    enum class FusionMode { direct, adaptive, frequency, residual };
     FusionMode fusion         = FusionMode::adaptive;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
+    raw_mono::ResidualFusionParams residual_params;
 
     // Noise profile
     const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
@@ -163,9 +165,12 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
-"  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct | frequency\n"
+"  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct |\n"
+"                               frequency | residual\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
+"  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
+"  --residual-scales <N>       Residual fusion: wavelet scales (default: 3, 2-5)\n"
 "  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
@@ -376,9 +381,11 @@ static bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::direct;
             else if (std::strcmp(val, "frequency") == 0)
                 opts.fusion = Options::FusionMode::frequency;
+            else if (std::strcmp(val, "residual") == 0)
+                opts.fusion = Options::FusionMode::residual;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency).\n", val);
+                             " (use: adaptive, direct, frequency, residual).\n", val);
                 return false;
             }
             continue;
@@ -459,6 +466,40 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.adaptive_params.range_sigma < 0.0f
                            || opts.adaptive_params.range_sigma > 1.0f) {
                 std::fprintf(stderr, "Error: --range-sigma must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--residual-strength") {
+            const char* val = next_arg(argc, argv, i, "--residual-strength");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.residual_params.strength = std::strtof(val, &end);
+            if (end == val || opts.residual_params.strength < 0.0f
+                           || opts.residual_params.strength > 1.0f) {
+                std::fprintf(stderr, "Error: --residual-strength must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--residual-scales") {
+            const char* val = next_arg(argc, argv, i, "--residual-scales");
+            if (!val) return false;
+            opts.residual_params.num_scales = std::atoi(val);
+            if (opts.residual_params.num_scales < 2 || opts.residual_params.num_scales > 5) {
+                std::fprintf(stderr, "Error: --residual-scales must be 2-5.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--residual-s1") {
+            const char* val = next_arg(argc, argv, i, "--residual-s1");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.residual_params.scale1_strength = std::strtof(val, &end);
+            if (end == val || opts.residual_params.scale1_strength < 0.0f
+                           || opts.residual_params.scale1_strength > 1.0f) {
+                std::fprintf(stderr, "Error: --residual-s1 must be 0.0-1.0.\n");
                 return false;
             }
             continue;
@@ -856,7 +897,8 @@ int main(int argc, char* argv[])
     bool noise_profile_loaded = false;
 
     if (opts.noise_profile && (opts.fusion == Options::FusionMode::adaptive
-                              || opts.fusion == Options::FusionMode::frequency)) {
+                              || opts.fusion == Options::FusionMode::frequency
+                              || opts.fusion == Options::FusionMode::residual)) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -912,7 +954,31 @@ int main(int argc, char* argv[])
 
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::frequency) {
+    if (opts.fusion == Options::FusionMode::residual) {
+        // Wire shared adaptive params and noise profile
+        opts.residual_params.adaptive = opts.adaptive_params;
+        if (noise_profile_loaded)
+            opts.residual_params.adaptive.noise_aware = &noise_aware;
+
+        mono = raw_mono::bayer_to_mono_residual(buf, opts.residual_params);
+        if (opts.verbose) {
+            std::printf("  Fusion:     residual (strength=%.2f, scales=%d,"
+                        " lo=%.2f, hi=%.2f%s)\n",
+                        opts.residual_params.strength,
+                        opts.residual_params.num_scales,
+                        opts.adaptive_params.lo_threshold,
+                        opts.adaptive_params.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+            std::printf("              Pass 1: adaptive (base=%.2f, gs=%.2f,"
+                        " rs=%.3f)\n",
+                        opts.adaptive_params.base_blend,
+                        opts.adaptive_params.grid_suppress,
+                        opts.adaptive_params.range_sigma);
+            std::printf("              Pass 2: residual wavelet injection"
+                        " (%d scales)\n",
+                        opts.residual_params.num_scales);
+        }
+    } else if (opts.fusion == Options::FusionMode::frequency) {
         // Wire shared thresholds and noise profile
         opts.freq_params.lo_threshold = opts.adaptive_params.lo_threshold;
         opts.freq_params.hi_threshold = opts.adaptive_params.hi_threshold;

@@ -24,10 +24,13 @@ add_executable(raw-mono
     src/jpeg_pipeline.cpp
     src/noise_profile.cpp
     src/freq_fusion.cpp
+    src/wavelet_utils.cpp
+    src/residual_fusion.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
 )
 
 target_link_libraries(raw-mono PRIVATE
@@ -175,6 +178,7 @@ add_test(NAME noise_profile COMMAND test_noise_profile)
 add_executable(test_freq_fusion
     test/test_freq_fusion.cpp
     src/freq_fusion.cpp
+    src/wavelet_utils.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp
@@ -183,6 +187,7 @@ add_executable(test_freq_fusion
 
 target_include_directories(test_freq_fusion PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
 )
 
 target_link_libraries(test_freq_fusion PRIVATE
@@ -196,3 +201,31 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME freq_fusion COMMAND test_freq_fusion)
+
+add_executable(test_residual_fusion
+    test/test_residual_fusion.cpp
+    src/residual_fusion.cpp
+    src/wavelet_utils.cpp
+    src/freq_fusion.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_residual_fusion PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_residual_fusion PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_residual_fusion PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME residual_fusion COMMAND test_residual_fusion)

@@ -1,5 +1,55 @@
 # Development Log
 
+## 2026-02-11 — Wavelet-scale-selective residual fusion
+
+### What was built
+
+- Two-pass Bayer-to-mono fusion: Pass 1 = adaptive (clean base), Pass 2 =
+  wavelet decomposition of (direct - adaptive) residual with selective injection.
+- Scales 2+ injected losslessly (no grid artifact at those frequencies).
+- Scale 1 treated with separable 3-tap notch filter [1/4, 1/2, 1/4] (zero at
+  Nyquist) then alpha-modulated: raw in neutral areas, notched in coloured.
+- Extracted shared wavelet utilities from `freq_fusion.cpp` into
+  `src/wavelet_utils.h/.cpp` (mirror, smoothstep, atrous_blur, compute_alpha_map)
+  under `raw_mono::detail` namespace.
+- CLI: `--fusion residual`, `--residual-strength`, `--residual-scales`.
+- 10 unit tests + 3 integration tests in `test/test_residual_fusion.cpp`.
+
+### Scale 1 tuning
+
+Tested six configurations to find the optimal scale 1 treatment:
+
+| Config | cb/hf | p99 | MF% |
+|--------|-------|-----|-----|
+| adaptive rs=0.01 (baseline) | 0.0077 | 73.01 | 1.99 |
+| residual s1=0.0 (drop) | **0.0075** | 73.43 | 2.06 |
+| residual s1=0.25, 3-tap | 0.0083 | 73.60 | 2.08 |
+| residual s1=0.5, 3-tap | 0.0091 | 73.82 | 2.10 |
+| residual s1=1.0, 3-tap | 0.0108 | 74.25 | 2.13 |
+| residual s1=0.5, 5-tap | 0.0093 | 74.00 | 2.11 |
+| residual s1=1.0, 5-tap | 0.0110 | 74.63 | 2.16 |
+
+Key findings:
+- **Dropping scale 1 (s1=0.0) is optimal**: cb/hf 0.0075 (beats adaptive!),
+  +0.4 p99, +0.07 MF%.  The detail lives in scales 2+.
+- 5-tap notch performed worse than 3-tap on cb/hf and introduced flat-region
+  noise (0.185 std at s1=1.0 vs 0.000 for 3-tap).  Negative lobes hurt.
+- Scale 1 grid artifact is inseparable even with notch filtering — the notch
+  only zeros exact Nyquist; near-Nyquist grid energy leaks through.
+
+Default set to `scale1_strength=0.0`.  Parameter `--residual-s1` exposed for
+experimentation.  5-tap notch removed from codebase (no benefit).
+
+### Key design decisions
+
+- Used Option A from task spec: shared internal header (`src/wavelet_utils.h`)
+  rather than polluting the public API or duplicating code.
+- Left `smoothstep` in `bayer_to_mono.cpp` as a local static to avoid adding a
+  dependency on wavelet_utils for that file.
+- Memory-efficient: scales 2+ accumulated in-place during wavelet loop, only
+  scale 1 stored separately for notch treatment.
+- `num_scales` auto-clamped for small images (same logic as freq_fusion).
+
 ## 2026-02-11 — Adaptive fusion tuning: Sub-Task D (bilateral range weighting)
 
 ### What was built

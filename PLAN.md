@@ -217,6 +217,18 @@ and `doc/TASK_FREQUENCY_FUSION.md` for the full design.
 CLI: `--fusion frequency`, `--freq-scales <N>`, `--freq-detail <f>`.
 Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
 
+#### Residual Wavelet Fusion (implemented)
+
+Two-pass fusion decoupling artifact suppression from detail preservation.
+Pass 1: adaptive fusion produces a clean base. Pass 2: wavelet decomposition
+of the residual (direct - adaptive), lossless injection of scales 2+, and
+notch-filtered injection of scale 1 modulated by a colour-strength alpha map.
+See `src/residual_fusion.cpp` and `doc/TASK_RESIDUAL_WAVELET_FUSION.md`.
+
+CLI: `--fusion residual`, `--residual-strength <f>`, `--residual-scales <N>`.
+Shared: `--fusion-lo`, `--fusion-hi`, `--base-blend`, `--grid-suppress`,
+`--range-sigma`, `--noise-profile`.
+
 
 ## 4. Output: Linear Monochrome DNG (implemented)
 
@@ -315,9 +327,11 @@ CONVERSION:
   --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
-  --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency
+  --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency | residual
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
+  --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
+  --residual-scales <N>      Residual fusion: wavelet scales (default: 3, 2-5)
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
 NOISE:
@@ -355,6 +369,8 @@ raw_monochrome/
 │   ├── pipeline.h/.cpp      # Stages 3-7: The processing pipeline
 │   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (L1/L2)
 │   ├── freq_fusion.h/.cpp  # Stage 7 Level 3: Frequency-domain fusion
+│   ├── residual_fusion.h/.cpp # Stage 7: Residual wavelet fusion
+│   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map)
 │   ├── dng_writer.h/.cpp    # DNG output via libtiff
 │   └── metadata.h/.cpp      # EXIF copying via exiv2
 ├── include/
@@ -464,14 +480,22 @@ information that conventional colour-then-desaturate pipelines discard.
   grid-level residuals), (E) capture sharpening via Richardson-Lucy
   deconvolution as a post-fusion step. See DEVLOG.md for A+B+D findings.
   See `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
+- [x] **Wavelet-scale-selective residual fusion** — two-pass fusion that
+  decouples artifact suppression from detail preservation. Pass 1: adaptive
+  fusion produces a clean base. Pass 2: compute residual (direct - adaptive),
+  decompose into à trous wavelet scales, inject scales 2+ losslessly, notch-
+  filter only scale 1 in coloured areas (alpha-modulated). Shared wavelet
+  utilities extracted to `src/wavelet_utils.h/.cpp`. See
+  `src/residual_fusion.cpp` and `include/raw_mono/residual_fusion.h`.
+  CLI: `--fusion residual`, `--residual-strength`, `--residual-scales`.
 - [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
   for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
   sub-tasks: (A) guided filter fusion (transfer edges from direct readout to
-  adaptive output), (B) residual correction (add back notch-filtered detail
-  lost during fusion), (C) frequency-domain notch filter (surgically remove
-  chrominance at modulation frequencies), (D) LMMSE luminance estimation
-  (statistically optimal linear fusion), (E) green-channel detail injection
-  (exploit 2× green sampling density). Sub-tasks B+A are lowest risk. See
+  adaptive output), ~~(B) residual correction~~ (superseded by wavelet-scale-
+  selective residual fusion above), (C) frequency-domain notch filter
+  (surgically remove chrominance at modulation frequencies), (D) LMMSE
+  luminance estimation (statistically optimal linear fusion), (E) green-channel
+  detail injection (exploit 2× green sampling density). See
   `doc/TASK_ADVANCED_FUSION.md` for detailed design.
 
 ### Priority 2 — Upstream Refinements
