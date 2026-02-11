@@ -1,5 +1,48 @@
 # Development Log
 
+## 2026-02-11 — Adaptive fusion tuning: Sub-Task D (bilateral range weighting)
+
+### What was built
+
+- Added `range_sigma` field to `AdaptiveFusionParams` (default 0.01).
+- Modified `bayer_to_mono_adaptive()` inner loop: cross-channel directional
+  estimates (`cross_H`, `cross_V`) now use Cauchy range weights
+  `w = 1 / (1 + d²/σ²)` where `d = neighbor - center` and
+  `σ = range_sigma * white_level`.  Neighbors similar to the center pixel
+  contribute more; cross-edge outliers contribute less.
+- `range_sigma=0` bypasses range weighting entirely (branch is loop-invariant).
+- Pre-computed `inv_sigma_r2 = 1/σ²` once before the row loop.
+- Added `--range-sigma <f>` CLI option (0.0–1.0).
+- Added verbose output: `rs=%.3f` in adaptive fusion log line.
+- 5 new unit tests in `test/test_pipeline.cpp`.
+
+### Design rationale
+
+Sub-Tasks A and B failed because they modulated blend *strength* — which
+can't separate grid from detail (both live in the same pixel differences).
+Sub-Task D instead improves the *quality* of the cross-channel estimate.
+The Cauchy kernel is heavy-tailed: grid artifacts (1–3% residual relative
+to white_level) pass through the range filter freely (`d/σ ≈ 0.03/0.03 = 1`,
+weight ≈ 0.5), while real edges (20%+ contrast, `d/σ ≈ 0.20/0.03 ≈ 6.7`,
+weight ≈ 0.02) are rejected.  This preserves grid suppression while
+reducing edge blur.
+
+### Why Cauchy and not Gaussian?
+
+Cauchy denominator `1 + d²/σ²` is always > 0, so no epsilon needed and no
+risk of division by zero.  Heavier tails than Gaussian mean the transition
+from "accept" to "reject" is more gradual, which is appropriate here: we
+want soft rejection, not a hard cutoff that could create ringing artifacts.
+
+### Test geometry note
+
+The edge-preservation test uses a **corner** geometry (top-left quadrant
+bright, rest dark) rather than a straight vertical edge.  At a straight
+axis-aligned edge, the edge-direction mechanism already handles things well
+(gH >> gV or vice versa sends all weight to the safe direction).  The range
+weighting only makes a measurable difference when both H and V gradients are
+similar — i.e., at corners, diagonal edges, and fine texture.
+
 ## 2026-02-10 — Adaptive fusion tuning: Sub-Tasks A + B (discarded)
 
 Implemented and tested, then reverted — neither approach improved real output.
@@ -836,29 +879,28 @@ python3 compare_images.py --crop 1200,800,400,400 img1.jpg img2.jpg
 
 ### Reference benchmark (Olympus E-M10, ISO 200, full frame, JPEG-normalised)
 
-These are the current best-in-class results, from `adaptive_v2` / default
-settings (`base_blend=0`, adaptive fusion with noise-aware thresholds and
-noise equalisation). Use these as a baseline when evaluating algorithm changes.
+These are the current best-in-class results, from default settings
+(`base_blend=0`, `range_sigma=0.01`, no `--noise-profile`).
+Use these as a baseline when evaluating algorithm changes.
 
 | Metric | Value | Notes |
 |------------------|----------|-------------------------------|
-| global_cb | 0.0218 | Very low checkerboard |
-| cb_ratio | 0.000546 | |
-| hf_rms | 4.3627 | |
-| cb_component | 0.0426 | |
-| cb/hf | 0.0098 | Target: < 0.01 |
+| global_cb | 0.0203 | Very low checkerboard |
+| cb_ratio | 0.000509 | |
+| hf_rms | 5.1367 | |
+| cb_component | 0.0396 | |
+| cb/hf | 0.0077 | Target: < 0.01 |
 | flat_noise_std | 0.000 | Flattest blocks noise-free |
-| flat_mean_lum | 4.3 | |
-| mean_gradient | 9.97 | |
-| p90_gradient | 25.18 | |
-| p99_gradient | 69.72 | Edge acutance reference |
-| LF% | 97.62 | |
-| MF% | 1.88 | |
-| HF% | 0.50 | |
-| nyquist% | 0.000057 | Target: as low as possible |
-| hf_rms_edges | 7.400 | Edge detail preserved |
-| hf_rms_flat | 3.883 | |
-| cb_at_edges | 0.0001 | No CB at edges |
+| mean_gradient | 10.13 | |
+| p90_gradient | 25.32 | |
+| p99_gradient | 73.01 | Edge acutance reference |
+| LF% | 97.38 | |
+| MF% | 1.99 | |
+| HF% | 0.63 | |
+| nyquist% | 0.000113 | Target: as low as possible |
+| hf_rms_edges | 10.545 | Edge detail preserved |
+| hf_rms_flat | 4.123 | |
+| cb_at_edges | 0.0900 | |
 
 ### Algorithm variant ranking (Olympus E-M10, ISO 200, full frame)
 

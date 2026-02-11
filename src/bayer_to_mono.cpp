@@ -106,6 +106,9 @@ MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
     const int width  = buf.width;
     const int height = buf.height;
 
+    const float sigma_r = params.range_sigma * buf.white_level;
+    const float inv_sigma_r2 = (sigma_r > 0.0f) ? 1.0f / (sigma_r * sigma_r) : 0.0f;
+
     // Border radius: Step 3 accesses pixels at distance 2.
     constexpr int R = 2;
 
@@ -242,8 +245,25 @@ MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
             float cx_above = buf.data[(r - 1) * width + c];
             float cx_below = buf.data[(r + 1) * width + c];
 
-            float cross_H = 0.5f * (cx_left + cx_right);
-            float cross_V = 0.5f * (cx_above + cx_below);
+            float cross_H, cross_V;
+            if (inv_sigma_r2 > 0.0f) {
+                // Cauchy range weights: w = 1 / (1 + d²/σ²)
+                float d;
+                d = cx_left - val_c;
+                float rw_l = 1.0f / (1.0f + d * d * inv_sigma_r2);
+                d = cx_right - val_c;
+                float rw_r = 1.0f / (1.0f + d * d * inv_sigma_r2);
+                d = cx_above - val_c;
+                float rw_a = 1.0f / (1.0f + d * d * inv_sigma_r2);
+                d = cx_below - val_c;
+                float rw_b = 1.0f / (1.0f + d * d * inv_sigma_r2);
+
+                cross_H = (rw_l * cx_left + rw_r * cx_right) / (rw_l + rw_r);
+                cross_V = (rw_a * cx_above + rw_b * cx_below) / (rw_a + rw_b);
+            } else {
+                cross_H = 0.5f * (cx_left + cx_right);
+                cross_V = 0.5f * (cx_above + cx_below);
+            }
 
             float cross_avg = (wH * cross_H + wV * cross_V) / (wH + wV);
 

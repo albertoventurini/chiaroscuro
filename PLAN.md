@@ -196,11 +196,13 @@ See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 |-----------|---------|-------------|
 | `base_blend` | 0.0 | Always-on base grid suppression (0–1) |
 | `grid_suppress` | 0.5 | Additional cross-channel blend for coloured areas (0–1) |
+| `range_sigma` | 0.01 | Bilateral range sigma as fraction of white_level (0=off) |
 | `lo_threshold` | 0.05 | colour_strength below this → base blend only |
 | `hi_threshold` | 0.20 | colour_strength above this → full suppression |
 
 CLI: `--fusion direct|adaptive`, `--base-blend`, `--grid-suppress`,
-`--fusion-lo`, `--fusion-hi`, `--noise-sigma <n>`, `--no-noise-profile`.
+`--range-sigma`, `--fusion-lo`, `--fusion-hi`, `--noise-sigma <n>`,
+`--no-noise-profile`.
 
 #### Level 3 — Frequency-Domain Fusion (implemented)
 
@@ -456,10 +458,12 @@ information that conventional colour-then-desaturate pipelines discard.
   correction~~ (tested, reduces sharpness — Laplacian pushes cross_avg toward
   val_c, weakening the blend), ~~(B) gradient-modulated blend strength~~ (tested,
   reintroduces grid at edges — grid and edge detail are inseparable at blend
-  site), (C) diagonal cross-channel interpolation directions, (D) bilateral
-  range weighting for intensity-aware blending, (E) capture sharpening via
-  Richardson-Lucy deconvolution as a post-fusion step. See DEVLOG.md for A+B
-  findings. See `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
+  site), (C) diagonal cross-channel interpolation directions, ~~(D) bilateral
+  range weighting~~ (implemented, default `range_sigma=0.01`; Cauchy range
+  weights on cross-channel neighbors reject cross-edge outliers while passing
+  grid-level residuals), (E) capture sharpening via Richardson-Lucy
+  deconvolution as a post-fusion step. See DEVLOG.md for A+B+D findings.
+  See `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
 - [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
   for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
   sub-tasks: (A) guided filter fusion (transfer edges from direct readout to

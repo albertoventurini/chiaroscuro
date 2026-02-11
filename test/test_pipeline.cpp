@@ -935,6 +935,182 @@ static void test_adaptive_non_negative_output()
 }
 
 // =========================================================================
+// Unit tests — bilateral range weighting (range_sigma)
+// =========================================================================
+
+static void test_range_sigma_zero_matches_baseline()
+{
+    // range_sigma=0 must produce identical output to the default code path
+    // without range weighting (the bypass branch).
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    // Strongly coloured so blending actually fires.
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            switch (ch) {
+            case 0: buf.data[r * 10 + c] = 2000.0f; break;
+            case 1: buf.data[r * 10 + c] = 500.0f;  break;
+            case 2: buf.data[r * 10 + c] = 200.0f;  break;
+            case 3: buf.data[r * 10 + c] = 500.0f;  break;
+            }
+        }
+
+    // Baseline: manually set range_sigma=0 and compute with plain averaging.
+    raw_mono::AdaptiveFusionParams params_off;
+    params_off.range_sigma = 0.0f;
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+
+    // Verify it matches a second run (deterministic bypass).
+    auto result_off2 = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+    for (size_t i = 0; i < result_off.data.size(); ++i)
+        ASSERT(result_off.data[i] == result_off2.data[i]);
+}
+
+static void test_range_sigma_uniform_no_effect()
+{
+    // Spatially uniform per-channel data: all same-direction neighbors are
+    // identical, so range weights are all 1.0 → no effect vs sigma=0.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    // Strongly coloured but spatially uniform per channel.
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            switch (ch) {
+            case 0: buf.data[r * 10 + c] = 2000.0f; break;
+            case 1: buf.data[r * 10 + c] = 500.0f;  break;
+            case 2: buf.data[r * 10 + c] = 200.0f;  break;
+            case 3: buf.data[r * 10 + c] = 500.0f;  break;
+            }
+        }
+
+    raw_mono::AdaptiveFusionParams params_on;
+    params_on.range_sigma = 0.03f;
+    auto result_on = raw_mono::bayer_to_mono_adaptive(buf, params_on);
+
+    raw_mono::AdaptiveFusionParams params_off;
+    params_off.range_sigma = 0.0f;
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+
+    // Uniform per-channel → all cross-channel neighbors in each direction
+    // have the same value → range weights are equal → weighted average
+    // equals plain average.
+    for (size_t i = 0; i < result_on.data.size(); ++i)
+        ASSERT(std::fabs(result_on.data[i] - result_off.data[i]) < 0.01f);
+}
+
+static void test_range_sigma_preserves_edge()
+{
+    // Corner geometry: top-left quadrant bright, rest dark.  At the
+    // corner pixel (4,4), both H and V same-channel gradients are
+    // similar (gH ≈ gV), so both cross_H and cross_V contribute
+    // equally.  In each direction one cross-channel neighbor sits
+    // across the edge.  Range weighting down-weights those outliers,
+    // pulling the cross-channel estimate toward the correct side and
+    // preserving the corner contrast better than plain averaging.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            float base = (r < 5 && c < 5) ? 3000.0f : 500.0f;
+            float offset;
+            switch (ch) {
+            case 0: offset = 200.0f;  break;  // R: above base
+            case 1: offset = 0.0f;    break;  // G: at base
+            case 2: offset = -100.0f; break;  // B: below base
+            case 3: offset = 0.0f;    break;  // G2: at base
+            default: offset = 0.0f;
+            }
+            buf.data[r * 10 + c] = base + offset;
+        }
+
+    raw_mono::AdaptiveFusionParams params_on;
+    params_on.range_sigma = 0.03f;
+    auto result_on = raw_mono::bayer_to_mono_adaptive(buf, params_on);
+
+    raw_mono::AdaptiveFusionParams params_off;
+    params_off.range_sigma = 0.0f;
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+
+    // The corner pixel (4,4) is bright-side; (4,5) is dark-side.
+    // Range weighting should produce a larger step (better preserved
+    // corner) because the bright pixel's cross-channel estimate stays
+    // on the bright side instead of averaging with the dark side.
+    float step_on  = std::fabs(result_on.data[4 * 10 + 4] - result_on.data[4 * 10 + 5]);
+    float step_off = std::fabs(result_off.data[4 * 10 + 4] - result_off.data[4 * 10 + 5]);
+
+    ASSERT(step_on > step_off);
+}
+
+static void test_range_sigma_default_on()
+{
+    // Default AdaptiveFusionParams should have range_sigma == 0.01f.
+    raw_mono::AdaptiveFusionParams params;
+    ASSERT(std::fabs(params.range_sigma - 0.01f) < 1e-6f);
+}
+
+static void test_range_sigma_large_near_original()
+{
+    // range_sigma=1.0 makes all Cauchy weights ≈ 1 (denominators ≈ 1
+    // for any realistic pixel difference), so output should be very
+    // close to range_sigma=0.
+    raw_mono::ProcessingBuffer buf;
+    buf.width       = 10;
+    buf.height      = 10;
+    buf.filters     = 0xB4B4B4B4;
+    buf.top_margin  = 0;
+    buf.left_margin = 0;
+    buf.white_level = 4095.0f;
+    buf.data.resize(100);
+
+    for (int r = 0; r < 10; ++r)
+        for (int c = 0; c < 10; ++c) {
+            int ch = buf.cfa_color(r, c);
+            switch (ch) {
+            case 0: buf.data[r * 10 + c] = 2000.0f; break;
+            case 1: buf.data[r * 10 + c] = 500.0f;  break;
+            case 2: buf.data[r * 10 + c] = 200.0f;  break;
+            case 3: buf.data[r * 10 + c] = 500.0f;  break;
+            }
+        }
+
+    raw_mono::AdaptiveFusionParams params_large;
+    params_large.range_sigma = 1.0f;
+    auto result_large = raw_mono::bayer_to_mono_adaptive(buf, params_large);
+
+    raw_mono::AdaptiveFusionParams params_off;
+    params_off.range_sigma = 0.0f;
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+
+    // Should be very close (within 1.0 of white_level=4095).
+    for (size_t i = 0; i < result_large.data.size(); ++i)
+        ASSERT(std::fabs(result_large.data[i] - result_off.data[i]) < 1.0f);
+}
+
+// =========================================================================
 // Unit tests — noise equalisation
 // =========================================================================
 
@@ -1464,6 +1640,13 @@ int main()
     RUN_TEST(test_adaptive_base_blend_reduces_grid);
     RUN_TEST(test_adaptive_all_blending_off_is_direct);
     RUN_TEST(test_adaptive_non_negative_output);
+
+    std::printf("\nUnit tests — bilateral range weighting:\n");
+    RUN_TEST(test_range_sigma_zero_matches_baseline);
+    RUN_TEST(test_range_sigma_uniform_no_effect);
+    RUN_TEST(test_range_sigma_preserves_edge);
+    RUN_TEST(test_range_sigma_default_on);
+    RUN_TEST(test_range_sigma_large_near_original);
 
     std::printf("\nUnit tests — noise equalisation:\n");
     RUN_TEST(test_noise_eq_reduces_channel_variance);

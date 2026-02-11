@@ -81,6 +81,7 @@ struct AdaptiveFusionParams {
     float grid_suppress  = 0.5f;   // Additional cross-channel blend for colour (0–1)
     float base_blend     = 0.0f;   // Always-on base grid suppression (0–1)
     float epsilon        = 1e-6f;  // Numerical stability term
+    float range_sigma    = 0.01f;  // Bilateral range sigma (fraction of white_level). 0 = disabled.
     const NoiseAwareParams* noise_aware = nullptr;  // null = use fixed lo/hi
 };
 

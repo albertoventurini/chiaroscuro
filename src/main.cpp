@@ -169,6 +169,7 @@ static void print_help(const char* prog)
 "  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
+"  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
@@ -446,6 +447,18 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.adaptive_params.grid_suppress < 0.0f
                            || opts.adaptive_params.grid_suppress > 1.0f) {
                 std::fprintf(stderr, "Error: --grid-suppress must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--range-sigma") {
+            const char* val = next_arg(argc, argv, i, "--range-sigma");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.adaptive_params.range_sigma = std::strtof(val, &end);
+            if (end == val || opts.adaptive_params.range_sigma < 0.0f
+                           || opts.adaptive_params.range_sigma > 1.0f) {
+                std::fprintf(stderr, "Error: --range-sigma must be 0.0-1.0.\n");
                 return false;
             }
             continue;
@@ -923,9 +936,10 @@ int main(int argc, char* argv[])
         mono = raw_mono::bayer_to_mono_adaptive(buf, opts.adaptive_params);
         if (opts.verbose) {
             std::printf("  Fusion:     adaptive (base=%.2f, gs=%.2f,"
-                        " lo=%.2f, hi=%.2f%s)\n",
+                        " rs=%.3f, lo=%.2f, hi=%.2f%s)\n",
                         opts.adaptive_params.base_blend,
                         opts.adaptive_params.grid_suppress,
+                        opts.adaptive_params.range_sigma,
                         opts.adaptive_params.lo_threshold,
                         opts.adaptive_params.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
