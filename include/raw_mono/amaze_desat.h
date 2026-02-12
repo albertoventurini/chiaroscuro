@@ -1,19 +1,49 @@
 #ifndef RAW_MONO_AMAZE_DESAT_H
 #define RAW_MONO_AMAZE_DESAT_H
 
+#include <cstdint>
+#include <vector>
+
 #include "raw_mono/bayer_to_mono.h"
 
 namespace raw_mono {
 
-// Conventional "best practice" baseline: AMaZE demosaic → Rec.709 desaturation.
-// Takes the raw file path (not a RawImage) because it needs its own LibRaw
-// instance to perform full RGB demosaicing — our load_raw() only unpacks
-// raw Bayer data without demosaicing.
+// RGB intermediate from AMaZE demosaicing.
+struct AmazeRgbImage {
+    std::vector<uint16_t> data;  // RGB interleaved: [i*3+0]=R, [i*3+1]=G, [i*3+2]=B
+    int width = 0;
+    int height = 0;
+};
+
+// Step 1: AMaZE demosaic only -- returns full RGB image.
+// preserve_orientation: if true, set user_flip=0 (no EXIF rotation) so the
+// output dimensions match the raw sensor dimensions.
+AmazeRgbImage amaze_demosaic(const char* raw_path,
+                              bool preserve_orientation = false);
+
+// Step 2: Desaturate RGB to mono.
+// channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.
+// nullptr = Rec.709 luminance weights.
+MonoImage amaze_desaturate_rgb(const AmazeRgbImage& rgb,
+                                const float* channel_weights = nullptr);
+
+// Compute per-pixel colour gain from AMaZE RGB + filter weights.
+// filter_weights: {R, G, B} (3 elements) -- normalised internally so sum=1.
+// Returns gain vector: exactly 1.0 for neutral filter (all weights equal),
+// varies for non-neutral.
+std::vector<float> compute_colour_gain_map(
+    const AmazeRgbImage& rgb,
+    const float filter_weights[3],
+    float epsilon = 1e-6f);
+
+// Conventional "best practice" baseline: AMaZE demosaic + Rec.709 desaturation.
+// Convenience wrapper: amaze_demosaic() + amaze_desaturate_rgb().
 //
 // preserve_orientation: if true, set user_flip=0 (no EXIF rotation) so the
 // output dimensions match the raw sensor dimensions.  Default false for
 // backward compat with --fusion amaze standalone mode.
-MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation = false);
+MonoImage amaze_desaturate(const char* raw_path,
+                            bool preserve_orientation = false);
 
 } // namespace raw_mono
 

@@ -1,5 +1,86 @@
 # Development Log
 
+## 2026-02-12 — Deferred gain map for JPEG: apply after tone curve
+
+### Problem
+
+Filtered JPEG images (red, blue) were noticeably noisier than neutral.  Root
+cause: the gain map darkens regions where the attenuated colour dominates
+(e.g. blue sky under red filter → gain ≈ 0.3).  When applied in linear domain
+*before* the tone curve, these dark values get lifted by the filmic curve,
+amplifying the noise floor.
+
+### Solution
+
+For JPEG output, defer the gain map to display-referred domain — apply it
+*after* the tone curve instead of in linear domain.  The tone curve now
+operates on well-exposed neutral data for all pixels, avoiding noise
+amplification.  DNG output retains linear-domain application (unchanged).
+
+**JPEG pipeline order:** tone curve → gain map → clarity → sRGB gamma → JPEG
+
+- `amaze_hybrid_wavelet.h/.cpp`, `amaze_hybrid.h/.cpp`: Added optional
+  `std::vector<float>* gain_map_out` parameter.  When non-null, the gain map
+  is returned instead of applied.  When null, linear-domain application (DNG).
+- `main.cpp`: For hybrid + JPEG, passes `&gain_map` to fusion, applies after
+  tone curve but before clarity.  Gain map goes before clarity so local
+  contrast enhancement sees the filtered tonal distribution.
+
+## 2026-02-12 — Post-fusion colour gain map for hybrid modes
+
+### Problem solved
+
+Non-neutral colour filters (`--filter red`, `--filter blue`, etc.) caused
+staircase artifacts on diagonal edges when used with hybrid fusion modes
+(`amaze-hybrid`, `amaze-hybrid-wavelet`).  The root cause: `apply_colour_filter()`
+creates a 2x2 spatially-repeating modulation pattern in the Bayer domain that
+aliases into wavelet scales 2+ as a staircase.  Three previous approaches
+(documented below) were tried and reverted.
+
+### Solution: decouple colour filter from spatial fusion
+
+A physical glass colour filter is spectrally selective, not spatially selective.
+The correct approach is to apply the colour filter as a smooth, spatially-varying
+brightness adjustment derived from the AMaZE RGB data, after fusion.
+
+**Algorithm:**
+1. Skip `apply_colour_filter()` for hybrid modes — buf stays neutral (WB-only)
+2. Factor `amaze_desaturate()` into `amaze_demosaic()` (returns RGB) +
+   `amaze_desaturate_rgb()` (RGB -> mono) to expose the RGB intermediate
+3. Compute gain map from AMaZE RGB: `gain = L_filtered / (L_neutral + eps)`
+   where L_filtered uses normalised filter weights and L_neutral = (R+G+B)/3
+4. Run hybrid fusion with neutral data on both paths (no staircase)
+5. Apply gain map post-fusion: `result[i] *= gain[i]`, clamp to [0, white_level]
+
+**Key properties:**
+- No Bayer-domain spatial modulation -> no staircase
+- Both paths neutral -> no tonal mismatch
+- Gain map is smooth (derived from AMaZE's properly-demosaiced RGB)
+- For neutral filter {1,1,1}: gain = 1.0 everywhere (byte-identical to no-gain-map)
+- white_level NOT inflated by filter weights (gain map is multiplicative, not additive)
+
+### Changes
+
+- `amaze_desat.h/.cpp`: Added `AmazeRgbImage`, `amaze_demosaic()`,
+  `amaze_desaturate_rgb()`, `compute_colour_gain_map()`.  `amaze_desaturate()`
+  reimplemented as wrapper.
+- `amaze_hybrid_wavelet.h/.cpp`: Added `channel_weights` to params.  When
+  non-null: demosaic to RGB, compute gain map, desaturate with Rec.709, run
+  fusion, apply gain map post-fusion.
+- `amaze_hybrid.h/.cpp`: Same gain map logic.
+- `main.cpp`: Skip `apply_colour_filter()` for hybrid modes, pass filter_weights
+  as channel_weights, noise_aware uses WB-only gains (no filter), auto_baseline
+  skips filter weights.
+- 7 integration tests: factored API identity, weight normalisation, gain map
+  unity (neutral), gain map range (red), neutral identity regression, red filter
+  validity, neutral-space diff smaller than filtered-space diff.
+
+### Test results (Olympus E-M10, ISO 200)
+
+- Gain map for red filter: mean=1.075, min=0.254, max=2.010
+- Neutral identity: max_err=0.000000 (byte-identical)
+- Neutral-space diff mean=0.042, filtered-space diff mean=0.066 (35% smaller)
+
 ## 2026-02-12 — Colour filter + hybrid fusion: three failed approaches (REVERTED)
 
 **Goal**: Fix two issues when non-neutral colour filters (`--filter red`,

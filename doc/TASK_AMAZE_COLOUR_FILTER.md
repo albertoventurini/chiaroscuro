@@ -1,4 +1,4 @@
-# Task: Apply Virtual Colour Filter to AMaZE Path in Hybrid Fusion
+# Task: Post-Fusion Colour Gain Map for Hybrid Modes
 
 ## Problem
 
@@ -9,316 +9,273 @@ diff back onto the AMaZE base.  This works correctly with `--filter neutral`
 
 ### Root cause
 
-The two paths apply different tonal mappings:
+`apply_colour_filter()` multiplies each Bayer pixel by a channel weight
+(e.g. R×2.0, G×0.7, B×0.25 for red filter), creating a **2×2 spatially-
+repeating modulation pattern** in the Bayer domain.  This modulation is at
+the Nyquist frequency of the sensor grid.  When the `(direct - AMaZE)` diff
+is decomposed into wavelet scales, this modulation **aliases into scales 2+**
+as a staircase pattern on diagonal edges.  The scale-1 notch filter handles
+the Nyquist component but cannot clean scales 2+.
 
-1. **Direct readout** (`bayer_to_mono(buf, 0)`): operates on `buf` which has
-   passed through Stage 6 (`apply_colour_filter`).  With `--filter red`, R
-   pixels are scaled by 2.0, G by 0.7, B by 0.25.
+### Failed approaches (see DEVLOG.md)
 
-2. **AMaZE path** (`amaze_desaturate(raw_path)`): creates a fresh LibRaw
-   instance with camera WB only, then desaturates with fixed Rec.709 weights
-   (0.2126R + 0.7152G + 0.0722B).  **Our virtual colour filter is never
-   applied.**
+Three approaches were attempted and reverted:
 
-After normalisation to [0,1], the diff contains:
-- CB artifacts (what we want to remove)
-- Genuine detail differences (what we want to keep)
-- **The entire tonal remapping from the colour filter** (unintended)
+1. **Neutral-space diff + filtered AMaZE base**: Tonal mismatch between diff
+   and base leaked as false detail at colour boundaries.
+2. **Matched filter weights on both paths**: Staircase artifact from
+   Bayer-domain spatial modulation aliasing into wavelet scales 2+.
+3. **Neutral everywhere + filtered base**: Noisier (no channel attenuation)
+   and staircase persisted from neutral-diff/filtered-base mismatch.
 
-### Visible artifact
+### Key insight
 
-The wavelet decomposition of this contaminated diff distributes the colour
-filter's tonal effect across wavelet scales.  With default `s1=0.0`, scale 1
-is dropped but scales 2+ are injected losslessly.  The result is
-**frequency-dependent tonal rendering**: the colour filter effect is applied
-at medium spatial frequencies (scales 2+) but not at the finest scale (1)
-or at DC (which comes from the AMaZE base).  This creates:
-
-- Halos around colour transitions (e.g. bright/dark boundary where the filter
-  changes the relative brightness of two differently-coloured regions)
-- Inconsistent darkening/brightening at different detail levels
-- The AMaZE base retains Rec.709 tonal balance while injected detail carries
-  the colour filter's tonal mapping — a visual mismatch
-
-With `--filter neutral` (weights 1:1:1) the effect is negligible because
-both paths produce similar tonal renderings.  The severity scales with how
-far the filter weights deviate from 1:1:1 — worst with `--filter red` and
-`--filter ir`.
+A physical glass colour filter is **spectrally selective, not spatially
+selective**.  It affects all spatial frequencies equally — the tonal effect
+(sky darkening, etc.) has no frequency-dependent component.  Applying the
+filter in the Bayer domain accidentally turns this tonal operation into a
+spatial one via the CFA mosaic.  The correct approach is to **decouple the
+colour filter from the spatial fusion entirely**.
 
 
-## Solution
+## Solution: Post-Fusion Colour Gain Map
 
-Modify `amaze_desaturate()` to accept optional per-channel weights for the
-RGB-to-mono desaturation step, replacing the fixed Rec.709 coefficients.
-When the caller (hybrid fusion) provides colour filter weights, the AMaZE
-path produces the same tonal mapping as the direct path — so the diff
-contains only structural differences (CB + detail), not tonal ones.
+Instead of applying the colour filter in the Bayer domain before fusion,
+apply it **after fusion** as a smooth, spatially-varying brightness
+adjustment derived from the AMaZE RGB data.
+
+### Algorithm
+
+1. **Skip `apply_colour_filter()`** on `buf` for hybrid fusion modes.
+   Both the direct readout and AMaZE path operate on neutral (WB-only) data.
+
+2. **Factor `amaze_desaturate()`** into `amaze_demosaic()` (returns RGB) +
+   `amaze_desaturate_rgb()` (RGB → mono).  This exposes the RGB intermediate.
+
+3. **Compute a colour gain map** from the AMaZE RGB using filter weights:
+   ```
+   w_norm = {wr, wg, wb} / (wr + wg + wb)   // normalise to sum=1
+   For each pixel (x,y):
+     L_filtered = w_norm.r * R + w_norm.g * G + w_norm.b * B
+     L_neutral  = (R + G + B) / 3
+     gain(x,y)  = L_filtered / (L_neutral + epsilon)
+   ```
+
+4. **Run hybrid fusion** with neutral data on both paths.  This is the same
+   regime as `--filter neutral`, which produces clean edges with no staircase.
+
+5. **Apply the gain map** to the fusion result:
+   ```
+   result[i] *= gain[i]
+   clamp to [0, white_level]
+   ```
+
+### Why this works
+
+- **No Bayer-domain spatial modulation**: the colour filter never touches the
+  Bayer data, so no 2×2 pattern, no staircase.
+- **No tonal mismatch**: both paths are neutral, the diff is purely structural.
+- **Physically correct**: a glass filter affects all spatial frequencies
+  uniformly; a smooth multiplicative gain does exactly that.
+- **The gain map is smooth**: derived from AMaZE's properly-demosaiced RGB,
+  no CFA artifacts.
+
+### Why previous approaches failed but this one doesn't
+
+| Approach | Failure mode | Why gain map avoids it |
+|----------|-------------|----------------------|
+| Neutral diff + filtered base | Tonal mismatch at colour boundaries | Both paths neutral; gain applied uniformly after |
+| Matched filter weights | Bayer-domain spatial modulation → staircase | No Bayer-domain filter at all |
+| Neutral everywhere + filtered base | Neutral detail on filtered base → mismatch | Base is also neutral; filter applied multiplicatively to whole result |
 
 
 ## Detailed Design
 
-### 1. Change `amaze_desaturate()` signature
+### 1. Factor `amaze_desaturate()` into two steps
 
 ```cpp
-// Current:
-MonoImage amaze_desaturate(const char* raw_path,
-                           bool preserve_orientation = false);
-
-// New:
-MonoImage amaze_desaturate(const char* raw_path,
-                           bool preserve_orientation = false,
-                           const float* channel_weights = nullptr);
-```
-
-When `channel_weights` is non-null, it points to 3 floats `{R, G, B}`.
-When null (default), use Rec.709 weights for backward compatibility
-(standalone `--fusion amaze` mode).
-
-### 2. Modify desaturation loop in `amaze_desat.cpp`
-
-```cpp
-// Current (line 66-71):
-for (int i = 0, n = w * h; i < n; ++i) {
-    float r = static_cast<float>(pixels[i * 3 + 0]);
-    float g = static_cast<float>(pixels[i * 3 + 1]);
-    float b = static_cast<float>(pixels[i * 3 + 2]);
-    mono.data[i] = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-}
-
-// New:
-float wr, wg, wb;
-if (channel_weights) {
-    // Normalise so weights sum to 1 (energy-preserving)
-    float sum = channel_weights[0] + channel_weights[1] + channel_weights[2];
-    wr = channel_weights[0] / sum;
-    wg = channel_weights[1] / sum;
-    wb = channel_weights[2] / sum;
-} else {
-    wr = 0.2126f;
-    wg = 0.7152f;
-    wb = 0.0722f;
-}
-
-for (int i = 0, n = w * h; i < n; ++i) {
-    float r = static_cast<float>(pixels[i * 3 + 0]);
-    float g = static_cast<float>(pixels[i * 3 + 1]);
-    float b = static_cast<float>(pixels[i * 3 + 2]);
-    mono.data[i] = wr * r + wg * g + wb * b;
-}
-```
-
-**Why normalise to sum=1?**  The virtual colour filter weights in Stage 6
-are not normalised (e.g. red filter sums to 2.0+0.7+0.25 = 2.95).  On the
-direct path, this is compensated by white_level tracking.  On the AMaZE path,
-we're applying weights to an already-processed RGB image.  Normalising to
-sum=1 preserves the overall brightness level (the AMaZE path already has its
-own white_level=65535), while matching the *relative* channel mix.  The [0,1]
-normalisation step in the hybrid fusion (dividing by respective white_levels)
-then brings both paths into the same domain.
-
-### 3. Pass filter weights through hybrid callers
-
-#### `amaze_hybrid_wavelet.h` / `.cpp`
-
-Add `const float* channel_weights = nullptr` to `AmazeHybridWaveletParams`:
-
-```cpp
-struct AmazeHybridWaveletParams {
-    // ... existing fields ...
-    const float* channel_weights = nullptr;  // {R, G, B} for AMaZE desaturation
+// New struct for AMaZE RGB intermediate
+struct AmazeRgbImage {
+    std::vector<uint16_t> data;  // RGB interleaved: [i*3+0]=R, [i*3+1]=G, [i*3+2]=B
+    int width = 0;
+    int height = 0;
 };
+
+// Step 1: Demosaic only — returns full RGB image
+AmazeRgbImage amaze_demosaic(const char* raw_path,
+                              bool preserve_orientation = false);
+
+// Step 2: Desaturate RGB to mono
+// channel_weights: {R, G, B}, normalised internally. nullptr = Rec.709.
+MonoImage amaze_desaturate_rgb(const AmazeRgbImage& rgb,
+                                const float* channel_weights = nullptr);
 ```
 
-In `amaze_hybrid_wavelet()`, pass to `amaze_desaturate()`:
+`amaze_desaturate()` is reimplemented as:
+```cpp
+MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation) {
+    auto rgb = amaze_demosaic(raw_path, preserve_orientation);
+    return amaze_desaturate_rgb(rgb);
+}
+```
+
+### 2. Gain map computation
+
+Implemented as a free function in `amaze_desat.h/.cpp`:
+```cpp
+// Compute per-pixel colour gain from AMaZE RGB + filter weights.
+// filter_weights: {R, G, B} (3 elements) — normalised internally so sum=1.
+// Returns gain vector: 1.0 for neutral filter, varies for non-neutral.
+std::vector<float> compute_colour_gain_map(
+    const AmazeRgbImage& rgb,
+    const float filter_weights[3],
+    float epsilon = 1e-6f);
+```
+
+For neutral filter {1,1,1}: gain = 1.0 everywhere (no-op).
+For red filter {2,0.7,0.25}: normalised to {0.678, 0.237, 0.085}.
+- Pure red region: gain = 3 × 0.678 ≈ 2.03 (brighter)
+- Pure blue region: gain = 3 × 0.085 ≈ 0.26 (darker)
+- Neutral grey: gain = 1.0 (unchanged)
+
+### 3. Modify hybrid fusion functions
+
+Add `const float* channel_weights = nullptr` to both params structs.
+`channel_weights` points to the 4-element `ColourFilter::weights` array
+`{R, G, B, G2}`.  The gain map computation uses elements `[0]`, `[1]`, `[2]`
+(R, G, B) and ignores G2.
+
+When non-null:
+
+1. Call `amaze_demosaic()` instead of `amaze_desaturate()`
+2. Compute gain map from RGB + channel_weights[0..2]
+3. Free the RGB intermediate immediately (≈97 MB for 4640×3472)
+4. Call `amaze_desaturate_rgb()` with Rec.709 (nullptr) — preserving existing
+   AMaZE base, identical to current neutral-filter behaviour
+5. Run fusion as before (neutral direct + Rec.709 AMaZE)
+6. Apply gain map post-fusion, clamp to [0, white_level]
+7. The gain map (W×H floats) is freed after application
+
+When null: existing `amaze_desaturate()` behaviour, no gain map.
+
+**Critical invariant:** when `--filter neutral` is used with hybrid modes,
+the gain map is all 1.0 and the AMaZE base is still Rec.709 — the output
+must be **byte-identical** to the current (no channel_weights) code path.
+This is the primary regression test.
+
+### 4. Wire in `main.cpp`
 
 ```cpp
-auto amaze = amaze_desaturate(raw_path, /*preserve_orientation=*/true,
-                               params.channel_weights);
+bool is_hybrid = (opts.fusion == Options::FusionMode::amaze_hybrid_wavelet
+               || opts.fusion == Options::FusionMode::amaze_hybrid);
+
+// Stage 6: only apply Bayer-domain filter for non-hybrid modes
+if (!is_hybrid) {
+    raw_mono::apply_colour_filter(buf, filter_weights);
+}
+
+// Pass filter weights to hybrid params
+if (is_hybrid) {
+    // ... set params.channel_weights = filter_weights;
+}
 ```
 
-#### `amaze_hybrid.h` / `.cpp`
+Specific adjustments for hybrid modes:
 
-Add `const float* channel_weights = nullptr` to `AmazeHybridParams`:
+- **`noise_aware.eff_gain[]`** (around line 1018 of current main.cpp):
+  use `wb_gain[c]` only, NOT `wb_gain[c] * filter_weights[c]`.  The buf
+  is neutral (no filter applied), so the noise model should reflect WB-only
+  gains.
 
-```cpp
-struct AmazeHybridParams {
-    const float* channel_weights = nullptr;
-};
-```
+- **`auto_baseline`** (around line 1200 of current main.cpp): skip the
+  `eff[c] *= filter_weights[c]` line.  The gain map doesn't inflate
+  white_level, so there's no filter-induced exposure compensation needed.
 
-In `amaze_hybrid()`, pass through:
-
-```cpp
-auto amaze = amaze_desaturate(raw_path, /*preserve_orientation=*/true,
-                               params.channel_weights);
-```
-
-#### `main.cpp`
-
-At the call sites (around lines 1046 and 1070), wire the filter weights:
-
-```cpp
-// amaze-hybrid-wavelet (line ~1046):
-opts.hybrid_wavelet_params.channel_weights = filter_weights;
-
-// amaze-hybrid (line ~1070):
-AmazeHybridParams hp;
-hp.channel_weights = filter_weights;
-mono = raw_mono::amaze_hybrid(opts.input_path, buf, hp);
-```
-
-The `filter_weights` pointer (line 964) is already resolved to either
-`opts.custom_weights` or `opts.filter->weights` — the same pointer used
-by `apply_colour_filter()`.
-
-### 4. `--fusion amaze` standalone mode: unchanged
-
-The standalone `--fusion amaze` mode (conventional baseline comparison) should
-continue using Rec.709 desaturation.  It bypasses our pipeline entirely and
-serves as a reference for what conventional tools produce.  No colour filter
-interaction needed.
+- **Verbose output**: still print the filter name/weights for user info,
+  but note that it's applied as a gain map (not Bayer-domain).
 
 
-## Interaction with WB Normalisation
+## White Level Handling
 
-The AMaZE path applies camera WB via LibRaw (`use_camera_wb = 1`), which
-is equivalent to our Stage 5 normalisation with `--wb camera`.  The colour
-filter weights are the only missing piece.
+The gain map preserves brightness for neutral grey (gain=1.0) and only
+adjusts coloured regions.  Unlike the Bayer-domain filter which inflates
+white_level by max(filter_weight), the gain map does NOT inflate white_level.
 
-When the user specifies non-default WB (`--wb daylight` or `--wb-multipliers`),
-the direct path uses those multipliers in Stage 5, but AMaZE still uses
-camera WB.  This is an existing discrepancy but is much smaller in
-magnitude than the colour filter discrepancy (WB multipliers are typically
-within 2x of each other; colour filter weights can be 10x apart).  The [0,1]
-normalisation absorbs most of the global brightness difference.  Addressing
-the WB discrepancy is out of scope for this task.
+- Output white_level stays at the neutral value (WB-only)
+- Pixels brightened by the gain map (saturated dominant colour) clamp at
+  white_level — equivalent to sensor saturation with a physical filter
+- auto_baseline excludes filter weights for hybrid modes
+- No JPEG darkness problem (the "average pixel" brightness is unchanged)
 
 
 ## Edge Cases
 
-1. **Neutral filter (weights 1:1:1):** normalised weights = 1/3 each.
-   Different from Rec.709 (0.21, 0.72, 0.07).  **This is a deliberate
-   behavioural change** — even with the default `--filter neutral`, the
-   AMaZE desaturation changes from green-dominant Rec.709 to equal-weight.
-   This is correct: the direct path with neutral filter treats all channels
-   equally, so the AMaZE path should too for the diff to be structural
-   only.  The hybrid fusion result will be slightly different from before
-   (different AMaZE base) but should be equivalent or better since the
-   tonal mappings now match.  Verify with integration test #5.
+1. **Neutral filter {1,1,1}:** gain = 1.0 everywhere.  Result identical to
+   current default (no behavioural change for the common case).
 
-2. **Extreme weights (e.g. IR: 2.5, 0.5, 0.1):** normalised to
-   (0.806, 0.161, 0.032).  The AMaZE image will look very different from
-   Rec.709 (red channel dominates), but it will match the direct path's
-   tonal rendering, which is the goal.
+2. **Extreme weights (IR: {2.5, 0.5, 0.1}):** gain varies from 0.1 (pure
+   blue) to 2.4 (pure red).  Bright saturated red regions may clip.
 
-3. **Zero weight (e.g. custom `--weights 1,0,0`):** normalised to (1,0,0).
-   Only the red channel contributes.  Works correctly — AMaZE's green and
-   blue are zeroed out, matching the direct path where G and B Bayer pixels
-   contribute nothing.
+3. **Near-zero denominator:** L_neutral = (R+G+B)/3 can be near zero in
+   very dark regions.  Epsilon guard (1e-6) prevents division by zero.
+   In dark regions, absolute brightness is negligible anyway.
 
-4. **All-zero weights:** impossible — the CLI rejects zero/negative values.
+4. **Gain map memory:** Inside the hybrid function, the RGB intermediate
+   (W×H×3 uint16_t ≈ 97 MB for 4640×3472) is allocated at the start,
+   used to compute the gain map, then freed immediately (before wavelet
+   decomposition).  The gain map itself (W×H floats ≈ 64 MB) persists
+   until applied after fusion, then is freed.
+
+
+## Existing Untracked Files
+
+**`test/test_amaze_hybrid.cpp`** exists as an untracked file from a previous
+(reverted) implementation attempt.  It references APIs that don't exist in the
+current codebase (`params.channel_weights` on the old structs, the old factored
+`amaze_demosaic()` / `amaze_desaturate_rgb()` signatures).  **Replace it
+entirely** with tests for the new gain map approach.
 
 
 ## Testing
 
-### Test conventions
+### Integration tests (test/test_amaze_hybrid.cpp, require TEST_RAW_FILE)
 
-Tests use the project's lightweight framework: `assert()` + `RUN_TEST` macro
-(no external framework).  Each test is a `static void test_foo()` function.
-Use `ASSERT(cond)` (throws on failure) rather than bare `assert()`.
+1. **`amaze_demosaic` + `amaze_desaturate_rgb` matches `amaze_desaturate`:**
+   Factored API produces identical output to monolithic function.
 
-All tests for `amaze_desaturate()` are **integration tests** because the
-function takes a raw file path and opens it via LibRaw — there is no way to
-call it with synthetic data.  Guard all tests with `#ifdef TEST_RAW_FILE`.
-The test RAW file path is `test/samples/olympus_em10.ORF` (Olympus E-M10,
-4640x3472, 12-bit), provided at configure time via
-`cmake -B build -DTEST_RAW_FILE=test/samples/olympus_em10.ORF`.
+2. **`amaze_desaturate_rgb` weight normalisation:**
+   Proportional weights {2,1,0.5} and {4,2,1} produce identical output.
 
-If creating a new test file (recommended: `test/test_amaze_hybrid.cpp`),
-add the corresponding `add_executable`, source list, `target_compile_definitions`
-for `TEST_RAW_FILE`, and `add_test` to `CMakeLists.txt`.  Follow the pattern
-of existing test targets (e.g. `test_residual_fusion`).
+3. **Gain map for neutral filter is unity:**
+   All gain values = 1.0 (within float tolerance).
 
-### Build and run
+4. **Gain map for red filter has expected range:**
+   Mean gain ≈ 1.0, min < 0.5, max > 1.5.
 
-```bash
-cmake -B build -DTEST_RAW_FILE=test/samples/olympus_em10.ORF
-cmake --build build
-ctest --test-dir build
-```
+5. **Hybrid wavelet with neutral filter: no behavioural change:**
+   Output with channel_weights = neutral is identical to output without
+   channel_weights (both use Rec.709 AMaZE, no gain map for neutral).
 
-### Integration tests (all require test RAW file)
+6. **Hybrid wavelet with red filter: valid output:**
+   All pixels in [0, white_level], white_level is not inflated by filter.
 
-1. **`amaze_desaturate` with Rec.709 weights (backward compat):**
-   - Call with `channel_weights = nullptr` → verify output matches
-     calling with explicit Rec.709 weights `{0.2126, 0.7152, 0.0722}`.
+7. **Neutral-space diff is smaller than filtered-space diff:**
+   Confirms Bayer-domain filter modulation inflates the diff signal.
 
-2. **`amaze_desaturate` with equal weights:**
-   - Call with `{1, 1, 1}` → compare against a second call with
-     `{3, 3, 3}` (normalisation should produce identical output).
-
-3. **`amaze_desaturate` with red-dominant weights:**
-   - Call with `{1, 0.01, 0.01}` → verify mean pixel value is
-     significantly different from Rec.709 output (red-heavy scene areas
-     should be brighter, blue areas darker).
-
-4. **Weight normalisation:**
-   - Call with `{2, 1, 0.5}` and `{4, 2, 1}` (same ratios, different
-     scale) → verify outputs are identical (pixel-exact or within
-     float rounding tolerance).
-
-5. **Hybrid wavelet with neutral filter:**
-   - Run `amaze_hybrid_wavelet` with `channel_weights = filter_neutral.weights`
-     → output should be close to but not identical with previous default
-     (1/3-equal vs Rec.709 AMaZE base).  Verify dimensions and white_level
-     match, and that pixel values are within reasonable tolerance (e.g.
-     max absolute diff < 5% of white_level).
-
-6. **Hybrid wavelet with red filter: diff is structural only:**
-   - Generate direct readout with red filter weights applied to buf.
-   - Generate AMaZE with red channel weights.
-   - Normalise both to [0,1] and compute diff.
-   - Verify mean of |diff| is small (< 0.01) — no large tonal component.
-
-7. **Hybrid wavelet with red filter: no halos:**
-   - Run full `amaze_hybrid_wavelet` with red filter.
-   - Compare `compare_images.py` output against neutral filter results.
-   - Verify cb/hf is comparable, and no anomalous MF% increase (which
-     would indicate tonal mapping leaking into wavelet scales).
-   - This test is manual (run from CLI), not an automated unit test.
+8. **Manual: no staircase with red filter:**
+   Run full pipeline with `--filter red`, compare visually against neutral.
 
 
 ## Files Modified
 
 | File | Change |
 |------|--------|
-| `include/raw_mono/amaze_desat.h` | Add `channel_weights` parameter |
-| `src/amaze_desat.cpp` | Normalise weights, use in desaturation loop |
+| `include/raw_mono/amaze_desat.h` | Add `AmazeRgbImage`, `amaze_demosaic()`, `amaze_desaturate_rgb()`, `compute_colour_gain_map()` |
+| `src/amaze_desat.cpp` | Implement factored functions, gain map computation |
 | `include/raw_mono/amaze_hybrid_wavelet.h` | Add `channel_weights` to params |
-| `src/amaze_hybrid_wavelet.cpp` | Pass weights to `amaze_desaturate()` |
+| `src/amaze_hybrid_wavelet.cpp` | Gain map logic when channel_weights provided |
 | `include/raw_mono/amaze_hybrid.h` | Add `channel_weights` to params |
-| `src/amaze_hybrid.cpp` | Pass weights to `amaze_desaturate()` |
-| `src/main.cpp` | Wire `filter_weights` to hybrid params |
-| `test/test_amaze_hybrid.cpp` | New test file: integration tests 1–6 |
+| `src/amaze_hybrid.cpp` | Gain map logic when channel_weights provided |
+| `src/main.cpp` | Skip Bayer filter for hybrid modes, wire channel_weights, adjust noise_aware and auto_baseline |
+| `test/test_amaze_hybrid.cpp` | Integration tests 1-8 |
 | `CMakeLists.txt` | Add `test_amaze_hybrid` target |
-
-
-## Metric Impact (Expected)
-
-**With `--filter neutral`:** the AMaZE base changes from Rec.709 desaturation
-(green-dominant: 0.21R + 0.72G + 0.07B) to equal-weight (1/3 each).  This is
-a deliberate behavioural change — the previous Rec.709 desaturation was a
-tonal mismatch with the direct path.  Expect small metric shifts: the AMaZE
-base will be slightly brighter in red/blue-heavy regions and slightly darker
-in green-heavy regions.  The hybrid fusion result should be metrically similar
-overall.  Run `compare_images.py` before and after to quantify.
-
-**With non-neutral filters:** significant improvement.  The diff will no longer
-contain tonal mapping artifacts, so:
-- **cb/hf** should remain low (no new CB introduced)
-- **hf_rms_edges** should remain high (detail still injected)
-- **MF%** should decrease slightly (no longer injecting tonal mapping as
-  spurious mid-frequency energy)
-- Visual halos around colour transitions should disappear
-
-Verify with `compare_images.py` on the test image with `--filter red`.

@@ -1,6 +1,8 @@
 #ifndef RAW_MONO_AMAZE_HYBRID_WAVELET_H
 #define RAW_MONO_AMAZE_HYBRID_WAVELET_H
 
+#include <vector>
+
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/pipeline.h"
 
@@ -17,6 +19,13 @@ struct AmazeHybridWaveletParams {
     float hi_threshold    = 0.20f;
     float epsilon         = 1e-6f;
     const NoiseAwareParams* noise_aware = nullptr;
+
+    // Post-fusion colour gain map: {R, G, B, G2} filter weights.
+    // When non-null, the colour filter is applied as a smooth gain map
+    // derived from AMaZE RGB, instead of in the Bayer domain.
+    // Uses elements [0],[1],[2] (R,G,B); ignores G2.
+    // nullptr = no gain map (existing behaviour).
+    const float* channel_weights = nullptr;
 };
 
 // AMaZE hybrid wavelet fusion: spatially-selective wavelet-domain treatment
@@ -27,9 +36,14 @@ struct AmazeHybridWaveletParams {
 //   - Neutral areas: scale 1 passes through raw (no CB here anyway)
 //   - Coloured areas: scale 1 is notch-filtered (removes CB)
 //   - Scales 2+: always pass through (genuine detail at lower frequencies)
+// gain_map_out: when non-null AND channel_weights is set, the gain map
+// is stored here instead of being applied in linear domain.  The caller
+// can then apply it later (e.g. after tone-curve in display-referred
+// domain).  When null, gain map is applied in linear domain as before.
 MonoImage amaze_hybrid_wavelet(const char* raw_path,
                         const ProcessingBuffer& buf,
-                        const AmazeHybridWaveletParams& params = {});
+                        const AmazeHybridWaveletParams& params = {},
+                        std::vector<float>* gain_map_out = nullptr);
 
 } // namespace raw_mono
 

@@ -1,14 +1,16 @@
 #include "raw_mono/amaze_desat.h"
 
 #include <cstdint>
+#include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <libraw/libraw.h>
 
 namespace raw_mono {
 
-MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)
+AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation)
 {
     LibRaw raw;
 
@@ -28,8 +30,8 @@ MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)
     p.gamm[0]        = 1.0;       // linear gamma (power)
     p.gamm[1]        = 1.0;       // linear gamma (toe slope)
     p.output_bps     = 16;        // 16-bit for precision
-    p.no_auto_scale  = 0;         // auto-scale to full 16-bit range (matches conventional tools)
-    p.fbdd_noiserd   = 0;         // no noise reduction (fair comparison)
+    p.no_auto_scale  = 0;         // auto-scale to full 16-bit range
+    p.fbdd_noiserd   = 0;         // no noise reduction
 
     err = raw.unpack();
     if (err != LIBRAW_SUCCESS)
@@ -52,28 +54,95 @@ MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)
         throw std::runtime_error("AMaZE: unexpected image format from LibRaw");
     }
 
-    // Desaturate: Rec.709 luminance weights
-    const int w = img->width;
-    const int h = img->height;
-    const auto* pixels = reinterpret_cast<const uint16_t*>(img->data);
+    AmazeRgbImage result;
+    result.width  = img->width;
+    result.height = img->height;
+    const size_t n = static_cast<size_t>(result.width) * result.height * 3;
+    result.data.resize(n);
+    std::memcpy(result.data.data(), img->data, n * sizeof(uint16_t));
+
+    LibRaw::dcraw_clear_mem(img);
+    raw.recycle();
+
+    return result;
+}
+
+MonoImage amaze_desaturate_rgb(const AmazeRgbImage& rgb,
+                                const float* channel_weights)
+{
+    // Default: Rec.709 luminance weights
+    float wr = 0.2126f, wg = 0.7152f, wb = 0.0722f;
+
+    if (channel_weights) {
+        float sum = channel_weights[0] + channel_weights[1] + channel_weights[2];
+        if (sum > 0.0f) {
+            wr = channel_weights[0] / sum;
+            wg = channel_weights[1] / sum;
+            wb = channel_weights[2] / sum;
+        }
+    }
+
+    const int w = rgb.width;
+    const int h = rgb.height;
+    const size_t n = static_cast<size_t>(w) * h;
+    const auto* pixels = rgb.data.data();
 
     MonoImage mono;
     mono.width  = w;
     mono.height = h;
     mono.white_level = 65535.0f;
-    mono.data.resize(static_cast<size_t>(w) * h);
+    mono.data.resize(n);
 
-    for (int i = 0, n = w * h; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i) {
         float r = static_cast<float>(pixels[i * 3 + 0]);
         float g = static_cast<float>(pixels[i * 3 + 1]);
         float b = static_cast<float>(pixels[i * 3 + 2]);
-        mono.data[i] = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        mono.data[i] = wr * r + wg * g + wb * b;
     }
 
-    LibRaw::dcraw_clear_mem(img);
-    raw.recycle();
-
     return mono;
+}
+
+std::vector<float> compute_colour_gain_map(
+    const AmazeRgbImage& rgb,
+    const float filter_weights[3],
+    float epsilon)
+{
+    const size_t n = static_cast<size_t>(rgb.width) * rgb.height;
+
+    // If all three weights are equal, the filter is neutral: gain = 1.0 everywhere.
+    // Return early to guarantee exact byte-identity with the no-gain-map path.
+    if (filter_weights[0] == filter_weights[1] &&
+        filter_weights[1] == filter_weights[2]) {
+        return std::vector<float>(n, 1.0f);
+    }
+
+    // Normalise weights so sum = 1
+    float sum = filter_weights[0] + filter_weights[1] + filter_weights[2];
+    float wr = filter_weights[0] / sum;
+    float wg = filter_weights[1] / sum;
+    float wb = filter_weights[2] / sum;
+
+    std::vector<float> gain(n);
+    const auto* pixels = rgb.data.data();
+
+    for (size_t i = 0; i < n; ++i) {
+        float r = static_cast<float>(pixels[i * 3 + 0]);
+        float g = static_cast<float>(pixels[i * 3 + 1]);
+        float b = static_cast<float>(pixels[i * 3 + 2]);
+
+        float l_filtered = wr * r + wg * g + wb * b;
+        float l_neutral  = (r + g + b) / 3.0f;
+        gain[i] = l_filtered / (l_neutral + epsilon);
+    }
+
+    return gain;
+}
+
+MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)
+{
+    auto rgb = amaze_demosaic(raw_path, preserve_orientation);
+    return amaze_desaturate_rgb(rgb);
 }
 
 } // namespace raw_mono

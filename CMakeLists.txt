@@ -260,3 +260,32 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME direct_notch_fusion COMMAND test_direct_notch_fusion)
+
+add_executable(test_amaze_hybrid
+    test/test_amaze_hybrid.cpp
+    src/amaze_desat.cpp
+    src/amaze_hybrid.cpp
+    src/amaze_hybrid_wavelet.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_amaze_hybrid PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_amaze_hybrid PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_amaze_hybrid PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME amaze_hybrid COMMAND test_amaze_hybrid)
