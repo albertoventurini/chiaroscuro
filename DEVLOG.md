@@ -1,5 +1,90 @@
 # Development Log
 
+## 2026-02-12 — Colour filter + hybrid fusion: three failed approaches (REVERTED)
+
+**Goal**: Fix two issues when non-neutral colour filters (`--filter red`,
+`--filter blue`) are used with hybrid fusion modes:
+1. **JPEG darkness**: `apply_colour_filter()` inflates `buf.white_level` by
+   max filter weight. JPEG tone curve normalises by `white_level`, crushing
+   output into shadows.
+2. **Over-sharpness / staircase artifacts on edges**: Visible as stepped
+   diagonal edges, absent with neutral filter.
+
+### Approach 1: Neutral-space diff + filtered AMaZE base (Rec.709)
+
+Factored `amaze_desaturate()` into `amaze_demosaic()` +
+`amaze_desaturate_rgb()`. Demosaic once, desaturate twice: Rec.709 for the diff
+reference, filtered weights for the reconstruction base. Skipped
+`apply_colour_filter()` for hybrid modes so buf stays neutral.
+
+**Result**: Fixed brightness. Made over-sharpening **worse**.
+
+**Root cause**: Computing diff in Rec.709 tonal space and reconstructing onto a
+differently-weighted filtered base caused the tonal residual
+`(amaze_filtered - amaze_neutral)` to leak through as false detail at colour
+boundaries. The diff captured tonal differences between the two AMaZE
+desaturations, not just structural differences between direct readout and
+demosaic.
+
+### Approach 2: Single AMaZE with matching filter weights (colour filter applied to buf)
+
+Reverted to single `amaze_desaturate()` with filter weights matching the
+Bayer-domain `apply_colour_filter()`. Both paths (direct readout + AMaZE) see
+the same tonal weighting. Kept the JPEG brightness fix and factored API.
+
+**Result**: Significantly better overall. But introduced a visible "staircase"
+pattern on diagonal edges (e.g. text, license plates) with non-neutral filters.
+Neutral filter had clean edges.
+
+**Root cause**: `apply_colour_filter()` multiplies each CFA pixel by its
+channel weight (e.g. R\*2.0, G\*0.7, B\*0.25 for red filter), creating a 2x2
+spatially-repeating modulation pattern in the Bayer domain. This modulation is
+at the Nyquist frequency of the sensor grid. When the (direct - AMaZE) diff is
+decomposed into wavelet scales, this sub-Nyquist modulation aliases into
+scales 2+ as a staircase pattern on diagonal edges. The scale-1 notch filter
+handles the Nyquist component but cannot clean scales 2+.
+
+### Approach 3: Neutral buf + equal-weight AMaZE diff + filtered AMaZE base
+
+Skipped `apply_colour_filter()` again. Used equal weights {1,1,1} for the
+AMaZE neutral reference (matching the direct path's equal-channel treatment
+after WB normalisation). Filtered AMaZE used for reconstruction base only.
+
+**Result**: Images significantly **noisier**. Staircase pattern **still
+present**.
+
+**Root cause**: Without Bayer-domain filter, direct readout is purely
+WB-normalised — the diff against equal-weight AMaZE is larger (captures more
+noise). The staircase persists because the fundamental issue is not about
+filter weights but about inherent differences between Bayer sampling (direct)
+and demosaic interpolation (AMaZE) at edges. The colour filter merely amplifies
+this difference; removing it doesn't eliminate it.
+
+### Key findings
+
+1. The **JPEG brightness fix** (`mono.white_level /= 2^auto_baseline` before
+   tone curve) works correctly and is orthogonal to the fusion issue. It was
+   reverted along with everything else but should be re-applied independently.
+
+2. The **staircase artifact** is fundamentally about Bayer-domain colour filter
+   modulation aliasing into wavelet detail scales. It cannot be solved by
+   changing tonal spaces alone — the spatial modulation pattern needs to be
+   addressed in the fusion algorithm itself (e.g. per-scale notch filtering
+   at scales 2+, or not applying the colour filter in Bayer domain at all for
+   hybrid modes while finding a different way to achieve the tonal character).
+
+3. Computing the diff in a **mismatched tonal space** (neutral diff + filtered
+   base) creates worse artifacts than matched-space approaches.
+
+4. The **factored AMaZE API** (`amaze_demosaic()` + `amaze_desaturate_rgb()`)
+   is a sound refactoring that enables demosaic-once-desaturate-twice, but
+   doesn't help when the underlying fusion creates artifacts.
+
+**Decision**: Reverted all changes. The colour filter + hybrid fusion
+interaction needs a fundamentally different approach — likely per-scale
+notch filtering at all wavelet scales (not just scale 1), or moving the
+colour filter application entirely to the AMaZE domain.
+
 ## 2026-02-12 — AMaZE hybrid wavelet fusion
 
 ### What was built
