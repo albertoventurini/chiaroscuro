@@ -1,5 +1,113 @@
 # Development Log
 
+## 2026-02-12 — AMaZE hybrid wavelet fusion
+
+### What was built
+
+- `include/raw_mono/amaze_hybrid_wavelet.h` + `src/amaze_hybrid_wavelet.cpp` —
+  spatially-selective wavelet-domain variant of amaze-hybrid.
+- Decomposes (direct − AMaZE) difference into à trous wavelet scales, then
+  treats scale 1 differently based on local colour content:
+  - Neutral areas (alpha≈0): scale 1 passes through raw — no CB here anyway.
+  - Coloured areas (alpha≈1): scale 1 is notch-filtered — CB removed.
+  - Scales 2+: always pass through — genuine detail at lower frequencies.
+- CLI: `--fusion amaze-hybrid-wavelet`, `--hybrid-strength` (0–2, default 1.0),
+  `--hybrid-s1` (0–1, default 0.0). Shares `--fusion-lo`, `--fusion-hi`,
+  `--noise-profile`.
+- Follows `residual_fusion.cpp` structure: same wavelet loop, alpha map, notch
+  filter. Key difference: base is AMaZE (not adaptive).
+
+### Parameter sweep results (Olympus E-M10, ISO 200)
+
+Initial default s1=1.0 had poor CB suppression — the alpha map was too lenient,
+letting unfiltered scale-1 CB through in mildly coloured areas.
+
+**s1 sweep** (curtain crop 2300,1400,500,500 — coloured area):
+
+| s1 | cb/hf | p99 sharp | hf_rms_edges |
+|----|-------|-----------|--------------|
+| hybrid (ref) | 0.0002 | 61.00 | 8.78 |
+| 0.0 | 0.0010 | 67.90 | 9.66 |
+| 0.3 | 0.0035 | 63.25 | 8.83 |
+| 0.5 | 0.0050 | 60.21 | 8.36 |
+| 1.0 | 0.0401 | 53.60 | 7.67 |
+
+**Full-frame** (s1=0.0 vs hybrid):
+
+| Config | cb/hf | p99 sharp | hf_rms_edges |
+|--------|-------|-----------|--------------|
+| hybrid | 0.0042 | 92.76 | 12.31 |
+| s1=0.0 | 0.0039 | 108.07 | 14.49 |
+
+**Threshold sweep** had minimal effect — s1 is the dominant parameter.
+Tight thresholds (lo=0.005/hi=0.03) with s1=0 are pixel-identical to default
+thresholds because the alpha block is skipped when s1=0.
+
+### Default changed to s1=0.0
+
+Rationale: scale 1 of (direct − AMaZE) is dominated by CB artifacts. AMaZE
+already captures genuine Nyquist-frequency detail well. The real detail
+advantage of our direct readout lives in scales 2+ (mid-frequency textures
+that AMaZE's interpolation smooths). Dropping scale 1 eliminates CB while
+preserving this advantage, yielding +16.5% p99 sharpness and +17.7% edge
+detail over the global notch hybrid, with comparable CB (0.0039 vs 0.0042
+full-frame).
+
+### 5-way fusion comparison (Olympus E-M10, ISO 200)
+
+amaze-hybrid-wavelet (s1=0.0) is now the default fusion mode.
+
+**Full-frame (4640×3472):**
+
+| Mode | cb/hf | p99 sharp | mean sharp | hf_rms_edges | hf_rms_flat | MF% | HF% | nyquist% |
+|------|-------|-----------|------------|--------------|-------------|-----|-----|----------|
+| adaptive | 0.0077 | 73.01 | 10.13 | 10.64 | 4.10 | 1.99 | 0.63 | 0.000113 |
+| residual | 0.0075 | 73.43 | 10.28 | 10.55 | 4.11 | 2.06 | 0.62 | 0.000118 |
+| amaze | 0.0023 | 88.26 | 13.08 | 8.25 | 2.94 | 2.91 | 0.13 | 0.000005 |
+| amaze-hybrid | 0.0042 | 92.76 | 12.91 | 12.07 | 3.93 | 3.63 | 0.39 | 0.000038 |
+| **amaze-hybrid-wavelet** | **0.0039** | **108.07** | **14.60** | **14.31** | 4.43 | **5.07** | **0.48** | 0.000048 |
+
+**Curtain crop (2300,1400,500,500 — coloured curtain, worst-case CB area):**
+
+| Mode | cb/hf | p99 sharp | mean sharp | hf_rms_edges | hf_rms_flat | MF% | HF% | nyquist% |
+|------|-------|-----------|------------|--------------|-------------|-----|-----|----------|
+| adaptive | 0.0429 | 48.51 | 9.45 | 6.25 | 4.02 | 1.49 | 0.75 | 0.000790 |
+| residual | 0.0437 | 49.01 | 9.54 | 6.24 | 4.02 | 1.53 | 0.75 | 0.000801 |
+| amaze | 0.0008 | 56.08 | 11.84 | 5.55 | 3.46 | 1.58 | 0.33 | 0.000005 |
+| amaze-hybrid | **0.0002** | 61.00 | 12.38 | 8.50 | 5.78 | 2.48 | 1.40 | 0.000034 |
+| **amaze-hybrid-wavelet** | 0.0010 | **67.90** | **13.54** | **9.44** | 6.05 | **3.21** | **1.48** | 0.000031 |
+
+**Key observations:**
+
+1. **amaze-hybrid-wavelet wins on sharpness across the board.** p99 sharpness
+   108.07 full-frame (+16.5% over amaze-hybrid, +22.4% over amaze, +48.0%
+   over adaptive). Edge detail (hf_rms_edges) is highest at 14.31 full-frame.
+
+2. **CB is well-controlled.** Full-frame cb/hf 0.0039 — slightly better than
+   amaze-hybrid (0.0042), 1.9× better than adaptive (0.0077). In the coloured
+   curtain crop, cb/hf 0.0010 is 5× worse than amaze-hybrid (0.0002) but still
+   43× better than adaptive (0.0429).
+
+3. **MF content is highest.** MF% 5.07 full-frame, 3.21 curtain — this is
+   the mid-frequency texture detail from scales 2+ that AMaZE smooths away.
+   This is the core information advantage: detail that conventional demosaic
+   discards.
+
+4. **adaptive and residual are nearly identical.** residual's scale1_strength=0
+   default means it's just adaptive + lossless scales 2+ injection from the
+   (direct − adaptive) residual. The marginal improvement is tiny because
+   adaptive's own blending already captures most of what scales 2+ offer.
+
+5. **amaze has lowest CB (0.0023) but also lowest edge detail.** AMaZE is a
+   clean demosaicker but its interpolation smooths genuine texture. All our
+   hybrid modes beat it on sharpness by adding direct-readout detail back.
+
+6. **amaze-hybrid-wavelet is the best default** — it dominates on sharpness
+   and mid-frequency detail while keeping CB comparable to amaze-hybrid.
+   The tradeoff: slightly higher CB than amaze-hybrid in strongly coloured
+   areas (0.0010 vs 0.0002 curtain crop), but this is barely visible and
+   the sharpness gain is substantial.
+
 ## 2026-02-12 — AMaZE hybrid fusion
 
 ### What was built

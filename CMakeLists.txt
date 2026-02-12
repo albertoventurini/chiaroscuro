@@ -29,6 +29,7 @@ add_executable(raw-mono
     src/direct_notch_fusion.cpp
     src/amaze_desat.cpp
     src/amaze_hybrid.cpp
+    src/amaze_hybrid_wavelet.cpp
 )
 
 target_include_directories(raw-mono PRIVATE

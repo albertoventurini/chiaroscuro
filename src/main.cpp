@@ -16,6 +16,7 @@
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/amaze_desat.h"
 #include "raw_mono/amaze_hybrid.h"
+#include "raw_mono/amaze_hybrid_wavelet.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -88,12 +89,13 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid };
-    FusionMode fusion         = FusionMode::adaptive;
+    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid, amaze_hybrid_wavelet };
+    FusionMode fusion         = FusionMode::amaze_hybrid_wavelet;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
     raw_mono::ResidualFusionParams residual_params;
     raw_mono::DirectNotchParams direct_notch_params;
+    raw_mono::AmazeHybridWaveletParams hybrid_wavelet_params;
 
     // Noise profile
     const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
@@ -169,13 +171,15 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
-"  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct |\n"
-"                               frequency | residual | direct-notch | amaze |\n"
-"                               amaze-hybrid\n"
+"  --fusion <mode>              Bayer-to-mono: amaze-hybrid-wavelet (default) |\n"
+"                               adaptive | direct | frequency | residual |\n"
+"                               direct-notch | amaze | amaze-hybrid\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
 "  --residual-scales <N>       Residual fusion: wavelet scales (default: 3, 2-5)\n"
+"  --hybrid-strength <f>       Hybrid wavelet: detail injection 0-2 (default: 1.0)\n"
+"  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
 "  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
@@ -394,9 +398,11 @@ static bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::amaze;
             else if (std::strcmp(val, "amaze-hybrid") == 0)
                 opts.fusion = Options::FusionMode::amaze_hybrid;
+            else if (std::strcmp(val, "amaze-hybrid-wavelet") == 0)
+                opts.fusion = Options::FusionMode::amaze_hybrid_wavelet;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet).\n", val);
                 return false;
             }
             continue;
@@ -511,6 +517,30 @@ static bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.residual_params.scale1_strength < 0.0f
                            || opts.residual_params.scale1_strength > 1.0f) {
                 std::fprintf(stderr, "Error: --residual-s1 must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--hybrid-strength") {
+            const char* val = next_arg(argc, argv, i, "--hybrid-strength");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.hybrid_wavelet_params.strength = std::strtof(val, &end);
+            if (end == val || opts.hybrid_wavelet_params.strength < 0.0f
+                           || opts.hybrid_wavelet_params.strength > 2.0f) {
+                std::fprintf(stderr, "Error: --hybrid-strength must be 0.0-2.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--hybrid-s1") {
+            const char* val = next_arg(argc, argv, i, "--hybrid-s1");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.hybrid_wavelet_params.scale1_strength = std::strtof(val, &end);
+            if (end == val || opts.hybrid_wavelet_params.scale1_strength < 0.0f
+                           || opts.hybrid_wavelet_params.scale1_strength > 1.0f) {
+                std::fprintf(stderr, "Error: --hybrid-s1 must be 0.0-1.0.\n");
                 return false;
             }
             continue;
@@ -956,7 +986,8 @@ int main(int argc, char* argv[])
     if (opts.noise_profile && (opts.fusion == Options::FusionMode::adaptive
                               || opts.fusion == Options::FusionMode::frequency
                               || opts.fusion == Options::FusionMode::residual
-                              || opts.fusion == Options::FusionMode::direct_notch)) {
+                              || opts.fusion == Options::FusionMode::direct_notch
+                              || opts.fusion == Options::FusionMode::amaze_hybrid_wavelet)) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -1012,7 +1043,31 @@ int main(int argc, char* argv[])
 
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::amaze_hybrid) {
+    if (opts.fusion == Options::FusionMode::amaze_hybrid_wavelet) {
+        // Wire shared thresholds and noise profile
+        opts.hybrid_wavelet_params.lo_threshold = opts.adaptive_params.lo_threshold;
+        opts.hybrid_wavelet_params.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            opts.hybrid_wavelet_params.noise_aware = &noise_aware;
+
+        try {
+            mono = raw_mono::amaze_hybrid_wavelet(opts.input_path, buf,
+                                                   opts.hybrid_wavelet_params);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Error: %s\n", e.what());
+            return 1;
+        }
+        if (opts.verbose) {
+            std::printf("  Fusion:     amaze-hybrid-wavelet (strength=%.2f,"
+                        " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
+                        opts.hybrid_wavelet_params.strength,
+                        opts.hybrid_wavelet_params.scale1_strength,
+                        opts.hybrid_wavelet_params.num_scales,
+                        opts.hybrid_wavelet_params.lo_threshold,
+                        opts.hybrid_wavelet_params.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
+    } else if (opts.fusion == Options::FusionMode::amaze_hybrid) {
         try {
             mono = raw_mono::amaze_hybrid(opts.input_path, buf);
         } catch (const std::exception& e) {

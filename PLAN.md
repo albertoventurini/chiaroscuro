@@ -343,8 +343,9 @@ CONVERSION:
   --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
-  --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency
-                             | residual | direct-notch | amaze | amaze-hybrid
+  --fusion <mode>            Bayer-to-mono: amaze-hybrid-wavelet (default) |
+                             adaptive | direct | frequency | residual |
+                             direct-notch | amaze | amaze-hybrid
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -530,6 +531,13 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   AMaZE, +27% over adaptive, highest edge detail of all modes.  See
   `src/amaze_hybrid.cpp` and DEVLOG.md for full 3-way comparison.
   CLI: `--fusion amaze-hybrid`.
+- [x] **AMaZE hybrid wavelet fusion** — spatially-selective wavelet-domain variant
+  of amaze-hybrid. Decomposes (direct − AMaZE) into wavelet scales, notch-filters
+  scale 1 only in coloured areas (alpha-modulated), passes scales 2+ and neutral
+  areas untouched. Preserves full detail in neutral areas where no CB exists.
+  See `src/amaze_hybrid_wavelet.cpp` and `include/raw_mono/amaze_hybrid_wavelet.h`.
+  CLI: `--fusion amaze-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
+  Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
