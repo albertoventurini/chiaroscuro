@@ -16,6 +16,8 @@ pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 # --- Executable ---
 add_executable(raw-mono
     src/main.cpp
+    src/cli_parser.cpp
+    src/pipeline_runner.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp

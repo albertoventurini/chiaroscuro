@@ -1,0 +1,72 @@
+#pragma once
+
+#include "raw_mono/pipeline.h"
+#include "raw_mono/filters.h"
+#include "raw_mono/dng_writer.h"
+#include "raw_mono/freq_fusion.h"
+#include "raw_mono/residual_fusion.h"
+#include "raw_mono/direct_notch_fusion.h"
+#include "raw_mono/amaze_hybrid_wavelet.h"
+
+static constexpr const char* VERSION = "0.1.0";
+
+struct Options {
+    const char* input_path    = nullptr;
+    const char* output_path   = nullptr;
+    const char* suffix        = "_mono";
+
+    // White balance
+    enum class WbMode { camera, daylight, none };
+    WbMode wb_mode            = WbMode::camera;
+    bool   has_wb_mul         = false;
+    float  wb_mul[4]          = {1, 1, 1, 1};
+    raw_mono::NormMethod norm_method = raw_mono::NormMethod::min_gain;
+
+    // Filter
+    const raw_mono::ColourFilter* filter = &raw_mono::filter_neutral;
+    bool  has_custom_weights  = false;
+    float custom_weights[4]   = {1, 1, 1, 1};
+
+    // Fusion mode
+    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid, amaze_hybrid_wavelet };
+    FusionMode fusion         = FusionMode::amaze_hybrid_wavelet;
+    raw_mono::AdaptiveFusionParams adaptive_params;
+    raw_mono::FreqFusionParams freq_params;
+    raw_mono::ResidualFusionParams residual_params;
+    raw_mono::DirectNotchParams direct_notch_params;
+    raw_mono::AmazeHybridWaveletParams hybrid_wavelet_params;
+
+    // Noise profile
+    const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
+    bool  noise_profile       = false;         // enable noise-aware processing
+    float noise_sigma         = 3.0f;          // threshold factor (1.0-6.0)
+
+    // Noise equalisation
+    float noise_eq            = 0.5f;          // 0.0 = off, 1.0 = full
+
+    // Anti-grid (Level 1 / direct mode only)
+    float anti_grid           = 0.3f;
+    int   anti_grid_kernel    = 3;
+    float ag_centre_w         = 0.50f;
+    float ag_same_w           = 0.15f;
+    float ag_cross_w          = 0.05f;
+
+    // Output
+    raw_mono::ClipMode clip   = raw_mono::ClipMode::clamp;
+    int   output_bits         = 16;
+    float baseline_exposure   = 0.0f;   // additional EV offset for DNG
+    bool  output_jpeg         = false;
+    int   jpeg_quality        = 92;
+
+    // Clarity
+    float clarity             = 0.0f;    // -1.0 to +1.0
+    float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)
+
+    // Actions
+    bool  info_only           = false;
+    bool  list_filters        = false;
+
+    // Verbosity
+    bool  verbose             = false;
+    bool  quiet               = false;
+};
