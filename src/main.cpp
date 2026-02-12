@@ -14,6 +14,7 @@
 #include "raw_mono/freq_fusion.h"
 #include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
+#include "raw_mono/amaze_desat.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -86,7 +87,7 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch };
+    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze };
     FusionMode fusion         = FusionMode::adaptive;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
@@ -168,7 +169,7 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct |\n"
-"                               frequency | residual | direct-notch\n"
+"                               frequency | residual | direct-notch | amaze\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
@@ -387,9 +388,11 @@ static bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::residual;
             else if (std::strcmp(val, "direct-notch") == 0)
                 opts.fusion = Options::FusionMode::direct_notch;
+            else if (std::strcmp(val, "amaze") == 0)
+                opts.fusion = Options::FusionMode::amaze;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze).\n", val);
                 return false;
             }
             continue;
@@ -769,6 +772,52 @@ int main(int argc, char* argv[])
     }
 
     // ── Pipeline ──
+
+    // AMaZE + desaturation: completely separate code path — LibRaw handles
+    // black sub, WB, demosaic internally; we just desaturate the RGB output.
+    if (opts.fusion == Options::FusionMode::amaze) {
+        raw_mono::MonoImage mono;
+        try {
+            mono = raw_mono::amaze_desaturate(opts.input_path);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Error: %s\n", e.what());
+            return 1;
+        }
+
+        if (opts.verbose) {
+            std::printf("  Fusion:     amaze (AMaZE demosaic + Rec.709 desaturation)\n");
+            std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
+                        mono.width, mono.height, opts.output_bits,
+                        opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
+        }
+
+        float baseline_exp = opts.baseline_exposure;
+        if (opts.verbose) {
+            std::printf("  Baseline:   user=%.2f EV\n", baseline_exp);
+        }
+
+        try {
+            if (opts.output_jpeg) {
+                raw_mono::ToneCurve tc;
+                raw_mono::apply_tone_curve(mono, tc);
+                if (opts.clarity != 0.0f)
+                    raw_mono::apply_clarity(mono, opts.clarity, opts.clarity_radius);
+                raw_mono::apply_srgb_gamma(mono);
+                raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
+            } else {
+                raw_mono::write_dng(out_path.c_str(), mono, img,
+                                    opts.clip, opts.output_bits, baseline_exp);
+                raw_mono::copy_exif(opts.input_path, out_path.c_str());
+            }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Error writing output: %s\n", e.what());
+            return 1;
+        }
+
+        if (!opts.quiet)
+            std::printf("Output: %s\n", out_path.c_str());
+        return 0;
+    }
 
     // Stage 4: Linearisation (before black subtraction — see PLAN.md)
     raw_mono::linearise(img);

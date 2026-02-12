@@ -1,5 +1,69 @@
 # Development Log
 
+## 2026-02-12 — Future idea: learned Bayer-to-mono model (separate project)
+
+A neural network trained to produce optimal monochrome directly from Bayer data
+could bypass the CB artifact problem entirely. It would learn the optimal spatial
+weighting per pixel rather than relying on hand-crafted notch/wavelet filters.
+Interesting but misaligned with this project's goals (lightweight, transparent
+signal processing, no heavy dependencies). Training data is also hard — ground
+truth would require monochrome sensors or synthetic data. Worth exploring as a
+standalone research project. Could use our pipeline + AMaZE hybrid as training
+signal (the hybrid output as "ground truth" for a fast single-pass model).
+
+## 2026-02-12 — AMaZE + desaturation comparison mode
+
+Added `--fusion amaze` as a conventional baseline for comparison. Uses a fresh
+LibRaw instance with `user_qual = 10` (AMaZE), camera WB, linear output, 16-bit.
+Desaturates with Rec.709 weights (0.2126R + 0.7152G + 0.0722B). Completely
+separate code path — skips our stages 3–7.
+
+Note: LibRaw's `dcraw_process()` applies EXIF rotation, so the AMaZE output may
+have swapped dimensions compared to our pipeline (which preserves raw sensor
+orientation). This is expected — the comparison is about pixel-level quality,
+not geometric transformation.
+
+Files: `src/amaze_desat.cpp`, `include/raw_mono/amaze_desat.h`.
+
+### Quantitative comparison: AMaZE vs adaptive/residual fusion
+
+Ran `compare_images.py` on histogram-matched JPEG outputs (olympus_em10.ORF test
+sample) across adaptive, residual, and AMaZE fusion modes.
+
+**Initial results were misleading.** Raw metrics showed our pipeline with 5× more
+HF spectral energy and 60% more edge detail than AMaZE. However, closer
+investigation of the regions driving those numbers revealed the "extra detail"
+was overwhelmingly **checkerboard artifact, not genuine texture**.
+
+**Controlled comparison (genuine-texture regions only):** Filtered for 256×256
+patches where both images have high gradient AND low checkerboard fraction
+(<5%). Results across 190 such patches:
+
+- Mean gradient ratio (residual / AMaZE): **1.087** — only 8.7% advantage.
+- Individual patch ratios ranged from 0.99 to 1.03.
+- Visually indistinguishable in textured regions.
+
+**Why "2/3 interpolated" overstates the loss for monochrome:**
+
+1. Rec.709 luminance is 71.5% green. Green is sampled at 50% (2 of 4 RGGB
+   pixels), so effective luminance sampling is much better than "1/3 real."
+2. Natural images are highly spatially correlated. AMaZE's edge-directed
+   interpolation reconstructs missing samples near-perfectly for everything
+   below Nyquist frequency.
+3. Our extra Bayer samples carry spectral noise — an R pixel viewing a blue
+   subject gives a different value than an adjacent G pixel viewing the same
+   subject. This mismatch IS the checkerboard artifact. More samples but
+   noisier in the information-theoretic sense.
+4. Our genuine advantage exists only at the Nyquist limit — a thin sliver of
+   spatial frequency right where the checkerboard artifact also lives.
+
+**Conclusion:** The direct Bayer-to-mono approach has a small (~9%) genuine
+detail advantage in textured regions, but pays for it with visible checkerboard
+artifacts on smooth coloured surfaces. AMaZE + desaturation is a surprisingly
+strong baseline. The path forward for this project is better artifact
+suppression (making the CB cost negligible) rather than expecting a large
+inherent detail advantage from direct readout.
+
 ## 2026-02-11 — Direct-source wavelet notch fusion
 
 ### What was built

@@ -520,6 +520,14 @@ information that conventional colour-then-desaturate pipelines discard.
 
 Further upstream improvements. Lower urgency but still benefit core quality.
 
+- [x] **AMaZE + desaturation comparison mode** — `--fusion amaze` uses LibRaw's
+  AMaZE demosaic → Rec.709 desaturation as a conventional baseline. Source:
+  `src/amaze_desat.cpp`. Completely separate code path (own LibRaw instance).
+- [ ] **AMaZE hybrid fusion** — use AMaZE as a clean reference to eliminate CB
+  artifacts from our direct readout. Compute difference (ours − AMaZE), remove
+  the CB component via notch filter, add genuine detail residual back to AMaZE.
+  Should yield zero CB artifact while preserving any real detail advantage.
+  See `doc/TASK_AMAZE_HYBRID_FUSION.md` for detailed design.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
