@@ -344,7 +344,7 @@ CONVERSION:
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: adaptive (default) | direct | frequency
-                             | residual | direct-notch
+                             | residual | direct-notch | amaze | amaze-hybrid
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -523,11 +523,13 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [x] **AMaZE + desaturation comparison mode** — `--fusion amaze` uses LibRaw's
   AMaZE demosaic → Rec.709 desaturation as a conventional baseline. Source:
   `src/amaze_desat.cpp`. Completely separate code path (own LibRaw instance).
-- [ ] **AMaZE hybrid fusion** — use AMaZE as a clean reference to eliminate CB
-  artifacts from our direct readout. Compute difference (ours − AMaZE), remove
-  the CB component via notch filter, add genuine detail residual back to AMaZE.
-  Should yield zero CB artifact while preserving any real detail advantage.
-  See `doc/TASK_AMAZE_HYBRID_FUSION.md` for detailed design.
+- [x] **AMaZE hybrid fusion** — uses AMaZE as a clean reference to eliminate CB
+  artifacts from our direct readout.  Computes diff (direct − AMaZE), notch-
+  filters to remove CB component, adds genuine detail back to AMaZE base.
+  Result: cb/hf 0.004 (half of adaptive, 1.8× AMaZE), p99 sharpness +5% over
+  AMaZE, +27% over adaptive, highest edge detail of all modes.  See
+  `src/amaze_hybrid.cpp` and DEVLOG.md for full 3-way comparison.
+  CLI: `--fusion amaze-hybrid`.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)

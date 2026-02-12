@@ -8,7 +8,7 @@
 
 namespace raw_mono {
 
-MonoImage amaze_desaturate(const char* raw_path)
+MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)
 {
     LibRaw raw;
 
@@ -19,6 +19,8 @@ MonoImage amaze_desaturate(const char* raw_path)
 
     // Configure for AMaZE demosaic, linear output, camera WB
     auto& p = raw.imgdata.params;
+    if (preserve_orientation)
+        p.user_flip = 0;              // no EXIF rotation — match raw sensor dims
     p.user_qual      = 10;        // AMaZE
     p.output_color   = 1;         // sRGB colour space
     p.use_camera_wb  = 1;         // camera white balance

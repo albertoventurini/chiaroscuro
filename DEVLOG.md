@@ -1,5 +1,96 @@
 # Development Log
 
+## 2026-02-12 — AMaZE hybrid fusion
+
+### What was built
+
+- `include/raw_mono/amaze_hybrid.h` + `src/amaze_hybrid.cpp` — new fusion mode
+  that uses AMaZE demosaic+desaturation as a clean CB-free reference, then adds
+  back genuine detail from our direct Bayer readout via notch-filtered residual.
+- Added `preserve_orientation` parameter to `amaze_desaturate()` — sets
+  `user_flip=0` to prevent EXIF rotation, so AMaZE output matches raw sensor
+  dimensions for pixel-aligned fusion.
+- CLI: `--fusion amaze-hybrid`.
+
+### Algorithm
+
+1. `direct = bayer_to_mono(buf, strength=0)` — raw direct readout (stages 3–6 applied)
+2. `amaze = amaze_desaturate(raw_path, preserve_orientation=true)` — AMaZE, no rotation
+3. Normalise both to [0,1], compute `diff = direct_norm - amaze_norm`
+4. Notch-filter diff with separable [1/4, 1/2, 1/4] — H(0)=1, H(π)=0
+5. `result = (amaze_norm + smoothed_diff) * direct.white_level`, clamped
+
+The notch filter passes genuine detail (smooth spatial variation) but zeros the
+alternating-pixel CB component that sits exactly at Nyquist. This is the same
+`notch_filter_3tap` used by residual fusion, from `wavelet_utils.h`.
+
+### Quantitative results (Olympus E-M10, ISO 200)
+
+**Important:** `--fusion amaze` applies EXIF rotation by default (via LibRaw's
+`dcraw_process()`), producing different dimensions than our pipeline.  For fair
+3-way comparison, the AMaZE JPEG must be rotated back to raw sensor orientation
+(90° CW for this E-M10 portrait shot) before running `compare_images.py`.
+
+**Full frame (4640×3472):**
+
+| Metric | Adaptive | AMaZE | Hybrid |
+|--------|----------|-------|--------|
+| cb/hf | 0.0077 | **0.0023** | 0.0042 |
+| p99 sharpness | 73.01 | 88.26 | **92.76** |
+| hf_rms_edges | 10.64 | 8.25 | **12.07** |
+| hf_rms_flat | 4.10 | 2.94 | 3.93 |
+| MF% | 1.99 | 2.91 | **3.63** |
+| HF% | 0.63 | **0.13** | 0.39 |
+| nyquist% | 0.000113 | **0.000005** | 0.000038 |
+
+**Curtain crop (2300,1400, 500×500) — high-frequency striped pattern:**
+
+| Metric | Adaptive | AMaZE | Hybrid |
+|--------|----------|-------|--------|
+| cb/hf | 0.0429 | 0.0008 | **0.0002** |
+| p99 sharpness | 48.51 | 56.08 | **61.00** |
+| HF% | 0.75 | 0.33 | **1.40** |
+| hf_rms_edges | 6.25 | 5.55 | **8.50** |
+| hf_rms_flat | 4.02 | **3.46** | 5.78 |
+
+### Analysis
+
+**Overall ranking:**
+- **AMaZE** is cleanest: lowest CB everywhere, lowest noise, but least sharp
+  at edges (hf_rms_edges 8.25 vs hybrid's 12.07).
+- **Hybrid** is sharpest: p99 +5% over AMaZE, +27% over adaptive.  Most edge
+  detail.  CB about 1.8× AMaZE full-frame but still very low (0.0042).
+- **Adaptive** is now worst on both axes: more CB than hybrid AND less sharp.
+
+**Curtain area finding:** Initially suspected CB artifacts on striped curtains
+in the hybrid output.  Crop analysis showed the hybrid actually has the *lowest*
+CB in that region (cb/hf 0.0002 vs AMaZE 0.0008).  The visible texture is
+genuine high-frequency detail from the curtain pattern (HF% 1.40 vs AMaZE 0.33)
+— the direct readout captures real curtain stripe detail that AMaZE's demosaic
+smoothed away.  The extra `hf_rms_flat` (5.78 vs 3.46) confirms the hybrid
+injects more HF everywhere, not just at edges.
+
+**Conclusion:** The hybrid successfully separates CB from genuine detail via the
+notch filter.  It produces the sharpest output with low CB.  AMaZE remains
+cleaner but sacrifices real detail.  A future `--hybrid-strength` parameter
+(scaling the injected residual) would allow smooth interpolation between the
+two extremes.
+
+### Design note: why stages 3–6 still run
+
+The hybrid needs `buf` (ProcessingBuffer after black sub, WB, filter) to
+compute the direct readout.  The AMaZE path uses its own LibRaw instance with
+camera WB.  Both are normalised to [0,1] before differencing, so different
+white_level scales are handled correctly.
+
+### Design note: AMaZE orientation
+
+`--fusion amaze` (standalone comparison mode) lets LibRaw apply EXIF rotation.
+`--fusion amaze-hybrid` calls `amaze_desaturate(path, preserve_orientation=true)`
+which sets `user_flip=0`, so the AMaZE output matches raw sensor dimensions for
+pixel-aligned differencing.  This means the hybrid pipeline always produces
+output in raw sensor orientation, consistent with all other fusion modes.
+
 ## 2026-02-12 — Future idea: learned Bayer-to-mono model (separate project)
 
 A neural network trained to produce optimal monochrome directly from Bayer data

@@ -9,7 +9,11 @@ namespace raw_mono {
 // Takes the raw file path (not a RawImage) because it needs its own LibRaw
 // instance to perform full RGB demosaicing — our load_raw() only unpacks
 // raw Bayer data without demosaicing.
-MonoImage amaze_desaturate(const char* raw_path);
+//
+// preserve_orientation: if true, set user_flip=0 (no EXIF rotation) so the
+// output dimensions match the raw sensor dimensions.  Default false for
+// backward compat with --fusion amaze standalone mode.
+MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation = false);
 
 } // namespace raw_mono
 

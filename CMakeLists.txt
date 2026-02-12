@@ -28,6 +28,7 @@ add_executable(raw-mono
     src/residual_fusion.cpp
     src/direct_notch_fusion.cpp
     src/amaze_desat.cpp
+    src/amaze_hybrid.cpp
 )
 
 target_include_directories(raw-mono PRIVATE

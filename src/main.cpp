@@ -15,6 +15,7 @@
 #include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/amaze_desat.h"
+#include "raw_mono/amaze_hybrid.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -87,7 +88,7 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze };
+    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid };
     FusionMode fusion         = FusionMode::adaptive;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
@@ -169,7 +170,8 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: adaptive (default) | direct |\n"
-"                               frequency | residual | direct-notch | amaze\n"
+"                               frequency | residual | direct-notch | amaze |\n"
+"                               amaze-hybrid\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
@@ -390,9 +392,11 @@ static bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::direct_notch;
             else if (std::strcmp(val, "amaze") == 0)
                 opts.fusion = Options::FusionMode::amaze;
+            else if (std::strcmp(val, "amaze-hybrid") == 0)
+                opts.fusion = Options::FusionMode::amaze_hybrid;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid).\n", val);
                 return false;
             }
             continue;
@@ -1008,7 +1012,17 @@ int main(int argc, char* argv[])
 
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::direct_notch) {
+    if (opts.fusion == Options::FusionMode::amaze_hybrid) {
+        try {
+            mono = raw_mono::amaze_hybrid(opts.input_path, buf);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Error: %s\n", e.what());
+            return 1;
+        }
+        if (opts.verbose) {
+            std::printf("  Fusion:     amaze-hybrid (AMaZE base + genuine detail)\n");
+        }
+    } else if (opts.fusion == Options::FusionMode::direct_notch) {
         // Wire shared thresholds and noise profile
         opts.direct_notch_params.lo_threshold = opts.adaptive_params.lo_threshold;
         opts.direct_notch_params.hi_threshold = opts.adaptive_params.hi_threshold;
