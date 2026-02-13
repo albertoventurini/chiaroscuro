@@ -13,6 +13,8 @@ pkg_check_modules(LIBTIFF REQUIRED IMPORTED_TARGET libtiff-4)
 pkg_check_modules(EXIV2 REQUIRED IMPORTED_TARGET exiv2)
 pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 
+find_package(OpenMP)
+
 # --- Executable ---
 add_executable(raw-mono
     src/main.cpp
@@ -51,6 +53,10 @@ target_link_libraries(raw-mono PRIVATE
     PkgConfig::EXIV2
     PkgConfig::LIBJPEG
 )
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(raw-mono PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 # --- Tests ---
 enable_testing()
@@ -321,6 +327,10 @@ target_include_directories(test_denoise PRIVATE
 target_link_libraries(test_denoise PRIVATE
     PkgConfig::LIBRAW
 )
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_denoise PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 if(TEST_RAW_FILE)
     target_compile_definitions(test_denoise PRIVATE
