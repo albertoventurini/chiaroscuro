@@ -32,6 +32,12 @@ add_executable(raw-mono
     src/amaze_desat.cpp
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
+    src/denoise.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -291,3 +297,35 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME amaze_hybrid COMMAND test_amaze_hybrid)
+
+add_executable(test_denoise
+    test/test_denoise.cpp
+    src/denoise.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_denoise PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_denoise PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_denoise PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME denoise COMMAND test_denoise)

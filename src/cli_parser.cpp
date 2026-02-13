@@ -109,6 +109,12 @@ static void print_help(const char* prog)
 "                               Added on top of auto-computed WB compensation.\n"
 "                               Typical values: 1.5-2.5 for most cameras.\n"
 "\n"
+"DENOISE:\n"
+"  --denoise [strength]         Enable BM3D denoising (optional strength 0-2,\n"
+"                               default: 1.0)\n"
+"  --denoise-sigma <value>      Explicit noise sigma (implies --denoise).\n"
+"                               Default: auto-estimated from noise profile or MAD.\n"
+"\n"
 "NOISE (off by default, useful for high-ISO files):\n"
 "  --noise-profile [path]       Enable profiled noise reduction. Optional path to\n"
 "                               noiseprofiles.json (auto-detected if omitted).\n"
@@ -580,6 +586,31 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --noise-eq must be 0.0-1.0.\n");
                 return false;
             }
+            continue;
+        }
+        if (arg == "--denoise") {
+            opts.denoise = true;
+            // Optional strength argument: use next arg if it doesn't look like a flag
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                char* end = nullptr;
+                float v = std::strtof(argv[i + 1], &end);
+                if (end != argv[i + 1] && *end == '\0' && v >= 0.0f && v <= 2.0f) {
+                    opts.denoise_strength = v;
+                    i++;
+                }
+            }
+            continue;
+        }
+        if (arg == "--denoise-sigma") {
+            const char* val = next_arg(argc, argv, i, "--denoise-sigma");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.denoise_sigma = std::strtof(val, &end);
+            if (end == val || opts.denoise_sigma < 0.0f) {
+                std::fprintf(stderr, "Error: --denoise-sigma must be >= 0.\n");
+                return false;
+            }
+            opts.denoise = true;  // implies --denoise
             continue;
         }
 

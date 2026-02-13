@@ -1,5 +1,90 @@
 # Development Log
 
+## 2026-02-13 — BM3D denoise: visual evaluation on real images
+
+### Test setup
+
+Compared `--denoise` output against the previous batch (_6 images) for neutral,
+red, and blue filters.  All images from the same Olympus E-M10 ORF, processed
+with `--noise-profile --denoise` using auto sigma estimation.
+
+### Results
+
+**Neutral filter** — excellent.  CB artifacts reduced 32% (0.0047→0.0032),
+flat noise unchanged (already clean), p99 edge sharpness preserved (117.60→
+117.32, -0.2%).  Textbook BM3D: noise removed, detail retained.
+
+**Red filter** — excellent.  CB reduced 33% (0.0046→0.0031), flat-region noise
+eliminated (0.329→0.000), p99 sharpness preserved (116.50→116.18, -0.3%).
+
+**Blue filter** — over-denoised.  CB reduced 85% (0.0054→0.0008) but at severe
+cost: p99 sharpness dropped 35% (116.56→76.16), edge-region HF collapsed
+(15.6→4.2).  Real detail is being smeared.
+
+### Root cause (blue)
+
+The auto sigma estimate is too aggressive for heavily-filtered images.  Blue
+filter attenuates R and G channels, concentrating signal in the noisiest channel
+(blue has ~2× WB gain).  The MAD/noise-profile estimator correctly sees high
+noise, but doesn't account for the reduced signal level — it treats the noise
+floor as if the full image dynamic range were present.  Result: sigma is
+overestimated, BM3D smooths too hard.
+
+### Potential fixes (not implemented)
+
+1. **Scale sigma by effective signal range**: if the colour filter attenuates
+   mean signal, reduce sigma proportionally so the SNR ratio is preserved.
+2. **Cap sigma relative to image statistics**: e.g. sigma ≤ k × image_stddev
+   for some empirical k, preventing denoising from exceeding the actual signal
+   variation.
+3. **User-facing**: `--denoise-sigma` already allows manual override; document
+   that auto estimation is conservative for strongly-filtered images.
+
+## 2026-02-13 — BM3D post-fusion denoising
+
+### Implementation
+
+Vendored and adapted ZoengMingWong/BM3D_cpp (MIT license) as a post-fusion
+denoiser.  Two-stage BM3D: Stage 1 (hard thresholding, DCT-II), Stage 2
+(Wiener filtering, Bior1.5).  All float32, no OpenMP (single-threaded).
+
+Key adaptations from the uint8 reference:
+- All types float32 (no integer/uint8 paths)
+- Thread-safe: removed `static float buf[4]` in Bior1.5 transforms
+- Added DCT-II 8x8 (orthonormal, separable) for Stage 1 per IPOL reference
+- Early-exit in patch distance computation (skip remaining rows when
+  accumulated distance exceeds threshold — major speedup)
+- Distance threshold scaled by sigma²: `max_dist = 4 * sigma² * N_patch`
+
+### Sigma estimation (priority order)
+1. Explicit `--denoise-sigma` value
+2. From noise profile: per-channel Poisson-Gaussian model at median signal
+   level, averaged with Bayer weights
+3. Donoho MAD: `sigma = MAD(finest_wavelet_detail) / 0.6745`
+
+### Performance
+- 4640×3472 image: ~60 seconds (single-threaded, -O2, step=3)
+- 64×64 synthetic: <1 second
+- Memory: ~5× image size (padded buffers + numerator/denominator × 2 stages)
+
+### Quality (synthetic test, 64×64 gradient + sigma=0.05)
+- PSNR improvement: +12.8 dB (input 25.9 → denoised 38.8)
+- MAD estimator: variance reduced by 96%
+
+### CLI
+- `--denoise [strength]` — enable BM3D (optional strength 0-2, default 1.0)
+- `--denoise-sigma <value>` — explicit sigma (implies --denoise)
+
+### Files
+- `src/bm3d/bm3d_transform.h/.cpp` — Bior1.5 + DCT-II 8×8 transforms
+- `src/bm3d/bm3d_patch.h/.cpp` — Patch2D struct
+- `src/bm3d/bm3d_group.h/.cpp` — Group3D, Hadamard, thresholding, Wiener
+- `src/bm3d/bm3d_stage1.h/.cpp` — Stage 1 engine (hard thresholding)
+- `src/bm3d/bm3d_stage2.h/.cpp` — Stage 2 engine (Wiener filtering)
+- `include/raw_mono/denoise.h` — Public API
+- `src/denoise.cpp` — Sigma estimation + orchestration
+- `test/test_denoise.cpp` — 10 tests (transforms, API, quality, integration)
+
 ## 2026-02-12 — Deferred gain map for JPEG: apply after tone curve
 
 ### Problem

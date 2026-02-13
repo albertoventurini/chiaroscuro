@@ -541,7 +541,7 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
-- [ ] Pre-output noise reduction (wavelet-based, single channel)
+- [x] Pre-output noise reduction (BM3D, single channel)
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters

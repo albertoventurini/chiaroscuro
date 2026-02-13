@@ -7,6 +7,7 @@
 #include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/denoise.h"
 
 static constexpr const char* VERSION = "0.1.0";
 
@@ -57,6 +58,11 @@ struct Options {
     float baseline_exposure   = 0.0f;   // additional EV offset for DNG
     bool  output_jpeg         = false;
     int   jpeg_quality        = 92;
+
+    // Denoise
+    bool  denoise             = false;
+    float denoise_strength    = 1.0f;   // 0.0-2.0
+    float denoise_sigma       = 0.0f;   // explicit sigma (0 = auto)
 
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0

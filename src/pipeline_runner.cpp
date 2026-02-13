@@ -17,6 +17,7 @@
 #include "raw_mono/amaze_hybrid.h"
 #include "raw_mono/amaze_hybrid_wavelet.h"
 #include "raw_mono/noise_profile.h"
+#include "raw_mono/denoise.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
@@ -475,6 +476,28 @@ int run_pipeline(const Options& opts)
         std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
                     mono.width, mono.height, opts.output_bits,
                     opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
+    }
+
+    // ── Post-fusion denoise ──
+    if (opts.denoise) {
+        raw_mono::DenoiseParams dp;
+        dp.sigma = opts.denoise_sigma;
+        dp.strength = opts.denoise_strength;
+        if (noise_profile_loaded) {
+            dp.noise_coeffs = &noise_aware.coeffs;
+            dp.raw_white_level = raw_white_level;
+            for (int c = 0; c < 4; ++c)
+                dp.eff_gain[c] = noise_aware.eff_gain[c];
+        }
+        if (!opts.quiet) {
+            std::printf("  Denoise:    BM3D (strength=%.2f, sigma=%s)\n",
+                        dp.strength,
+                        dp.sigma > 0 ? "explicit" : "auto");
+        }
+        mono = raw_mono::denoise_bm3d(mono, dp);
+        if (opts.verbose) {
+            std::printf("  Denoise:    complete\n");
+        }
     }
 
     // ── Compute DNG BaselineExposure ──
