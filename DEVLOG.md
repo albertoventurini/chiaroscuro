@@ -1514,6 +1514,13 @@ decimal place). The file size difference (5.6 MB vs 3.6 MB) is due to different
 JPEG quality settings: `_v2` was encoded at ~q98-99 (quant table sum=151),
 `_mono` at the current default q92 (quant table sum=592).
 
+**`--noise-profile` status:** At ISO 200, noise-aware fusion (ranks 4–5) trades
+sharpness for marginal CB improvement — net negative.  The feature has **not
+been validated at high ISO** where noise is the dominant problem.  It may prove
+useful there, but until empirically tested, `--noise-profile` should not be
+recommended as a default.  Post-fusion BM3D (`--denoise`) is the proven
+approach: <0.15% sharpness loss, ~25% CB reduction across all filters.
+
 ## 2026-02-09 — Noise profile support (3 parts)
 
 ### Problem
