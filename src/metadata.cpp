@@ -8,8 +8,13 @@
 namespace raw_mono {
 
 // Tags that must NOT be copied — they describe the image/file structure
-// or are already set correctly by the DNG writer via libtiff.
-static bool should_skip(const std::string& key)
+// or are already set correctly by the output writer.
+//
+// for_jpeg=false (DNG): skip Make, Model, DateTime, Orientation, Software
+//   because the DNG writer sets them via libtiff.
+// for_jpeg=true (JPEG): allow Make, Model, DateTime, Orientation through
+//   because libjpeg sets none of these.
+static bool should_skip(const std::string& key, bool for_jpeg = false)
 {
     // Only copy from standard EXIF groups; skip manufacturer-specific
     // groups (Exif.Olympus.*, Exif.Nikon.*, Exif.Canon.*, etc.) to
@@ -76,12 +81,6 @@ static bool should_skip(const std::string& key)
         "Exif.Image.OpcodeList2",
         "Exif.Image.OpcodeList3",
         "Exif.Image.NoiseProfile",
-        // Tags already written by our DNG writer
-        "Exif.Image.Make",
-        "Exif.Image.Model",
-        "Exif.Image.Software",
-        "Exif.Image.DateTime",
-        "Exif.Image.Orientation",
         nullptr
     };
 
@@ -89,6 +88,15 @@ static bool should_skip(const std::string& key)
         if (key == *p)
             return true;
     }
+
+    // Tags written by the DNG writer — skip for DNG, allow for JPEG
+    if (!for_jpeg) {
+        if (key == "Exif.Image.Make"  || key == "Exif.Image.Model" ||
+            key == "Exif.Image.Software" || key == "Exif.Image.DateTime" ||
+            key == "Exif.Image.Orientation")
+            return true;
+    }
+
     return false;
 }
 
@@ -116,6 +124,34 @@ void copy_exif(const char* src_path, const char* dst_path)
 
         dst_exif[key] = tag.value();
     }
+
+    dst->writeMetadata();
+}
+
+void copy_exif_jpeg(const char* src_path, const char* dst_path)
+{
+    auto src = Exiv2::ImageFactory::open(src_path);
+    src->readMetadata();
+    const Exiv2::ExifData& src_exif = src->exifData();
+
+    if (src_exif.empty())
+        return;
+
+    auto dst = Exiv2::ImageFactory::open(dst_path);
+    dst->readMetadata();
+    Exiv2::ExifData& dst_exif = dst->exifData();
+
+    for (const auto& tag : src_exif) {
+        const std::string& key = tag.key();
+
+        if (should_skip(key, /*for_jpeg=*/true))
+            continue;
+
+        dst_exif[key] = tag.value();
+    }
+
+    // Set Software tag (libjpeg doesn't write one)
+    dst_exif["Exif.Image.Software"] = "raw-mono";
 
     dst->writeMetadata();
 }

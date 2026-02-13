@@ -141,6 +141,7 @@ add_executable(test_metadata
     src/bayer_to_mono.cpp
     src/dng_writer.cpp
     src/metadata.cpp
+    src/jpeg_pipeline.cpp
 )
 
 target_include_directories(test_metadata PRIVATE
@@ -151,6 +152,7 @@ target_link_libraries(test_metadata PRIVATE
     PkgConfig::LIBRAW
     PkgConfig::LIBTIFF
     PkgConfig::EXIV2
+    PkgConfig::LIBJPEG
 )
 
 if(TEST_RAW_FILE)

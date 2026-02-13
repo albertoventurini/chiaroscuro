@@ -40,7 +40,8 @@ static std::string make_output_path(const char* input, const char* suffix,
 static void write_jpeg_output(raw_mono::MonoImage& mono,
                               const std::vector<float>& gain_map,
                               const Options& opts,
-                              const char* out_path)
+                              const char* out_path,
+                              const char* src_path)
 {
     raw_mono::ToneCurve tc;
     raw_mono::apply_tone_curve(mono, tc);
@@ -60,6 +61,7 @@ static void write_jpeg_output(raw_mono::MonoImage& mono,
         raw_mono::apply_clarity(mono, opts.clarity, opts.clarity_radius);
     raw_mono::apply_srgb_gamma(mono);
     raw_mono::write_jpeg(out_path, mono, opts.jpeg_quality);
+    raw_mono::copy_exif_jpeg(src_path, out_path);
 }
 
 int run_pipeline(const Options& opts)
@@ -121,7 +123,8 @@ int run_pipeline(const Options& opts)
 
         try {
             if (opts.output_jpeg) {
-                write_jpeg_output(mono, {}, opts, out_path.c_str());
+                write_jpeg_output(mono, {}, opts, out_path.c_str(),
+                                  opts.input_path);
             } else {
                 raw_mono::write_dng(out_path.c_str(), mono, img,
                                     opts.clip, opts.output_bits, baseline_exp);
@@ -550,7 +553,8 @@ int run_pipeline(const Options& opts)
     // ── Output ──
     try {
         if (opts.output_jpeg) {
-            write_jpeg_output(mono, gain_map, opts, out_path.c_str());
+            write_jpeg_output(mono, gain_map, opts, out_path.c_str(),
+                              opts.input_path);
         } else {
             // DNG output (existing behaviour)
             raw_mono::write_dng(out_path.c_str(), mono, img,

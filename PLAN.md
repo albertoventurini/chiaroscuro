@@ -567,7 +567,7 @@ JPEG artistic controls (each adds one visual knob, any order):
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
 - [ ] Capture sharpening (USM on linear data, before tone curve)
 - [ ] Tone curve controls (contrast, black/white point, toe/shoulder parameters)
-- [ ] EXIF copying to JPEG
+- [x] EXIF copying to JPEG
 
 JPEG presets & batch:
 

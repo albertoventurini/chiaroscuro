@@ -17,6 +17,7 @@
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
+#include "raw_mono/jpeg_pipeline.h"
 #endif
 
 // ── Test helpers ─────────────────────────────────────────────────────
@@ -34,10 +35,12 @@ static int tests_passed = 0;
     } while (0)
 
 static const char* tmp_dng = "/tmp/raw_mono_test_meta.dng";
+static const char* tmp_jpg = "/tmp/raw_mono_test_meta.jpg";
 
 static void cleanup_tmp()
 {
     std::remove(tmp_dng);
+    std::remove(tmp_jpg);
 }
 
 static raw_mono::MonoImage make_test_mono(int w, int h, float wl)
@@ -174,6 +177,88 @@ static void test_exif_no_makernote()
     cleanup_tmp();
 }
 
+static void test_copy_exif_jpeg()
+{
+    // Run pipeline and write JPEG
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+
+    // Tone-map and write JPEG
+    raw_mono::ToneCurve tc;
+    raw_mono::apply_tone_curve(mono, tc);
+    raw_mono::apply_srgb_gamma(mono);
+    raw_mono::write_jpeg(tmp_jpg, mono, 92);
+
+    // Copy EXIF to JPEG
+    raw_mono::copy_exif_jpeg(TEST_RAW_FILE, tmp_jpg);
+
+    // Verify key EXIF tags were copied
+    auto image = Exiv2::ImageFactory::open(tmp_jpg);
+    image->readMetadata();
+    const Exiv2::ExifData& exif = image->exifData();
+
+    auto it = exif.findKey(Exiv2::ExifKey("Exif.Image.Make"));
+    assert(it != exif.end() && "Make not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Image.Model"));
+    assert(it != exif.end() && "Model not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Photo.ExposureTime"));
+    assert(it != exif.end() && "ExposureTime not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Photo.FNumber"));
+    assert(it != exif.end() && "FNumber not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Photo.ISOSpeedRatings"));
+    assert(it != exif.end() && "ISOSpeedRatings not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Photo.DateTimeOriginal"));
+    assert(it != exif.end() && "DateTimeOriginal not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Photo.FocalLength"));
+    assert(it != exif.end() && "FocalLength not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Image.Orientation"));
+    assert(it != exif.end() && "Orientation not copied to JPEG");
+
+    it = exif.findKey(Exiv2::ExifKey("Exif.Image.Software"));
+    assert(it != exif.end() && "Software not set in JPEG");
+    assert(it->toString() == "raw-mono" && "Software should be raw-mono");
+
+    std::printf("\n    [integration] JPEG EXIF copied successfully\n    ");
+
+    cleanup_tmp();
+}
+
+static void test_jpeg_exif_no_makernote()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+
+    raw_mono::ToneCurve tc;
+    raw_mono::apply_tone_curve(mono, tc);
+    raw_mono::apply_srgb_gamma(mono);
+    raw_mono::write_jpeg(tmp_jpg, mono, 92);
+    raw_mono::copy_exif_jpeg(TEST_RAW_FILE, tmp_jpg);
+
+    auto image = Exiv2::ImageFactory::open(tmp_jpg);
+    image->readMetadata();
+    const Exiv2::ExifData& exif = image->exifData();
+
+    auto it = exif.findKey(Exiv2::ExifKey("Exif.Photo.MakerNote"));
+    assert(it == exif.end() && "MakerNote should not be in JPEG");
+
+    cleanup_tmp();
+}
+
 #endif // TEST_RAW_FILE
 
 // ── Main ─────────────────────────────────────────────────────────────
@@ -187,6 +272,8 @@ int main()
     RUN_TEST(test_copy_exif_from_raw);
     RUN_TEST(test_exif_preserves_dng_structure);
     RUN_TEST(test_exif_no_makernote);
+    RUN_TEST(test_copy_exif_jpeg);
+    RUN_TEST(test_jpeg_exif_no_makernote);
 #else
     std::printf("\n  (all tests skipped — no TEST_RAW_FILE)\n");
     std::printf("  EXIF metadata tests require a real RAW file.\n");
