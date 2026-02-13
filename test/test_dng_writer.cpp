@@ -351,10 +351,9 @@ static void test_full_pipeline_to_dng()
     TIFFGetField(tif, TIFFTAG_SUBFILETYPE, &subtype);
     assert(subtype == FILETYPE_REDUCEDIMAGE);
 
-    // DNG tags present
-    uint16_t count = 0;
+    // DNG tags present (DNGVersion is a fixed-count BYTE tag — no count parameter)
     uint8_t* ver = nullptr;
-    int ok = TIFFGetField(tif, TIFFTAG_DNGVERSION, &count, &ver);
+    int ok = TIFFGetField(tif, TIFFTAG_DNGVERSION, &ver);
     assert(ok == 1);
 
     // Navigate to SubIFD
