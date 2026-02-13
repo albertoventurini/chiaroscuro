@@ -8,37 +8,35 @@ Compared `--denoise` output against the previous batch (_6 images) for neutral,
 red, and blue filters.  All images from the same Olympus E-M10 ORF, processed
 with `--noise-profile --denoise` using auto sigma estimation.
 
-### Results
+### Results (corrected — initial comparison had orientation mismatch)
 
-**Neutral filter** — excellent.  CB artifacts reduced 32% (0.0047→0.0032),
-flat noise unchanged (already clean), p99 edge sharpness preserved (117.60→
-117.32, -0.2%).  Textbook BM3D: noise removed, detail retained.
+All three filters show the same excellent pattern:
 
-**Red filter** — excellent.  CB reduced 33% (0.0046→0.0031), flat-region noise
-eliminated (0.329→0.000), p99 sharpness preserved (116.50→116.18, -0.3%).
+**Neutral filter** — CB artifacts reduced 27% (0.024→0.017), p99 sharpness
+preserved (108.07→108.00, -0.06%), flat-region HF reduced 10%.
 
-**Blue filter** — over-denoised.  CB reduced 85% (0.0054→0.0008) but at severe
-cost: p99 sharpness dropped 35% (116.56→76.16), edge-region HF collapsed
-(15.6→4.2).  Real detail is being smeared.
+**Red filter** — CB reduced 27% (0.024→0.018), flat-region noise eliminated
+(0.329→0.000), p99 sharpness preserved (107.69→107.54, -0.14%).
 
-### Root cause (blue)
+**Blue filter** — CB reduced 24% (0.026→0.020), p99 sharpness preserved
+(106.25→106.22, -0.03%), flat-region HF reduced 9%.
 
-The auto sigma estimate is too aggressive for heavily-filtered images.  Blue
-filter attenuates R and G channels, concentrating signal in the noisiest channel
-(blue has ~2× WB gain).  The MAD/noise-profile estimator correctly sees high
-noise, but doesn't account for the reduced signal level — it treats the noise
-floor as if the full image dynamic range were present.  Result: sigma is
-overestimated, BM3D smooths too hard.
+Edge-region HF is slightly *increased* across all filters (~+1%), consistent
+with BM3D removing noise from edges and making true gradients stand out.
 
-### Potential fixes (not implemented)
+### vs AMaZE (darktable demosaicker)
 
-1. **Scale sigma by effective signal range**: if the colour filter attenuates
-   mean signal, reduce sigma proportionally so the SNR ratio is preserved.
-2. **Cap sigma relative to image statistics**: e.g. sigma ≤ k × image_stddev
-   for some empirical k, preventing denoising from exceeding the actual signal
-   variation.
-3. **User-facing**: `--denoise-sigma` already allows manual override; document
-   that auto estimation is conservative for strongly-filtered images.
+All three denoised outputs are ~22% sharper (p99) than AMaZE, with 1.8× more
+edge detail (HF RMS) and ~2× more MF+HF energy, while flat-region noise is
+at zero.  The fusion pipeline + BM3D retains substantially more real detail.
+
+### Note on earlier "blue over-denoising" finding
+
+The initial comparison incorrectly showed blue p99 sharpness dropping 35%.
+This was caused by an image orientation mismatch: denoised images were output
+as 4640×3472 (landscape) while the _6 reference images were 3472×4640
+(portrait).  After rotating all images to the same orientation, blue behaves
+identically to neutral and red — no over-denoising.
 
 ## 2026-02-13 — BM3D post-fusion denoising
 
