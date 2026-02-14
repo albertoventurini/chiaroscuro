@@ -11,6 +11,7 @@
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/capture_sharpen.h"
+#include "raw_mono/auto_radius.h"
 #include "raw_mono/gaussian_blur.h"
 
 // =========================================================================
@@ -1559,6 +1560,204 @@ static void test_capture_sharpen_uniform_unchanged()
 }
 
 // =========================================================================
+// New tests for capture sharpening optimisation & improvements
+// =========================================================================
+
+// Item 3: Buffer reuse — verify the two-overload API produces identical results
+static void test_gaussian_blur_buffer_reuse_matches()
+{
+    const int W = 64, H = 64, N = W * H;
+    std::vector<float> src(N), dst1(N), dst2(N), tmp(N);
+
+    // Create a test pattern
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            src[y * W + x] = (x < W / 2) ? 0.3f : 0.7f;
+
+    raw_mono::gaussian_blur(src.data(), dst1.data(), W, H, 0.5f);
+    raw_mono::gaussian_blur(src.data(), dst2.data(), W, H, 0.5f, tmp.data());
+
+    for (int i = 0; i < N; ++i)
+        ASSERT(dst1[i] == dst2[i]);
+}
+
+// Also test with large sigma (box blur path)
+static void test_gaussian_blur_buffer_reuse_box_path()
+{
+    const int W = 64, H = 64, N = W * H;
+    std::vector<float> src(N), dst1(N), dst2(N), tmp(N);
+
+    for (int i = 0; i < N; ++i)
+        src[i] = static_cast<float>(i) / N;
+
+    raw_mono::gaussian_blur(src.data(), dst1.data(), W, H, 5.0f);
+    raw_mono::gaussian_blur(src.data(), dst2.data(), W, H, 5.0f, tmp.data());
+
+    for (int i = 0; i < N; ++i)
+        ASSERT(dst1[i] == dst2[i]);
+}
+
+// Item 4: Convergence — uniform image should converge quickly
+static void test_capture_sharpen_convergence_uniform()
+{
+    const int W = 32, H = 32;
+    raw_mono::MonoImage img;
+    img.width = W; img.height = H; img.white_level = 1.0f;
+    img.data.assign(W * H, 0.5f);
+
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 0.7f;
+    params.iterations = 100;
+    params.convergence = 1e-3f;
+    params.noise_mask = false;
+    raw_mono::capture_sharpen(img, params);
+
+    // Uniform image: all pixels should still be ~0.5
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(std::fabs(img.data[i] - 0.5f) < 0.001f);
+}
+
+// Item 4: Convergence disabled (convergence=0) produces same result as before
+static void test_capture_sharpen_convergence_disabled()
+{
+    const int W = 64, H = 64;
+
+    // Create edge image
+    auto make_img = [&]() {
+        raw_mono::MonoImage img;
+        img.width = W; img.height = H; img.white_level = 1.0f;
+        img.data.resize(W * H);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                img.data[y * W + x] = (x < W / 2) ? 0.2f : 0.8f;
+        // Blur it
+        std::vector<float> blurred(W * H);
+        raw_mono::gaussian_blur(img.data.data(), blurred.data(), W, H, 0.7f);
+        img.data.assign(blurred.begin(), blurred.end());
+        return img;
+    };
+
+    auto img1 = make_img();
+    auto img2 = make_img();
+
+    raw_mono::CaptureSharpParams p1;
+    p1.sigma = 0.7f; p1.iterations = 15; p1.convergence = 0.0f;
+    p1.noise_mask = false;
+    raw_mono::capture_sharpen(img1, p1);
+
+    raw_mono::CaptureSharpParams p2;
+    p2.sigma = 0.7f; p2.iterations = 15; p2.convergence = 1e-6f;
+    p2.noise_mask = false;
+    raw_mono::capture_sharpen(img2, p2);
+
+    // Both should be very close (convergence threshold is tiny)
+    for (int i = 0; i < W * H; ++i)
+        ASSERT(std::fabs(img1.data[i] - img2.data[i]) < 1e-4f);
+}
+
+// Item 5: Blend mask — flat region is protected from noise amplification
+static void test_blend_mask_protects_flat_region()
+{
+    const int W = 64, H = 64;
+
+    // Image: left half = sharp edge, right half = noisy flat region.
+    // The noise gives RL something to amplify in the no-mask case.
+    auto make_img = [&]() {
+        raw_mono::MonoImage img;
+        img.width = W; img.height = H; img.white_level = 1.0f;
+        img.data.resize(W * H);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                if (x < W / 2) {
+                    img.data[y * W + x] = (x < W / 4) ? 0.2f : 0.6f;
+                } else {
+                    // Small deterministic "noise" pattern
+                    float noise = ((x * 7 + y * 13) % 17) * 0.001f - 0.008f;
+                    img.data[y * W + x] = 0.4f + noise;
+                }
+            }
+        return img;
+    };
+
+    auto img_mask = make_img();
+    auto img_nomask = make_img();
+
+    raw_mono::CaptureSharpParams p_mask;
+    p_mask.sigma = 0.7f; p_mask.iterations = 15;
+    p_mask.noise_mask = true; p_mask.iso = 100.0f; p_mask.bits_per_sample = 12;
+    p_mask.convergence = 0.0f;
+    raw_mono::capture_sharpen(img_mask, p_mask);
+
+    raw_mono::CaptureSharpParams p_nomask;
+    p_nomask.sigma = 0.7f; p_nomask.iterations = 15;
+    p_nomask.noise_mask = false;
+    p_nomask.convergence = 0.0f;
+    raw_mono::capture_sharpen(img_nomask, p_nomask);
+
+    // Compute variance in the flat region (right half, central rows)
+    auto flat_variance = [&](const raw_mono::MonoImage& img) {
+        float sum = 0, sum_sq = 0;
+        int count = 0;
+        for (int y = H / 4; y < 3 * H / 4; ++y)
+            for (int x = W / 2 + 4; x < W - 4; ++x) {
+                float v = img.data[y * W + x];
+                sum += v; sum_sq += v * v;
+                count++;
+            }
+        float mean = sum / count;
+        return sum_sq / count - mean * mean;
+    };
+
+    float var_mask = flat_variance(img_mask);
+    float var_nomask = flat_variance(img_nomask);
+
+    // With mask, flat region variance should be <= without mask
+    ASSERT(var_mask <= var_nomask + 1e-8f);
+}
+
+// Item 5: Blend mask threshold depends on ISO
+static void test_blend_mask_threshold_iso_scaling()
+{
+    // We can't call sharpen_threshold directly (it's static), but we can
+    // verify the effect indirectly: at higher ISO, less sharpening should
+    // be applied (blend mask is more conservative).
+    const int W = 64, H = 64;
+
+    auto make_img = [&]() {
+        raw_mono::MonoImage img;
+        img.width = W; img.height = H; img.white_level = 1.0f;
+        img.data.resize(W * H);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                img.data[y * W + x] = (x < W / 2) ? 0.2f : 0.8f;
+        std::vector<float> blurred(W * H);
+        raw_mono::gaussian_blur(img.data.data(), blurred.data(), W, H, 0.7f);
+        img.data.assign(blurred.begin(), blurred.end());
+        return img;
+    };
+
+    auto img_lo = make_img();
+    auto img_hi = make_img();
+
+    raw_mono::CaptureSharpParams p_lo;
+    p_lo.sigma = 0.7f; p_lo.iterations = 15;
+    p_lo.noise_mask = true; p_lo.iso = 100.0f; p_lo.bits_per_sample = 12;
+    p_lo.convergence = 0.0f;
+    raw_mono::capture_sharpen(img_lo, p_lo);
+
+    raw_mono::CaptureSharpParams p_hi;
+    p_hi.sigma = 0.7f; p_hi.iterations = 15;
+    p_hi.noise_mask = true; p_hi.iso = 1000.0f; p_hi.bits_per_sample = 12;
+    p_hi.convergence = 0.0f;
+    raw_mono::capture_sharpen(img_hi, p_hi);
+
+    // At low ISO, edge contrast should be >= high ISO (more sharpening allowed)
+    float lo_contrast = img_lo.data[32 * W + 33] - img_lo.data[32 * W + 30];
+    float hi_contrast = img_hi.data[32 * W + 33] - img_hi.data[32 * W + 30];
+    ASSERT(lo_contrast >= hi_contrast - 0.01f);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -1744,6 +1943,20 @@ static void test_adaptive_real_file_red_filter()
     }
 }
 
+static void test_auto_radius_real_file()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+
+    float sigma = raw_mono::estimate_psf_sigma(buf);
+
+    // Plausible range for the E-M10 kit lens
+    ASSERT(sigma >= 0.3f);
+    ASSERT(sigma <= 0.8f);
+}
+
 #endif // TEST_RAW_FILE
 
 // =========================================================================
@@ -1818,6 +2031,14 @@ int main()
     RUN_TEST(test_capture_sharpen_damping);
     RUN_TEST(test_capture_sharpen_uniform_unchanged);
 
+    std::printf("\nUnit tests — sharpen optimisation:\n");
+    RUN_TEST(test_gaussian_blur_buffer_reuse_matches);
+    RUN_TEST(test_gaussian_blur_buffer_reuse_box_path);
+    RUN_TEST(test_capture_sharpen_convergence_uniform);
+    RUN_TEST(test_capture_sharpen_convergence_disabled);
+    RUN_TEST(test_blend_mask_protects_flat_region);
+    RUN_TEST(test_blend_mask_threshold_iso_scaling);
+
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);
     RUN_TEST(test_pipeline_real_file_output_range);
@@ -1829,6 +2050,7 @@ int main()
     RUN_TEST(test_bayer_to_mono_real_file);
     RUN_TEST(test_adaptive_real_file);
     RUN_TEST(test_adaptive_real_file_red_filter);
+    RUN_TEST(test_auto_radius_real_file);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

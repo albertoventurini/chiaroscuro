@@ -9,6 +9,13 @@ namespace raw_mono {
 // dst may NOT alias src. Caller must allocate dst.
 void gaussian_blur(const float* src, float* dst, int w, int h, float sigma);
 
+// Low-level overload: caller provides scratch buffer (must be w*h floats).
+// Avoids allocation. tmp may NOT alias src or dst.
+// tmp is used as the intermediate buffer between the horizontal and
+// vertical passes: horizontal writes src -> tmp, vertical writes tmp -> dst.
+void gaussian_blur(const float* src, float* dst, int w, int h, float sigma,
+                   float* tmp);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_GAUSSIAN_BLUR_H

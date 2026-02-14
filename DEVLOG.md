@@ -1,5 +1,70 @@
 # Development Log
 
+## 2026-02-14 — Capture sharpening optimisation & improvements
+
+Implemented all 6 items from `doc/TASK_CAPTURE_SHARPEN_OPTIMIZE.md`.
+
+**Performance (items 1-4):**
+- OpenMP `#pragma omp parallel for` on all blur passes (horizontal, vertical, box)
+  and RL per-pixel loops (ratio computation, update, damping).
+- Interior/border split in direct Gaussian blur: removes `mirror()` from ~99.9% of
+  pixels. Border pixels still use mirror reflection.
+- Buffer reuse: new `gaussian_blur(src, dst, w, h, sigma, tmp)` overload. Capture
+  sharpening allocates one tmp buffer for the entire RL loop instead of allocating
+  64MB per call (30 calls with default iter=5, 2 blur calls per iteration).
+- Convergence early-exit: tracks `max(|correction - 1|)` per iteration with
+  `omp reduction(max:)`. Default threshold 1e-3. Uniform images converge in 1-2
+  iterations.
+
+**Quality (items 5-6):**
+- Noise-aware blend mask: darktable-style 21-pixel cross-shaped neighbourhood,
+  modified coefficient of variation, sigmoid mapping. Data normalised to [0,1]
+  using `white_level` (darktable's sigmoid params are calibrated for that range).
+  ISO-adaptive threshold: ISO 100 → 0.34 (more sharpening), ISO 1000 → 0.45
+  (more conservative). On Olympus E-M10 ISO 200 test image: mean blend = 0.039
+  (only ~4% of pixels get significant sharpening).
+- Auto-radius estimation: `estimate_psf_sigma()` analyses green-channel diagonal
+  neighbour ratios in centre 60% of ProcessingBuffer. `sigma = sqrt(1/ln(maxRatio)) * 0.8`.
+  E-M10 kit lens: estimates sigma ~ 0.52. Falls back to 0.5 for AMaZE mode
+  (no ProcessingBuffer available).
+
+**CLI changes:** `--capture-sharpen auto`, `--no-sharpen-mask`.
+
+### Default tuning: iterations and auto-sigma scale factor
+
+Initial implementation used iter=15 (from RawTherapee) and raw max-ratio sigma
+(no scale factor). Visual evaluation on the E-M10 test image showed pronounced
+ringing/halo artifacts at high-contrast edges (license plate text).
+
+Tested multiple combinations:
+
+| Variant                  | sigma | iter | p99 sharp | hf_rms_edges | hf_rms_flat |
+|--------------------------|-------|------|-----------|--------------|-------------|
+| auto iter=15 (original)  | 0.65  | 15   | 149.4     | 23.4         | 4.18        |
+| auto iter=8              | 0.65  | 8    | 141.4     | 20.6         | 4.08        |
+| auto iter=5              | 0.65  | 5    | 135.6     | 18.8         | 4.03        |
+| auto damp=0.3            | 0.65  | 15   | 132.2     | 19.2         | 4.05        |
+| auto iter=8 damp=0.2     | 0.65  | 8    | 132.4     | 18.6         | 4.03        |
+| **auto ×0.8 iter=5**     | 0.52  | 5    | 126.5     | 19.1         | 4.02        |
+| no sharpen               | —     | —    | 108.2     | 14.7         | 3.94        |
+| RawTherapee              | —     | —    | 101.4     | 7.6          | 4.34        |
+
+**Findings:**
+- Damping blends back toward the original *after* ringing has formed, so it
+  softens halos but doesn't eliminate them. iter=8+damp=0.2 still showed
+  visible halos on visual inspection.
+- iter=5 looked most natural but still had a slight halo tinge with sigma=0.65.
+- Tried percentile-based auto-sigma (99.5th instead of max), but this goes the
+  wrong direction: `sigma = sqrt(1/ln(ratio))` is a decreasing function of
+  ratio, so a lower percentile ratio gives a *larger* sigma (more aggressive).
+  The max ratio actually gives the *smallest* (most conservative) sigma.
+- Final approach: keep max-ratio estimator but scale by 0.8. This gives
+  sigma=0.52 on the E-M10, which with iter=5 produces +17% p99 sharpness over
+  no-sharpen with minimal halo artifacts and the lowest flat-region HF noise of
+  any sharpened variant (4.02, nearly equal to no-sharpen at 3.94).
+
+**Defaults changed:** `iterations` 15 → 5, auto-sigma scaled by 0.8.
+
 ## 2026-02-13 — BM3D denoise: visual evaluation on real images
 
 ### Test setup

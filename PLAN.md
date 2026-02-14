@@ -333,6 +333,14 @@ WHITE BALANCE / NORMALISATION:
   --wb-multipliers <R,G,B,G2> Custom WB multipliers (overrides --wb)
   --normalise-method <method> Channel normalisation: min (default) | green
 
+SHARPENING:
+  --capture-sharpen <sigma|auto> RL deconvolution PSF sigma. 'auto' estimates
+                             sigma from raw Bayer CFA data (centre 60%).
+                             Typical values: 0.5-1.5
+  --sharpen-iterations <n>   RL iterations (default: 5, range 1-100)
+  --sharpen-damping <f>      Damping 0.0-1.0 (default: 0.0)
+  --no-sharpen-mask          Disable noise-aware blend mask
+
 CONVERSION:
   --filter <name>            Virtual colour filter preset
                              (neutral|yellow|orange|red|green|blue|ir)
@@ -390,6 +398,7 @@ raw_monochrome/
 │   ├── residual_fusion.h/.cpp # Stage 7: Residual wavelet fusion
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
+│   ├── auto_radius.h/.cpp  # PSF sigma estimation from Bayer CFA data
 │   ├── dng_writer.h/.cpp    # DNG output via libtiff
 │   └── metadata.h/.cpp      # EXIF copying via exiv2
 ├── include/
@@ -543,6 +552,14 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [ ] Virtual colour filter preset tuning (against real images)
 - [x] Pre-output noise reduction (BM3D, single channel)
 - [x] Capture sharpening (Richardson-Lucy deconvolution on linear MonoImage; `src/capture_sharpen.cpp`, `--capture-sharpen`)
+- [x] **Capture sharpening optimisation & improvements** — OpenMP threading
+  on blur passes and RL per-pixel loops, buffer reuse across RL iterations,
+  mirror elimination from interior pixels, convergence early-exit, noise-aware
+  per-pixel blend mask (darktable-style), auto-radius estimation from Bayer
+  CFA data (max green-pair ratio × 0.8 conservative scale). Defaults tuned
+  to iter=5, auto-sigma ~0.52 on E-M10 (+17% p99 sharpness, no visible halos).
+  See `src/capture_sharpen.cpp`, `src/gaussian_blur.cpp`,
+  `src/auto_radius.cpp`. CLI: `--capture-sharpen auto`, `--no-sharpen-mask`.
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters

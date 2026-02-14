@@ -65,9 +65,11 @@ struct Options {
     float denoise_sigma       = 0.0f;   // explicit sigma (0 = auto)
 
     // Capture sharpening
-    float sharpen_sigma       = 0.0f;    // 0 = disabled
-    int   sharpen_iterations  = 15;
+    bool  sharpen             = false;   // true = sharpening enabled
+    float sharpen_sigma       = 0.0f;    // 0 = auto, >0 = explicit sigma
+    int   sharpen_iterations  = 5;
     float sharpen_damping     = 0.0f;
+    bool  no_sharpen_mask     = false;   // disable noise-aware blend mask
 
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0

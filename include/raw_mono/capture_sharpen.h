@@ -6,9 +6,19 @@
 namespace raw_mono {
 
 struct CaptureSharpParams {
-    float sigma      = 0.7f;   // Gaussian PSF sigma (pixels)
-    int   iterations = 15;     // RL iterations
+    float sigma      = 0.5f;   // Gaussian PSF sigma (pixels)
+    int   iterations = 5;      // RL iterations
     float damping    = 0.0f;   // 0 = full deconv, 1 = no change
+
+    // Convergence monitoring (item 4)
+    float convergence = 1e-3f; // relative change threshold for early exit
+                               // 0 = disable (always run all iterations)
+    bool  verbose     = false; // print convergence info
+
+    // Noise-aware blend mask (item 5)
+    bool  noise_mask      = true;   // enable noise-aware blend mask
+    float iso             = 0.0f;   // from EXIF (0 = unknown)
+    int   bits_per_sample = 12;     // sensor bit depth (for threshold calc)
 };
 
 // Richardson-Lucy deconvolution. No-op when sigma <= 0 or iterations <= 0.

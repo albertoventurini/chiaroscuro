@@ -27,6 +27,7 @@ add_executable(raw-mono
     src/metadata.cpp
     src/gaussian_blur.cpp
     src/capture_sharpen.cpp
+    src/auto_radius.cpp
     src/jpeg_pipeline.cpp
     src/noise_profile.cpp
     src/freq_fusion.cpp
@@ -95,6 +96,7 @@ add_executable(test_pipeline
     src/noise_profile.cpp
     src/gaussian_blur.cpp
     src/capture_sharpen.cpp
+    src/auto_radius.cpp
 )
 
 target_include_directories(test_pipeline PRIVATE
@@ -104,6 +106,10 @@ target_include_directories(test_pipeline PRIVATE
 target_link_libraries(test_pipeline PRIVATE
     PkgConfig::LIBRAW
 )
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_pipeline PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 if(TEST_RAW_FILE)
     target_compile_definitions(test_pipeline PRIVATE

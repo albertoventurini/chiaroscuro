@@ -19,6 +19,7 @@
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/capture_sharpen.h"
+#include "raw_mono/auto_radius.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
@@ -118,14 +119,21 @@ int run_pipeline(const Options& opts)
         }
 
         // Capture sharpening (AMaZE path)
-        if (opts.sharpen_sigma > 0.0f) {
+        if (opts.sharpen) {
             raw_mono::CaptureSharpParams sp;
-            sp.sigma      = opts.sharpen_sigma;
+            sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : 0.5f;
             sp.iterations = opts.sharpen_iterations;
             sp.damping    = opts.sharpen_damping;
+            sp.verbose    = opts.verbose;
+            sp.noise_mask = !opts.no_sharpen_mask;
+            sp.iso             = img.iso;
+            sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
+            if (opts.sharpen_sigma <= 0.0f && opts.verbose)
+                std::printf("  Auto-radius: N/A for AMaZE mode, using default 0.5\n");
             if (!opts.quiet)
-                std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f)\n",
-                            sp.sigma, sp.iterations, sp.damping);
+                std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s)\n",
+                            sp.sigma, sp.iterations, sp.damping,
+                            sp.noise_mask ? ", mask=on" : "");
             raw_mono::capture_sharpen(mono, sp);
         }
 
@@ -353,6 +361,14 @@ int run_pipeline(const Options& opts)
         std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
     }
 
+    // Auto-radius estimation (needs CFA structure, must run before fusion)
+    float auto_sigma = 0.0f;
+    if (opts.sharpen && opts.sharpen_sigma <= 0.0f) {
+        auto_sigma = raw_mono::estimate_psf_sigma(buf);
+        if (opts.verbose)
+            std::printf("  Auto-radius: sigma=%.3f\n", auto_sigma);
+    }
+
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
     std::vector<float> gain_map;  // deferred gain map for JPEG output
@@ -517,14 +533,19 @@ int run_pipeline(const Options& opts)
     }
 
     // ── Capture sharpening ──
-    if (opts.sharpen_sigma > 0.0f) {
+    if (opts.sharpen) {
         raw_mono::CaptureSharpParams sp;
-        sp.sigma      = opts.sharpen_sigma;
+        sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : auto_sigma;
         sp.iterations = opts.sharpen_iterations;
         sp.damping    = opts.sharpen_damping;
+        sp.verbose    = opts.verbose;
+        sp.noise_mask = !opts.no_sharpen_mask;
+        sp.iso             = img.iso;
+        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
         if (!opts.quiet)
-            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f)\n",
-                        sp.sigma, sp.iterations, sp.damping);
+            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s)\n",
+                        sp.sigma, sp.iterations, sp.damping,
+                        sp.noise_mask ? ", mask=on" : "");
         raw_mono::capture_sharpen(mono, sp);
     }
 

@@ -110,10 +110,12 @@ static void print_help(const char* prog)
 "                               Typical values: 1.5-2.5 for most cameras.\n"
 "\n"
 "SHARPENING:\n"
-"  --capture-sharpen <sigma>    RL deconvolution PSF sigma (default: off)\n"
-"                               Typical values: 0.5-1.5\n"
-"  --sharpen-iterations <n>     RL iterations (default: 15, range 1-100)\n"
+"  --capture-sharpen <sigma|auto> RL deconvolution PSF sigma (default: off)\n"
+"                               Typical values: 0.5-1.5. 'auto' estimates\n"
+"                               sigma from raw Bayer CFA data.\n"
+"  --sharpen-iterations <n>     RL iterations (default: 5, range 1-100)\n"
 "  --sharpen-damping <f>        Damping 0.0-1.0 (default: 0.0)\n"
+"  --no-sharpen-mask            Disable noise-aware blend mask\n"
 "\n"
 "DENOISE:\n"
 "  --denoise [strength]         Enable BM3D denoising (optional strength 0-2,\n"
@@ -622,12 +624,22 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--capture-sharpen") {
             const char* val = next_arg(argc, argv, i, "--capture-sharpen");
             if (!val) return false;
-            char* end = nullptr;
-            opts.sharpen_sigma = std::strtof(val, &end);
-            if (end == val || opts.sharpen_sigma < 0.0f) {
-                std::fprintf(stderr, "Error: --capture-sharpen must be >= 0.\n");
-                return false;
+            opts.sharpen = true;
+            if (std::strcmp(val, "auto") == 0) {
+                opts.sharpen_sigma = 0.0f;  // 0 = auto
+            } else {
+                char* end = nullptr;
+                opts.sharpen_sigma = std::strtof(val, &end);
+                if (end == val || opts.sharpen_sigma < 0.0f) {
+                    std::fprintf(stderr, "Error: --capture-sharpen must be"
+                                 " 'auto' or >= 0.\n");
+                    return false;
+                }
             }
+            continue;
+        }
+        if (arg == "--no-sharpen-mask") {
+            opts.no_sharpen_mask = true;
             continue;
         }
         if (arg == "--sharpen-iterations") {
