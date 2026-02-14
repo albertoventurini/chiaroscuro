@@ -542,6 +542,7 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
 - [x] Pre-output noise reduction (BM3D, single channel)
+- [x] Capture sharpening (Richardson-Lucy deconvolution on linear MonoImage; `src/capture_sharpen.cpp`, `--capture-sharpen`)
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters
@@ -565,7 +566,6 @@ JPEG artistic controls (each adds one visual knob, any order):
 - [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
 - [ ] Vignette (radial falloff)
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
-- [ ] Capture sharpening (USM on linear data, before tone curve)
 - [ ] Tone curve controls (contrast, black/white point, toe/shoulder parameters)
 - [x] EXIF copying to JPEG
 

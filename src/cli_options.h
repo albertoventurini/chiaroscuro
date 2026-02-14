@@ -64,6 +64,11 @@ struct Options {
     float denoise_strength    = 1.0f;   // 0.0-2.0
     float denoise_sigma       = 0.0f;   // explicit sigma (0 = auto)
 
+    // Capture sharpening
+    float sharpen_sigma       = 0.0f;    // 0 = disabled
+    int   sharpen_iterations  = 15;
+    float sharpen_damping     = 0.0f;
+
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0
     float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)

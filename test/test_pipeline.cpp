@@ -10,6 +10,8 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/noise_profile.h"
+#include "raw_mono/capture_sharpen.h"
+#include "raw_mono/gaussian_blur.h"
 
 // =========================================================================
 // Helpers
@@ -1407,6 +1409,156 @@ static void test_noise_aware_null_is_fixed()
 }
 
 // =========================================================================
+// Unit tests — capture sharpening
+// =========================================================================
+
+static void test_capture_sharpen_noop_when_disabled()
+{
+    // sigma=0 should be a no-op.
+    raw_mono::MonoImage img;
+    img.width = 8;
+    img.height = 8;
+    img.white_level = 1.0f;
+    img.data.assign(64, 0.5f);
+    auto orig = img.data;
+
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 0.0f;
+    raw_mono::capture_sharpen(img, params);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(img.data[i] == orig[i]);
+}
+
+static void test_capture_sharpen_noop_zero_iterations()
+{
+    raw_mono::MonoImage img;
+    img.width = 8;
+    img.height = 8;
+    img.white_level = 1.0f;
+    img.data.assign(64, 0.5f);
+    auto orig = img.data;
+
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 0.7f;
+    params.iterations = 0;
+    raw_mono::capture_sharpen(img, params);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(img.data[i] == orig[i]);
+}
+
+static void test_capture_sharpen_increases_edge_contrast()
+{
+    // Create a 64×64 image with a sharp vertical edge at col 32,
+    // blur it, then sharpen and verify edge contrast increases.
+    const int W = 64, H = 64;
+    raw_mono::MonoImage img;
+    img.width = W;
+    img.height = H;
+    img.white_level = 1.0f;
+    img.data.resize(W * H);
+
+    // Sharp vertical edge: left half = 0.2, right half = 0.8
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            img.data[y * W + x] = (x < W / 2) ? 0.2f : 0.8f;
+
+    // Blur the edge (simulate optical blur)
+    std::vector<float> blurred(W * H);
+    raw_mono::gaussian_blur(img.data.data(), blurred.data(), W, H, 0.7f);
+    img.data.assign(blurred.begin(), blurred.end());
+
+    // Measure edge contrast before sharpening (row 32, cols 30-33)
+    float pre_left  = img.data[32 * W + 30];
+    float pre_right = img.data[32 * W + 33];
+    float pre_contrast = pre_right - pre_left;
+
+    // Sharpen
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 0.7f;
+    params.iterations = 15;
+    raw_mono::capture_sharpen(img, params);
+
+    // Measure edge contrast after sharpening
+    float post_left  = img.data[32 * W + 30];
+    float post_right = img.data[32 * W + 33];
+    float post_contrast = post_right - post_left;
+
+    ASSERT(post_contrast > pre_contrast);
+}
+
+static void test_capture_sharpen_output_clamped()
+{
+    // Output values should be clamped to [0, white_level].
+    const int W = 32, H = 32;
+    raw_mono::MonoImage img;
+    img.width = W;
+    img.height = H;
+    img.white_level = 1.0f;
+    img.data.resize(W * H);
+
+    // Extreme edge: 0.0 vs 1.0
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            img.data[y * W + x] = (x < W / 2) ? 0.0f : 1.0f;
+
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 1.0f;
+    params.iterations = 30;
+    raw_mono::capture_sharpen(img, params);
+
+    for (size_t i = 0; i < img.data.size(); ++i) {
+        ASSERT(img.data[i] >= 0.0f);
+        ASSERT(img.data[i] <= img.white_level);
+    }
+}
+
+static void test_capture_sharpen_damping()
+{
+    // With damping=1.0, output should equal input (no change).
+    const int W = 32, H = 32;
+    raw_mono::MonoImage img;
+    img.width = W;
+    img.height = H;
+    img.white_level = 1.0f;
+    img.data.resize(W * H);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            img.data[y * W + x] = (x < W / 2) ? 0.3f : 0.7f;
+
+    auto orig = img.data;
+
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 0.7f;
+    params.iterations = 15;
+    params.damping = 1.0f;
+    raw_mono::capture_sharpen(img, params);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(std::fabs(img.data[i] - orig[i]) < 0.01f);
+}
+
+static void test_capture_sharpen_uniform_unchanged()
+{
+    // A uniform image should be unchanged by sharpening (no edges).
+    const int W = 32, H = 32;
+    raw_mono::MonoImage img;
+    img.width = W;
+    img.height = H;
+    img.white_level = 1.0f;
+    img.data.assign(W * H, 0.5f);
+
+    raw_mono::CaptureSharpParams params;
+    params.sigma = 0.7f;
+    params.iterations = 15;
+    raw_mono::capture_sharpen(img, params);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(std::fabs(img.data[i] - 0.5f) < 0.001f);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -1657,6 +1809,14 @@ int main()
     std::printf("\nUnit tests — noise-aware fusion:\n");
     RUN_TEST(test_noise_aware_uses_dynamic_thresholds);
     RUN_TEST(test_noise_aware_null_is_fixed);
+
+    std::printf("\nUnit tests — capture sharpening:\n");
+    RUN_TEST(test_capture_sharpen_noop_when_disabled);
+    RUN_TEST(test_capture_sharpen_noop_zero_iterations);
+    RUN_TEST(test_capture_sharpen_increases_edge_contrast);
+    RUN_TEST(test_capture_sharpen_output_clamped);
+    RUN_TEST(test_capture_sharpen_damping);
+    RUN_TEST(test_capture_sharpen_uniform_unchanged);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — pipeline (file: %s):\n", TEST_RAW_FILE);

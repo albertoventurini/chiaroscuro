@@ -109,6 +109,12 @@ static void print_help(const char* prog)
 "                               Added on top of auto-computed WB compensation.\n"
 "                               Typical values: 1.5-2.5 for most cameras.\n"
 "\n"
+"SHARPENING:\n"
+"  --capture-sharpen <sigma>    RL deconvolution PSF sigma (default: off)\n"
+"                               Typical values: 0.5-1.5\n"
+"  --sharpen-iterations <n>     RL iterations (default: 15, range 1-100)\n"
+"  --sharpen-damping <f>        Damping 0.0-1.0 (default: 0.0)\n"
+"\n"
 "DENOISE:\n"
 "  --denoise [strength]         Enable BM3D denoising (optional strength 0-2,\n"
 "                               default: 1.0)\n"
@@ -611,6 +617,38 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.denoise = true;  // implies --denoise
+            continue;
+        }
+        if (arg == "--capture-sharpen") {
+            const char* val = next_arg(argc, argv, i, "--capture-sharpen");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.sharpen_sigma = std::strtof(val, &end);
+            if (end == val || opts.sharpen_sigma < 0.0f) {
+                std::fprintf(stderr, "Error: --capture-sharpen must be >= 0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--sharpen-iterations") {
+            const char* val = next_arg(argc, argv, i, "--sharpen-iterations");
+            if (!val) return false;
+            opts.sharpen_iterations = std::atoi(val);
+            if (opts.sharpen_iterations < 1 || opts.sharpen_iterations > 100) {
+                std::fprintf(stderr, "Error: --sharpen-iterations must be 1-100.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--sharpen-damping") {
+            const char* val = next_arg(argc, argv, i, "--sharpen-damping");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.sharpen_damping = std::strtof(val, &end);
+            if (end == val || opts.sharpen_damping < 0.0f || opts.sharpen_damping > 1.0f) {
+                std::fprintf(stderr, "Error: --sharpen-damping must be 0.0-1.0.\n");
+                return false;
+            }
             continue;
         }
 

@@ -25,6 +25,8 @@ add_executable(raw-mono
     src/bayer_to_mono.cpp
     src/dng_writer.cpp
     src/metadata.cpp
+    src/gaussian_blur.cpp
+    src/capture_sharpen.cpp
     src/jpeg_pipeline.cpp
     src/noise_profile.cpp
     src/freq_fusion.cpp
@@ -91,6 +93,8 @@ add_executable(test_pipeline
     src/pipeline.cpp
     src/bayer_to_mono.cpp
     src/noise_profile.cpp
+    src/gaussian_blur.cpp
+    src/capture_sharpen.cpp
 )
 
 target_include_directories(test_pipeline PRIVATE
@@ -141,6 +145,7 @@ add_executable(test_metadata
     src/bayer_to_mono.cpp
     src/dng_writer.cpp
     src/metadata.cpp
+    src/gaussian_blur.cpp
     src/jpeg_pipeline.cpp
 )
 
@@ -165,6 +170,7 @@ add_test(NAME metadata COMMAND test_metadata)
 
 add_executable(test_jpeg_pipeline
     test/test_jpeg_pipeline.cpp
+    src/gaussian_blur.cpp
     src/jpeg_pipeline.cpp
 )
 

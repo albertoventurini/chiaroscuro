@@ -27,13 +27,13 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tiff", ".tif"}
 
 
 def load_grey(path: Path, crop=None) -> np.ndarray:
-    img = Image.open(path).convert("L")
+    img = ImageOps.exif_transpose(Image.open(path)).convert("L")
     if crop:
         x, y, w, h = crop
         img = img.crop((x, y, x + w, y + h))

@@ -18,6 +18,7 @@
 #include "raw_mono/amaze_hybrid_wavelet.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
+#include "raw_mono/capture_sharpen.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
@@ -114,6 +115,18 @@ int run_pipeline(const Options& opts)
             std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
                         mono.width, mono.height, opts.output_bits,
                         opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
+        }
+
+        // Capture sharpening (AMaZE path)
+        if (opts.sharpen_sigma > 0.0f) {
+            raw_mono::CaptureSharpParams sp;
+            sp.sigma      = opts.sharpen_sigma;
+            sp.iterations = opts.sharpen_iterations;
+            sp.damping    = opts.sharpen_damping;
+            if (!opts.quiet)
+                std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f)\n",
+                            sp.sigma, sp.iterations, sp.damping);
+            raw_mono::capture_sharpen(mono, sp);
         }
 
         float baseline_exp = opts.baseline_exposure;
@@ -501,6 +514,18 @@ int run_pipeline(const Options& opts)
         if (opts.verbose) {
             std::printf("  Denoise:    complete\n");
         }
+    }
+
+    // ── Capture sharpening ──
+    if (opts.sharpen_sigma > 0.0f) {
+        raw_mono::CaptureSharpParams sp;
+        sp.sigma      = opts.sharpen_sigma;
+        sp.iterations = opts.sharpen_iterations;
+        sp.damping    = opts.sharpen_damping;
+        if (!opts.quiet)
+            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f)\n",
+                        sp.sigma, sp.iterations, sp.damping);
+        raw_mono::capture_sharpen(mono, sp);
     }
 
     // ── Compute DNG BaselineExposure ──

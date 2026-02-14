@@ -2,6 +2,7 @@
 #define RAW_MONO_JPEG_PIPELINE_H
 
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/gaussian_blur.h"
 
 namespace raw_mono {
 
@@ -27,13 +28,6 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f,
                       float contrast    = 0.0f);
-
-// ── Gaussian blur utility ──────────────────────────────────────────────
-// Separable Gaussian blur. Automatically selects between direct Gaussian
-// convolution (small sigma < 3) and 3-pass box blur approximation
-// (large sigma >= 3). src and dst must be w*h float arrays.
-// dst may NOT alias src. Caller must allocate dst.
-void gaussian_blur(const float* src, float* dst, int w, int h, float sigma);
 
 // ── Stage 12: Local contrast / clarity ────────────────────────────────
 // Large-radius unsharp mask for local contrast enhancement.
