@@ -1,5 +1,44 @@
 # Development Log
 
+## 2026-02-14 — IDD-BM3D: attempted and abandoned
+
+Attempted implementing IDD-BM3D (Danielyan, Katkovnik, Egiazarian 2012) for
+joint deblurring+denoising as an alternative to the RL deconvolution pipeline.
+
+**What was built (then reverted):**
+- Phase 1: BM3D internal refactoring — extracted block matching into reusable
+  `MatchTable`/`CompactMatch` + generic `stream_process()` callbacks. This
+  worked correctly and preserved denoise equivalence.
+- Phase 2: IDD-BM3D core — FFTW3-based Fourier-domain x-update alternating
+  with BM3D frame shrinkage. 30-iteration outer loop.
+- Phase 3: CLI integration (`--sharpen-method idd`, `--idd-mu`, `--idd-iterations`).
+
+**Why it failed:**
+- The auto-mu formula (`mu = 0.5/snr²`) was fundamentally wrong — it gave
+  mu ≈ 213,000 when the correct range is ≈ 1–50. The formula was inverted
+  (more noise → less regularisation, backwards).
+- After fixing the formula direction, no single mu value produced good results
+  across the image. Tested mu = 0.008, 0.5, 5, 50:
+  - mu < 1: massive noise amplification, ringing at edges
+  - mu ≈ 5: modest sharpening but visible detail loss in textures
+  - mu > 50: converges to BM3D-only output, no deblurring
+- All IDD outputs showed **worse detail preservation** than plain BM3D denoise
+  (no sharpening). The iterative BM3D shrinkage progressively erodes fine
+  texture that the Fourier update cannot restore.
+- The algorithm didn't converge within 30 iterations for any mu value (the
+  convergence threshold of 5e-4 was never reached).
+
+**Root cause:** The paper's single-stage hard-threshold IDD-BM3D uses a fixed
+noise sigma for all iterations, but the effective noise in the estimate changes
+as deblurring progresses. This causes the threshold to be miscalibrated — too
+aggressive in later iterations, removing recovered detail. The paper's results
+were on synthetic blur+noise; real camera PSFs and the interaction with the
+Bayer fusion pipeline produce different characteristics.
+
+**Conclusion:** RL deconvolution with the existing noise-aware blend mask remains
+the better capture sharpening approach for this pipeline. All IDD code was
+reverted; the task spec (`doc/TASK_IDD_BM3D.md`) is retained for reference.
+
 ## 2026-02-14 — Capture sharpening optimisation & improvements
 
 Implemented all 6 items from `doc/TASK_CAPTURE_SHARPEN_OPTIMIZE.md`.

@@ -598,16 +598,11 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   Effort: **medium-large** (~500-700 LoC).
   CLI: `--sharpen-method pnp_admm`, `--admm-iterations`, `--admm-rho`.
   See `doc/TASK_PNP_ADMM_BM3D.md`.
-- [ ] **IDD-BM3D capture sharpening** — the BM3D authors' own deblurring
-  algorithm. Uses BM3D's internal grouping and transform-domain
-  representations ("BM3D frames") as analysis/synthesis operators in an
-  iterative decoupled optimisation. Requires refactoring BM3D internals:
-  shared utilities (`bm3d_common.h`), compact match table for block-matching
-  reuse across iterations, streaming callbacks for one-group-at-a-time
-  processing. Existing `denoise_bm3d()` API preserved unchanged. Depends
-  on FFTW3. Effort: **large** (~1000-1500 LoC, highest risk due to BM3D
-  internal refactoring). CLI: `--sharpen-method idd_bm3d`.
-  See `doc/TASK_IDD_BM3D.md`.
+- [x] ~~**IDD-BM3D capture sharpening**~~ — **abandoned**. Implemented and
+  tested; no mu value produced results better than plain BM3D denoise.
+  Iterative hard-threshold shrinkage erodes fine texture that the Fourier
+  update cannot restore. RL deconvolution remains the better approach.
+  See DEVLOG 2026-02-14 and `doc/TASK_IDD_BM3D.md`.
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters
