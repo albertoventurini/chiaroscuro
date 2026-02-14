@@ -1,5 +1,40 @@
 # Development Log
 
+## 2026-02-14 — Local Laplacian Filters: implemented, then removed from upstream
+
+Implemented Local Laplacian Filters (Paris et al. 2011, fast approximation
+Aubry et al. 2014) for halo-free detail enhancement on MonoImage.
+
+**Infrastructure (kept):**
+- Gaussian/Laplacian pyramid in `src/pyramid.{h,cpp}` — reusable by other modules.
+  Uses 5-tap binomial [1,4,6,4,1]/16, separable, mirror boundary.
+- Upsample scaling: 2× per separable pass (4× total for 2D).
+- Core algorithm in `src/local_laplacian.cpp`, header `include/raw_mono/local_laplacian.h`.
+- Unit tests in `test/test_local_laplacian.cpp` (7 tests, all pass).
+
+**Wrong placement — removed from upstream pipeline:**
+The algorithm was initially placed in the upstream pipeline (after capture
+sharpening, on the linear MonoImage). This produced severely distorted images:
+
+1. **Coarse-scale contrast distortion.** With auto_levels=8, the algorithm
+   enhanced ALL pyramid levels including very coarse ones, dramatically
+   altering the image's tonal structure. Even a smooth gradient got shifted
+   by ~10% at alpha=0.5. Fixed by limiting to finest 3 levels (`detail_levels`),
+   but the fundamental problem remained:
+
+2. **Linear-space incompatibility.** The Local Laplacian algorithm (Paris et al.)
+   is designed for perceptually-uniform (gamma-encoded) images. In linear
+   scene-referred data, shadow detail has tiny absolute values. The power-law
+   remapping (`pow(frac, alpha)` where alpha<1) massively over-amplifies these
+   small differences. After the JPEG tone curve, this produces an unnatural
+   "overcooked HDR" look with extreme micro-contrast everywhere.
+
+**Conclusion:** Local Laplacian is a **perceptual/creative** tool, not a
+capture sharpening tool. It belongs in the JPEG pipeline's display-referred
+stage (after tone curve + sRGB gamma), alongside clarity and creative
+sharpening — not in the upstream linear pipeline. The code is kept for
+future use in creative sharpening; CLI flags and pipeline integration removed.
+
 ## 2026-02-14 — IDD-BM3D: attempted and abandoned
 
 Attempted implementing IDD-BM3D (Danielyan, Katkovnik, Egiazarian 2012) for

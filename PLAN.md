@@ -344,10 +344,6 @@ SHARPENING:
   --sharpen-damping <f>      Damping 0.0-1.0 (default: 0.0)
   --no-sharpen-mask          Disable noise-aware blend mask
   --tv-lambda <F>            TV regularization weight for RL (0=off, default: 0)
-  --local-laplacian [alpha]  Enable Local Laplacian detail enhancement
-                             (default alpha=0.5)
-  --ll-sigma <F>             Local Laplacian detail/edge threshold (default: 0.2)
-  --ll-samples <N>           Local Laplacian intensity quantisation (default: 40)
   --admm-iterations <N>      PnP-ADMM outer iterations (default: 10)
   --admm-rho <F>             PnP-ADMM penalty parameter (default: auto)
 
@@ -409,6 +405,8 @@ raw_monochrome/
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
 │   ├── auto_radius.h/.cpp  # PSF sigma estimation from Bayer CFA data
+│   ├── pyramid.h/.cpp      # Gaussian/Laplacian pyramid utilities
+│   ├── local_laplacian.cpp  # Local Laplacian halo-free detail enhancement
 │   ├── dng_writer.h/.cpp    # DNG output via libtiff
 │   └── metadata.h/.cpp      # EXIF copying via exiv2
 ├── include/
@@ -581,14 +579,13 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   upgrade: modifies existing `capture_sharpen.cpp`, no new files or
   dependencies. Effort: **small** (~50-80 LoC). CLI: `--tv-lambda <F>`.
   See `doc/TASK_TV_REGULARIZED_RL.md`.
-- [ ] **Local Laplacian detail enhancement** — halo-free perceptual
-  sharpening via Local Laplacian Filters (Paris et al. 2011). Enhances
-  detail contrast at multiple pyramid scales without synthesising new
-  frequencies — zero overshoot by construction. Can be used instead of or
-  after deconvolution. Requires new pyramid infrastructure (`src/pyramid.cpp`)
-  reusable by other modules. No external dependencies (pure C++ + OpenMP).
-  Effort: **medium** (~400-600 LoC). CLI: `--local-laplacian [alpha]`,
-  `--ll-sigma`, `--ll-samples`. See `doc/TASK_LOCAL_LAPLACIAN.md`.
+- ~~**Local Laplacian detail enhancement**~~ — **moved to JPEG pipeline**
+  (Priority 3). Algorithm implemented (`src/local_laplacian.cpp`,
+  `src/pyramid.{h,cpp}`) but removed from the upstream linear pipeline:
+  Local Laplacian is designed for perceptual (gamma-encoded) images and
+  produces severe distortion on linear scene-referred data (over-amplified
+  shadow micro-contrast, unnatural HDR look). Belongs in display-referred
+  creative sharpening, not capture sharpening. See DEVLOG 2026-02-14.
 - [ ] **PnP-ADMM capture sharpening** — Plug-and-Play ADMM framework using
   the existing BM3D denoiser as a black-box regulariser for joint
   denoise+deblur. FFT-domain x-update + BM3D v-update in ~10 outer
@@ -622,7 +619,10 @@ JPEG artistic controls (each adds one visual knob, any order):
 
 - [ ] Exposure compensation (linear multiply, pre-tone-curve)
 - [ ] Auto levels (histogram-based black/white point stretch)
-- [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility
+- [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility.
+  Local Laplacian Filters also available as a halo-free alternative
+  (code implemented in `src/local_laplacian.cpp`, `src/pyramid.{h,cpp}`;
+  apply in display-referred space after tone curve + gamma)
 - [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
 - [ ] Vignette (radial falloff)
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)

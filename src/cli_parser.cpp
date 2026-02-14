@@ -663,7 +663,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             }
             continue;
         }
-
         // ── Positional argument (input file) ──
         if (arg[0] == '-') {
             std::fprintf(stderr, "Error: unknown option '%s'.\n", argv[i]);

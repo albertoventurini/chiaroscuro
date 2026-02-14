@@ -38,6 +38,8 @@ add_executable(raw-mono
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
     src/denoise.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
     src/bm3d/bm3d_transform.cpp
     src/bm3d/bm3d_patch.cpp
     src/bm3d/bm3d_group.cpp
@@ -353,3 +355,20 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME denoise COMMAND test_denoise)
+
+add_executable(test_local_laplacian
+    test/test_local_laplacian.cpp
+    src/local_laplacian.cpp
+    src/pyramid.cpp
+)
+
+target_include_directories(test_local_laplacian PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_local_laplacian PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME local_laplacian COMMAND test_local_laplacian)
