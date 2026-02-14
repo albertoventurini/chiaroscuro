@@ -1,5 +1,30 @@
 # Development Log
 
+## 2026-02-14 — TV-Regularized RL: attempted and abandoned
+
+Implemented TV regularization (isotropic 4-connected gradient step after each
+RL multiplicative update). Two approaches tried:
+
+1. **Pure L1 TV** (eps_tv = 1e-8): Passed synthetic tests but produced severe
+   staircasing/posterization on real images. The subgradient `sign(diff)` treats
+   all pixel differences equally — a 1-level smooth gradient gets the same force
+   as a 1000-level edge, destroying tonal gradients in sky, walls, etc.
+
+2. **Huber-smoothed TV** (eps = 0.01 * white_level, `diff/sqrt(diff²+eps²)`):
+   Eliminated staircasing but still caused visible detail loss on real images
+   compared to plain RL. The fundamental problem: TV penalises *all* gradients,
+   including legitimate fine texture. The force on fine texture (diff ~10-30)
+   is still 0.2-0.6 per neighbor, enough to visibly soften detail over 5 RL
+   iterations. Increasing eps further would weaken anti-ringing effectiveness.
+
+**Conclusion:** The simple explicit TV gradient descent approach is too blunt
+for capture sharpening on real photographic images. The method works on synthetic
+step-edge tests but fails on real content with continuous tonal gradients and
+fine texture. Better approaches would need spatially-adaptive lambda (only
+regularise near detected ringing) or the full Chambolle projection which solves
+the TV proximal operator properly rather than taking a single gradient step.
+Reverted all code. Task spec retained at `doc/TASK_TV_REGULARIZED_RL.md`.
+
 ## 2026-02-14 — Local Laplacian Filters: implemented, then removed from upstream
 
 Implemented Local Laplacian Filters (Paris et al. 2011, fast approximation

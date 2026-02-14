@@ -572,13 +572,11 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   to iter=5, auto-sigma ~0.52 on E-M10 (+17% p99 sharpness, no visible halos).
   See `src/capture_sharpen.cpp`, `src/gaussian_blur.cpp`,
   `src/auto_radius.cpp`. CLI: `--capture-sharpen auto`, `--no-sharpen-mask`.
-- [ ] **TV-Regularized RL** — add Total Variation regularisation to the
-  existing RL deconvolution loop. Inserts a TV proximal step between the
-  multiplicative update and clamping, directly penalising ringing/halos at
-  edges while preserving sharpness. Smallest-scope capture sharpening
-  upgrade: modifies existing `capture_sharpen.cpp`, no new files or
-  dependencies. Effort: **small** (~50-80 LoC). CLI: `--tv-lambda <F>`.
-  See `doc/TASK_TV_REGULARIZED_RL.md`.
+- ~~**TV-Regularized RL**~~ — **abandoned.** Simple explicit TV gradient
+  descent (both pure L1 and Huber-smoothed) causes unacceptable detail loss
+  on real images. L1 produces staircasing; Huber softens fine texture. The
+  approach is too blunt without spatially-adaptive lambda or full Chambolle
+  projection. See DEVLOG 2026-02-14.
 - ~~**Local Laplacian detail enhancement**~~ — **moved to JPEG pipeline**
   (Priority 3). Algorithm implemented (`src/local_laplacian.cpp`,
   `src/pyramid.{h,cpp}`) but removed from the upstream linear pipeline:
