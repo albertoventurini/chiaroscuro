@@ -265,6 +265,7 @@ darktable auto-detects monochrome DNG and disables demosaic/WB/colour modules.
 | **LibRaw** | RAW file reading | LGPL 2.1 / CDDL | Supports 1000+ cameras. C++ API. |
 | **libtiff** | DNG/TIFF writing | MIT-like | Supports DNG tags natively. Mature, universal. |
 | **exiv2** | EXIF metadata copy | GPL 2+ | Read EXIF from source RAW, write to output DNG. |
+| **FFTW3** (optional) | FFT for deconvolution | GPL 2+ | Single-precision (`fftwf`). Required by PnP-ADMM and IDD-BM3D sharpening methods. Not needed for RL, TV-RL, or Local Laplacian. |
 
 **Build requirements:**
 - C++17 compiler (GCC 10+, Clang 12+)
@@ -337,9 +338,18 @@ SHARPENING:
   --capture-sharpen <sigma|auto> RL deconvolution PSF sigma. 'auto' estimates
                              sigma from raw Bayer CFA data (centre 60%).
                              Typical values: 0.5-1.5
+  --sharpen-method <method>  Sharpening algorithm: rl (default) | pnp_admm |
+                             idd_bm3d | none
   --sharpen-iterations <n>   RL iterations (default: 5, range 1-100)
   --sharpen-damping <f>      Damping 0.0-1.0 (default: 0.0)
   --no-sharpen-mask          Disable noise-aware blend mask
+  --tv-lambda <F>            TV regularization weight for RL (0=off, default: 0)
+  --local-laplacian [alpha]  Enable Local Laplacian detail enhancement
+                             (default alpha=0.5)
+  --ll-sigma <F>             Local Laplacian detail/edge threshold (default: 0.2)
+  --ll-samples <N>           Local Laplacian intensity quantisation (default: 40)
+  --admm-iterations <N>      PnP-ADMM outer iterations (default: 10)
+  --admm-rho <F>             PnP-ADMM penalty parameter (default: auto)
 
 CONVERSION:
   --filter <name>            Virtual colour filter preset
@@ -413,7 +423,11 @@ raw_monochrome/
     ├── TASK_LUMINANCE_FILTER.md     # Task: luminance filter preset using sRGB Y coefficients
     ├── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
     ├── TASK_ADAPTIVE_FUSION_TUNING.md # Task: incremental improvements to adaptive fusion
-    └── TASK_ADVANCED_FUSION.md      # Task: new algorithmic approaches (guided, residual, notch, LMMSE)
+    ├── TASK_ADVANCED_FUSION.md      # Task: new algorithmic approaches (guided, residual, notch, LMMSE)
+    ├── TASK_TV_REGULARIZED_RL.md   # Task: TV regularisation for existing RL deconvolution
+    ├── TASK_LOCAL_LAPLACIAN.md     # Task: Local Laplacian halo-free detail enhancement
+    ├── TASK_PNP_ADMM_BM3D.md      # Task: PnP-ADMM joint denoise+deblur with BM3D
+    └── TASK_IDD_BM3D.md           # Task: IDD-BM3D joint denoise+deblur (BM3D frames)
 ```
 
 
@@ -560,6 +574,40 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   to iter=5, auto-sigma ~0.52 on E-M10 (+17% p99 sharpness, no visible halos).
   See `src/capture_sharpen.cpp`, `src/gaussian_blur.cpp`,
   `src/auto_radius.cpp`. CLI: `--capture-sharpen auto`, `--no-sharpen-mask`.
+- [ ] **TV-Regularized RL** — add Total Variation regularisation to the
+  existing RL deconvolution loop. Inserts a TV proximal step between the
+  multiplicative update and clamping, directly penalising ringing/halos at
+  edges while preserving sharpness. Smallest-scope capture sharpening
+  upgrade: modifies existing `capture_sharpen.cpp`, no new files or
+  dependencies. Effort: **small** (~50-80 LoC). CLI: `--tv-lambda <F>`.
+  See `doc/TASK_TV_REGULARIZED_RL.md`.
+- [ ] **Local Laplacian detail enhancement** — halo-free perceptual
+  sharpening via Local Laplacian Filters (Paris et al. 2011). Enhances
+  detail contrast at multiple pyramid scales without synthesising new
+  frequencies — zero overshoot by construction. Can be used instead of or
+  after deconvolution. Requires new pyramid infrastructure (`src/pyramid.cpp`)
+  reusable by other modules. No external dependencies (pure C++ + OpenMP).
+  Effort: **medium** (~400-600 LoC). CLI: `--local-laplacian [alpha]`,
+  `--ll-sigma`, `--ll-samples`. See `doc/TASK_LOCAL_LAPLACIAN.md`.
+- [ ] **PnP-ADMM capture sharpening** — Plug-and-Play ADMM framework using
+  the existing BM3D denoiser as a black-box regulariser for joint
+  denoise+deblur. FFT-domain x-update + BM3D v-update in ~10 outer
+  iterations. Treats BM3D as a black box — no BM3D internals modified.
+  Depends on FFTW3 (new external dependency). Also requires extracting
+  noise estimation from `denoise.cpp` into shared `noise_estimate.h/.cpp`.
+  Effort: **medium-large** (~500-700 LoC).
+  CLI: `--sharpen-method pnp_admm`, `--admm-iterations`, `--admm-rho`.
+  See `doc/TASK_PNP_ADMM_BM3D.md`.
+- [ ] **IDD-BM3D capture sharpening** — the BM3D authors' own deblurring
+  algorithm. Uses BM3D's internal grouping and transform-domain
+  representations ("BM3D frames") as analysis/synthesis operators in an
+  iterative decoupled optimisation. Requires refactoring BM3D internals:
+  shared utilities (`bm3d_common.h`), compact match table for block-matching
+  reuse across iterations, streaming callbacks for one-group-at-a-time
+  processing. Existing `denoise_bm3d()` API preserved unchanged. Depends
+  on FFTW3. Effort: **large** (~1000-1500 LoC, highest risk due to BM3D
+  internal refactoring). CLI: `--sharpen-method idd_bm3d`.
+  See `doc/TASK_IDD_BM3D.md`.
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters
