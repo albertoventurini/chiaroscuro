@@ -23,6 +23,7 @@
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/auto_exposure.h"
 
 // Build auto output path: replace extension with suffix + ext
 static std::string make_output_path(const char* input, const char* suffix,
@@ -37,7 +38,7 @@ static std::string make_output_path(const char* input, const char* suffix,
     return out;
 }
 
-// JPEG pipeline: tone curve → gain map → clarity → sRGB gamma → JPEG
+// JPEG pipeline: auto-exposure → tone curve → gain map → clarity → sRGB gamma → JPEG
 // gain_map may be empty (no-op for non-hybrid modes and AMaZE-only path).
 static void write_jpeg_output(raw_mono::MonoImage& mono,
                               const std::vector<float>& gain_map,
@@ -45,8 +46,32 @@ static void write_jpeg_output(raw_mono::MonoImage& mono,
                               const char* out_path,
                               const char* src_path)
 {
+    // ── Auto-exposure (JPEG only -- DNG uses BaselineExposure metadata) ──
+    float contrast = 0.0f;
+    float black_point = 0.0f;
+    if (opts.has_manual_exposure) {
+        float gain = std::pow(2.0f, opts.exposure_ev);
+        raw_mono::apply_exposure(mono, gain);
+        if (opts.verbose)
+            std::printf("  Exposure:   manual %+.2f EV (gain %.2f)\n",
+                        opts.exposure_ev, gain);
+    } else if (!opts.no_auto_exposure) {
+        auto ae = raw_mono::compute_auto_exposure(mono);
+        raw_mono::apply_exposure(mono, ae.gain);
+        contrast = ae.contrast;
+        black_point = ae.black_point;
+        if (opts.verbose)
+            std::printf("  Auto-exposure: %+.2f EV (gain %.2f), "
+                        "scene DR %.1f stops, contrast %+.2f\n"
+                        "    Zone V at %.0f, Zone III at %.0f, "
+                        "Zone VII at %.0f\n",
+                        ae.exposure_ev, ae.gain, ae.scene_dr,
+                        ae.contrast, ae.zone_v, ae.zone_iii,
+                        ae.zone_vii);
+    }
+
     raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(mono, tc);
+    raw_mono::apply_tone_curve(mono, tc, black_point, 1.0f, contrast);
     // Apply deferred gain map in display-referred domain.
     // Tone curve has already operated on well-exposed neutral data,
     // so noise in attenuated-colour regions is not amplified.

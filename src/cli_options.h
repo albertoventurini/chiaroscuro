@@ -72,6 +72,11 @@ struct Options {
     bool  no_sharpen_mask     = false;   // disable noise-aware blend mask
     float sharpen_range_sigma = 0.02f;  // bilateral range sigma (0 = off)
 
+    // Exposure (JPEG pipeline)
+    bool  has_manual_exposure = false;   // true when --exposure was given
+    float exposure_ev         = 0.0f;    // manual exposure in EV
+    bool  no_auto_exposure    = false;   // --no-auto-exposure disables auto
+
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0
     float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)

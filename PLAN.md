@@ -622,7 +622,11 @@ Delivery mechanism. Useful but doesn't improve core information extraction.
 
 JPEG artistic controls (each adds one visual knob, any order):
 
-- [ ] Exposure compensation (linear multiply, pre-tone-curve)
+- [x] **Auto-exposure** — zone-system-based auto-exposure for JPEG output.
+  Log2 histogram analysis, geometric mean as Zone V candidate, gain to map
+  to 18% of white_level, highlight protection, contrast adaptation (N+/N-).
+  See `src/auto_exposure.cpp`, `include/raw_mono/auto_exposure.h`.
+  CLI: `--exposure <EV>` (manual), `--no-auto-exposure` (disable).
 - [ ] Auto levels (histogram-based black/white point stretch)
 - [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility.
   Local Laplacian Filters also available as a halo-free alternative

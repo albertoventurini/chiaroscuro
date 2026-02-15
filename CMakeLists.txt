@@ -30,6 +30,7 @@ add_executable(raw-mono
     src/capture_sharpen.cpp
     src/auto_radius.cpp
     src/jpeg_pipeline.cpp
+    src/auto_exposure.cpp
     src/noise_profile.cpp
     src/freq_fusion.cpp
     src/wavelet_utils.cpp
@@ -390,3 +391,14 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 add_test(NAME bilateral_blur COMMAND test_bilateral_blur)
+
+add_executable(test_auto_exposure
+    test/test_auto_exposure.cpp
+    src/auto_exposure.cpp
+)
+
+target_include_directories(test_auto_exposure PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+add_test(NAME auto_exposure COMMAND test_auto_exposure)

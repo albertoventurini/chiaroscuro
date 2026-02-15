@@ -73,6 +73,11 @@ static void print_help(const char* prog)
 "  --jpeg                       Output JPEG instead of DNG\n"
 "  --quality <n>                JPEG quality 1-100 (default: 92)\n"
 "\n"
+"EXPOSURE (JPEG only):\n"
+"  --exposure <EV>              Manual exposure compensation in EV.\n"
+"                               Disables auto-exposure. Negative values darken.\n"
+"  --no-auto-exposure           Disable auto-exposure (legacy behaviour)\n"
+"\n"
 "LOCAL CONTRAST:\n"
 "  --clarity <amount>           Local contrast (-1.0 to +1.0, default: 0)\n"
 "  --clarity-radius <px>        Clarity blur radius (20-100, default: 60)\n"
@@ -556,6 +561,22 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --clarity-radius must be 1-500.\n");
                 return false;
             }
+            continue;
+        }
+        if (arg == "--exposure") {
+            const char* val = next_arg(argc, argv, i, "--exposure");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.exposure_ev = std::strtof(val, &end);
+            if (end == val) {
+                std::fprintf(stderr, "Error: --exposure requires a number (EV).\n");
+                return false;
+            }
+            opts.has_manual_exposure = true;
+            continue;
+        }
+        if (arg == "--no-auto-exposure") {
+            opts.no_auto_exposure = true;
             continue;
         }
         if (arg == "-E" || arg == "--baseline-exposure") {
