@@ -86,10 +86,51 @@ RawImage load_raw(const char* path)
         std::memcpy(dst_row, src_row, img.width * sizeof(uint16_t));
     }
 
-    // --- Black levels (combined: global + per-channel) ---
+    // --- Black levels (combined: global + per-channel + per-position pattern) ---
     for (int ch = 0; ch < 4; ++ch) {
         img.black_level[ch] =
             static_cast<float>(color.black + color.cblack[ch]);
+    }
+
+    // LibRaw stores an optional repeating black-level pattern in
+    // cblack[6+], with dimensions cblack[4] × cblack[5].  Some cameras
+    // (e.g. Fujifilm) encode their entire black level here rather than
+    // in color.black or cblack[0..3].  Fold pattern values into
+    // per-channel black levels by mapping each pattern position to its
+    // CFA channel and averaging.
+    {
+        unsigned pat_h = color.cblack[4];
+        unsigned pat_w = color.cblack[5];
+        if (pat_h > 0 && pat_w > 0) {
+            // Iterate over LCM(CFA period, pattern period) to visit
+            // every unique (channel, pattern value) combination.
+            unsigned iter_h = (pat_h % 2 == 0) ? pat_h : pat_h * 2;
+            unsigned iter_w = (pat_w % 2 == 0) ? pat_w : pat_w * 2;
+
+            float pat_sum[4]  = {};
+            int   pat_count[4] = {};
+
+            for (unsigned r = 0; r < iter_h; ++r) {
+                for (unsigned c = 0; c < iter_w; ++c) {
+                    int raw_r = static_cast<int>(r) + img.top_margin;
+                    int raw_c = static_cast<int>(c) + img.left_margin;
+                    int ch = static_cast<int>(
+                        (img.filters >>
+                         (((raw_r << 1 & 14) | (raw_c & 1)) << 1)) & 3);
+
+                    unsigned pr = r % pat_h;
+                    unsigned pc = c % pat_w;
+                    pat_sum[ch] += static_cast<float>(
+                        color.cblack[6 + pr * pat_w + pc]);
+                    pat_count[ch]++;
+                }
+            }
+
+            for (int ch = 0; ch < 4; ++ch) {
+                if (pat_count[ch] > 0)
+                    img.black_level[ch] += pat_sum[ch] / pat_count[ch];
+            }
+        }
     }
 
     // --- White level ---

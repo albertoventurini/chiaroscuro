@@ -1,10 +1,12 @@
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
 
 #include "raw_mono/raw_image.h"
 #include "raw_mono/raw_import.h"
+#include "raw_mono/pipeline.h"
 
 // =========================================================================
 // Helpers
@@ -175,6 +177,35 @@ static void test_load_raw_nonexistent_file()
     ASSERT(threw);
 }
 
+// After black subtraction, the per-channel minimum should be near zero.
+// This catches cameras (e.g. Fujifilm) where the black level is stored in
+// the cblack[6+] pattern — if load_raw doesn't read it, the minimum stays
+// at the pedestal value (e.g. 1024) instead of dropping to ~0.
+static void test_black_sub_min_near_zero()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    auto buf = raw_mono::subtract_black(img);
+
+    // Find per-channel minimums.
+    float ch_min[4] = {buf.white_level, buf.white_level,
+                       buf.white_level, buf.white_level};
+    for (int row = 0; row < buf.height; ++row) {
+        for (int col = 0; col < buf.width; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float v = buf.data[row * buf.width + col];
+            if (v < ch_min[ch]) ch_min[ch] = v;
+        }
+    }
+
+    // Every channel's minimum should be near zero (within 1% of white level).
+    // A broken black level (e.g. pedestal of 1024 on a 15872 white) would
+    // leave minimums at 6-7% of white level.
+    float tolerance = 0.01f * buf.white_level;
+    for (int ch = 0; ch < 4; ++ch) {
+        ASSERT(ch_min[ch] < tolerance);
+    }
+}
+
 #endif // TEST_RAW_FILE
 
 // =========================================================================
@@ -197,6 +228,7 @@ int main()
     RUN_TEST(test_load_raw_pixel_range);
     RUN_TEST(test_load_raw_metadata);
     RUN_TEST(test_load_raw_nonexistent_file);
+    RUN_TEST(test_black_sub_min_near_zero);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

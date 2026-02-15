@@ -74,6 +74,7 @@ set(TEST_RAW_FILE "" CACHE FILEPATH "Path to a RAW file for integration tests")
 add_executable(test_raw_import
     test/test_raw_import.cpp
     src/raw_import.cpp
+    src/pipeline.cpp
 )
 
 target_include_directories(test_raw_import PRIVATE

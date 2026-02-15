@@ -151,6 +151,67 @@ static void test_subtract_black_cfa_preserved()
             ASSERT(buf.cfa_color(row, col) == img.cfa_color(row, col));
 }
 
+// Simulate a camera (like Fujifilm XF10) where the black level is stored
+// entirely in the per-position cblack pattern rather than color.black.
+// After load_raw folds the pattern into per-channel black_level[], the
+// subtract_black step should remove the pedestal completely.
+static void test_subtract_black_with_pedestal()
+{
+    raw_mono::RawImage img;
+    img.width       = 4;
+    img.height      = 4;
+    img.filters     = 0xB4B4B4B4;  // RGGB
+    img.top_margin  = 0;
+    img.left_margin = 0;
+
+    // Simulate Fujifilm-style black: 1024 pedestal folded into black_level
+    // (load_raw now does this from cblack[6+])
+    img.black_level[0] = 1024.0f;  // R
+    img.black_level[1] = 1024.0f;  // G
+    img.black_level[2] = 1024.0f;  // B
+    img.black_level[3] = 1024.0f;  // G2
+    img.white_level    = 15872.0f;
+
+    // Pixel values: pedestal (1024) + signal.
+    // R=1024+500, G=1024+800, B=1024+600, G2=1024+800
+    img.data.resize(16);
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            int ch = img.cfa_color(row, col);
+            uint16_t val;
+            switch (ch) {
+            case 0: val = 1524; break;  // R: 1024 + 500
+            case 1: val = 1824; break;  // G: 1024 + 800
+            case 2: val = 1624; break;  // B: 1024 + 600
+            case 3: val = 1824; break;  // G2: 1024 + 800
+            default: val = 0;
+            }
+            img.data[row * 4 + col] = val;
+        }
+    }
+
+    auto buf = raw_mono::subtract_black(img);
+
+    // After subtraction, values should be pure signal (no pedestal).
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float expected;
+            switch (ch) {
+            case 0: expected = 500.0f; break;
+            case 1: expected = 800.0f; break;
+            case 2: expected = 600.0f; break;
+            case 3: expected = 800.0f; break;
+            default: expected = 0.0f;
+            }
+            ASSERT(std::fabs(buf.data[row * 4 + col] - expected) < 0.01f);
+        }
+    }
+
+    // White level should be reduced by the pedestal.
+    ASSERT(std::fabs(buf.white_level - (15872.0f - 1024.0f)) < 0.01f);
+}
+
 // =========================================================================
 // Unit tests — linearise()
 // =========================================================================
@@ -1971,6 +2032,7 @@ int main()
     RUN_TEST(test_subtract_black_clamps_negative);
     RUN_TEST(test_subtract_black_white_level);
     RUN_TEST(test_subtract_black_cfa_preserved);
+    RUN_TEST(test_subtract_black_with_pedestal);
     RUN_TEST(test_linearise_noop_when_empty);
     RUN_TEST(test_linearise_applies_table);
     RUN_TEST(test_linearise_then_subtract_black);

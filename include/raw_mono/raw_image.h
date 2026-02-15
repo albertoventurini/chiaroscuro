@@ -23,7 +23,9 @@ struct RawImage {
     int top_margin     = 0;
     int left_margin    = 0;
 
-    // Per-channel black levels, already combined: black + cblack[ch].
+    // Per-channel black levels, combined from LibRaw's three components:
+    // color.black (global) + cblack[ch] (per-channel) + cblack[6+] pattern
+    // (per-position, folded into per-channel by CFA mapping).
     // Index by CFA channel: 0=R, 1=G, 2=B, 3=G2.
     float black_level[4] = {};
 
