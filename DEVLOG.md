@@ -1,5 +1,25 @@
 # Development Log
 
+## 2026-02-15 — Fix black level for Fujifilm (cblack pattern)
+
+Fujifilm XF10 images had severely washed-out contrast with all Bayer-domain
+fusion methods, while AMaZE looked correct. Root cause: LibRaw stores black
+levels in three additive components — `color.black` (global), `cblack[0..3]`
+(per-channel), and `cblack[6+]` (per-position repeating pattern). We only
+read the first two. Fujifilm encodes its entire 1024 DN pedestal in the
+pattern (`cblack[4..5]` = 2×2 dimensions, `cblack[6..9]` = 1024 each).
+
+Without subtracting this pedestal, shadow contrast was compressed ~3×. AMaZE
+was unaffected because `dcraw_process()` handles all three components internally.
+Olympus was unaffected because it uses `color.black` (254), not the pattern.
+
+Fix: fold `cblack[6+]` pattern into per-channel black levels in `load_raw()`,
+mapping each pattern position to its CFA channel. Safe for cameras without a
+pattern (`cblack[4]=0` → entire block skipped).
+
+Diagnostic clue: `--info` showed `Black levels: R=0 G=0 B=0 G2=0` but
+`Pixel range: 1050 .. 6142` — minimum well above reported black.
+
 ## 2026-02-15 — Joint bilateral filter for RL capture sharpening
 
 Added joint bilateral filter as the adjoint step in RL deconvolution. The second
