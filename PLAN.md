@@ -572,6 +572,13 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   to iter=5, auto-sigma ~0.52 on E-M10 (+17% p99 sharpness, no visible halos).
   See `src/capture_sharpen.cpp`, `src/gaussian_blur.cpp`,
   `src/auto_radius.cpp`. CLI: `--capture-sharpen auto`, `--no-sharpen-mask`.
+- [x] **Joint bilateral adjoint for RL sharpening** — Replaces the second
+  Gaussian blur (adjoint step) with a joint bilateral filter that uses the
+  current estimate as guide. Prevents correction ratios from leaking across
+  strong edges, suppressing halos in textured regions. Enabled by default
+  (`range_sigma=0.02`). See `src/bilateral_blur.cpp`,
+  `include/raw_mono/bilateral_blur.h`.
+  CLI: `--sharpen-bilateral <f>`, `--no-sharpen-bilateral`.
 - ~~**TV-Regularized RL**~~ — **abandoned.** Simple explicit TV gradient
   descent (both pure L1 and Huber-smoothed) causes unacceptable detail loss
   on real images. L1 produces staircasing; Huber softens fine texture. The

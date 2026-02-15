@@ -26,6 +26,7 @@ add_executable(raw-mono
     src/dng_writer.cpp
     src/metadata.cpp
     src/gaussian_blur.cpp
+    src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp
     src/jpeg_pipeline.cpp
@@ -97,6 +98,7 @@ add_executable(test_pipeline
     src/bayer_to_mono.cpp
     src/noise_profile.cpp
     src/gaussian_blur.cpp
+    src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp
 )
@@ -372,3 +374,19 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 add_test(NAME local_laplacian COMMAND test_local_laplacian)
+
+add_executable(test_bilateral_blur
+    test/test_bilateral_blur.cpp
+    src/bilateral_blur.cpp
+    src/gaussian_blur.cpp
+)
+
+target_include_directories(test_bilateral_blur PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_bilateral_blur PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME bilateral_blur COMMAND test_bilateral_blur)

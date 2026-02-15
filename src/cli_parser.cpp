@@ -116,6 +116,9 @@ static void print_help(const char* prog)
 "  --sharpen-iterations <n>     RL iterations (default: 5, range 1-100)\n"
 "  --sharpen-damping <f>        Damping 0.0-1.0 (default: 0.0)\n"
 "  --no-sharpen-mask            Disable noise-aware blend mask\n"
+"  --sharpen-bilateral <f>      Bilateral range sigma 0.0-1.0 (default: 0.02)\n"
+"                               Controls edge-aware halo suppression.\n"
+"  --no-sharpen-bilateral       Disable bilateral adjoint (use plain Gaussian)\n"
 "\n"
 "DENOISE:\n"
 "  --denoise [strength]         Enable BM3D denoising (optional strength 0-2,\n"
@@ -640,6 +643,21 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--no-sharpen-mask") {
             opts.no_sharpen_mask = true;
+            continue;
+        }
+        if (arg == "--sharpen-bilateral") {
+            const char* val = next_arg(argc, argv, i, "--sharpen-bilateral");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.sharpen_range_sigma = std::strtof(val, &end);
+            if (end == val || opts.sharpen_range_sigma < 0.0f || opts.sharpen_range_sigma > 1.0f) {
+                std::fprintf(stderr, "Error: --sharpen-bilateral must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--no-sharpen-bilateral") {
+            opts.sharpen_range_sigma = 0.0f;
             continue;
         }
         if (arg == "--sharpen-iterations") {

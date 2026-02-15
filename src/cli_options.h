@@ -70,6 +70,7 @@ struct Options {
     int   sharpen_iterations  = 5;
     float sharpen_damping     = 0.0f;
     bool  no_sharpen_mask     = false;   // disable noise-aware blend mask
+    float sharpen_range_sigma = 0.02f;  // bilateral range sigma (0 = off)
 
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0

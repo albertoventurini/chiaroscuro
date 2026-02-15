@@ -1,4 +1,5 @@
 #include "raw_mono/capture_sharpen.h"
+#include "raw_mono/bilateral_blur.h"
 #include "raw_mono/gaussian_blur.h"
 
 #include <algorithm>
@@ -117,6 +118,8 @@ void capture_sharpen(MonoImage& img, const CaptureSharpParams& params)
 
     bool use_mask = !blend.empty();
     bool use_convergence = params.convergence > 0.0f;
+    bool use_bilateral = params.range_sigma > 0.0f;
+    float abs_range_sigma = params.range_sigma * wl;
 
     for (int iter = 0; iter < params.iterations; ++iter) {
         // blurred = convolve(estimate, PSF)
@@ -129,9 +132,15 @@ void capture_sharpen(MonoImage& img, const CaptureSharpParams& params)
             ratio[i] = observed[i] / (blurred[i] + eps);
 
         // correction = convolve(ratio, PSF)  [PSF is symmetric]
-        // Reuse blurred[] for correction
-        gaussian_blur(ratio.data(), blurred.data(),
-                      img.width, img.height, params.sigma, blur_tmp.data());
+        // Reuse blurred[] for correction.
+        // Joint bilateral: use current estimate as guide to prevent
+        // correction ratios from leaking across strong edges (halo suppression).
+        if (use_bilateral)
+            bilateral_blur(ratio.data(), blurred.data(), img.data.data(),
+                           img.width, img.height, params.sigma, abs_range_sigma);
+        else
+            gaussian_blur(ratio.data(), blurred.data(),
+                          img.width, img.height, params.sigma, blur_tmp.data());
 
         // Apply update with optional blend mask and convergence check
         if (use_convergence) {

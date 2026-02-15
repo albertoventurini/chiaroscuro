@@ -15,6 +15,10 @@ struct CaptureSharpParams {
                                // 0 = disable (always run all iterations)
     bool  verbose     = false; // print convergence info
 
+    // Bilateral edge-aware adjoint (halo suppression)
+    float range_sigma     = 0.02f;  // bilateral range sigma as fraction of white_level
+                                    // 0 = off (use standard Gaussian adjoint)
+
     // Noise-aware blend mask (item 5)
     bool  noise_mask      = true;   // enable noise-aware blend mask
     float iso             = 0.0f;   // from EXIF (0 = unknown)

@@ -1,5 +1,25 @@
 # Development Log
 
+## 2026-02-15 — Joint bilateral filter for RL capture sharpening
+
+Added joint bilateral filter as the adjoint step in RL deconvolution. The second
+Gaussian blur (which spreads correction ratios) is replaced with a bilateral that
+uses the current RL estimate as a guide image. This prevents corrections from
+crossing high-contrast edges, suppressing halos while preserving sharpening in
+textured regions.
+
+Key design choices:
+- Non-separable 2D convolution (bilateral is not separable). Radius = ceil(3*sigma_d).
+- Precomputed spatial kernel; range weights computed per-pixel from guide.
+- Border/interior split for performance (mirror only on borders).
+- Falls back to regular Gaussian blur when sigma_r <= 0 (backward compatible).
+- Default range_sigma = 0.02 (fraction of white_level). Empirically good balance
+  between edge protection and smooth convergence.
+- Guide = current estimate (img.data), which updates each RL iteration.
+
+Files: `src/bilateral_blur.cpp`, `include/raw_mono/bilateral_blur.h`.
+CLI: `--sharpen-bilateral <f>` (0-1), `--no-sharpen-bilateral`.
+
 ## 2026-02-14 — TV-Regularized RL: attempted and abandoned
 
 Implemented TV regularization (isotropic 4-connected gradient step after each

@@ -124,6 +124,7 @@ int run_pipeline(const Options& opts)
             sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : 0.5f;
             sp.iterations = opts.sharpen_iterations;
             sp.damping    = opts.sharpen_damping;
+            sp.range_sigma = opts.sharpen_range_sigma;
             sp.verbose    = opts.verbose;
             sp.noise_mask = !opts.no_sharpen_mask;
             sp.iso             = img.iso;
@@ -131,9 +132,10 @@ int run_pipeline(const Options& opts)
             if (opts.sharpen_sigma <= 0.0f && opts.verbose)
                 std::printf("  Auto-radius: N/A for AMaZE mode, using default 0.5\n");
             if (!opts.quiet)
-                std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s)\n",
+                std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
                             sp.sigma, sp.iterations, sp.damping,
-                            sp.noise_mask ? ", mask=on" : "");
+                            sp.noise_mask ? ", mask=on" : "",
+                            sp.range_sigma > 0 ? ", bilateral=on" : "");
             raw_mono::capture_sharpen(mono, sp);
         }
 
@@ -538,14 +540,16 @@ int run_pipeline(const Options& opts)
         sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : auto_sigma;
         sp.iterations = opts.sharpen_iterations;
         sp.damping    = opts.sharpen_damping;
+        sp.range_sigma = opts.sharpen_range_sigma;
         sp.verbose    = opts.verbose;
         sp.noise_mask = !opts.no_sharpen_mask;
         sp.iso             = img.iso;
         sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
         if (!opts.quiet)
-            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s)\n",
+            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
                         sp.sigma, sp.iterations, sp.damping,
-                        sp.noise_mask ? ", mask=on" : "");
+                        sp.noise_mask ? ", mask=on" : "",
+                        sp.range_sigma > 0 ? ", bilateral=on" : "");
         raw_mono::capture_sharpen(mono, sp);
     }
 
