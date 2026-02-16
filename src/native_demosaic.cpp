@@ -257,6 +257,12 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
             float vh = VH_Dir[i];
             float hvwt = (std::fabs(0.5f - vh) > std::fabs(0.5f - varwt)) ? vh : varwt;
 
+            // Sharpen direction decision: commit more decisively when
+            // preference is clear.  Avoids soft H/V averaging at edges.
+            // Maps: 0.5→0.5, 0.6→0.69, 0.7→0.84, 0.8→0.94, 0.9→0.99
+            float hw2 = hvwt * hvwt;
+            hvwt = hw2 / (hw2 + sqr(1.0f - hvwt));
+
             float V_est_val = vcd_c + cfa[i];
             float H_est_val = hcd_c + cfa[i];
 

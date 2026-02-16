@@ -1,5 +1,77 @@
 # Development Log
 
+## 2026-02-16 — Native monochrome demosaic: implementation and sharpness tuning
+
+### Implementation
+
+New `--fusion native` mode: CFA-aware edge-directed demosaicing that operates
+directly on the Bayer mosaic to produce monochrome luminance. No LibRaw demosaic
+dependency. Inspired by RCD (ratio-corrected interpolation) and AMaZE (variance-
+based direction selection, adaptive fallback).
+
+**5-phase algorithm:**
+1. Directional analysis — 4-direction oscillation energy (H, V, P, Q) with
+   neighbourhood refinement.
+2. Green channel interpolation — RCD ratio correction with HA fallback,
+   gradient-weighted directional estimates, variance-based direction selection
+   (two-pass to avoid forward dependencies).
+3. Colour-difference interpolation — 6 geometric cases with curvature correction
+   (1.125/-0.125 coefficients) and PQ_Dir-weighted diagonal cases.
+4. Luminance assembly — `L = G_est - w_R·dGR - w_B·dGB`, alpha-blended with
+   direct readout based on colour strength.
+5. Optional Nyquist refinement — reduces correction at R/B sites where H/V
+   estimates disagree strongly.
+
+Files: `include/raw_mono/native_demosaic.h`, `src/native_demosaic.cpp`,
+`test/test_native_demosaic.cpp`. CLI: `--fusion native`.
+
+### Sharpness analysis vs pure AMaZE
+
+Native output was ~10% softer than `--fusion amaze` (LibRaw AMaZE + Rec.709
+desaturation). Investigated three categories of improvements:
+
+**1. Channel weights (significant CB improvement, minor sharpness)**
+
+Default luminance weights were equal 1/3 for R, G, B. Changed to Rec.709
+(0.2126, 0.7152, 0.0722) to match what AMaZE+desaturation does. Green has 2x
+sampling density on Bayer; at green sites G_est is a real raw value (no
+interpolation). With Rec.709, 71.5% of output at green sites comes from real
+data vs 33% with equal weights. CB artifacts dropped 37%; sharpness improved ~1%.
+
+Also fixed: native mode was missing from the noise profile loading condition in
+`pipeline_runner.cpp`, so noise-aware inverse-variance weights never activated.
+
+**2. Phase 2/3 refinements (marginal impact)**
+
+- **Direction sharpening** (kept): Power-function `hvwt²/(hvwt²+(1-hvwt)²)` to
+  commit more decisively to H or V when preference is clear. Maps 0.6→0.69,
+  0.7→0.84, 0.8→0.94. Small sharpness improvement.
+- **VH_Dir modulation in Phase 3** (reverted): Used oscillation-energy direction
+  map to bias colour-difference interpolation weights toward the preferred
+  direction. Increased CB artifacts slightly without meaningful sharpness gain —
+  VH_Dir computed from raw CFA can be unreliable at some pixels.
+
+**3. Alpha threshold experiment (diagnostic)**
+
+Raising thresholds (lo=0.15, hi=0.50) so more pixels use direct readout jumped
+mean gradient from 8.45 to 8.94 (only 3.7% behind AMaZE) — but CB artifacts
+exploded 40x. This proves the detail EXISTS in the raw data but is trapped
+behind CFA grid contamination.
+
+### Conclusion
+
+| Metric | Original | Refined | AMaZE |
+|--------|----------|---------|-------|
+| Mean gradient | 8.33 | 8.45 (+1.4%) | 9.28 |
+| MF% | 2.15 | 2.30 (+7%) | 2.70 |
+| CB artifacts | 0.0064 | 0.0040 (-37%) | 0.0030 |
+
+Phase 2/3 refinements can't close the remaining ~9% gap — it's architectural,
+inherent to any from-scratch demosaic simpler than AMaZE. The hybrid wavelet
+approach (decompose `direct−native` into wavelet scales, notch-filter scale 1 in
+coloured areas, inject clean detail back) is the proper solution. Next step:
+implement `--fusion native-hybrid-wavelet`.
+
 ## 2026-02-16 — Move gain map application before BM3D denoise
 
 ### Problem
