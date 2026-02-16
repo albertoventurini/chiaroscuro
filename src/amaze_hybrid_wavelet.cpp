@@ -14,7 +14,7 @@ namespace raw_mono {
 
 MonoImage amaze_hybrid_wavelet(const char* raw_path,
                                const ProcessingBuffer& buf,
-                               const AmazeHybridWaveletParams& params,
+                               const HybridWaveletParams& params,
                                std::vector<float>* gain_map_out)
 {
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)

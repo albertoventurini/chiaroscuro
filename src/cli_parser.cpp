@@ -92,8 +92,9 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: amaze-hybrid-wavelet (default) |\n"
-"                               native | adaptive | direct | frequency |\n"
-"                               residual | direct-notch | amaze | amaze-hybrid\n"
+"                               native | native-hybrid-wavelet | adaptive |\n"
+"                               direct | frequency | residual | direct-notch |\n"
+"                               amaze | amaze-hybrid\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
@@ -329,9 +330,11 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::amaze_hybrid_wavelet;
             else if (std::strcmp(val, "native") == 0)
                 opts.fusion = Options::FusionMode::native;
+            else if (std::strcmp(val, "native-hybrid-wavelet") == 0)
+                opts.fusion = Options::FusionMode::native_hybrid_wavelet;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet, native).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet, native, native-hybrid-wavelet).\n", val);
                 return false;
             }
             continue;

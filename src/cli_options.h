@@ -8,6 +8,7 @@
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/amaze_hybrid_wavelet.h"
 #include "raw_mono/native_demosaic.h"
+#include "raw_mono/native_hybrid_wavelet.h"
 #include "raw_mono/denoise.h"
 
 static constexpr const char* VERSION = "0.1.0";
@@ -30,13 +31,13 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid, amaze_hybrid_wavelet, native };
+    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid, amaze_hybrid_wavelet, native, native_hybrid_wavelet };
     FusionMode fusion         = FusionMode::amaze_hybrid_wavelet;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
     raw_mono::ResidualFusionParams residual_params;
     raw_mono::DirectNotchParams direct_notch_params;
-    raw_mono::AmazeHybridWaveletParams hybrid_wavelet_params;
+    raw_mono::HybridWaveletParams hybrid_wavelet_params;
     raw_mono::NativeDemosaicParams native_params;
 
     // Noise profile

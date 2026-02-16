@@ -152,11 +152,11 @@ static void test_hybrid_wavelet_neutral_identity()
     // No apply_colour_filter -- hybrid modes receive neutral buf
 
     // Without channel_weights (existing code path)
-    raw_mono::AmazeHybridWaveletParams params_none;
+    raw_mono::HybridWaveletParams params_none;
     auto mono_none = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params_none);
 
     // With neutral channel_weights — gain map exported, should be all 1.0
-    raw_mono::AmazeHybridWaveletParams params_neutral;
+    raw_mono::HybridWaveletParams params_neutral;
     params_neutral.channel_weights = raw_mono::filter_neutral.weights;
     std::vector<float> gain_map;
     auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf,
@@ -192,7 +192,7 @@ static void test_hybrid_wavelet_red_filter_valid()
     raw_mono::normalise_channels(buf, img.cam_mul);
     // No apply_colour_filter -- hybrid modes receive neutral buf
 
-    raw_mono::AmazeHybridWaveletParams params;
+    raw_mono::HybridWaveletParams params;
     params.channel_weights = raw_mono::filter_red.weights;
     std::vector<float> gain_map;
     auto mono = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params,

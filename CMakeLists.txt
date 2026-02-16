@@ -40,6 +40,7 @@ add_executable(raw-mono
     src/amaze_desat.cpp
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
+    src/native_hybrid_wavelet.cpp
     src/denoise.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
@@ -431,3 +432,31 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME native_demosaic COMMAND test_native_demosaic)
+
+add_executable(test_native_hybrid_wavelet
+    test/test_native_hybrid_wavelet.cpp
+    src/native_hybrid_wavelet.cpp
+    src/native_demosaic.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_native_hybrid_wavelet PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_native_hybrid_wavelet PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_native_hybrid_wavelet PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME native_hybrid_wavelet COMMAND test_native_hybrid_wavelet)

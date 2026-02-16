@@ -1,5 +1,24 @@
 # Development Log
 
+## 2026-02-16 — Native hybrid wavelet fusion
+
+Added `--fusion native-hybrid-wavelet`: wavelet-domain detail recovery applied
+to native demosaic output. Decomposes `(direct − native)` into à trous wavelet
+scales, notch-filters scale 1 in coloured areas, injects scales 2+ as genuine
+detail. Both signals share the same ProcessingBuffer — no cross-normalisation
+needed (unlike AMaZE hybrid which must normalise between LibRaw and direct
+white levels).
+
+Renamed `AmazeHybridWaveletParams` → `HybridWaveletParams` since the struct is
+generic to the wavelet approach.
+
+**Observations on default params (scale1_strength=0):** With s1=0 the hybrid
+drops the finest wavelet scale of the difference, which contains both CFA grid
+and Nyquist detail. Mean gradient is comparable to pure native (~0.9% lower on
+test image). With s1=1, gradient increases ~3% over native (34.13 vs 33.13).
+For production use, s1=0 is the safe default; users seeking maximum sharpness
+can increase via `--hybrid-s1`.
+
 ## 2026-02-16 — Native monochrome demosaic: implementation and sharpness tuning
 
 ### Implementation

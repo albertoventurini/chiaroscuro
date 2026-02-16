@@ -8,7 +8,7 @@
 
 namespace raw_mono {
 
-struct AmazeHybridWaveletParams {
+struct HybridWaveletParams {
     int   num_scales      = 3;     // wavelet scales (2-5)
     float strength        = 1.0f;  // overall detail injection (0=pure AMaZE)
     float scale1_strength = 0.0f;  // scale 1 injection (0=drop, 1=full)
@@ -43,7 +43,7 @@ struct AmazeHybridWaveletParams {
 // mono image by this gain map before denoising.
 MonoImage amaze_hybrid_wavelet(const char* raw_path,
                         const ProcessingBuffer& buf,
-                        const AmazeHybridWaveletParams& params = {},
+                        const HybridWaveletParams& params = {},
                         std::vector<float>* gain_map_out = nullptr);
 
 } // namespace raw_mono

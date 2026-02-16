@@ -16,6 +16,7 @@
 #include "raw_mono/amaze_desat.h"
 #include "raw_mono/amaze_hybrid.h"
 #include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/native_hybrid_wavelet.h"
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/capture_sharpen.h"
@@ -318,7 +319,8 @@ int run_pipeline(const Options& opts)
                               || opts.fusion == Options::FusionMode::residual
                               || opts.fusion == Options::FusionMode::direct_notch
                               || opts.fusion == Options::FusionMode::amaze_hybrid_wavelet
-                              || opts.fusion == Options::FusionMode::native)) {
+                              || opts.fusion == Options::FusionMode::native
+                              || opts.fusion == Options::FusionMode::native_hybrid_wavelet)) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -486,6 +488,32 @@ int run_pipeline(const Options& opts)
                         fp.rb_base,
                         fp.lo_threshold,
                         fp.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
+    } else if (opts.fusion == Options::FusionMode::native_hybrid_wavelet) {
+        // Wire wavelet params
+        auto hwp = opts.hybrid_wavelet_params;
+        hwp.lo_threshold = opts.adaptive_params.lo_threshold;
+        hwp.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            hwp.noise_aware = &noise_aware;
+
+        // Wire native demosaic params
+        auto np = opts.native_params;
+        np.lo_threshold = opts.adaptive_params.lo_threshold;
+        np.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            np.noise_aware = &noise_aware;
+
+        mono = raw_mono::native_hybrid_wavelet(buf, np, hwp);
+        if (opts.verbose) {
+            std::printf("  Fusion:     native-hybrid-wavelet (strength=%.2f,"
+                        " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
+                        hwp.strength,
+                        hwp.scale1_strength,
+                        hwp.num_scales,
+                        hwp.lo_threshold,
+                        hwp.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::native) {
