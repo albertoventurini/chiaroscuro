@@ -228,7 +228,10 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // Free LPF
     { std::vector<float>().swap(LPF); }
 
-    // Pass 2: Variance-based direction selection → final G_est
+    // Pass 2: Homogeneity-directed selection → final G_est
+    // Also build dir_map: 0=V chosen, 1=H chosen at R/B sites (for median pre-filter)
+    std::vector<uint8_t> dir_map(N, 0);
+
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             if (is_green(buf.cfa_color(r, c))) continue;
@@ -236,39 +239,49 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                 continue;  // border G_est already set in pass 1
 
             size_t i = idx(r, c, W);
-            float vcd_c = vcd[i];
-            float hcd_c = hcd[i];
+            float cd_H = hcd[i];
+            float cd_V = vcd[i];
 
-            // Variance over 3 same-channel pixels at distance 2 in V/H
-            float vcd_m2 = vcd[idx(r-2, c, W)];
-            float vcd_p2 = vcd[idx(r+2, c, W)];
-            float vcdvar = 3.0f * (sqr(vcd_m2) + sqr(vcd_c) + sqr(vcd_p2))
-                         - sqr(vcd_m2 + vcd_c + vcd_p2);
-            vcdvar = std::max(0.0f, vcdvar);
+            // Adaptive threshold: fraction of local signal level
+            float threshold = params.homo_eps * cfa[i] + eps;
 
-            float hcd_m2 = hcd[idx(r, c-2, W)];
-            float hcd_p2 = hcd[idx(r, c+2, W)];
-            float hcdvar = 3.0f * (sqr(hcd_m2) + sqr(hcd_c) + sqr(hcd_p2))
-                         - sqr(hcd_m2 + hcd_c + hcd_p2);
-            hcdvar = std::max(0.0f, hcdvar);
+            // Count consistent same-colour neighbors for each direction
+            // Same-colour sites at distance 2 in cardinal and diagonal directions
+            int h_H = 0, h_V = 0;
 
-            float varwt = vcdvar / (vcdvar + hcdvar + eps);
+            // Offsets to 8 same-colour neighbors (distance 2 in row/col)
+            static constexpr int nb_dr[] = {-2, -2, -2, 0, 0, 2, 2, 2};
+            static constexpr int nb_dc[] = {-2,  0,  2,-2, 2,-2, 0, 2};
 
-            float vh = VH_Dir[i];
-            float hvwt = (std::fabs(0.5f - vh) > std::fabs(0.5f - varwt)) ? vh : varwt;
+            for (int k = 0; k < 8; ++k) {
+                int rn = r + nb_dr[k];
+                int cn = c + nb_dc[k];
+                if (rn < BORDER || rn >= H - BORDER || cn < BORDER || cn >= W - BORDER)
+                    continue;
+                if (std::fabs(hcd[idx(rn, cn, W)] - cd_H) < threshold) h_H++;
+                if (std::fabs(vcd[idx(rn, cn, W)] - cd_V) < threshold) h_V++;
+            }
 
-            // Sharpen direction decision: commit more decisively when
-            // preference is clear.  Avoids soft H/V averaging at edges.
-            // Maps: 0.5→0.5, 0.6→0.69, 0.7→0.84, 0.8→0.94, 0.9→0.99
-            float hw2 = hvwt * hvwt;
-            hvwt = hw2 / (hw2 + sqr(1.0f - hvwt));
+            float V_est_val = cd_V + cfa[i];
+            float H_est_val = cd_H + cfa[i];
 
-            float V_est_val = vcd_c + cfa[i];
-            float H_est_val = hcd_c + cfa[i];
-
-            G_est[i] = std::clamp(
-                hvwt * H_est_val + (1.0f - hvwt) * V_est_val,
-                0.0f, buf.white_level);
+            if (h_H > h_V) {
+                G_est[i] = std::clamp(H_est_val, 0.0f, buf.white_level);
+                dir_map[i] = 1;
+            } else if (h_V > h_H) {
+                G_est[i] = std::clamp(V_est_val, 0.0f, buf.white_level);
+                dir_map[i] = 0;
+            } else {
+                // Tie: use VH_Dir to decide
+                float vh = VH_Dir[i];
+                if (vh > 0.5f) {
+                    G_est[i] = std::clamp(H_est_val, 0.0f, buf.white_level);
+                    dir_map[i] = 1;
+                } else {
+                    G_est[i] = std::clamp(V_est_val, 0.0f, buf.white_level);
+                    dir_map[i] = 0;
+                }
+            }
         }
     }
 
@@ -293,6 +306,47 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                 dGB[i] = G_est[i] - cfa[i];
         }
     }
+
+    // 3a½: Median pre-filter — reduce noise in known colour differences
+    // Uses direction from Phase 2 to pick 2 same-colour neighbors along
+    // the selected interpolation direction.
+    {
+        auto median3 = [](float a, float b, float c) -> float {
+            return std::max(std::min(a, b), std::min(std::max(a, b), c));
+        };
+
+        std::vector<float> dGR_filt(dGR);
+        std::vector<float> dGB_filt(dGB);
+
+        for (int r = BORDER; r < H - BORDER; ++r) {
+            for (int c = BORDER; c < W - BORDER; ++c) {
+                int ch = buf.cfa_color(r, c);
+                size_t i = idx(r, c, W);
+                if (ch == 0) {
+                    // R site: median-filter dGR along selected direction
+                    if (dir_map[i] == 1) {
+                        // H selected: use (r, c-2) and (r, c+2)
+                        dGR_filt[i] = median3(dGR[i], dGR[idx(r, c-2, W)], dGR[idx(r, c+2, W)]);
+                    } else {
+                        // V selected: use (r-2, c) and (r+2, c)
+                        dGR_filt[i] = median3(dGR[i], dGR[idx(r-2, c, W)], dGR[idx(r+2, c, W)]);
+                    }
+                } else if (ch == 2) {
+                    // B site: median-filter dGB along selected direction
+                    if (dir_map[i] == 1) {
+                        dGB_filt[i] = median3(dGB[i], dGB[idx(r, c-2, W)], dGB[idx(r, c+2, W)]);
+                    } else {
+                        dGB_filt[i] = median3(dGB[i], dGB[idx(r-2, c, W)], dGB[idx(r+2, c, W)]);
+                    }
+                }
+            }
+        }
+        dGR.swap(dGR_filt);
+        dGB.swap(dGB_filt);
+    }
+
+    // Free dir_map
+    { std::vector<uint8_t>().swap(dir_map); }
 
     // 3b-3c: Interpolate dGR to non-R sites and dGB to non-B sites.
     // All reads are from original grid sites (R for dGR, B for dGB),
@@ -471,6 +525,223 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
 
                 } else {
                     // Case 6: dGB at R site (even row, even col) — 4 diagonal B sites
+                    float dGB_NW = dGB[idx(r-1, c-1, W)];
+                    float dGB_NE = dGB[idx(r-1, c+1, W)];
+                    float dGB_SW = dGB[idx(r+1, c-1, W)];
+                    float dGB_SE = dGB[idx(r+1, c+1, W)];
+
+                    float est_NW = 1.125f * dGB_NW - 0.125f * dGB[idx(r-3, c-3, W)];
+                    float est_SE = 1.125f * dGB_SE - 0.125f * dGB[idx(r+3, c+3, W)];
+                    float est_P = 0.5f * (est_NW + est_SE);
+
+                    float est_NE = 1.125f * dGB_NE - 0.125f * dGB[idx(r-3, c+3, W)];
+                    float est_SW = 1.125f * dGB_SW - 0.125f * dGB[idx(r+3, c-3, W)];
+                    float est_Q = 0.5f * (est_NE + est_SW);
+
+                    float wt_P = 1.0f / (std::fabs(dGB_NW - dGB_SE) + eps);
+                    float wt_Q = 1.0f / (std::fabs(dGB_NE - dGB_SW) + eps);
+                    float pq = PQ_Dir[i];
+                    wt_P *= (1.0f - pq);
+                    wt_Q *= pq;
+
+                    dGB[i] = (wt_P * est_P + wt_Q * est_Q) / (wt_P + wt_Q + eps);
+                }
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // Phase 2b: Iterative Green Refinement
+    // ═══════════════════════════════════════════════════════════════════
+    // Refine G_est at R/B sites using the now-interpolated colour differences,
+    // then recompute and re-interpolate dGR/dGB once.
+
+    // Step 1: Refine G_est at R/B sites
+    for (int r = BORDER; r < H - BORDER; ++r) {
+        for (int c = BORDER; c < W - BORDER; ++c) {
+            int ch = buf.cfa_color(r, c);
+            if (is_green(ch)) continue;
+            size_t i = idx(r, c, W);
+            if (ch == 0)
+                G_est[i] = std::clamp(cfa[i] + dGR[i], 0.0f, buf.white_level);
+            else
+                G_est[i] = std::clamp(cfa[i] + dGB[i], 0.0f, buf.white_level);
+        }
+    }
+
+    // Step 2: Recompute known colour differences with refined G_est
+    for (int r = 0; r < H; ++r) {
+        for (int c = 0; c < W; ++c) {
+            int ch = buf.cfa_color(r, c);
+            size_t i = idx(r, c, W);
+            if (ch == 0)
+                dGR[i] = G_est[i] - cfa[i];
+            else if (ch == 2)
+                dGB[i] = G_est[i] - cfa[i];
+        }
+    }
+
+    // Step 3: Re-interpolate dGR/dGB to non-source sites
+    for (int r = 0; r < H; ++r) {
+        for (int c = 0; c < W; ++c) {
+            int ch = buf.cfa_color(r, c);
+            size_t i = idx(r, c, W);
+            bool in_border = (r < BORDER || r >= H - BORDER
+                           || c < BORDER || c >= W - BORDER);
+
+            if (ch != 0) {
+                if (in_border) {
+                    if (ch == 1) {
+                        float d_w = (c > 0) ? dGR[idx(r, c-1, W)] : 0.0f;
+                        float d_e = (c+1 < W) ? dGR[idx(r, c+1, W)] : 0.0f;
+                        dGR[i] = (c > 0 && c+1 < W) ? 0.5f*(d_w+d_e) : (c>0) ? d_w : d_e;
+                    } else if (ch == 3) {
+                        float d_n = (r > 0) ? dGR[idx(r-1, c, W)] : 0.0f;
+                        float d_s = (r+1 < H) ? dGR[idx(r+1, c, W)] : 0.0f;
+                        dGR[i] = (r > 0 && r+1 < H) ? 0.5f*(d_n+d_s) : (r>0) ? d_n : d_s;
+                    } else {
+                        float sum = 0.0f; int cnt = 0;
+                        if (r>0 && c>0)     { sum += dGR[idx(r-1,c-1,W)]; cnt++; }
+                        if (r>0 && c+1<W)   { sum += dGR[idx(r-1,c+1,W)]; cnt++; }
+                        if (r+1<H && c>0)   { sum += dGR[idx(r+1,c-1,W)]; cnt++; }
+                        if (r+1<H && c+1<W) { sum += dGR[idx(r+1,c+1,W)]; cnt++; }
+                        dGR[i] = (cnt > 0) ? sum / cnt : 0.0f;
+                    }
+                } else if (ch == 1) {
+                    float dGR_W  = dGR[idx(r, c-1, W)];
+                    float dGR_E  = dGR[idx(r, c+1, W)];
+                    float dGR_NW = dGR[idx(r-2, c-1, W)];
+                    float dGR_NE = dGR[idx(r-2, c+1, W)];
+                    float dGR_SW = dGR[idx(r+2, c-1, W)];
+                    float dGR_SE = dGR[idx(r+2, c+1, W)];
+
+                    float est_W = 1.125f * dGR_W - 0.125f * dGR[idx(r, c-3, W)];
+                    float est_E = 1.125f * dGR_E - 0.125f * dGR[idx(r, c+3, W)];
+                    float est_VL = 0.5f * (1.125f * dGR_NW - 0.125f * dGR[idx(r-4, c-1, W)]
+                                         + 1.125f * dGR_SW - 0.125f * dGR[idx(r+4, c-1, W)]);
+                    float est_VR = 0.5f * (1.125f * dGR_NE - 0.125f * dGR[idx(r-4, c+1, W)]
+                                         + 1.125f * dGR_SE - 0.125f * dGR[idx(r+4, c+1, W)]);
+
+                    float wt_W  = 1.0f / (std::fabs(dGR_W - dGR_E) + eps);
+                    float wt_E  = wt_W;
+                    float wt_VL = 1.0f / (std::fabs(dGR_NW - dGR_SW) + eps);
+                    float wt_VR = 1.0f / (std::fabs(dGR_NE - dGR_SE) + eps);
+
+                    dGR[i] = (wt_W*est_W + wt_E*est_E + wt_VL*est_VL + wt_VR*est_VR)
+                           / (wt_W + wt_E + wt_VL + wt_VR);
+
+                } else if (ch == 3) {
+                    float dGR_N  = dGR[idx(r-1, c, W)];
+                    float dGR_S  = dGR[idx(r+1, c, W)];
+                    float dGR_NL = dGR[idx(r-1, c-2, W)];
+                    float dGR_NR = dGR[idx(r-1, c+2, W)];
+                    float dGR_SL = dGR[idx(r+1, c-2, W)];
+                    float dGR_SR = dGR[idx(r+1, c+2, W)];
+
+                    float est_N = 1.125f * dGR_N - 0.125f * dGR[idx(r-3, c, W)];
+                    float est_S = 1.125f * dGR_S - 0.125f * dGR[idx(r+3, c, W)];
+                    float est_HL = 0.5f * (1.125f * dGR_NL - 0.125f * dGR[idx(r-1, c-4, W)]
+                                         + 1.125f * dGR_SL - 0.125f * dGR[idx(r+1, c-4, W)]);
+                    float est_HR = 0.5f * (1.125f * dGR_NR - 0.125f * dGR[idx(r-1, c+4, W)]
+                                         + 1.125f * dGR_SR - 0.125f * dGR[idx(r+1, c+4, W)]);
+
+                    float wt_N  = 1.0f / (std::fabs(dGR_N - dGR_S) + eps);
+                    float wt_S  = wt_N;
+                    float wt_HL = 1.0f / (std::fabs(dGR_NL - dGR_SL) + eps);
+                    float wt_HR = 1.0f / (std::fabs(dGR_NR - dGR_SR) + eps);
+
+                    dGR[i] = (wt_N*est_N + wt_S*est_S + wt_HL*est_HL + wt_HR*est_HR)
+                           / (wt_N + wt_S + wt_HL + wt_HR);
+
+                } else {
+                    float dGR_NW = dGR[idx(r-1, c-1, W)];
+                    float dGR_NE = dGR[idx(r-1, c+1, W)];
+                    float dGR_SW = dGR[idx(r+1, c-1, W)];
+                    float dGR_SE = dGR[idx(r+1, c+1, W)];
+
+                    float est_NW = 1.125f * dGR_NW - 0.125f * dGR[idx(r-3, c-3, W)];
+                    float est_SE = 1.125f * dGR_SE - 0.125f * dGR[idx(r+3, c+3, W)];
+                    float est_P = 0.5f * (est_NW + est_SE);
+
+                    float est_NE = 1.125f * dGR_NE - 0.125f * dGR[idx(r-3, c+3, W)];
+                    float est_SW = 1.125f * dGR_SW - 0.125f * dGR[idx(r+3, c-3, W)];
+                    float est_Q = 0.5f * (est_NE + est_SW);
+
+                    float wt_P = 1.0f / (std::fabs(dGR_NW - dGR_SE) + eps);
+                    float wt_Q = 1.0f / (std::fabs(dGR_NE - dGR_SW) + eps);
+                    float pq = PQ_Dir[i];
+                    wt_P *= (1.0f - pq);
+                    wt_Q *= pq;
+
+                    dGR[i] = (wt_P * est_P + wt_Q * est_Q) / (wt_P + wt_Q + eps);
+                }
+            }
+
+            if (ch != 2) {
+                if (in_border) {
+                    if (ch == 3) {
+                        float d_w = (c > 0) ? dGB[idx(r, c-1, W)] : 0.0f;
+                        float d_e = (c+1 < W) ? dGB[idx(r, c+1, W)] : 0.0f;
+                        dGB[i] = (c > 0 && c+1 < W) ? 0.5f*(d_w+d_e) : (c>0) ? d_w : d_e;
+                    } else if (ch == 1) {
+                        float d_n = (r > 0) ? dGB[idx(r-1, c, W)] : 0.0f;
+                        float d_s = (r+1 < H) ? dGB[idx(r+1, c, W)] : 0.0f;
+                        dGB[i] = (r > 0 && r+1 < H) ? 0.5f*(d_n+d_s) : (r>0) ? d_n : d_s;
+                    } else {
+                        float sum = 0.0f; int cnt = 0;
+                        if (r>0 && c>0)     { sum += dGB[idx(r-1,c-1,W)]; cnt++; }
+                        if (r>0 && c+1<W)   { sum += dGB[idx(r-1,c+1,W)]; cnt++; }
+                        if (r+1<H && c>0)   { sum += dGB[idx(r+1,c-1,W)]; cnt++; }
+                        if (r+1<H && c+1<W) { sum += dGB[idx(r+1,c+1,W)]; cnt++; }
+                        dGB[i] = (cnt > 0) ? sum / cnt : 0.0f;
+                    }
+                } else if (ch == 3) {
+                    float dGB_W  = dGB[idx(r, c-1, W)];
+                    float dGB_E  = dGB[idx(r, c+1, W)];
+                    float dGB_NW = dGB[idx(r-2, c-1, W)];
+                    float dGB_NE = dGB[idx(r-2, c+1, W)];
+                    float dGB_SW = dGB[idx(r+2, c-1, W)];
+                    float dGB_SE = dGB[idx(r+2, c+1, W)];
+
+                    float est_W = 1.125f * dGB_W - 0.125f * dGB[idx(r, c-3, W)];
+                    float est_E = 1.125f * dGB_E - 0.125f * dGB[idx(r, c+3, W)];
+                    float est_VL = 0.5f * (1.125f * dGB_NW - 0.125f * dGB[idx(r-4, c-1, W)]
+                                         + 1.125f * dGB_SW - 0.125f * dGB[idx(r+4, c-1, W)]);
+                    float est_VR = 0.5f * (1.125f * dGB_NE - 0.125f * dGB[idx(r-4, c+1, W)]
+                                         + 1.125f * dGB_SE - 0.125f * dGB[idx(r+4, c+1, W)]);
+
+                    float wt_W  = 1.0f / (std::fabs(dGB_W - dGB_E) + eps);
+                    float wt_E  = wt_W;
+                    float wt_VL = 1.0f / (std::fabs(dGB_NW - dGB_SW) + eps);
+                    float wt_VR = 1.0f / (std::fabs(dGB_NE - dGB_SE) + eps);
+
+                    dGB[i] = (wt_W*est_W + wt_E*est_E + wt_VL*est_VL + wt_VR*est_VR)
+                           / (wt_W + wt_E + wt_VL + wt_VR);
+
+                } else if (ch == 1) {
+                    float dGB_N  = dGB[idx(r-1, c, W)];
+                    float dGB_S  = dGB[idx(r+1, c, W)];
+                    float dGB_NL = dGB[idx(r-1, c-2, W)];
+                    float dGB_NR = dGB[idx(r-1, c+2, W)];
+                    float dGB_SL = dGB[idx(r+1, c-2, W)];
+                    float dGB_SR = dGB[idx(r+1, c+2, W)];
+
+                    float est_N = 1.125f * dGB_N - 0.125f * dGB[idx(r-3, c, W)];
+                    float est_S = 1.125f * dGB_S - 0.125f * dGB[idx(r+3, c, W)];
+                    float est_HL = 0.5f * (1.125f * dGB_NL - 0.125f * dGB[idx(r-1, c-4, W)]
+                                         + 1.125f * dGB_SL - 0.125f * dGB[idx(r+1, c-4, W)]);
+                    float est_HR = 0.5f * (1.125f * dGB_NR - 0.125f * dGB[idx(r-1, c+4, W)]
+                                         + 1.125f * dGB_SR - 0.125f * dGB[idx(r+1, c+4, W)]);
+
+                    float wt_N  = 1.0f / (std::fabs(dGB_N - dGB_S) + eps);
+                    float wt_S  = wt_N;
+                    float wt_HL = 1.0f / (std::fabs(dGB_NL - dGB_SL) + eps);
+                    float wt_HR = 1.0f / (std::fabs(dGB_NR - dGB_SR) + eps);
+
+                    dGB[i] = (wt_N*est_N + wt_S*est_S + wt_HL*est_HL + wt_HR*est_HR)
+                           / (wt_N + wt_S + wt_HL + wt_HR);
+
+                } else {
                     float dGB_NW = dGB[idx(r-1, c-1, W)];
                     float dGB_NE = dGB[idx(r-1, c+1, W)];
                     float dGB_SW = dGB[idx(r+1, c-1, W)];

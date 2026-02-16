@@ -29,6 +29,8 @@ struct NativeDemosaicParams {
 
     // Phase 2: green interpolation
     float arthresh          = 0.75f;   // ratio threshold for HA fallback
+    float homo_eps          = 0.10f;   // homogeneity colour-difference consistency
+                                       // threshold (fraction of local signal level)
 
     // Phase 4: luminance assembly
     float lo_threshold      = 0.05f;   // alpha map: neutral below this
