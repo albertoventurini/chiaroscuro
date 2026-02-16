@@ -141,8 +141,8 @@ static void test_gain_map_red_filter_range()
 
 // Test 5: Hybrid wavelet with neutral channel_weights produces output
 // identical to hybrid wavelet without channel_weights (nullptr).
-// This is the critical regression test: the gain map path with neutral
-// weights must be byte-identical to the no-gain-map path.
+// The gain map with neutral weights is all 1.0, so the mono output must
+// be byte-identical to the no-gain-map path.
 static void test_hybrid_wavelet_neutral_identity()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
@@ -155,27 +155,35 @@ static void test_hybrid_wavelet_neutral_identity()
     raw_mono::AmazeHybridWaveletParams params_none;
     auto mono_none = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params_none);
 
-    // With neutral channel_weights (gain map path, gain = 1.0 everywhere)
+    // With neutral channel_weights — gain map exported, should be all 1.0
     raw_mono::AmazeHybridWaveletParams params_neutral;
     params_neutral.channel_weights = raw_mono::filter_neutral.weights;
-    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params_neutral);
+    std::vector<float> gain_map;
+    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf,
+                                                        params_neutral,
+                                                        &gain_map);
 
     ASSERT(mono_none.width == mono_neutral.width);
     ASSERT(mono_none.height == mono_neutral.height);
     ASSERT(mono_none.white_level == mono_neutral.white_level);
 
+    // Gain map should be all 1.0 for neutral filter
+    ASSERT(gain_map.size() == mono_neutral.data.size());
+    for (size_t i = 0; i < gain_map.size(); ++i)
+        ASSERT(gain_map[i] == 1.0f);
+
+    // Mono output should be byte-identical
     float max_err = 0.0f;
     for (size_t i = 0; i < mono_none.data.size(); ++i) {
         float err = std::fabs(mono_none.data[i] - mono_neutral.data[i]);
         if (err > max_err) max_err = err;
     }
     std::printf("[max_err=%.6f] ", max_err);
-    // Must be exactly identical (gain = 1.0, multiplication is exact in IEEE 754)
     ASSERT(max_err == 0.0f);
 }
 
-// Test 6: Hybrid wavelet with red filter produces valid output --
-// all pixels in [0, white_level], white_level not inflated.
+// Test 6: Hybrid wavelet with red filter produces valid output and
+// gain map with expected range.
 static void test_hybrid_wavelet_red_filter_valid()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
@@ -186,23 +194,36 @@ static void test_hybrid_wavelet_red_filter_valid()
 
     raw_mono::AmazeHybridWaveletParams params;
     params.channel_weights = raw_mono::filter_red.weights;
-    auto mono = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params);
+    std::vector<float> gain_map;
+    auto mono = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params,
+                                                &gain_map);
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
-    // white_level should be the direct readout's white_level (WB-inflated,
-    // NOT further inflated by filter weights)
+    // white_level is the direct readout's (WB-inflated, not filter-inflated)
     std::printf("[wl=%.0f] ", mono.white_level);
 
-    int clipped = 0;
+    // Mono values should be in [0, white_level] (pre-gain-map, neutral)
     for (size_t i = 0; i < mono.data.size(); ++i) {
         ASSERT(mono.data[i] >= 0.0f);
         ASSERT(mono.data[i] <= mono.white_level);
-        if (mono.data[i] >= mono.white_level - 0.5f) ++clipped;
     }
-    // Some pixels may clip (bright red regions boosted by gain map)
-    float clip_pct = 100.0f * clipped / mono.data.size();
-    std::printf("[clipped=%.2f%%] ", clip_pct);
+
+    // Gain map should have reasonable range
+    ASSERT(gain_map.size() == mono.data.size());
+    double gsum = 0.0;
+    float gmin = gain_map[0], gmax = gain_map[0];
+    for (size_t i = 0; i < gain_map.size(); ++i) {
+        gsum += gain_map[i];
+        if (gain_map[i] < gmin) gmin = gain_map[i];
+        if (gain_map[i] > gmax) gmax = gain_map[i];
+    }
+    float gmean = static_cast<float>(gsum / gain_map.size());
+    std::printf("[gain mean=%.3f, min=%.3f, max=%.3f] ", gmean, gmin, gmax);
+
+    ASSERT(gmean > 0.7f && gmean < 1.3f);
+    ASSERT(gmin < 0.5f);
+    ASSERT(gmax > 1.5f);
 }
 
 // Test 7: Neutral-space diff is smaller than filtered-space diff --

@@ -1,5 +1,117 @@
 # Development Log
 
+## 2026-02-16 — Move gain map application before BM3D denoise
+
+### Problem
+
+Virtual colour filters with hybrid fusion modes (amaze-hybrid, amaze-hybrid-wavelet)
+produce oversharpened, noisy output. Multiple approaches were tried and failed:
+
+1. **Bayer-domain filter only** (v2): `apply_colour_filter(buf)` but AMaZE sees
+   camera-WB-only data. The direct readout has per-channel CFA modulation from
+   the filter; AMaZE doesn't. The hybrid diff captures this as a CFA-frequency
+   artifact → oversharpened.
+
+2. **CFA-adjusted weighted desaturation** (v3): Adjusted AMaZE's desaturation
+   weights to match Bayer RGGB frequency (G×2). Only fixes DC mismatch, not
+   high-frequency modulation → still oversharpened.
+
+3. **Weighted desaturation only** (v4): No Bayer filter, weighted desaturation for
+   AMaZE. Hybrid diff injection pushes toward neutral, diluting filter effect →
+   filter effect gone.
+
+4. **WB multiplier baking** (v5): Baked filter weights into LibRaw's `user_mul`
+   so both paths see filtered data. Both are linear, but the fundamental problem
+   remains: direct readout preserves per-pixel CFA modulation while AMaZE + Rec.709
+   desaturation averages it. On a uniform neutral scene with red filter {2,0.7,0.25},
+   R pixels in the direct readout normalize to 0.5 while AMaZE normalizes to a
+   constant 0.47 everywhere. The diff alternates by CFA channel → oversharpened.
+
+### Root cause
+
+The hybrid architecture assumes direct readout and AMaZE produce similar values,
+differing only in detail and CB artifacts. With a colour filter, they differ
+**systematically at every pixel** due to different channel weighting, creating a
+CFA-frequency artifact in the diff. This is inherent — no matter how the filter
+is delivered to both paths.
+
+### Solution
+
+The hybrid diff must be computed on **neutral** (camera-WB only) data, where both
+paths produce similar values and the diff is small and clean. The colour filter
+effect is applied separately via a per-pixel gain map from AMaZE RGB.
+
+Key change from the original gain map implementation (8db3ac3): the gain map is
+now applied **before** BM3D denoising instead of after. Previously, the gain map
+was applied in the display-referred JPEG pipeline (after tone curve), which
+reintroduced per-pixel noise from the AMaZE RGB data into the already-denoised
+image. By applying it before BM3D, the denoiser cleans up gain map noise together
+with sensor noise.
+
+Pipeline order for hybrid modes:
+1. WB normalize (no colour filter on buf)
+2. Hybrid fusion on neutral buf → clean mono
+3. Compute gain map from AMaZE RGB (`weighted_lum / neutral_lum`)
+4. Apply gain map → mono with filter tonal rendering
+5. BM3D denoise → cleans everything
+6. RL sharpen → etc.
+
+### Verification
+
+Comparison of 4 images (P5250643.ORF, amaze-hybrid-wavelet + denoise + sharpen):
+
+| Image | Description |
+|-------|-------------|
+| mono_v6 | Neutral filter, gain map before denoise |
+| mono | Neutral filter, previous code (8db3ac3) |
+| mono_red_v6 | Red filter, gain map before denoise |
+| P5250643_02 | External reference (RawTherapee or similar) |
+
+```
+Sharpness (gradient magnitude):
+  mono_v6:     mean=13.98, p90=37.01, p99=109.00
+  mono:        mean=13.98, p90=37.01, p99=109.00  (identical — no-op confirmed)
+  mono_red_v6: mean=16.19, p90=39.81, p99=111.02  (+16% from tonal redistribution)
+  02:          mean= 7.24, p90=19.42, p99= 66.60  (conventional tool, ~2x softer)
+
+Noise (flat regions):
+  mono_v6:     std=0.496
+  mono:        std=0.496
+  mono_red_v6: std=0.311  (lower — gain map attenuates noisy blue-channel regions)
+  02:          std=0.000  (heavily denoised)
+
+Checkerboard:
+  mono_v6:     cb/hf=0.0030
+  mono:        cb/hf=0.0030
+  mono_red_v6: cb/hf=0.0019  (lower — no CFA-frequency artifact from filter)
+  02:          cb/hf=0.0021
+
+Spectrum (HF%):
+  mono_v6:     1.02%
+  mono:        1.02%
+  mono_red_v6: 1.46%  (genuine tonal contrast, not artifacts)
+  02:          0.10%  (10x less HF energy)
+```
+
+The red filter v6 shows healthy metrics: modest sharpness increase from genuine
+tonal redistribution, lower noise and CB than neutral, no signs of oversharpening.
+
+### Side note: why "direct" fusion is softer than hybrid wavelet
+
+Direct readout (`bayer_to_mono(buf, 0)`) copies every Bayer pixel as-is. In
+coloured scenes, adjacent R/G/B pixels differ due to spectral sensitivity,
+creating a CFA-frequency checkerboard that the eye perceives as grain → appears
+softer. AMaZE-hybrid-wavelet keeps AMaZE's clean interpolation as a base and
+selectively injects genuine detail from the direct readout at scales 2+, while
+notch-filtering CFA artifacts in coloured areas. Result: sharper and cleaner
+despite using interpolated data as base.
+
+### Side note: LibRaw AMaZE licensing
+
+We use AMaZE via LibRaw (`user_qual=10`). In modern LibRaw (0.20+), AMaZE is
+integrated into the main library under LGPL-2.1/CDDL. The old separate GPL-3.0
+"demosaic pack" is deprecated.
+
 ## 2026-02-15 — Fix black level for Fujifilm (cblack pattern)
 
 Fujifilm XF10 images had severely washed-out contrast with all Bayer-domain

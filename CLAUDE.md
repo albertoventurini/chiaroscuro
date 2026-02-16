@@ -18,6 +18,9 @@ RAW → MonoImage) always takes priority over downstream convenience (JPEG pipel
 presets, batch processing), because upstream is where the information advantage
 lives.
 
+**Important.** In this project we prefer solid solutions based on fundamentals
+rather than band-aids.
+
 ## Plan File
 - **Always read `PLAN.md` before starting any implementation task.** It contains the full pipeline design, algorithms, API details, and references.
 - **Update `PLAN.md` after completing each task.** Mark the corresponding checklist item as `[x]` and note any design changes that emerged during implementation.

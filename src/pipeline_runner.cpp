@@ -38,10 +38,8 @@ static std::string make_output_path(const char* input, const char* suffix,
     return out;
 }
 
-// JPEG pipeline: auto-exposure → tone curve → gain map → clarity → sRGB gamma → JPEG
-// gain_map may be empty (no-op for non-hybrid modes and AMaZE-only path).
+// JPEG pipeline: auto-exposure → tone curve → clarity → sRGB gamma → JPEG
 static void write_jpeg_output(raw_mono::MonoImage& mono,
-                              const std::vector<float>& gain_map,
                               const Options& opts,
                               const char* out_path,
                               const char* src_path)
@@ -72,18 +70,6 @@ static void write_jpeg_output(raw_mono::MonoImage& mono,
 
     raw_mono::ToneCurve tc;
     raw_mono::apply_tone_curve(mono, tc, black_point, 1.0f, contrast);
-    // Apply deferred gain map in display-referred domain.
-    // Tone curve has already operated on well-exposed neutral data,
-    // so noise in attenuated-colour regions is not amplified.
-    // Applied before clarity so local contrast sees the filtered
-    // tonal distribution.
-    if (!gain_map.empty()) {
-        const float wl = mono.white_level;
-        for (size_t i = 0; i < mono.data.size(); ++i) {
-            mono.data[i] *= gain_map[i];
-            mono.data[i] = std::clamp(mono.data[i], 0.0f, wl);
-        }
-    }
     if (opts.clarity != 0.0f)
         raw_mono::apply_clarity(mono, opts.clarity, opts.clarity_radius);
     raw_mono::apply_srgb_gamma(mono);
@@ -171,7 +157,7 @@ int run_pipeline(const Options& opts)
 
         try {
             if (opts.output_jpeg) {
-                write_jpeg_output(mono, {}, opts, out_path.c_str(),
+                write_jpeg_output(mono, opts, out_path.c_str(),
                                   opts.input_path);
             } else {
                 raw_mono::write_dng(out_path.c_str(), mono, img,
@@ -300,27 +286,26 @@ int run_pipeline(const Options& opts)
         ? opts.custom_weights
         : opts.filter->weights;
 
-    bool is_hybrid = (opts.fusion == Options::FusionMode::amaze_hybrid_wavelet
-                   || opts.fusion == Options::FusionMode::amaze_hybrid);
+    // Hybrid modes operate on neutral (camera-WB) data: the colour filter
+    // effect is applied post-fusion via a per-pixel gain map derived from
+    // AMaZE RGB.  Non-hybrid modes apply the filter in the Bayer domain.
+    bool is_hybrid = (opts.fusion == Options::FusionMode::amaze_hybrid ||
+                      opts.fusion == Options::FusionMode::amaze_hybrid_wavelet);
 
-    // For hybrid modes, the colour filter is applied as a post-fusion gain map
-    // (not in the Bayer domain) to avoid spatial modulation artifacts.
-    if (!is_hybrid) {
+    if (!is_hybrid)
         raw_mono::apply_colour_filter(buf, filter_weights);
-    }
 
     if (opts.verbose) {
-        const char* method = is_hybrid ? " (gain map)" : "";
         if (opts.has_custom_weights) {
             std::printf("  Filter:     custom (%.2f, %.2f, %.2f)%s\n",
                         filter_weights[0], filter_weights[1], filter_weights[2],
-                        method);
+                        is_hybrid ? " (gain map)" : "");
         } else {
             std::printf("  Filter:     %.*s (%.2f, %.2f, %.2f)%s\n",
                         static_cast<int>(opts.filter->name.size()),
                         opts.filter->name.data(),
                         filter_weights[0], filter_weights[1], filter_weights[2],
-                        method);
+                        is_hybrid ? " (gain map)" : "");
         }
     }
 
@@ -343,6 +328,8 @@ int run_pipeline(const Options& opts)
             noise_aware.sigma_factor = opts.noise_sigma;
 
             // Compute effective gains: wb_gain[ch] * filter_weight[ch]
+            // For hybrid modes, buf is neutral (no filter), so eff_gain
+            // reflects WB only — the gain map is applied post-fusion.
             float wb_gain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             if (wb && wb_applied) {
                 float divisor = 1.0f;
@@ -360,10 +347,10 @@ int run_pipeline(const Options& opts)
                 for (int c = 0; c < 4; ++c)
                     wb_gain[c] = wb[c] / divisor;
             }
-            // For hybrid modes, buf is neutral (no filter applied), so
-            // the noise model should reflect WB-only gains.
             for (int c = 0; c < 4; ++c)
-                noise_aware.eff_gain[c] = wb_gain[c] * (is_hybrid ? 1.0f : filter_weights[c]);
+                noise_aware.eff_gain[c] = is_hybrid
+                    ? wb_gain[c]
+                    : wb_gain[c] * filter_weights[c];
 
             if (opts.verbose) {
                 std::printf("  Noise:      %s %s, ISO %.0f"
@@ -398,7 +385,8 @@ int run_pipeline(const Options& opts)
 
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
-    std::vector<float> gain_map;  // deferred gain map for JPEG output
+    std::vector<float> gain_map;
+
     if (opts.fusion == Options::FusionMode::amaze_hybrid_wavelet) {
         // Wire shared thresholds, noise profile, and channel weights
         // Note: opts is const, so we copy the params locally
@@ -410,9 +398,8 @@ int run_pipeline(const Options& opts)
         hwp.channel_weights = filter_weights;
 
         try {
-            mono = raw_mono::amaze_hybrid_wavelet(opts.input_path, buf,
-                                                   hwp,
-                                                   opts.output_jpeg ? &gain_map : nullptr);
+            mono = raw_mono::amaze_hybrid_wavelet(opts.input_path, buf, hwp,
+                                                   &gain_map);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -432,7 +419,7 @@ int run_pipeline(const Options& opts)
         hybrid_params.channel_weights = filter_weights;
         try {
             mono = raw_mono::amaze_hybrid(opts.input_path, buf, hybrid_params,
-                                          opts.output_jpeg ? &gain_map : nullptr);
+                                           &gain_map);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -537,6 +524,21 @@ int run_pipeline(const Options& opts)
                     opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
     }
 
+    // ── Apply colour gain map (hybrid modes only) ──
+    // The gain map applies the colour filter effect as a smooth per-pixel
+    // multiplier derived from AMaZE RGB.  Applied before denoise so that
+    // BM3D cleans up any noise in the gain map together with sensor noise.
+    if (!gain_map.empty()) {
+        const float wl = mono.white_level;
+        for (size_t i = 0; i < gain_map.size(); ++i) {
+            mono.data[i] *= gain_map[i];
+            mono.data[i] = std::clamp(mono.data[i], 0.0f, wl);
+        }
+        if (opts.verbose)
+            std::printf("  Gain map:   applied (%zu pixels)\n", gain_map.size());
+        gain_map.clear();  // free memory before denoise
+    }
+
     // ── Post-fusion denoise ──
     if (opts.denoise) {
         raw_mono::DenoiseParams dp;
@@ -605,8 +607,8 @@ int run_pipeline(const Options& opts)
                 eff[c] = wb[c] / divisor;
         }
 
-        // For hybrid modes, the gain map doesn't inflate white_level,
-        // so there's no filter-induced exposure compensation needed.
+        // Hybrid modes: filter is applied via gain map (avg gain ~1.0 on
+        // neutral scenes), so only WB contributes to systematic darkening.
         if (!is_hybrid) {
             for (int c = 0; c < 4; ++c)
                 eff[c] *= filter_weights[c];
@@ -628,7 +630,7 @@ int run_pipeline(const Options& opts)
     // ── Output ──
     try {
         if (opts.output_jpeg) {
-            write_jpeg_output(mono, gain_map, opts, out_path.c_str(),
+            write_jpeg_output(mono, opts, out_path.c_str(),
                               opts.input_path);
         } else {
             // DNG output (existing behaviour)

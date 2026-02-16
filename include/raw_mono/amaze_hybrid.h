@@ -9,11 +9,12 @@
 namespace raw_mono {
 
 struct AmazeHybridParams {
-    // Post-fusion colour gain map: {R, G, B, G2} filter weights.
-    // When non-null, the colour filter is applied as a smooth gain map
-    // derived from AMaZE RGB, instead of in the Bayer domain.
-    // Uses elements [0],[1],[2] (R,G,B); ignores G2.
-    // nullptr = no gain map (existing behaviour).
+    // Post-fusion colour gain map: {R, G, B} filter weights.
+    // When non-null, a per-pixel gain map is computed from AMaZE RGB
+    // and exported via gain_map_out for the caller to apply before
+    // denoising.  The hybrid diff is computed on neutral (camera-WB)
+    // data so the CFA-frequency artefact is avoided.
+    // nullptr = no gain map (neutral filter).
     const float* channel_weights = nullptr;
 };
 
@@ -27,10 +28,10 @@ struct AmazeHybridParams {
 //   3. Normalise both to [0,1], compute diff = direct_norm - amaze_norm
 //   4. Notch-filter diff (removes CB, preserves genuine detail)
 //   5. result = amaze_norm + smoothed_diff, scaled back to white_level
-// gain_map_out: when non-null AND channel_weights is set, the gain map
-// is stored here instead of being applied in linear domain.  The caller
-// can then apply it later (e.g. after tone-curve in display-referred
-// domain).  When null, gain map is applied in linear domain as before.
+//
+// gain_map_out: when non-null AND channel_weights is set, the per-pixel
+// colour gain map is stored here.  The caller should multiply the fused
+// mono image by this gain map before denoising.
 MonoImage amaze_hybrid(const char* raw_path,
                        const ProcessingBuffer& buf,
                        const AmazeHybridParams& params = {},

@@ -20,18 +20,11 @@ MonoImage amaze_hybrid(const char* raw_path,
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)
     auto direct = bayer_to_mono(buf, /*strength=*/0.0f);
 
-    // 2. AMaZE path — with optional gain map
-    std::vector<float> gain_map;
-    MonoImage amaze;
-
-    if (params.channel_weights) {
-        // Gain map mode: demosaic to RGB, compute gain map, then desaturate.
-        auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true);
-        gain_map = compute_colour_gain_map(rgb, params.channel_weights);
-        amaze = amaze_desaturate_rgb(rgb);  // Rec.709; rgb freed after this
-    } else {
-        amaze = amaze_desaturate(raw_path, /*preserve_orientation=*/true);
-    }
+    // 2. AMaZE path — camera WB only (no filter), with optional gain map
+    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true);
+    if (params.channel_weights && gain_map_out)
+        *gain_map_out = compute_colour_gain_map(rgb, params.channel_weights);
+    auto amaze = amaze_desaturate_rgb(rgb);  // Rec.709; rgb freed after this
 
     // 3. Verify dimensions match
     assert(direct.width == amaze.width);
@@ -67,18 +60,6 @@ MonoImage amaze_hybrid(const char* raw_path,
     for (size_t i = 0; i < N; ++i) {
         float val = (amaze.data[i] * inv_amaze_wl + smoothed[i]) * wl;
         result.data[i] = std::clamp(val, 0.0f, wl);
-    }
-
-    // 7. Apply or export gain map
-    if (!gain_map.empty()) {
-        if (gain_map_out) {
-            *gain_map_out = std::move(gain_map);
-        } else {
-            for (size_t i = 0; i < N; ++i) {
-                result.data[i] *= gain_map[i];
-                result.data[i] = std::clamp(result.data[i], 0.0f, wl);
-            }
-        }
     }
 
     return result;
