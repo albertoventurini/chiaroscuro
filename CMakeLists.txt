@@ -36,6 +36,7 @@ add_executable(raw-mono
     src/wavelet_utils.cpp
     src/residual_fusion.cpp
     src/direct_notch_fusion.cpp
+    src/native_demosaic.cpp
     src/amaze_desat.cpp
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
@@ -403,3 +404,30 @@ target_include_directories(test_auto_exposure PRIVATE
 )
 
 add_test(NAME auto_exposure COMMAND test_auto_exposure)
+
+add_executable(test_native_demosaic
+    test/test_native_demosaic.cpp
+    src/native_demosaic.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_native_demosaic PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_native_demosaic PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_native_demosaic PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME native_demosaic COMMAND test_native_demosaic)

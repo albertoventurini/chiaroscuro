@@ -1,0 +1,48 @@
+#ifndef RAW_MONO_NATIVE_DEMOSAIC_H
+#define RAW_MONO_NATIVE_DEMOSAIC_H
+
+#include "raw_mono/bayer_to_mono.h"  // MonoImage, NoiseAwareParams
+#include "raw_mono/pipeline.h"       // ProcessingBuffer
+
+namespace raw_mono {
+
+// ── Stage 7: Native Monochrome Demosaicing ─────────────────────────
+//
+// CFA-aware, edge-directed demosaicing that operates directly on the
+// Bayer mosaic to produce an optimal luminance image.  Inspired by
+// RCD (ratio-corrected interpolation, oscillation-energy direction
+// discrimination) and AMaZE (variance-based direction selection,
+// adaptive ratio/HA fallback), redesigned for monochrome-only output.
+//
+// Five phases:
+//   1. Directional analysis (4-direction: H/V/D+/D-)
+//   2. Green channel interpolation (RCD ratio + AMaZE HA fallback)
+//   3. Colour difference interpolation (2D edge-directed)
+//   4. Luminance assembly (noise-optimal weights + alpha blend)
+//   5. Nyquist texture refinement (optional)
+//
+// See doc/TASK_NATIVE_MONO_DEMOSAIC.md for the full algorithm.
+
+struct NativeDemosaicParams {
+    // Phase 1: directional analysis
+    float eps               = 1e-6f;   // numerical stability
+
+    // Phase 2: green interpolation
+    float arthresh          = 0.75f;   // ratio threshold for HA fallback
+
+    // Phase 4: luminance assembly
+    float lo_threshold      = 0.05f;   // alpha map: neutral below this
+    float hi_threshold      = 0.20f;   // alpha map: fully coloured above this
+    const NoiseAwareParams* noise_aware = nullptr;  // noise-adaptive alpha + weights
+
+    // Phase 5: Nyquist refinement (optional)
+    bool  nyquist_refine    = false;   // enable Nyquist texture handling
+    float nyquist_reduction = 0.3f;    // correction reduction at Nyquist pixels
+};
+
+MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
+                               const NativeDemosaicParams& params = {});
+
+} // namespace raw_mono
+
+#endif // RAW_MONO_NATIVE_DEMOSAIC_H

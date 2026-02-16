@@ -245,6 +245,34 @@ tradeoff for specific images.
 CLI: `--fusion direct-notch`.
 Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
 
+#### Native Monochrome Demosaic
+
+CFA-aware, edge-directed demosaicing that operates directly on the Bayer mosaic
+to produce an optimal luminance image.  Takes ideas from AMaZE (variance-based
+direction weighting, adaptive ratio/HA fallback, Nyquist awareness) and RCD
+(ratio-corrected interpolation, extended oscillation-energy direction
+discrimination), redesigned for monochrome-only output.  Five phases:
+
+1. **Directional analysis**: 4-direction (H, V, D+, D−) extended high-pass
+   oscillation energy with neighbourhood refinement.
+2. **Green channel interpolation**: RCD ratio-corrected estimates at R/B sites
+   with AMaZE HA fallback, extended gradients (reach 4), variance-based
+   direction selection.
+3. **Colour difference interpolation**: Compute dGR=G−R at R sites and dGB=G−B
+   at B sites, interpolate to all positions using 2D multi-directional
+   inverse-gradient weighting from all available neighbours.
+4. **Luminance assembly**: L = G_est − w_R·dGR − w_B·dGB with noise-optimal
+   channel weights.  Alpha-blended with direct readout to preserve raw sensor
+   values in neutral areas.
+5. **Nyquist texture refinement** (optional): detect Nyquist-frequency texture
+   and reduce chrominance correction to preserve detail.
+
+Border = 5 pixels.  Pass-based processing.  No LibRaw demosaic dependency.
+See `doc/TASK_NATIVE_MONO_DEMOSAIC.md` for full algorithm specification.
+
+CLI: `--fusion native`.
+Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+
 
 ## 4. Output: Linear Monochrome DNG (implemented)
 
@@ -358,8 +386,8 @@ CONVERSION:
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: amaze-hybrid-wavelet (default) |
-                             adaptive | direct | frequency | residual |
-                             direct-notch | amaze | amaze-hybrid
+                             native | adaptive | direct | frequency |
+                             residual | direct-notch | amaze | amaze-hybrid
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -403,6 +431,7 @@ raw_monochrome/
 │   ├── freq_fusion.h/.cpp  # Stage 7 Level 3: Frequency-domain fusion
 │   ├── residual_fusion.h/.cpp # Stage 7: Residual wavelet fusion
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
+│   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
 │   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
 │   ├── auto_radius.h/.cpp  # PSF sigma estimation from Bayer CFA data
 │   ├── pyramid.h/.cpp      # Gaussian/Laplacian pyramid utilities
@@ -425,7 +454,8 @@ raw_monochrome/
     ├── TASK_TV_REGULARIZED_RL.md   # Task: TV regularisation for existing RL deconvolution
     ├── TASK_LOCAL_LAPLACIAN.md     # Task: Local Laplacian halo-free detail enhancement
     ├── TASK_PNP_ADMM_BM3D.md      # Task: PnP-ADMM joint denoise+deblur with BM3D
-    └── TASK_IDD_BM3D.md           # Task: IDD-BM3D joint denoise+deblur (BM3D frames)
+    ├── TASK_IDD_BM3D.md           # Task: IDD-BM3D joint denoise+deblur (BM3D frames)
+    └── TASK_NATIVE_MONO_DEMOSAIC.md # Task: Native monochrome demosaicing (RCD/AMaZE-inspired)
 ```
 
 
@@ -528,6 +558,16 @@ information that conventional colour-then-desaturate pipelines discard.
   utilities extracted to `src/wavelet_utils.h/.cpp`. See
   `src/residual_fusion.cpp` and `include/raw_mono/residual_fusion.h`.
   CLI: `--fusion residual`, `--residual-strength`, `--residual-scales`.
+- [x] **Native monochrome demosaicing** — CFA-aware, edge-directed demosaicing
+  inspired by RCD (ratio-corrected interpolation, oscillation-energy direction
+  discrimination) and AMaZE (variance-based direction selection, adaptive
+  ratio/HA fallback), redesigned for monochrome-only output.  Operates directly
+  on the ProcessingBuffer — no LibRaw demosaic dependency.  4+1 phases:
+  directional analysis (4-direction: H/V/D+/D−), green channel interpolation,
+  2D edge-directed colour-difference interpolation, noise-optimal luminance
+  assembly, optional Nyquist refinement.  See `src/native_demosaic.cpp` and
+  `doc/TASK_NATIVE_MONO_DEMOSAIC.md`.
+  CLI: `--fusion native`.
 - [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
   for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
   sub-tasks: (A) guided filter fusion (transfer edges from direct readout to
