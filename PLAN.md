@@ -568,14 +568,10 @@ information that conventional colour-then-desaturate pipelines discard.
   assembly, optional Nyquist refinement.  See `src/native_demosaic.cpp` and
   `doc/TASK_NATIVE_MONO_DEMOSAIC.md`.
   CLI: `--fusion native`.
-- [x] **Native hybrid wavelet** — wavelet-domain detail recovery for native
-  demosaic.  Decomposes `(direct − native)` into à trous wavelet scales,
-  notch-filters scale 1 in coloured areas (CFA artefact suppression), passes
-  scales 2+ through as genuine detail.  Both signals from the same
-  ProcessingBuffer — no LibRaw call, no cross-normalisation.  Reuses
-  `HybridWaveletParams` (renamed from `AmazeHybridWaveletParams`).
-  See `src/native_hybrid_wavelet.cpp`.
-  CLI: `--fusion native-hybrid-wavelet`, shares `--hybrid-strength` / `--hybrid-s1`.
+- [x] ~~**Native hybrid wavelet**~~ — **removed.** The `(direct − native)` diff
+  is near-zero (mean 0.39% of wl) because native already incorporates raw CFA
+  values via alpha blending.  The wavelet decomposes noise-floor signal and the
+  blur smears edges, making the result marginally softer than plain native.
 - [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
   for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
   sub-tasks: (A) guided filter fusion (transfer edges from direct readout to

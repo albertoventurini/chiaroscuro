@@ -1,23 +1,29 @@
 # Development Log
 
-## 2026-02-16 — Native hybrid wavelet fusion
+## 2026-02-16 — Removed native hybrid wavelet; homogeneity-directed green
 
-Added `--fusion native-hybrid-wavelet`: wavelet-domain detail recovery applied
-to native demosaic output. Decomposes `(direct − native)` into à trous wavelet
-scales, notch-filters scale 1 in coloured areas, injects scales 2+ as genuine
-detail. Both signals share the same ProcessingBuffer — no cross-normalisation
-needed (unlike AMaZE hybrid which must normalise between LibRaw and direct
-white levels).
+**Removed `--fusion native-hybrid-wavelet`.** Diagnostic analysis showed this
+mechanism is architecturally mismatched with native demosaic. Native already
+incorporates raw CFA values via alpha blending, so `(direct − native)` is near
+zero at 92% of pixels (mean |diff| = 0.39% of white level; green sites ≈ 0.1%).
+The wavelet decomposes noise-floor signal and the blur in the à trous transform
+spreads sparse coloured-area corrections across edges, making the result
+marginally *softer* than plain native (gradient −0.3% on test image). By
+contrast, AMaZE hybrid works because `(direct − amaze)` has meaningful structure
+at every pixel (~5–10% of white level).
 
-Renamed `AmazeHybridWaveletParams` → `HybridWaveletParams` since the struct is
-generic to the wavelet approach.
+**Improved native demosaic with three changes:**
+1. *Homogeneity-directed green selection* — replaced variance-based H/V blending
+   with neighbourhood homogeneity counting (8 same-colour neighbors, adaptive
+   threshold). Hard selection instead of soft blend; VH_Dir breaks ties.
+2. *Median pre-filter* — 3-point directional median on colour differences at
+   source sites before interpolation, using direction map from step 1.
+3. *Iterative green refinement* — one round of G_est update using interpolated
+   colour differences, then re-interpolate.
 
-**Observations on default params (scale1_strength=0):** With s1=0 the hybrid
-drops the finest wavelet scale of the difference, which contains both CFA grid
-and Nyquist detail. Mean gradient is comparable to pure native (~0.9% lower on
-test image). With s1=1, gradient increases ~3% over native (34.13 vs 33.13).
-For production use, s1=0 is the safe default; users seeking maximum sharpness
-can increase via `--hybrid-s1`.
+Comparison on P5250643 (JPEG domain): native mean gradient 9.18 vs plain AMaZE
+9.28 — only 1.1% behind. Edge-region HF 8.97 vs 7.86 (native wins at edges).
+CB/HF ratio 0.016 vs 0.002 (native still has some residual CFA grid).
 
 ## 2026-02-16 — Native monochrome demosaic: implementation and sharpness tuning
 

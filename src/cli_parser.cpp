@@ -330,11 +330,9 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::amaze_hybrid_wavelet;
             else if (std::strcmp(val, "native") == 0)
                 opts.fusion = Options::FusionMode::native;
-            else if (std::strcmp(val, "native-hybrid-wavelet") == 0)
-                opts.fusion = Options::FusionMode::native_hybrid_wavelet;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet, native, native-hybrid-wavelet).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet, native).\n", val);
                 return false;
             }
             continue;
