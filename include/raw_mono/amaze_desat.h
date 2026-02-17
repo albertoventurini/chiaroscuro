@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/pipeline.h"
 
 namespace raw_mono {
 
@@ -35,6 +36,11 @@ std::vector<float> compute_colour_gain_map(
     const AmazeRgbImage& rgb,
     const float filter_weights[3],
     float epsilon = 1e-6f);
+
+// AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
+// Uses clean-room AMaZE operating on the in-memory buffer, so virtual
+// colour filters applied in the Bayer domain are visible to the demosaicer.
+AmazeRgbImage amaze_demosaic_native(const ProcessingBuffer& buf);
 
 // Conventional "best practice" baseline: AMaZE demosaic + Rec.709 desaturation.
 // Convenience wrapper: amaze_demosaic() + amaze_desaturate_rgb().

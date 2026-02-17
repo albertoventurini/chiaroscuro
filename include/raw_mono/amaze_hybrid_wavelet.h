@@ -46,6 +46,15 @@ MonoImage amaze_hybrid_wavelet(const char* raw_path,
                         const HybridWaveletParams& params = {},
                         std::vector<float>* gain_map_out = nullptr);
 
+// Variant that accepts pre-computed AMaZE RGB instead of re-reading from disk.
+// Used by native AMaZE modes where demosaicing operates on the in-memory buffer.
+struct AmazeRgbImage;  // forward declaration
+MonoImage amaze_hybrid_wavelet_from_rgb(
+    const AmazeRgbImage& rgb,
+    const ProcessingBuffer& buf,
+    const HybridWaveletParams& params = {},
+    std::vector<float>* gain_map_out = nullptr);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_AMAZE_HYBRID_WAVELET_H

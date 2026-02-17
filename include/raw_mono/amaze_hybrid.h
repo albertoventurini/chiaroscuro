@@ -37,6 +37,14 @@ MonoImage amaze_hybrid(const char* raw_path,
                        const AmazeHybridParams& params = {},
                        std::vector<float>* gain_map_out = nullptr);
 
+// Variant that accepts pre-computed AMaZE RGB instead of re-reading from disk.
+struct AmazeRgbImage;  // forward declaration
+MonoImage amaze_hybrid_from_rgb(
+    const AmazeRgbImage& rgb,
+    const ProcessingBuffer& buf,
+    const AmazeHybridParams& params = {},
+    std::vector<float>* gain_map_out = nullptr);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_AMAZE_HYBRID_H

@@ -432,6 +432,7 @@ raw_monochrome/
 │   ├── residual_fusion.h/.cpp # Stage 7: Residual wavelet fusion
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
+│   ├── amaze_demosaic.h/.cpp # Clean-room AMaZE demosaicing (buffer-based)
 │   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
 │   ├── auto_radius.h/.cpp  # PSF sigma estimation from Bayer CFA data
 │   ├── pyramid.h/.cpp      # Gaussian/Laplacian pyramid utilities
@@ -455,7 +456,8 @@ raw_monochrome/
     ├── TASK_LOCAL_LAPLACIAN.md     # Task: Local Laplacian halo-free detail enhancement
     ├── TASK_PNP_ADMM_BM3D.md      # Task: PnP-ADMM joint denoise+deblur with BM3D
     ├── TASK_IDD_BM3D.md           # Task: IDD-BM3D joint denoise+deblur (BM3D frames)
-    └── TASK_NATIVE_MONO_DEMOSAIC.md # Task: Native monochrome demosaicing (RCD/AMaZE-inspired)
+    ├── TASK_NATIVE_MONO_DEMOSAIC.md # Task: Native monochrome demosaicing (RCD/AMaZE-inspired)
+    └── TASK_CLEANROOM_AMAZE.md    # Task: Clean-room AMaZE demosaicing
 ```
 
 
@@ -603,6 +605,13 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   See `src/amaze_hybrid_wavelet.cpp` and `include/raw_mono/amaze_hybrid_wavelet.h`.
   CLI: `--fusion amaze-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
   Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+- [x] **Clean-room AMaZE demosaicing** — independent implementation from
+  Konecny's thesis (2025), operating on in-memory ProcessingBuffer.
+  Eliminates double file I/O, enables Bayer-domain colour filters for AMaZE
+  modes. Three new fusion modes: `amaze-native`, `amaze-native-hybrid`,
+  `amaze-native-hybrid-wavelet`. Adapter + `_from_rgb()` refactors allow
+  existing hybrid functions to accept pre-computed RGB. See
+  `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)

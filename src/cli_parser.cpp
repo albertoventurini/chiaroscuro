@@ -92,7 +92,8 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: amaze-hybrid-wavelet (default) |\n"
-"                               native | native-hybrid-wavelet | adaptive |\n"
+"                               amaze-native-hybrid-wavelet | amaze-native |\n"
+"                               amaze-native-hybrid | native | adaptive |\n"
 "                               direct | frequency | residual | direct-notch |\n"
 "                               amaze | amaze-hybrid\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
@@ -328,11 +329,17 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::amaze_hybrid;
             else if (std::strcmp(val, "amaze-hybrid-wavelet") == 0)
                 opts.fusion = Options::FusionMode::amaze_hybrid_wavelet;
+            else if (std::strcmp(val, "amaze-native") == 0)
+                opts.fusion = Options::FusionMode::amaze_native;
+            else if (std::strcmp(val, "amaze-native-hybrid") == 0)
+                opts.fusion = Options::FusionMode::amaze_native_hybrid;
+            else if (std::strcmp(val, "amaze-native-hybrid-wavelet") == 0)
+                opts.fusion = Options::FusionMode::amaze_native_hybrid_wavelet;
             else if (std::strcmp(val, "native") == 0)
                 opts.fusion = Options::FusionMode::native;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet, native).\n", val);
+                             " (use: adaptive, direct, frequency, residual, direct-notch, amaze, amaze-hybrid, amaze-hybrid-wavelet, amaze-native, amaze-native-hybrid, amaze-native-hybrid-wavelet, native).\n", val);
                 return false;
             }
             continue;

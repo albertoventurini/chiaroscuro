@@ -1,5 +1,32 @@
 # Development Log
 
+## 2026-02-17 — Clean-room AMaZE demosaicing
+
+Implemented clean-room AMaZE from Konecny's thesis (2025, Chapter 3). All three
+phases: green channel H/V interpolation (CR/HA selection, variance-based
+refinement, Nyquist detection/curvature), diagonal green refinement, chroma
+interpolation. Tile-based processing (TS=512, 16px overlap) with OpenMP.
+
+Gap corrections applied: GAP-1 (forced HA near clip_pt), GAP-2 (sign convention),
+GAP-3 (two-path bounding), GAP-4 (MIN in ID), GAP-5 (Nyquist variance formula),
+GAP-6 (post-bound squared values), GAP-7 (w_var second condition), GAP-8
+(diagonal bounding thresholds), GAP-9 (rbint average), GAP-11 (channel split),
+GAP-12 (asymmetric diagonal weights), GAP-14 (V^P/V^N at green only).
+
+Native vs LibRaw comparison on Olympus E-M10: mean_diff=2781 (on 0-65535 scale),
+PSNR=21.3 dB. Differences are expected due to different preprocessing paths
+(WB, black subtraction, auto-scaling, color space). Both produce structurally
+correct images.
+
+Three new fusion modes: `amaze-native`, `amaze-native-hybrid`,
+`amaze-native-hybrid-wavelet`. The key benefit: virtual colour filters are
+applied in the Bayer domain before demosaicing, rather than via a post-fusion
+gain map. This is more physically correct.
+
+Refactored hybrid functions: extracted `_from_rgb()` variants that accept
+pre-computed `AmazeRgbImage`. Existing `amaze_hybrid()` / `amaze_hybrid_wavelet()`
+became thin wrappers. All 7 existing amaze_hybrid tests pass identically.
+
 ## 2026-02-17 — Native demosaic: CFA notch filter experiments (paused)
 
 Investigated replacing Phase 4 (Luminance Assembly with alpha blend) with a

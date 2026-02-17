@@ -30,7 +30,14 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
 
     // Fusion mode
-    enum class FusionMode { direct, adaptive, frequency, residual, direct_notch, amaze, amaze_hybrid, amaze_hybrid_wavelet, native };
+    enum class FusionMode {
+        direct, adaptive, frequency, residual, direct_notch,
+        // LibRaw AMaZE (existing behavior, unchanged)
+        amaze, amaze_hybrid, amaze_hybrid_wavelet,
+        // Native clean-room AMaZE (buffer-based, sees colour filter)
+        amaze_native, amaze_native_hybrid, amaze_native_hybrid_wavelet,
+        native
+    };
     FusionMode fusion         = FusionMode::amaze_hybrid_wavelet;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;

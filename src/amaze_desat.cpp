@@ -1,5 +1,7 @@
 #include "raw_mono/amaze_desat.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -7,6 +9,8 @@
 #include <vector>
 
 #include <libraw/libraw.h>
+
+#include "amaze_demosaic.h"
 
 namespace raw_mono {
 
@@ -65,6 +69,25 @@ AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation)
     raw.recycle();
 
     return result;
+}
+
+AmazeRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
+{
+    auto result = amaze_demosaic_buffer(
+        buf.data.data(), buf.width, buf.height,
+        buf.filters, buf.top_margin, buf.left_margin,
+        buf.white_level);
+
+    // Convert float RGB → uint16 RGB (AmazeRgbImage format)
+    AmazeRgbImage rgb;
+    rgb.width = result.width;
+    rgb.height = result.height;
+    rgb.data.resize(result.rgb.size());
+    const float scale = 65535.0f / buf.white_level;
+    for (size_t i = 0; i < result.rgb.size(); ++i)
+        rgb.data[i] = static_cast<uint16_t>(
+            std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
+    return rgb;
 }
 
 MonoImage amaze_desaturate_rgb(const AmazeRgbImage& rgb,
