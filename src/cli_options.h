@@ -32,13 +32,13 @@ struct Options {
     // Fusion mode
     enum class FusionMode {
         direct, adaptive, frequency, residual, direct_notch,
-        // LibRaw AMaZE (existing behavior, unchanged)
-        amaze, amaze_hybrid, amaze_hybrid_wavelet,
+        // LibRaw AHD (was mislabelled "AMaZE"; LibRaw 0.21 falls back to AHD)
+        ahd, ahd_hybrid, ahd_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
         amaze_native, amaze_native_hybrid, amaze_native_hybrid_wavelet,
         native
     };
-    FusionMode fusion         = FusionMode::amaze_hybrid_wavelet;
+    FusionMode fusion         = FusionMode::ahd_hybrid_wavelet;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
     raw_mono::ResidualFusionParams residual_params;

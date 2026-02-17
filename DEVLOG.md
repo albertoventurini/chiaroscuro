@@ -1,5 +1,39 @@
 # Development Log
 
+## 2026-02-17 — LibRaw "AMaZE" is actually AHD; hybrid-wavelet sharpness gap explained
+
+**Key finding:** LibRaw 0.21.4 does not include AMaZE. Setting `user_qual=10`
+falls through to AHD (Adaptive Homogeneity-Directed) with a
+`LIBRAW_WARN_FALLBACK_TO_AHD` warning we never checked. All "amaze-hybrid-*"
+fusion modes using LibRaw have been using AHD demosaicing, not AMaZE.
+
+This explains the 44% sharpness gap between `amaze-hybrid-wavelet` (LibRaw/AHD)
+and `amaze-native-hybrid-wavelet` (true AMaZE). The hybrid-wavelet architecture
+computes `diff = direct_readout - demosaic_base` and injects wavelet scales 2+.
+AHD is inherently smoother than AMaZE, so:
+- Smoother base → larger diff signal → more detail injected from direct readout
+- Native AMaZE is too sharp as a base — it captures fine detail that overlaps
+  with the direct readout, shrinking the diff and reducing detail injection
+
+**Architectural insight:** hybrid-wavelet fusion works best when the demosaiced
+base is smooth/structural, leaving fine detail to the direct readout (true
+per-pixel measurement). A sharper demosaicer *hurts* the hybrid result.
+
+**Action items:**
+- Renamed LibRaw fusion modes: `amaze-*` → `ahd-*` (accurate naming)
+- Plan: implement native AHD for hybrid-wavelet fusion (TASK_NATIVE_AHD.md)
+- AHD licensing: algorithm not patented (Hirakawa & Parks, 2005 IEEE paper);
+  dcraw code is non-RESTRICTED ("free for all uses"); LibRaw code dual-licensed
+  LGPL 2.1 / CDDL 1.0. Can implement from paper or adapt from dcraw.
+
+## 2026-02-17 — Camera→sRGB colour matrix for native AMaZE
+
+Native AMaZE outputs camera RGB, but Rec.709 desaturation expects sRGB. Added
+`apply_camera_to_srgb()`: inverts the 3×3 XYZ→Camera matrix (from `cam_xyz`),
+multiplies by sRGB-from-XYZ, row-normalises to preserve neutral white, applies
+per-pixel. DNG sharpness gap dropped from 44% to <0.2%. Fixed misleading
+`cam_xyz` comment in `raw_image.h` (it's XYZ→Camera, not Camera→XYZ).
+
 ## 2026-02-17 — Clean-room AMaZE demosaicing
 
 Implemented clean-room AMaZE from Konecny's thesis (2025, Chapter 3). All three

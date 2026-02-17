@@ -385,9 +385,9 @@ CONVERSION:
   --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
-  --fusion <mode>            Bayer-to-mono: amaze-hybrid-wavelet (default) |
+  --fusion <mode>            Bayer-to-mono: ahd-hybrid-wavelet (default) |
                              native | adaptive | direct | frequency |
-                             residual | direct-notch | amaze | amaze-hybrid
+                             residual | direct-notch | ahd | ahd-hybrid
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -588,23 +588,27 @@ information that conventional colour-then-desaturate pipelines discard.
 
 Further upstream improvements. Lower urgency but still benefit core quality.
 
-- [x] **AMaZE + desaturation comparison mode** — `--fusion amaze` uses LibRaw's
-  AMaZE demosaic → Rec.709 desaturation as a conventional baseline. Source:
-  `src/amaze_desat.cpp`. Completely separate code path (own LibRaw instance).
-- [x] **AMaZE hybrid fusion** — uses AMaZE as a clean reference to eliminate CB
-  artifacts from our direct readout.  Computes diff (direct − AMaZE), notch-
-  filters to remove CB component, adds genuine detail back to AMaZE base.
-  Result: cb/hf 0.004 (half of adaptive, 1.8× AMaZE), p99 sharpness +5% over
-  AMaZE, +27% over adaptive, highest edge detail of all modes.  See
+- [x] **AHD + desaturation comparison mode** — `--fusion ahd` uses LibRaw's
+  demosaic (AHD, not AMaZE — LibRaw 0.21 falls back to AHD) → Rec.709
+  desaturation as a conventional baseline. Source: `src/amaze_desat.cpp`.
+  Completely separate code path (own LibRaw instance).
+- [x] **AHD hybrid fusion** — uses AHD as a smooth reference to eliminate CB
+  artifacts from our direct readout.  Computes diff (direct − AHD), notch-
+  filters to remove CB component, adds genuine detail back to AHD base.
+  Result: cb/hf 0.004 (half of adaptive, 1.8× AHD), p99 sharpness +5% over
+  AHD, +27% over adaptive, highest edge detail of all modes.  See
   `src/amaze_hybrid.cpp` and DEVLOG.md for full 3-way comparison.
-  CLI: `--fusion amaze-hybrid`.
-- [x] **AMaZE hybrid wavelet fusion** — spatially-selective wavelet-domain variant
-  of amaze-hybrid. Decomposes (direct − AMaZE) into wavelet scales, notch-filters
+  CLI: `--fusion ahd-hybrid`.
+- [x] **AHD hybrid wavelet fusion** — spatially-selective wavelet-domain variant
+  of ahd-hybrid. Decomposes (direct − AHD) into wavelet scales, notch-filters
   scale 1 only in coloured areas (alpha-modulated), passes scales 2+ and neutral
   areas untouched. Preserves full detail in neutral areas where no CB exists.
-  See `src/amaze_hybrid_wavelet.cpp` and `include/raw_mono/amaze_hybrid_wavelet.h`.
-  CLI: `--fusion amaze-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
+  AHD's smoothness is key: it produces a larger diff signal than AMaZE, injecting
+  more genuine sensor detail. See DEVLOG.md 2026-02-17 entry.
+  CLI: `--fusion ahd-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
   Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+- [ ] **Native AHD demosaicing** — implement AHD on ProcessingBuffer (like native
+  AMaZE) to replace the LibRaw round-trip. See `doc/TASK_NATIVE_AHD.md`.
 - [x] **Clean-room AMaZE demosaicing** — independent implementation from
   Konecny's thesis (2025), operating on in-memory ProcessingBuffer.
   Eliminates double file I/O, enables Bayer-domain colour filters for AMaZE

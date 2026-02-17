@@ -112,9 +112,10 @@ int run_pipeline(const Options& opts)
 
     // ── Pipeline ──
 
-    // AMaZE + desaturation: completely separate code path — LibRaw handles
+    // AHD + desaturation: completely separate code path — LibRaw handles
     // black sub, WB, demosaic internally; we just desaturate the RGB output.
-    if (opts.fusion == Options::FusionMode::amaze) {
+    // (LibRaw 0.21 falls back to AHD when AMaZE quality=10 is requested.)
+    if (opts.fusion == Options::FusionMode::ahd) {
         raw_mono::MonoImage mono;
         try {
             mono = raw_mono::amaze_desaturate(opts.input_path);
@@ -124,7 +125,7 @@ int run_pipeline(const Options& opts)
         }
 
         if (opts.verbose) {
-            std::printf("  Fusion:     amaze (AMaZE demosaic + Rec.709 desaturation)\n");
+            std::printf("  Fusion:     ahd (AHD demosaic + Rec.709 desaturation)\n");
             std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
                         mono.width, mono.height, opts.output_bits,
                         opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
@@ -292,8 +293,8 @@ int run_pipeline(const Options& opts)
     // AMaZE RGB.  Non-hybrid modes apply the filter in the Bayer domain.
     // LibRaw hybrid modes skip the Bayer-domain filter and use a gain map;
     // native hybrid modes apply the filter in the Bayer domain (the whole point).
-    bool is_libraw_hybrid = (opts.fusion == Options::FusionMode::amaze_hybrid ||
-                             opts.fusion == Options::FusionMode::amaze_hybrid_wavelet);
+    bool is_libraw_hybrid = (opts.fusion == Options::FusionMode::ahd_hybrid ||
+                             opts.fusion == Options::FusionMode::ahd_hybrid_wavelet);
 
     if (!is_libraw_hybrid)
         raw_mono::apply_colour_filter(buf, filter_weights);
@@ -320,7 +321,7 @@ int run_pipeline(const Options& opts)
                               || opts.fusion == Options::FusionMode::frequency
                               || opts.fusion == Options::FusionMode::residual
                               || opts.fusion == Options::FusionMode::direct_notch
-                              || opts.fusion == Options::FusionMode::amaze_hybrid_wavelet
+                              || opts.fusion == Options::FusionMode::ahd_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::amaze_native_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::amaze_native_hybrid
                               || opts.fusion == Options::FusionMode::native)) {
@@ -393,7 +394,7 @@ int run_pipeline(const Options& opts)
     raw_mono::MonoImage mono;
     std::vector<float> gain_map;
 
-    if (opts.fusion == Options::FusionMode::amaze_hybrid_wavelet) {
+    if (opts.fusion == Options::FusionMode::ahd_hybrid_wavelet) {
         // Wire shared thresholds, noise profile, and channel weights
         // Note: opts is const, so we copy the params locally
         auto hwp = opts.hybrid_wavelet_params;
@@ -411,7 +412,7 @@ int run_pipeline(const Options& opts)
             return 1;
         }
         if (opts.verbose) {
-            std::printf("  Fusion:     amaze-hybrid-wavelet (strength=%.2f,"
+            std::printf("  Fusion:     ahd-hybrid-wavelet (strength=%.2f,"
                         " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
                         hwp.strength,
                         hwp.scale1_strength,
@@ -420,7 +421,7 @@ int run_pipeline(const Options& opts)
                         hwp.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
         }
-    } else if (opts.fusion == Options::FusionMode::amaze_hybrid) {
+    } else if (opts.fusion == Options::FusionMode::ahd_hybrid) {
         raw_mono::AmazeHybridParams hybrid_params;
         hybrid_params.channel_weights = filter_weights;
         try {
@@ -431,7 +432,7 @@ int run_pipeline(const Options& opts)
             return 1;
         }
         if (opts.verbose) {
-            std::printf("  Fusion:     amaze-hybrid (AMaZE base + genuine detail)\n");
+            std::printf("  Fusion:     ahd-hybrid (AHD base + genuine detail)\n");
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native_hybrid_wavelet) {
         auto hwp = opts.hybrid_wavelet_params;
