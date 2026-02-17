@@ -442,6 +442,7 @@ int run_pipeline(const Options& opts)
         // No channel_weights — filter already applied in Bayer domain
 
         auto rgb = raw_mono::amaze_demosaic_native(buf);
+        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::amaze_hybrid_wavelet_from_rgb(rgb, buf, hwp, nullptr);
 
         if (opts.verbose) {
@@ -457,6 +458,7 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::amaze_native_hybrid) {
         raw_mono::AmazeHybridParams hp;  // no channel_weights
         auto rgb = raw_mono::amaze_demosaic_native(buf);
+        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::amaze_hybrid_from_rgb(rgb, buf, hp, nullptr);
 
         if (opts.verbose) {
@@ -464,6 +466,7 @@ int run_pipeline(const Options& opts)
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
         auto rgb = raw_mono::amaze_demosaic_native(buf);
+        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::amaze_desaturate_rgb(rgb);
 
         if (opts.verbose) {

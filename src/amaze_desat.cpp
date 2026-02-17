@@ -71,6 +71,88 @@ AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation)
     return result;
 }
 
+// --- 3×3 matrix helpers (column-major not needed, all row-major) ---
+
+// Invert a 3×3 matrix using Cramer's rule.  Returns false if singular.
+static bool invert3x3(const float m[3][3], float inv[3][3])
+{
+    float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+              - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+              + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (std::fabs(det) < 1e-10f) return false;
+    float inv_det = 1.0f / det;
+    inv[0][0] =  (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * inv_det;
+    inv[0][1] = -(m[0][1] * m[2][2] - m[0][2] * m[2][1]) * inv_det;
+    inv[0][2] =  (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv_det;
+    inv[1][0] = -(m[1][0] * m[2][2] - m[1][2] * m[2][0]) * inv_det;
+    inv[1][1] =  (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv_det;
+    inv[1][2] = -(m[0][0] * m[1][2] - m[0][2] * m[1][0]) * inv_det;
+    inv[2][0] =  (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * inv_det;
+    inv[2][1] = -(m[0][0] * m[2][1] - m[0][1] * m[2][0]) * inv_det;
+    inv[2][2] =  (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv_det;
+    return true;
+}
+
+// C = A × B  (3×3)
+static void mul3x3(const float a[3][3], const float b[3][3], float c[3][3])
+{
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            c[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+}
+
+void apply_camera_to_srgb(AmazeRgbImage& rgb, const float cam_xyz[4][3])
+{
+    // cam_xyz is 4×3, rows = R,G,B,G2 camera channels.
+    // Extract top 3×3: XYZ-from-Camera^-1 = Camera-from-XYZ ... no:
+    // cam_xyz maps XYZ→Camera.  We need Camera→XYZ, so invert 3×3.
+    float xyz_from_cam[3][3];
+    {
+        float cam3[3][3];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                cam3[i][j] = cam_xyz[i][j];
+        if (!invert3x3(cam3, xyz_from_cam))
+            return;  // degenerate matrix — skip conversion
+    }
+
+    // sRGB-from-XYZ (IEC 61966-2-1, D65)
+    static const float srgb_from_xyz[3][3] = {
+        { 3.2404542f, -1.5371385f, -0.4985314f},
+        {-0.9692660f,  1.8760108f,  0.0415560f},
+        { 0.0556434f, -0.2040259f,  1.0572252f}
+    };
+
+    // Combined: sRGB-from-Camera = sRGB-from-XYZ × XYZ-from-Camera
+    float M[3][3];
+    mul3x3(srgb_from_xyz, xyz_from_cam, M);
+
+    // Normalise each row so it sums to 1.0 (preserves neutral white)
+    for (int i = 0; i < 3; ++i) {
+        float s = M[i][0] + M[i][1] + M[i][2];
+        if (std::fabs(s) > 1e-6f) {
+            M[i][0] /= s;
+            M[i][1] /= s;
+            M[i][2] /= s;
+        }
+    }
+
+    // Apply per-pixel
+    const size_t n = static_cast<size_t>(rgb.width) * rgb.height;
+    auto* px = rgb.data.data();
+    for (size_t i = 0; i < n; ++i) {
+        float r = static_cast<float>(px[i * 3 + 0]);
+        float g = static_cast<float>(px[i * 3 + 1]);
+        float b = static_cast<float>(px[i * 3 + 2]);
+        float sr = M[0][0] * r + M[0][1] * g + M[0][2] * b;
+        float sg = M[1][0] * r + M[1][1] * g + M[1][2] * b;
+        float sb = M[2][0] * r + M[2][1] * g + M[2][2] * b;
+        px[i * 3 + 0] = static_cast<uint16_t>(std::clamp(std::roundf(sr), 0.0f, 65535.0f));
+        px[i * 3 + 1] = static_cast<uint16_t>(std::clamp(std::roundf(sg), 0.0f, 65535.0f));
+        px[i * 3 + 2] = static_cast<uint16_t>(std::clamp(std::roundf(sb), 0.0f, 65535.0f));
+    }
+}
+
 AmazeRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
 {
     auto result = amaze_demosaic_buffer(
