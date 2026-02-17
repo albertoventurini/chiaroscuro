@@ -1,5 +1,52 @@
 # Development Log
 
+## 2026-02-17 — Native demosaic: CFA notch filter experiments (paused)
+
+Investigated replacing Phase 4 (Luminance Assembly with alpha blend) with a
+frequency-domain CFA notch filter. The idea: target the three CFA frequency
+peaks — (π,π) checkerboard, (π,0) H-stripes, (0,π) V-stripes — via
+modulation-demodulation (multiply by pattern, Gaussian lowpass, multiply back,
+subtract). Much narrower than à trous wavelet scale-1 removal (~25% of spectrum
+at σ=5 vs ~67% for à trous).
+
+**Results in linear domain** looked promising: native mean gradient 41.74 vs
+AMaZE HW 41.17 at σ=5, CB fraction 0.009 (good). However, **JPEG domain
+metrics** told a different story: gradient 13.15 vs AMaZE HW 18.41 (29% behind),
+MF% 2.13 vs 5.23 (2.5× less mid-frequency energy), CB 0.055 vs 0.018. The CFA
+residual inflates linear gradient without contributing to perceived sharpness —
+after tone mapping it becomes visible noise overlaying real edges.
+
+**Key visual problem**: staircase artifacts at edges (tree branches, rooflines).
+Root cause: channel-dependent edge displacement — adjacent Bayer rows have
+different channel types (R-G vs G-B), so each channel sees an edge at a slightly
+different spatial position, creating 1px zigzag steps. This IS at CFA frequencies
+but is localized to edges, so a large-σ Gaussian (which averages over ~30px)
+under-estimates the artifact there.
+
+**Attempted fixes**:
+- *Dual-sigma notch*: σ=5 in smooth regions, σ=2 at edges (detected from
+  gradient of lowpass-filtered CFA). Reduced staircase somewhat but JPEG metrics
+  remained poor.
+- *L_dem at edges, CFA-cleaned elsewhere*: spatial blend using
+  max(alpha, edge_strength) to select between Phase 1-3 demosaic luminance
+  (smooth edges, CFA-free) and CFA-notched direct signal (sharp). Conceptually
+  sound but introduced new artifacts in test.
+- *L_dem + CFA_notch(direct − L_dem)*: mathematically simplifies to
+  `cfa − CFA_freq(cfa) + CFA_freq(L_dem)` — L_dem cancels out, its CFA
+  contamination (CB 0.018) leaks back. Dead end.
+
+**Key insight for future work**: The staircase is a spatial-domain,
+edge-localized artifact. Frequency-domain tools (notch filters, wavelets) are
+inherently non-local and struggle to track it without collateral damage to nearby
+texture. A future approach should work in the spatial domain at edges —
+potentially improving Phase 2 direction selection quality or using an edge-aware
+post-filter.
+
+Branch left at committed state: Phase 4 = Luminance Assembly with Rec.709
+weights and alpha blend. The Phase 2 improvements (homogeneity-directed
+selection, median pre-filter, iterative green refinement) are committed and
+working.
+
 ## 2026-02-16 — Removed native hybrid wavelet; homogeneity-directed green
 
 **Removed `--fusion native-hybrid-wavelet`.** Diagnostic analysis showed this
