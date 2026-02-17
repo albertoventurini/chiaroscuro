@@ -27,6 +27,40 @@ Refactored hybrid functions: extracted `_from_rgb()` variants that accept
 pre-computed `AmazeRgbImage`. Existing `amaze_hybrid()` / `amaze_hybrid_wavelet()`
 became thin wrappers. All 7 existing amaze_hybrid tests pass identically.
 
+## 2026-02-17 — Fix checkerboard artifacts in native AMaZE
+
+Initial native AMaZE had cb/hf = 0.046 vs LibRaw's 0.002 (25x worse). Four bugs
+identified and fixed:
+
+1. **CR formula** (Phase 1b): Used `G*R/(R_far)` instead of `G*2*R/(R+R_far)`.
+   The correct formula uses the average of center and far same-color as denominator.
+   28% CB reduction.
+
+2. **Gradient weight direction** (Phase 1b, Phase 2c): Used swapped weighting
+   (up weight × down estimate) instead of direct (up weight × up estimate).
+   Changed in 3 locations: HA combination, cardinal combine, green-site CD.
+   37% CB reduction.
+
+3. **Green-site w_hv** (Phase 1e): Green sites were skipped, leaving w_hv=0.5.
+   The Phase 1h confidence check reads these values from diagonal neighbors,
+   so they must be computed. Added id_v/id_h and CD computation at green sites.
+   Negligible CB change but correct behavior.
+
+4. **rbint undefined at green sites** (Phase 2a/2c): rbint was only set at R/B
+   sites. Phase 2c reads rbint at cardinal neighbors (all green sites), getting 0.
+   This broke the CR formula in Phase 2c, forcing HA-only re-interpolation.
+   Fix: set rbint = cfa_value at green sites. **78% CB reduction** (biggest fix).
+
+Approaches tried and reverted:
+- Squared gradient weights (1/gradient² instead of 1/gradient): made CB worse.
+- CFA pre-blur + squared gradients: cross-contamination made CB even worse.
+- Disabling Nyquist: no significant CB change (Nyquist is not the root cause).
+
+Final result: cb/hf = 0.008 (was 0.046), only 2.5x from LibRaw (was 25x).
+In hybrid wavelet mode: cb/hf = 0.007 vs LibRaw HW 0.005 (1.4x gap).
+Remaining gap is primarily from color space differences (camera vs sRGB).
+All 16 tests pass.
+
 ## 2026-02-17 — Native demosaic: CFA notch filter experiments (paused)
 
 Investigated replacing Phase 4 (Luminance Assembly with alpha blend) with a

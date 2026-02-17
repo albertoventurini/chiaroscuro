@@ -248,15 +248,18 @@ AmazeResult amaze_demosaic_buffer(
                     float g_up = cfa[indx - TS], g_down = cfa[indx + TS];
                     float sc_up2 = cfa[indx - 2 * TS], sc_down2 = cfa[indx + 2 * TS];
 
-                    // CR: estimate green using ratio of green to same-color
-                    // up: use pixels at -2TS (same color) and -TS (green)
+                    // CR: estimate green using color ratio method.
+                    // The color ratio at the green neighbour is estimated as:
+                    //   CR = G_neighbour / R_interpolated
+                    // where R_interpolated = average(R_center, R_far).
+                    // Green estimate = CR * R_center = 2*G*R_center/(R_center+R_far).
                     if (sc_up2 > eps)
-                        cr_up = g_up * cfav / (sc_up2 + eps);
+                        cr_up = g_up * 2.0f * cfav / (cfav + sc_up2 + eps);
                     else
                         cr_up = ha_up;
 
                     if (sc_down2 > eps)
-                        cr_down = g_down * cfav / (sc_down2 + eps);
+                        cr_down = g_down * 2.0f * cfav / (cfav + sc_down2 + eps);
                     else
                         cr_down = ha_down;
 
@@ -265,12 +268,12 @@ AmazeResult amaze_demosaic_buffer(
                     float sc_left2 = cfa[indx - 2], sc_right2 = cfa[indx + 2];
 
                     if (sc_left2 > eps)
-                        cr_left = g_left * cfav / (sc_left2 + eps);
+                        cr_left = g_left * 2.0f * cfav / (cfav + sc_left2 + eps);
                     else
                         cr_left = ha_left;
 
                     if (sc_right2 > eps)
-                        cr_right = g_right * cfav / (sc_right2 + eps);
+                        cr_right = g_right * 2.0f * cfav / (cfav + sc_right2 + eps);
                     else
                         cr_right = ha_right;
 
@@ -290,9 +293,9 @@ AmazeResult amaze_demosaic_buffer(
                     }
 
                     // [GAP-1] Forced HA fallback near highlights
-                    float ha_v = (wv[indx - TS] * ha_down + wv[indx + TS] * ha_up)
+                    float ha_v = (wv[indx - TS] * ha_up + wv[indx + TS] * ha_down)
                                / (wv[indx - TS] + wv[indx + TS] + eps);
-                    float ha_h = (wh[indx - 1] * ha_right + wh[indx + 1] * ha_left)
+                    float ha_h = (wh[indx - 1] * ha_left + wh[indx + 1] * ha_right)
                                / (wh[indx - 1] + wh[indx + 1] + eps);
 
                     if (cfav > hclip || ha_v > hclip || ha_h > hclip) {
@@ -303,9 +306,11 @@ AmazeResult amaze_demosaic_buffer(
                     }
 
                     // Combine up+down into V, left+right into H using gradient weights
-                    float gv = (wv[indx - TS] * g_est_down + wv[indx + TS] * g_est_up)
+                    // Direct weighting: up weight × up estimate (smooth direction
+                    // gets more weight for the estimate from that direction)
+                    float gv = (wv[indx - TS] * g_est_up + wv[indx + TS] * g_est_down)
                              / (wv[indx - TS] + wv[indx + TS] + eps);
-                    float gh = (wh[indx - 1] * g_est_right + wh[indx + 1] * g_est_left)
+                    float gh = (wh[indx - 1] * g_est_left + wh[indx + 1] * g_est_right)
                              / (wh[indx - 1] + wh[indx + 1] + eps);
 
                     // Store color differences with sign convention [GAP-2]
@@ -337,14 +342,19 @@ AmazeResult amaze_demosaic_buffer(
                     float ha_h = cfa[indx - 1]  + 0.5f * (cfa[indx] - cfa[indx - 2]);
 
                     // At green sites, the cardinal neighbors are R/B
-                    // CD = cfa - interp (sgn=-1 means CD = -(G-cfa_neighbor) effectively)
-                    float g_v = (wv[indx - TS] * cfa[indx + TS] + wv[indx + TS] * cfa[indx - TS])
+                    // Direct weighting: weight at neighbor position × value at that position
+                    float g_v = (wv[indx - TS] * cfa[indx - TS] + wv[indx + TS] * cfa[indx + TS])
                               / (wv[indx - TS] + wv[indx + TS] + eps);
-                    float g_h = (wh[indx - 1] * cfa[indx + 1] + wh[indx + 1] * cfa[indx - 1])
+                    float g_h = (wh[indx - 1] * cfa[indx - 1] + wh[indx + 1] * cfa[indx + 1])
                               / (wh[indx - 1] + wh[indx + 1] + eps);
 
                     cd_v[indx] = -(g_v - cfav);  // = cfav - g_v
                     cd_h[indx] = -(g_h - cfav);  // = cfav - g_h
+
+                    // Directional interpolation differences at green sites
+                    // (needed for Phase 1e w_hv computation)
+                    id_v[indx] = SQR(cfa[indx - TS] - cfa[indx + TS]);
+                    id_h[indx] = SQR(cfa[indx - 1] - cfa[indx + 1]);
                 }
             }
 
@@ -501,11 +511,13 @@ AmazeResult amaze_demosaic_buffer(
             }
 
             // ── Phase 1e: H/V combination weights W^HV ─────────────────
+            // Computed at ALL pixel positions (R/B and green) so the
+            // confidence check in Phase 1h has valid diagonal neighbour
+            // values. Without green-site w_hv, the confidence check
+            // clamps every R/B pixel's w_hv to 0.5, killing directionality.
             for (int tr = 6; tr < tile_h - 6; ++tr) {
                 for (int tc = 6; tc < tile_w - 6; ++tc) {
                     int indx = tr * TS + tc;
-                    int ch = fc(tr, tc);
-                    if (is_green(ch)) continue;
 
                     // Variance of CD over 4-pixel neighborhood
                     // Sum over same-color pixels at distance 2 in cardinal dirs
@@ -767,6 +779,12 @@ AmazeResult amaze_demosaic_buffer(
                                            cfa[(tr + 1) * TS + (tc - 1)]);
                         vp[indx] = SQR(dp);
                         vn[indx] = SQR(dn);
+
+                        // Set rbint at green sites so Phase 2c color ratios
+                        // have valid denominators at cardinal neighbor positions.
+                        // At green sites, rbint approximates the local midpoint
+                        // as the green CFA value itself.
+                        rbint[indx] = cfa[indx];
                         continue;
                     }
 
@@ -917,10 +935,10 @@ AmazeResult amaze_demosaic_buffer(
                     float ge_l = (std::abs(1.0f - cr_l) < T_cr) ? cr_l * 0.5f * (ri + ri_l) : ha_l;
                     float ge_r = (std::abs(1.0f - cr_r) < T_cr) ? cr_r * 0.5f * (ri + ri_r) : ha_r;
 
-                    // Combine using gradient weights
-                    float gv2 = (wv[indx - TS] * ge_d + wv[indx + TS] * ge_u)
+                    // Combine using gradient weights (direct: weight × same-dir estimate)
+                    float gv2 = (wv[indx - TS] * ge_u + wv[indx + TS] * ge_d)
                               / (wv[indx - TS] + wv[indx + TS] + eps);
-                    float gh2 = (wh[indx - 1] * ge_r + wh[indx + 1] * ge_l)
+                    float gh2 = (wh[indx - 1] * ge_l + wh[indx + 1] * ge_r)
                               / (wh[indx - 1] + wh[indx + 1] + eps);
 
                     // [GAP-8] Diagonal bounding

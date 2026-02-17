@@ -610,8 +610,10 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   Eliminates double file I/O, enables Bayer-domain colour filters for AMaZE
   modes. Three new fusion modes: `amaze-native`, `amaze-native-hybrid`,
   `amaze-native-hybrid-wavelet`. Adapter + `_from_rgb()` refactors allow
-  existing hybrid functions to accept pre-computed RGB. See
-  `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
+  existing hybrid functions to accept pre-computed RGB. CB artifact fix:
+  4 bugs fixed (CR formula, gradient weight direction, green-site w_hv,
+  rbint undefined at green sites). Final cb/hf = 0.008 (was 0.046).
+  See `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
