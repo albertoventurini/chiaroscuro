@@ -300,6 +300,39 @@ static void test_nyquist_refinement()
 }
 
 // =========================================================================
+// Test 9: Notch filter reduces checkerboard in mildly coloured regions
+// =========================================================================
+
+static void test_notch_reduces_checkerboard()
+{
+    // Mildly coloured: small deviation from neutral → alpha < 1, so
+    // L_direct leaks into the blend.  Without notch filtering the raw
+    // CFA difference creates checkerboard; with the notch filter it
+    // should be suppressed.
+    auto buf = make_uniform_buf(64, 550.0f, 500.0f, 450.0f, 500.0f);
+
+    auto result = raw_mono::bayer_to_mono_native(buf);
+
+    // Measure 2x2 block variation in the interior — checkerboard shows
+    // as alternating high/low values within every 2x2 block.
+    float max_variation = 0.0f;
+    for (int r = 12; r < 52; r += 2)
+        for (int c = 12; c < 52; c += 2) {
+            float v00 = result.data[r * 64 + c];
+            float v01 = result.data[r * 64 + c + 1];
+            float v10 = result.data[(r+1) * 64 + c];
+            float v11 = result.data[(r+1) * 64 + c + 1];
+            float lo = std::min(std::min(v00, v01), std::min(v10, v11));
+            float hi = std::max(std::max(v00, v01), std::max(v10, v11));
+            max_variation = std::max(max_variation, hi - lo);
+        }
+
+    // For a uniform mildly-coloured input, checkerboard should be
+    // well suppressed — max 2x2 variation under 5 DN.
+    ASSERT(max_variation < 5.0f);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -391,6 +424,7 @@ int main()
     RUN_TEST(test_green_channel_passthrough);
     RUN_TEST(test_luminance_formula);
     RUN_TEST(test_nyquist_refinement);
+    RUN_TEST(test_notch_reduces_checkerboard);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — native demosaic (file: %s):\n", TEST_RAW_FILE);

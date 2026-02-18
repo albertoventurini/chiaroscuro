@@ -787,24 +787,13 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     out.white_level = buf.white_level;
     out.data.resize(N);
 
+    // 4a: Compute L_demosaic into out.data, and diff = cfa - L_demosaic
+    std::vector<float> diff(N);
+
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             size_t i = idx(r, c, W);
-            float alpha = alpha_map[i];
 
-            // Phase 5 (optional): Nyquist refinement
-            if (params.nyquist_refine && !is_green(buf.cfa_color(r, c))
-                && r >= BORDER && r < H - BORDER && c >= BORDER && c < W - BORDER) {
-                float cddiff_sq = sqr(vcd[i] - hcd[i]);
-                float local_var = sqr(vcd[i]) + sqr(hcd[i]) + eps;
-                if (cddiff_sq > 0.5f * local_var)
-                    alpha *= params.nyquist_reduction;
-            }
-
-            float L_direct = cfa[i];
-            // Rec.709 luminance weights: green (2x sampled) dominates.
-            // At green sites G_est is a real raw value, so high w_G
-            // maximises the fraction of un-interpolated data in the output.
             float w_R = 0.2126f;
             float w_B = 0.0722f;
 
@@ -832,7 +821,32 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
             }
 
             float L_demosaic = G_est[i] - w_R * dGR[i] - w_B * dGB[i];
-            float L = (1.0f - alpha) * L_direct + alpha * L_demosaic;
+            out.data[i] = L_demosaic;
+            diff[i] = cfa[i] - L_demosaic;
+        }
+    }
+
+    // 4b: Notch-filter the difference to suppress checkerboard at (pi,pi)
+    std::vector<float> tmp(N);
+    detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
+    { std::vector<float>().swap(tmp); }
+
+    // 4c: Blend — apply Nyquist refinement to alpha, then combine
+    for (int r = 0; r < H; ++r) {
+        for (int c = 0; c < W; ++c) {
+            size_t i = idx(r, c, W);
+            float alpha = alpha_map[i];
+
+            // Phase 5 (optional): Nyquist refinement
+            if (params.nyquist_refine && !is_green(buf.cfa_color(r, c))
+                && r >= BORDER && r < H - BORDER && c >= BORDER && c < W - BORDER) {
+                float cddiff_sq = sqr(vcd[i] - hcd[i]);
+                float local_var = sqr(vcd[i]) + sqr(hcd[i]) + eps;
+                if (cddiff_sq > 0.5f * local_var)
+                    alpha *= params.nyquist_reduction;
+            }
+
+            float L = out.data[i] + (1.0f - alpha) * diff[i];
             out.data[i] = std::clamp(L, 0.0f, buf.white_level);
         }
     }
