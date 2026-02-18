@@ -11,6 +11,7 @@
 #include <libraw/libraw.h>
 
 #include "amaze_demosaic.h"
+#include "ahd_demosaic.h"
 
 namespace raw_mono {
 
@@ -242,6 +243,26 @@ std::vector<float> compute_colour_gain_map(
     }
 
     return gain;
+}
+
+AmazeRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
+                                   const float cam_xyz[4][3])
+{
+    auto result = ahd_demosaic_buffer(
+        buf.data.data(), buf.width, buf.height,
+        buf.filters, buf.top_margin, buf.left_margin,
+        buf.white_level, cam_xyz);
+
+    // Convert float RGB → uint16 RGB (AmazeRgbImage format)
+    AmazeRgbImage rgb;
+    rgb.width = result.width;
+    rgb.height = result.height;
+    rgb.data.resize(result.rgb.size());
+    const float scale = 65535.0f / buf.white_level;
+    for (size_t i = 0; i < result.rgb.size(); ++i)
+        rgb.data[i] = static_cast<uint16_t>(
+            std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
+    return rgb;
 }
 
 MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)

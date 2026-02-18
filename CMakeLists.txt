@@ -41,6 +41,7 @@ add_executable(raw-mono
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
     src/denoise.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
@@ -301,6 +302,7 @@ add_executable(test_amaze_hybrid
     test/test_amaze_hybrid.cpp
     src/amaze_desat.cpp
     src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
     src/wavelet_utils.cpp
@@ -437,6 +439,7 @@ add_test(NAME native_demosaic COMMAND test_native_demosaic)
 add_executable(test_amaze_demosaic
     test/test_amaze_demosaic.cpp
     src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
     src/amaze_desat.cpp
     src/amaze_hybrid.cpp
     src/amaze_hybrid_wavelet.cpp
@@ -467,4 +470,39 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME amaze_demosaic COMMAND test_amaze_demosaic)
+
+add_executable(test_ahd_demosaic
+    test/test_ahd_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/amaze_demosaic.cpp
+    src/amaze_desat.cpp
+    src/amaze_hybrid.cpp
+    src/amaze_hybrid_wavelet.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+
+target_include_directories(test_ahd_demosaic PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_ahd_demosaic PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_ahd_demosaic PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_ahd_demosaic PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME ahd_demosaic COMMAND test_ahd_demosaic)
 

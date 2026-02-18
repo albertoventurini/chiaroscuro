@@ -387,7 +387,9 @@ CONVERSION:
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: ahd-hybrid-wavelet (default) |
                              native | adaptive | direct | frequency |
-                             residual | direct-notch | ahd | ahd-hybrid
+                             residual | direct-notch | ahd | ahd-hybrid |
+                             ahd-native | ahd-native-hybrid |
+                             ahd-native-hybrid-wavelet
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -433,6 +435,7 @@ raw_monochrome/
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
 │   ├── amaze_demosaic.h/.cpp # Clean-room AMaZE demosaicing (buffer-based)
+│   ├── ahd_demosaic.h/.cpp  # Native AHD demosaicing (buffer-based)
 │   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
 │   ├── auto_radius.h/.cpp  # PSF sigma estimation from Bayer CFA data
 │   ├── pyramid.h/.cpp      # Gaussian/Laplacian pyramid utilities
@@ -607,8 +610,11 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   more genuine sensor detail. See DEVLOG.md 2026-02-17 entry.
   CLI: `--fusion ahd-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
   Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
-- [ ] **Native AHD demosaicing** — implement AHD on ProcessingBuffer (like native
-  AMaZE) to replace the LibRaw round-trip. See `doc/TASK_NATIVE_AHD.md`.
+- [x] **Native AHD demosaicing** — AHD (Hirakawa & Parks 2005) on ProcessingBuffer
+  with CIELab homogeneity-directed selection. Three modes: `ahd-native`,
+  `ahd-native-hybrid`, `ahd-native-hybrid-wavelet`. Eliminates LibRaw round-trip,
+  enables Bayer-domain colour filters for AHD modes. Float32 throughout.
+  See `src/ahd_demosaic.{h,cpp}`, `doc/TASK_NATIVE_AHD.md`.
 - [x] **Clean-room AMaZE demosaicing** — independent implementation from
   Konecny's thesis (2025), operating on in-memory ProcessingBuffer.
   Eliminates double file I/O, enables Bayer-domain colour filters for AMaZE

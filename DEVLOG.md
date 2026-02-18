@@ -1,5 +1,29 @@
 # Development Log
 
+## 2026-02-17 — Native AHD demosaicing
+
+Implemented native AHD (Hirakawa & Parks 2005) operating on ProcessingBuffer,
+eliminating the LibRaw round-trip for AHD-based fusion modes.
+
+**Implementation:** `src/ahd_demosaic.{h,cpp}`, ~400 lines. Four phases:
+1. Green interpolation (H and V) with gradient-corrected bilinear + median clamp
+2. R/B colour-difference interpolation at all sites (both directions)
+3. CIELab conversion + adaptive homogeneity mapping (4-neighbour)
+4. Direction selection via 3x3 windowed homogeneity sum (H vs V, ties averaged)
+
+Tile-based (256x256, 5px overlap). Full CIELab homogeneity when `cam_xyz` is
+provided; falls back to Rec.709 luminance-only otherwise.
+
+**Test results (olympus_em10.ORF):**
+- Native AHD vs LibRaw AHD: PSNR 21.3 dB, mean_diff 2777 (expected — different
+  preprocessing paths: WB, black subtraction, auto-scaling, colour space)
+- Laplacian energy ratio AHD/AMaZE = 1.11 (AHD is comparable smoothness to AMaZE,
+  confirming the "smooth base" property that makes hybrid-wavelet work well)
+
+**New fusion modes:** `ahd-native`, `ahd-native-hybrid`, `ahd-native-hybrid-wavelet`.
+These replace the LibRaw-based AHD modes for cases where Bayer-domain colour
+filters need to be visible to the demosaicer.
+
 ## 2026-02-17 — LibRaw "AMaZE" is actually AHD; hybrid-wavelet sharpness gap explained
 
 **Key finding:** LibRaw 0.21.4 does not include AMaZE. Setting `user_qual=10`

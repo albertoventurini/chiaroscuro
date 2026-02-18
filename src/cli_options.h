@@ -36,6 +36,8 @@ struct Options {
         ahd, ahd_hybrid, ahd_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
         amaze_native, amaze_native_hybrid, amaze_native_hybrid_wavelet,
+        // Native AHD (buffer-based, smooth base for hybrid-wavelet)
+        ahd_native, ahd_native_hybrid, ahd_native_hybrid_wavelet,
         native
     };
     FusionMode fusion         = FusionMode::ahd_hybrid_wavelet;

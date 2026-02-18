@@ -48,6 +48,12 @@ void apply_camera_to_srgb(AmazeRgbImage& rgb, const float cam_xyz[4][3]);
 // colour filters applied in the Bayer domain are visible to the demosaicer.
 AmazeRgbImage amaze_demosaic_native(const ProcessingBuffer& buf);
 
+// AHD demosaic from ProcessingBuffer (no file re-read, no LibRaw).
+// Uses native AHD operating on the in-memory buffer with CIELab homogeneity.
+// cam_xyz is needed for CIELab conversion (may be nullptr for luma-only).
+AmazeRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
+                                   const float cam_xyz[4][3]);
+
 // Conventional "best practice" baseline: AMaZE demosaic + Rec.709 desaturation.
 // Convenience wrapper: amaze_demosaic() + amaze_desaturate_rgb().
 //

@@ -473,6 +473,44 @@ int run_pipeline(const Options& opts)
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
         }
+    } else if (opts.fusion == Options::FusionMode::ahd_native_hybrid_wavelet) {
+        auto hwp = opts.hybrid_wavelet_params;
+        hwp.lo_threshold = opts.adaptive_params.lo_threshold;
+        hwp.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            hwp.noise_aware = &noise_aware;
+
+        auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
+        mono = raw_mono::amaze_hybrid_wavelet_from_rgb(rgb, buf, hwp, nullptr);
+
+        if (opts.verbose) {
+            std::printf("  Fusion:     ahd-native-hybrid-wavelet (strength=%.2f,"
+                        " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
+                        hwp.strength,
+                        hwp.scale1_strength,
+                        hwp.num_scales,
+                        hwp.lo_threshold,
+                        hwp.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
+    } else if (opts.fusion == Options::FusionMode::ahd_native_hybrid) {
+        raw_mono::AmazeHybridParams hp;
+        auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
+        mono = raw_mono::amaze_hybrid_from_rgb(rgb, buf, hp, nullptr);
+
+        if (opts.verbose) {
+            std::printf("  Fusion:     ahd-native-hybrid (AHD native + genuine detail)\n");
+        }
+    } else if (opts.fusion == Options::FusionMode::ahd_native) {
+        auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
+        mono = raw_mono::amaze_desaturate_rgb(rgb);
+
+        if (opts.verbose) {
+            std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
+        }
     } else if (opts.fusion == Options::FusionMode::direct_notch) {
         // Wire shared thresholds and noise profile
         auto dnp = opts.direct_notch_params;
