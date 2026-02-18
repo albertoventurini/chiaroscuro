@@ -14,16 +14,13 @@ namespace raw_mono {
 
 MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
                                  const ProcessingBuffer& buf,
-                                 const AmazeHybridParams& params,
-                                 std::vector<float>* gain_map_out)
+                                 const AmazeHybridParams& params)
 {
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)
     auto direct = bayer_to_mono(buf, /*strength=*/0.0f);
 
-    // 2. Optional gain map from pre-computed RGB
-    if (params.channel_weights && gain_map_out)
-        *gain_map_out = compute_colour_gain_map(rgb, params.channel_weights);
-    auto amaze = amaze_desaturate_rgb(rgb);  // Rec.709
+    // 2. Desaturate AMaZE RGB (Rec.709)
+    auto amaze = amaze_desaturate_rgb(rgb);
 
     // 3. Verify dimensions match
     assert(direct.width == amaze.width);
@@ -67,10 +64,11 @@ MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
 MonoImage amaze_hybrid(const char* raw_path,
                        const ProcessingBuffer& buf,
                        const AmazeHybridParams& params,
-                       std::vector<float>* gain_map_out)
+                       const float* filter_weights)
 {
-    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true);
-    return amaze_hybrid_from_rgb(rgb, buf, params, gain_map_out);
+    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true,
+                               filter_weights);
+    return amaze_hybrid_from_rgb(rgb, buf, params);
 }
 
 } // namespace raw_mono

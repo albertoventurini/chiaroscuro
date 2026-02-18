@@ -19,8 +19,11 @@ struct AmazeRgbImage {
 // Step 1: AMaZE demosaic only -- returns full RGB image.
 // preserve_orientation: if true, set user_flip=0 (no EXIF rotation) so the
 // output dimensions match the raw sensor dimensions.
+// filter_weights: RGGB colour filter weights applied in Bayer domain via
+// LibRaw callback (before demosaic). nullptr = no filter.
 AmazeRgbImage amaze_demosaic(const char* raw_path,
-                              bool preserve_orientation = false);
+                              bool preserve_orientation = false,
+                              const float* filter_weights = nullptr);
 
 // Step 2: Desaturate RGB to mono.
 // channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.

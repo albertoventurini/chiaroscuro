@@ -20,13 +20,6 @@ struct HybridWaveletParams {
     float epsilon         = 1e-6f;
     const NoiseAwareParams* noise_aware = nullptr;
 
-    // Post-fusion colour gain map: {R, G, B} filter weights.
-    // When non-null, a per-pixel gain map is computed from AMaZE RGB
-    // and exported via gain_map_out for the caller to apply before
-    // denoising.  The hybrid diff is computed on neutral (camera-WB)
-    // data so the CFA-frequency artefact is avoided.
-    // nullptr = no gain map (neutral filter).
-    const float* channel_weights = nullptr;
 };
 
 // AMaZE hybrid wavelet fusion: spatially-selective wavelet-domain treatment
@@ -38,13 +31,12 @@ struct HybridWaveletParams {
 //   - Coloured areas: scale 1 is notch-filtered (removes CB)
 //   - Scales 2+: always pass through (genuine detail at lower frequencies)
 //
-// gain_map_out: when non-null AND channel_weights is set, the per-pixel
-// colour gain map is stored here.  The caller should multiply the fused
-// mono image by this gain map before denoising.
+// filter_weights: RGGB colour filter weights passed to LibRaw callback.
+// nullptr = no filter.
 MonoImage amaze_hybrid_wavelet(const char* raw_path,
                         const ProcessingBuffer& buf,
                         const HybridWaveletParams& params = {},
-                        std::vector<float>* gain_map_out = nullptr);
+                        const float* filter_weights = nullptr);
 
 // Variant that accepts pre-computed AMaZE RGB instead of re-reading from disk.
 // Used by native AMaZE modes where demosaicing operates on the in-memory buffer.
@@ -52,8 +44,7 @@ struct AmazeRgbImage;  // forward declaration
 MonoImage amaze_hybrid_wavelet_from_rgb(
     const AmazeRgbImage& rgb,
     const ProcessingBuffer& buf,
-    const HybridWaveletParams& params = {},
-    std::vector<float>* gain_map_out = nullptr);
+    const HybridWaveletParams& params = {});
 
 } // namespace raw_mono
 

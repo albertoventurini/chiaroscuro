@@ -139,40 +139,30 @@ static void test_gain_map_red_filter_range()
     ASSERT(gmax > 1.5f);
 }
 
-// Test 5: Hybrid wavelet with neutral channel_weights produces output
-// identical to hybrid wavelet without channel_weights (nullptr).
-// The gain map with neutral weights is all 1.0, so the mono output must
-// be byte-identical to the no-gain-map path.
+// Test 5: Hybrid wavelet with neutral filter_weights produces output
+// identical to hybrid wavelet without filter_weights (nullptr).
+// Neutral callback applies weights [1,1,1,1] → no change to Bayer data.
 static void test_hybrid_wavelet_neutral_identity()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
-    // No apply_colour_filter -- hybrid modes receive neutral buf
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
-    // Without channel_weights (existing code path)
-    raw_mono::HybridWaveletParams params_none;
-    auto mono_none = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params_none);
+    // Without filter_weights
+    raw_mono::HybridWaveletParams params;
+    auto mono_none = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params);
 
-    // With neutral channel_weights — gain map exported, should be all 1.0
-    raw_mono::HybridWaveletParams params_neutral;
-    params_neutral.channel_weights = raw_mono::filter_neutral.weights;
-    std::vector<float> gain_map;
-    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf,
-                                                        params_neutral,
-                                                        &gain_map);
+    // With neutral filter_weights (callback should be a no-op)
+    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params,
+                                                        raw_mono::filter_neutral.weights);
 
     ASSERT(mono_none.width == mono_neutral.width);
     ASSERT(mono_none.height == mono_neutral.height);
     ASSERT(mono_none.white_level == mono_neutral.white_level);
 
-    // Gain map should be all 1.0 for neutral filter
-    ASSERT(gain_map.size() == mono_neutral.data.size());
-    for (size_t i = 0; i < gain_map.size(); ++i)
-        ASSERT(gain_map[i] == 1.0f);
-
-    // Mono output should be byte-identical
+    // Mono output should be byte-identical (neutral filter is no-op)
     float max_err = 0.0f;
     for (size_t i = 0; i < mono_none.data.size(); ++i) {
         float err = std::fabs(mono_none.data[i] - mono_neutral.data[i]);
@@ -182,48 +172,48 @@ static void test_hybrid_wavelet_neutral_identity()
     ASSERT(max_err == 0.0f);
 }
 
-// Test 6: Hybrid wavelet with red filter produces valid output and
-// gain map with expected range.
+// Test 6: Hybrid wavelet with red filter via callback produces valid output
+// with colour-dependent luminance differences vs neutral.
 static void test_hybrid_wavelet_red_filter_valid()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
-    // No apply_colour_filter -- hybrid modes receive neutral buf
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
     raw_mono::HybridWaveletParams params;
-    params.channel_weights = raw_mono::filter_red.weights;
-    std::vector<float> gain_map;
     auto mono = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params,
-                                                &gain_map);
+                                                raw_mono::filter_red.weights);
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
-    // white_level is the direct readout's (WB-inflated, not filter-inflated)
     std::printf("[wl=%.0f] ", mono.white_level);
 
-    // Mono values should be in [0, white_level] (pre-gain-map, neutral)
+    // Mono values should be in [0, white_level]
     for (size_t i = 0; i < mono.data.size(); ++i) {
         ASSERT(mono.data[i] >= 0.0f);
         ASSERT(mono.data[i] <= mono.white_level);
     }
 
-    // Gain map should have reasonable range
-    ASSERT(gain_map.size() == mono.data.size());
-    double gsum = 0.0;
-    float gmin = gain_map[0], gmax = gain_map[0];
-    for (size_t i = 0; i < gain_map.size(); ++i) {
-        gsum += gain_map[i];
-        if (gain_map[i] < gmin) gmin = gain_map[i];
-        if (gain_map[i] > gmax) gmax = gain_map[i];
-    }
-    float gmean = static_cast<float>(gsum / gain_map.size());
-    std::printf("[gain mean=%.3f, min=%.3f, max=%.3f] ", gmean, gmin, gmax);
+    // Compare with neutral path — red filter should produce different output
+    auto img2 = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img2);
+    auto buf2 = raw_mono::subtract_black(img2);
+    raw_mono::normalise_channels(buf2, img2.cam_mul);
+    raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
 
-    ASSERT(gmean > 0.7f && gmean < 1.3f);
-    ASSERT(gmin < 0.5f);
-    ASSERT(gmax > 1.5f);
+    raw_mono::HybridWaveletParams params2;
+    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf2, params2);
+
+    double sum_diff = 0.0;
+    for (size_t i = 0; i < mono.data.size(); ++i)
+        sum_diff += std::fabs(mono.data[i] - mono_neutral.data[i]);
+    double mean_diff = sum_diff / mono.data.size();
+    std::printf("[mean_diff=%.2f] ", mean_diff);
+
+    // Red filter should produce noticeably different output
+    ASSERT(mean_diff > 10.0);
 }
 
 // Test 7: Neutral-space diff is smaller than filtered-space diff --

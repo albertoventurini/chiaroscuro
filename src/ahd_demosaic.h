@@ -1,17 +1,20 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 namespace raw_mono {
 
 struct AhdResult {
-    std::vector<float> rgb;  // interleaved [R,G,B,...], range [0, white_level]
+    std::vector<uint16_t> rgb;  // interleaved [R,G,B,...], range [0, 65535]
     int width, height;
 };
 
 // AHD (Adaptive Homogeneity-Directed) demosaicing on a float CFA buffer.
-// Reference: Hirakawa & Parks, IEEE Trans. Image Processing, Vol. 14, No. 3,
-// March 2005.
+//
+// Faithful adaptation of LibRaw 0.21.4's AHD: the input float data is
+// quantised to uint16 (0-65535) and processed with integer arithmetic
+// matching LibRaw's pipeline (integer Lab, cbrt lookup table, >> shifts).
 //
 // Parameters:
 //   cfa_data      — one float per pixel, range [0, white_level]

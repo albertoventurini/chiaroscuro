@@ -16,16 +16,17 @@ struct ColourFilter {
 // Preset filters.  Weights are applied in the Bayer domain before mono
 // conversion, analogous to coloured glass filters on B&W film.
 //
-// Values are starting points — tune against real images to match the visual
-// character of real glass filters on B&W film.
+// All weights ≤ 1.0: a physical filter can only transmit or absorb light,
+// never amplify.  Values approximate well-known Wratten-series filters
+// convolved with a typical CMOS Bayer sensor spectral response.
 
 inline constexpr ColourFilter filter_neutral   = {"neutral",  {1.00f, 1.00f, 1.00f, 1.00f}};
-inline constexpr ColourFilter filter_yellow     = {"yellow",   {1.20f, 1.10f, 0.60f, 1.10f}};
-inline constexpr ColourFilter filter_orange     = {"orange",   {1.50f, 1.00f, 0.40f, 1.00f}};
-inline constexpr ColourFilter filter_red        = {"red",      {2.00f, 0.70f, 0.25f, 0.70f}};
-inline constexpr ColourFilter filter_green      = {"green",    {0.50f, 1.60f, 0.60f, 1.60f}};
-inline constexpr ColourFilter filter_blue       = {"blue",     {0.30f, 0.60f, 2.00f, 0.60f}};
-inline constexpr ColourFilter filter_ir         = {"ir",       {2.50f, 0.50f, 0.10f, 0.50f}};
+inline constexpr ColourFilter filter_yellow     = {"yellow",   {0.95f, 0.85f, 0.20f, 0.85f}};  // Wratten #8 (K2)
+inline constexpr ColourFilter filter_orange     = {"orange",   {0.90f, 0.40f, 0.05f, 0.40f}};  // Wratten #21
+inline constexpr ColourFilter filter_red        = {"red",      {0.85f, 0.10f, 0.02f, 0.10f}};  // Wratten #25
+inline constexpr ColourFilter filter_green      = {"green",    {0.15f, 0.75f, 0.15f, 0.75f}};  // Wratten #58
+inline constexpr ColourFilter filter_blue       = {"blue",     {0.03f, 0.12f, 0.70f, 0.12f}};  // Wratten #47
+inline constexpr ColourFilter filter_ir         = {"ir",       {0.75f, 0.05f, 0.01f, 0.05f}};  // Wratten #89B
 
 // All presets, for iteration / lookup by name.
 inline constexpr ColourFilter all_filters[] = {

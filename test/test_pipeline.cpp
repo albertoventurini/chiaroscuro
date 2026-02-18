@@ -560,12 +560,12 @@ static void test_colour_filter_after_normalise()
     float pre_filter_wl = buf.white_level;
     raw_mono::apply_colour_filter(buf, raw_mono::filter_orange.weights);
 
-    // White level should be scaled by max orange weight (1.5).
-    ASSERT(std::fabs(buf.white_level - pre_filter_wl * 1.5f) < 0.01f);
+    // White level should be scaled by max orange weight (0.90).
+    ASSERT(std::fabs(buf.white_level - pre_filter_wl * 0.90f) < 0.01f);
 
     // Spot-check: R pixel at (0,0).
-    // base=400, after normalise (gain 2.0)=800, after orange (weight 1.5)=1200.
-    ASSERT(std::fabs(buf.data[0] - 1200.0f) < 0.01f);
+    // base=400, after normalise (gain 2.0)=800, after orange (weight 0.90)=720.
+    ASSERT(std::fabs(buf.data[0] - 720.0f) < 0.01f);
 }
 
 static void test_find_filter_lookup()
@@ -573,7 +573,7 @@ static void test_find_filter_lookup()
     auto* f = raw_mono::find_filter("red");
     ASSERT(f != nullptr);
     ASSERT(f->name == "red");
-    ASSERT(std::fabs(f->weights[0] - 2.00f) < 0.01f);
+    ASSERT(std::fabs(f->weights[0] - 0.85f) < 0.01f);
 
     ASSERT(raw_mono::find_filter("nonexistent") == nullptr);
 }
@@ -1922,8 +1922,8 @@ static void test_colour_filter_real_file_red()
     for (float v : buf.data)
         ASSERT(v >= 0.0f);
 
-    // White level should be scaled by max red weight (2.0).
-    ASSERT(std::fabs(buf.white_level - pre_wl * 2.0f) < 0.01f);
+    // White level should be scaled by max red weight (0.85).
+    ASSERT(std::fabs(buf.white_level - pre_wl * 0.85f) < 0.01f);
 }
 
 static void test_bayer_to_mono_real_file()

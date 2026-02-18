@@ -10,14 +10,19 @@
 
 #include <libraw/libraw.h>
 
+#include "filtered_libraw.h"
 #include "amaze_demosaic.h"
 #include "ahd_demosaic.h"
 
 namespace raw_mono {
 
-AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation)
+AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation,
+                              const float* filter_weights)
 {
-    LibRaw raw;
+    FilteredLibRaw raw;
+
+    if (filter_weights)
+        raw.enable_color_filter(filter_weights);
 
     int err = raw.open_file(raw_path);
     if (err != LIBRAW_SUCCESS)
@@ -253,15 +258,11 @@ AmazeRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level, cam_xyz);
 
-    // Convert float RGB → uint16 RGB (AmazeRgbImage format)
+    // AHD now operates in uint16 internally and outputs [0, 65535] directly
     AmazeRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
-    rgb.data.resize(result.rgb.size());
-    const float scale = 65535.0f / buf.white_level;
-    for (size_t i = 0; i < result.rgb.size(); ++i)
-        rgb.data[i] = static_cast<uint16_t>(
-            std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
+    rgb.data = std::move(result.rgb);
     return rgb;
 }
 

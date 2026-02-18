@@ -81,14 +81,19 @@ static void build_tone_lut(float* lut, int size,
             y = std::pow(y, 1.0f / tc.gamma);
 
         // Apply additional contrast (centred S-curve via sigmoid)
+        // contrast > 0: S-curve (increase contrast, like N+ development)
+        // contrast < 0: inverse S-curve (decrease contrast, like N-)
         if (contrast != 0.0f) {
-            float k = contrast * 5.0f;
-            // Sigmoid centred at 0.5
+            float k = std::abs(contrast) * 5.0f;
+            // Compute S-curve using |k| (always a contrast increase)
             float s = 1.0f / (1.0f + std::exp(-k * (y - 0.5f)));
-            // Renormalise: sigmoid(0) and sigmoid(1) aren't exactly 0 and 1
             float s0 = 1.0f / (1.0f + std::exp(-k * (0.0f - 0.5f)));
             float s1 = 1.0f / (1.0f + std::exp(-k * (1.0f - 0.5f)));
-            y = (s - s0) / (s1 - s0);
+            float y_scurve = (s - s0) / (s1 - s0);
+            if (contrast > 0.0f)
+                y = y_scurve;                // S-curve: increase contrast
+            else
+                y = y + (y - y_scurve);      // mirror across identity: decrease
         }
 
         // Apply black/white point mapping
