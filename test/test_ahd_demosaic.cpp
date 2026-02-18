@@ -287,7 +287,8 @@ void test_zero_input()
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/bayer_to_mono.h"
-#include "raw_mono/amaze_desat.h"
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/libraw_desat.h"
 
 // Test 10: Native AHD produces valid output on real data
 void test_native_ahd_valid()
@@ -327,8 +328,8 @@ void test_native_ahd_vs_libraw()
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level, img.cam_xyz);
 
-    // LibRaw AHD
-    auto libraw_rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
+    // LibRaw demosaic
+    auto libraw_rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
 
     ASSERT(native.width == libraw_rgb.width);
     ASSERT(native.height == libraw_rgb.height);
@@ -396,7 +397,7 @@ void test_ahd_smoother_than_amaze()
 
     // Measure high-frequency energy (sum of squared Laplacian)
     // over green channel in interior
-    auto laplacian_energy = [](const raw_mono::AmazeRgbImage& rgb) -> double {
+    auto laplacian_energy = [](const raw_mono::DemosaicRgbImage& rgb) -> double {
         double energy = 0.0;
         int count = 0;
         for (int r = 20; r < rgb.height - 20; r += 3) {

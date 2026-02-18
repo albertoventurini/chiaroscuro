@@ -13,9 +13,10 @@
 #include "raw_mono/freq_fusion.h"
 #include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
-#include "raw_mono/amaze_desat.h"
-#include "raw_mono/amaze_hybrid.h"
-#include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/libraw_desat.h"
+#include "raw_mono/libraw_hybrid.h"
+#include "raw_mono/libraw_hybrid_wavelet.h"
 
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
@@ -112,26 +113,25 @@ int run_pipeline(const Options& opts)
 
     // ── Pipeline ──
 
-    // AHD + desaturation: completely separate code path — LibRaw handles
+    // LibRaw desaturation: completely separate code path — LibRaw handles
     // black sub, WB, demosaic internally; we just desaturate the RGB output.
-    // (LibRaw 0.21 falls back to AHD when AMaZE quality=10 is requested.)
-    if (opts.fusion == Options::FusionMode::ahd) {
+    if (opts.fusion == Options::FusionMode::libraw) {
         raw_mono::MonoImage mono;
         try {
-            mono = raw_mono::amaze_desaturate(opts.input_path);
+            mono = raw_mono::libraw_desaturate(opts.input_path);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
         }
 
         if (opts.verbose) {
-            std::printf("  Fusion:     ahd (AHD demosaic + Rec.709 desaturation)\n");
+            std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
             std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
                         mono.width, mono.height, opts.output_bits,
                         opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
         }
 
-        // Capture sharpening (AMaZE path)
+        // Capture sharpening (LibRaw path)
         if (opts.sharpen) {
             raw_mono::CaptureSharpParams sp;
             sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : 0.5f;
@@ -143,7 +143,7 @@ int run_pipeline(const Options& opts)
             sp.iso             = img.iso;
             sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
             if (opts.sharpen_sigma <= 0.0f && opts.verbose)
-                std::printf("  Auto-radius: N/A for AMaZE mode, using default 0.5\n");
+                std::printf("  Auto-radius: N/A for LibRaw mode, using default 0.5\n");
             if (!opts.quiet)
                 std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
                             sp.sigma, sp.iterations, sp.damping,
@@ -290,11 +290,11 @@ int run_pipeline(const Options& opts)
 
     // Apply colour filter in the Bayer domain.
     // LibRaw hybrid modes skip this: they keep buf unfiltered so the direct
-    // readout and AMaZE reference compute the same (neutral) luminance map,
+    // readout and LibRaw reference compute the same (neutral) luminance map,
     // producing a small, clean diff.  The filter effect is applied post-demosaic
-    // as desaturation weights on the AMaZE RGB.
-    bool is_libraw_hybrid = (opts.fusion == Options::FusionMode::ahd_hybrid_wavelet
-                          || opts.fusion == Options::FusionMode::ahd_hybrid);
+    // as desaturation weights on the LibRaw RGB.
+    bool is_libraw_hybrid = (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
+                          || opts.fusion == Options::FusionMode::libraw_hybrid);
     if (!is_libraw_hybrid)
         raw_mono::apply_colour_filter(buf, filter_weights);
 
@@ -318,7 +318,7 @@ int run_pipeline(const Options& opts)
                               || opts.fusion == Options::FusionMode::frequency
                               || opts.fusion == Options::FusionMode::residual
                               || opts.fusion == Options::FusionMode::direct_notch
-                              || opts.fusion == Options::FusionMode::ahd_hybrid_wavelet
+                              || opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::amaze_native_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::amaze_native_hybrid
                               || opts.fusion == Options::FusionMode::native)) {
@@ -399,7 +399,7 @@ int run_pipeline(const Options& opts)
         desat_weights = filter_weights;  // {R, G, B} — first 3 elements
     }
 
-    if (opts.fusion == Options::FusionMode::ahd_hybrid_wavelet) {
+    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
         // Wire shared thresholds, noise profile, and channel weights
         // Note: opts is const, so we copy the params locally
         auto hwp = opts.hybrid_wavelet_params;
@@ -408,14 +408,14 @@ int run_pipeline(const Options& opts)
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
         try {
-            mono = raw_mono::amaze_hybrid_wavelet(opts.input_path, buf, hwp,
+            mono = raw_mono::libraw_hybrid_wavelet(opts.input_path, buf, hwp,
                                                    desat_weights);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
         }
         if (opts.verbose) {
-            std::printf("  Fusion:     ahd-hybrid-wavelet (strength=%.2f,"
+            std::printf("  Fusion:     libraw-hybrid-wavelet (strength=%.2f,"
                         " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
                         hwp.strength,
                         hwp.scale1_strength,
@@ -424,17 +424,17 @@ int run_pipeline(const Options& opts)
                         hwp.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
         }
-    } else if (opts.fusion == Options::FusionMode::ahd_hybrid) {
-        raw_mono::AmazeHybridParams hybrid_params;
+    } else if (opts.fusion == Options::FusionMode::libraw_hybrid) {
+        raw_mono::HybridParams hybrid_params;
         try {
-            mono = raw_mono::amaze_hybrid(opts.input_path, buf, hybrid_params,
+            mono = raw_mono::libraw_hybrid(opts.input_path, buf, hybrid_params,
                                            desat_weights);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
         }
         if (opts.verbose) {
-            std::printf("  Fusion:     ahd-hybrid (AHD base + genuine detail)\n");
+            std::printf("  Fusion:     libraw-hybrid (LibRaw base + genuine detail)\n");
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native_hybrid_wavelet) {
         auto hwp = opts.hybrid_wavelet_params;
@@ -444,7 +444,7 @@ int run_pipeline(const Options& opts)
             hwp.noise_aware = &noise_aware;
         auto rgb = raw_mono::amaze_demosaic_native(buf);
         raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
-        mono = raw_mono::amaze_hybrid_wavelet_from_rgb(rgb, buf, hwp);
+        mono = raw_mono::hybrid_wavelet_from_rgb(rgb, buf, hwp);
 
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native-hybrid-wavelet (strength=%.2f,"
@@ -457,10 +457,10 @@ int run_pipeline(const Options& opts)
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native_hybrid) {
-        raw_mono::AmazeHybridParams hp;
+        raw_mono::HybridParams hp;
         auto rgb = raw_mono::amaze_demosaic_native(buf);
         raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
-        mono = raw_mono::amaze_hybrid_from_rgb(rgb, buf, hp);
+        mono = raw_mono::hybrid_from_rgb(rgb, buf, hp);
 
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native-hybrid (AMaZE native + genuine detail)\n");
@@ -468,7 +468,7 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
         auto rgb = raw_mono::amaze_demosaic_native(buf);
         raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
-        mono = raw_mono::amaze_desaturate_rgb(rgb);
+        mono = raw_mono::desaturate_rgb(rgb);
 
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
@@ -482,7 +482,7 @@ int run_pipeline(const Options& opts)
 
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
-        mono = raw_mono::amaze_hybrid_wavelet_from_rgb(rgb, buf, hwp);
+        mono = raw_mono::hybrid_wavelet_from_rgb(rgb, buf, hwp);
 
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native-hybrid-wavelet (strength=%.2f,"
@@ -495,10 +495,10 @@ int run_pipeline(const Options& opts)
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::ahd_native_hybrid) {
-        raw_mono::AmazeHybridParams hp;
+        raw_mono::HybridParams hp;
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
-        mono = raw_mono::amaze_hybrid_from_rgb(rgb, buf, hp);
+        mono = raw_mono::hybrid_from_rgb(rgb, buf, hp);
 
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native-hybrid (AHD native + genuine detail)\n");
@@ -506,7 +506,7 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::ahd_native) {
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
-        mono = raw_mono::amaze_desaturate_rgb(rgb);
+        mono = raw_mono::desaturate_rgb(rgb);
 
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");

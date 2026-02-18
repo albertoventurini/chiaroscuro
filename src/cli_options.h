@@ -6,7 +6,7 @@
 #include "raw_mono/freq_fusion.h"
 #include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
-#include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/libraw_hybrid_wavelet.h"
 #include "raw_mono/native_demosaic.h"
 #include "raw_mono/denoise.h"
 
@@ -32,15 +32,15 @@ struct Options {
     // Fusion mode
     enum class FusionMode {
         direct, adaptive, frequency, residual, direct_notch,
-        // LibRaw AHD (was mislabelled "AMaZE"; LibRaw 0.21 falls back to AHD)
-        ahd, ahd_hybrid, ahd_hybrid_wavelet,
+        // LibRaw demosaic (delegates to LibRaw's internal algorithm)
+        libraw, libraw_hybrid, libraw_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
         amaze_native, amaze_native_hybrid, amaze_native_hybrid_wavelet,
         // Native AHD (buffer-based, smooth base for hybrid-wavelet)
         ahd_native, ahd_native_hybrid, ahd_native_hybrid_wavelet,
         native
     };
-    FusionMode fusion         = FusionMode::ahd_hybrid_wavelet;
+    FusionMode fusion         = FusionMode::libraw_hybrid_wavelet;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
     raw_mono::ResidualFusionParams residual_params;

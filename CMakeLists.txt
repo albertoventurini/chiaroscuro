@@ -37,9 +37,10 @@ add_executable(raw-mono
     src/residual_fusion.cpp
     src/direct_notch_fusion.cpp
     src/native_demosaic.cpp
-    src/amaze_desat.cpp
-    src/amaze_hybrid.cpp
-    src/amaze_hybrid_wavelet.cpp
+    src/demosaic_common.cpp
+    src/libraw_desat.cpp
+    src/libraw_hybrid.cpp
+    src/libraw_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/denoise.cpp
@@ -298,13 +299,14 @@ endif()
 
 add_test(NAME direct_notch_fusion COMMAND test_direct_notch_fusion)
 
-add_executable(test_amaze_hybrid
-    test/test_amaze_hybrid.cpp
-    src/amaze_desat.cpp
+add_executable(test_libraw_hybrid
+    test/test_libraw_hybrid.cpp
+    src/demosaic_common.cpp
+    src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
-    src/amaze_hybrid.cpp
-    src/amaze_hybrid_wavelet.cpp
+    src/libraw_hybrid.cpp
+    src/libraw_hybrid_wavelet.cpp
     src/wavelet_utils.cpp
     src/raw_import.cpp
     src/pipeline.cpp
@@ -312,22 +314,22 @@ add_executable(test_amaze_hybrid
     src/noise_profile.cpp
 )
 
-target_include_directories(test_amaze_hybrid PRIVATE
+target_include_directories(test_libraw_hybrid PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src
 )
 
-target_link_libraries(test_amaze_hybrid PRIVATE
+target_link_libraries(test_libraw_hybrid PRIVATE
     PkgConfig::LIBRAW
 )
 
 if(TEST_RAW_FILE)
-    target_compile_definitions(test_amaze_hybrid PRIVATE
+    target_compile_definitions(test_libraw_hybrid PRIVATE
         TEST_RAW_FILE="${TEST_RAW_FILE}"
     )
 endif()
 
-add_test(NAME amaze_hybrid COMMAND test_amaze_hybrid)
+add_test(NAME libraw_hybrid COMMAND test_libraw_hybrid)
 
 add_executable(test_denoise
     test/test_denoise.cpp
@@ -440,9 +442,8 @@ add_executable(test_amaze_demosaic
     test/test_amaze_demosaic.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
-    src/amaze_desat.cpp
-    src/amaze_hybrid.cpp
-    src/amaze_hybrid_wavelet.cpp
+    src/demosaic_common.cpp
+    src/libraw_desat.cpp
     src/wavelet_utils.cpp
     src/raw_import.cpp
     src/pipeline.cpp
@@ -475,10 +476,8 @@ add_executable(test_ahd_demosaic
     test/test_ahd_demosaic.cpp
     src/ahd_demosaic.cpp
     src/amaze_demosaic.cpp
-    src/amaze_desat.cpp
-    src/amaze_hybrid.cpp
-    src/amaze_hybrid_wavelet.cpp
-    src/wavelet_utils.cpp
+    src/demosaic_common.cpp
+    src/libraw_desat.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp

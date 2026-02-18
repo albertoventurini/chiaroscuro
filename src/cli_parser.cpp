@@ -91,12 +91,12 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
-"  --fusion <mode>              Bayer-to-mono: ahd-hybrid-wavelet (default) |\n"
+"  --fusion <mode>              Bayer-to-mono: libraw-hybrid-wavelet (default) |\n"
 "                               ahd-native-hybrid-wavelet | ahd-native |\n"
 "                               ahd-native-hybrid | amaze-native-hybrid-wavelet |\n"
 "                               amaze-native | amaze-native-hybrid | native |\n"
 "                               adaptive | direct | frequency | residual |\n"
-"                               direct-notch | ahd | ahd-hybrid\n"
+"                               direct-notch | libraw | libraw-hybrid\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
@@ -324,12 +324,12 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::residual;
             else if (std::strcmp(val, "direct-notch") == 0)
                 opts.fusion = Options::FusionMode::direct_notch;
-            else if (std::strcmp(val, "ahd") == 0)
-                opts.fusion = Options::FusionMode::ahd;
-            else if (std::strcmp(val, "ahd-hybrid") == 0)
-                opts.fusion = Options::FusionMode::ahd_hybrid;
-            else if (std::strcmp(val, "ahd-hybrid-wavelet") == 0)
-                opts.fusion = Options::FusionMode::ahd_hybrid_wavelet;
+            else if (std::strcmp(val, "libraw") == 0)
+                opts.fusion = Options::FusionMode::libraw;
+            else if (std::strcmp(val, "libraw-hybrid") == 0)
+                opts.fusion = Options::FusionMode::libraw_hybrid;
+            else if (std::strcmp(val, "libraw-hybrid-wavelet") == 0)
+                opts.fusion = Options::FusionMode::libraw_hybrid_wavelet;
             else if (std::strcmp(val, "amaze-native") == 0)
                 opts.fusion = Options::FusionMode::amaze_native;
             else if (std::strcmp(val, "amaze-native-hybrid") == 0)
@@ -347,7 +347,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
                              " (use: adaptive, direct, frequency, residual, direct-notch,"
-                             " ahd, ahd-hybrid, ahd-hybrid-wavelet,"
+                             " libraw, libraw-hybrid, libraw-hybrid-wavelet,"
                              " amaze-native, amaze-native-hybrid, amaze-native-hybrid-wavelet,"
                              " ahd-native, ahd-native-hybrid, ahd-native-hybrid-wavelet,"
                              " native).\n", val);

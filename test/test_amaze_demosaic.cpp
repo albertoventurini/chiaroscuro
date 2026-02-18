@@ -306,9 +306,8 @@ void test_cfa_phase()
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/bayer_to_mono.h"
-#include "raw_mono/amaze_desat.h"
-#include "raw_mono/amaze_hybrid.h"
-#include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/libraw_desat.h"
 
 // Test 10: Native AMaZE vs LibRaw AMaZE comparison
 void test_native_vs_libraw()
@@ -325,8 +324,8 @@ void test_native_vs_libraw()
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level);
 
-    // LibRaw AMaZE
-    auto libraw_rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
+    // LibRaw demosaic
+    auto libraw_rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
 
     ASSERT(native.width == libraw_rgb.width);
     ASSERT(native.height == libraw_rgb.height);
@@ -438,17 +437,17 @@ void test_native_amaze_desaturate()
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level);
 
-    // Convert to AmazeRgbImage format for desaturation
-    raw_mono::AmazeRgbImage amaze_rgb;
-    amaze_rgb.width = rgb.width;
-    amaze_rgb.height = rgb.height;
-    amaze_rgb.data.resize(rgb.rgb.size());
+    // Convert to DemosaicRgbImage format for desaturation
+    raw_mono::DemosaicRgbImage demosaic_rgb;
+    demosaic_rgb.width = rgb.width;
+    demosaic_rgb.height = rgb.height;
+    demosaic_rgb.data.resize(rgb.rgb.size());
     float scale = 65535.0f / buf.white_level;
     for (size_t i = 0; i < rgb.rgb.size(); ++i)
-        amaze_rgb.data[i] = static_cast<uint16_t>(
+        demosaic_rgb.data[i] = static_cast<uint16_t>(
             std::clamp(std::roundf(rgb.rgb[i] * scale), 0.0f, 65535.0f));
 
-    auto mono = raw_mono::amaze_desaturate_rgb(amaze_rgb);
+    auto mono = raw_mono::desaturate_rgb(demosaic_rgb);
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
     ASSERT(static_cast<int>(mono.data.size()) == buf.width * buf.height);

@@ -5,9 +5,10 @@
 #include <stdexcept>
 #include <vector>
 
-#include "raw_mono/amaze_desat.h"
-#include "raw_mono/amaze_hybrid.h"
-#include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/libraw_desat.h"
+#include "raw_mono/libraw_hybrid.h"
+#include "raw_mono/libraw_hybrid_wavelet.h"
 
 // =========================================================================
 // Helpers
@@ -47,14 +48,14 @@ static int tests_passed = 0;
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/filters.h"
 
-// Test 1: amaze_demosaic() + amaze_desaturate_rgb() matches amaze_desaturate()
+// Test 1: libraw_demosaic() + desaturate_rgb() matches libraw_desaturate()
 // Factored API must produce identical output to monolithic function.
 static void test_factored_api_matches_monolithic()
 {
-    auto mono_direct = raw_mono::amaze_desaturate(TEST_RAW_FILE, true);
+    auto mono_direct = raw_mono::libraw_desaturate(TEST_RAW_FILE, true);
 
-    auto rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
-    auto mono_factored = raw_mono::amaze_desaturate_rgb(rgb);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto mono_factored = raw_mono::desaturate_rgb(rgb);
 
     ASSERT(mono_direct.width == mono_factored.width);
     ASSERT(mono_direct.height == mono_factored.height);
@@ -69,17 +70,17 @@ static void test_factored_api_matches_monolithic()
     ASSERT(max_err < 0.01f);
 }
 
-// Test 2: amaze_desaturate_rgb weight normalisation --
+// Test 2: desaturate_rgb weight normalisation --
 // proportional weights {2,1,0.5} and {4,2,1} produce identical output.
 static void test_desaturate_rgb_weight_normalisation()
 {
-    auto rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
 
     float w1[3] = {2.0f, 1.0f, 0.5f};
     float w2[3] = {4.0f, 2.0f, 1.0f};
 
-    auto a = raw_mono::amaze_desaturate_rgb(rgb, w1);
-    auto b = raw_mono::amaze_desaturate_rgb(rgb, w2);
+    auto a = raw_mono::desaturate_rgb(rgb, w1);
+    auto b = raw_mono::desaturate_rgb(rgb, w2);
 
     ASSERT(a.width == b.width);
     ASSERT(a.height == b.height);
@@ -96,7 +97,7 @@ static void test_desaturate_rgb_weight_normalisation()
 // Test 3: Gain map for neutral filter is unity -- all values exactly 1.0.
 static void test_gain_map_neutral_is_unity()
 {
-    auto rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
 
     float neutral[3] = {1.0f, 1.0f, 1.0f};
     auto gain = raw_mono::compute_colour_gain_map(rgb, neutral);
@@ -112,7 +113,7 @@ static void test_gain_map_neutral_is_unity()
 // mean ~1.0, min < 0.5, max > 1.5.
 static void test_gain_map_red_filter_range()
 {
-    auto rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
 
     float red[3] = {2.0f, 0.7f, 0.25f};
     auto gain = raw_mono::compute_colour_gain_map(rgb, red);
@@ -151,7 +152,7 @@ static void test_hybrid_wavelet_neutral_identity()
     // No Bayer filter applied (neutral is identity)
 
     raw_mono::HybridWaveletParams params;
-    auto mono_none = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params);
+    auto mono_none = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf, params);
 
     // Now with explicit neutral Bayer filter (should be a no-op)
     auto img2 = raw_mono::load_raw(TEST_RAW_FILE);
@@ -160,7 +161,7 @@ static void test_hybrid_wavelet_neutral_identity()
     raw_mono::normalise_channels(buf2, img2.cam_mul);
     raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
 
-    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf2, params);
+    auto mono_neutral = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf2, params);
 
     ASSERT(mono_none.width == mono_neutral.width);
     ASSERT(mono_none.height == mono_neutral.height);
@@ -187,7 +188,7 @@ static void test_hybrid_wavelet_red_filter_valid()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
     raw_mono::HybridWaveletParams params;
-    auto mono = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params,
+    auto mono = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf, params,
                                                 raw_mono::filter_red.weights);
 
     ASSERT(mono.width == buf.width);
@@ -208,7 +209,7 @@ static void test_hybrid_wavelet_red_filter_valid()
     raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
 
     raw_mono::HybridWaveletParams params2;
-    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf2, params2);
+    auto mono_neutral = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf2, params2);
 
     double sum_diff = 0.0;
     for (size_t i = 0; i < mono.data.size(); ++i)
@@ -238,26 +239,26 @@ static void test_neutral_diff_smaller_than_filtered()
     raw_mono::apply_colour_filter(buf_filtered, raw_mono::filter_red.weights);
     auto direct_filtered = raw_mono::bayer_to_mono(buf_filtered, 0.0f);
 
-    // AMaZE: equal-weight for neutral, red-weight for filtered
-    auto rgb = raw_mono::amaze_demosaic(TEST_RAW_FILE, true);
+    // LibRaw ref: equal-weight for neutral, red-weight for filtered
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
     float equal[3] = {1.0f, 1.0f, 1.0f};
-    auto amaze_equal = raw_mono::amaze_desaturate_rgb(rgb, equal);
-    auto amaze_red = raw_mono::amaze_desaturate_rgb(rgb, raw_mono::filter_red.weights);
+    auto ref_equal = raw_mono::desaturate_rgb(rgb, equal);
+    auto ref_red = raw_mono::desaturate_rgb(rgb, raw_mono::filter_red.weights);
 
-    ASSERT(direct_neutral.width == amaze_equal.width);
+    ASSERT(direct_neutral.width == ref_equal.width);
 
     float inv_dn = 1.0f / direct_neutral.white_level;
-    float inv_ae = 1.0f / amaze_equal.white_level;
+    float inv_ae = 1.0f / ref_equal.white_level;
     float inv_df = 1.0f / direct_filtered.white_level;
-    float inv_ar = 1.0f / amaze_red.white_level;
+    float inv_ar = 1.0f / ref_red.white_level;
 
     double sum_neutral_diff = 0.0, sum_filtered_diff = 0.0;
     size_t n = direct_neutral.data.size();
     for (size_t i = 0; i < n; ++i) {
         sum_neutral_diff  += std::fabs(direct_neutral.data[i] * inv_dn
-                                       - amaze_equal.data[i] * inv_ae);
+                                       - ref_equal.data[i] * inv_ae);
         sum_filtered_diff += std::fabs(direct_filtered.data[i] * inv_df
-                                       - amaze_red.data[i] * inv_ar);
+                                       - ref_red.data[i] * inv_ar);
     }
 
     double mean_neutral = sum_neutral_diff / n;
@@ -277,7 +278,7 @@ static void test_neutral_diff_smaller_than_filtered()
 int main()
 {
 #ifdef TEST_RAW_FILE
-    std::printf("Integration tests -- amaze hybrid (file: %s):\n", TEST_RAW_FILE);
+    std::printf("Integration tests -- libraw hybrid (file: %s):\n", TEST_RAW_FILE);
     RUN_TEST(test_factored_api_matches_monolithic);
     RUN_TEST(test_desaturate_rgb_weight_normalisation);
     RUN_TEST(test_gain_map_neutral_is_unity);

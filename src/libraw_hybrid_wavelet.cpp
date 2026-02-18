@@ -1,18 +1,19 @@
-#include "raw_mono/amaze_hybrid_wavelet.h"
+#include "raw_mono/libraw_hybrid_wavelet.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <vector>
 
-#include "raw_mono/amaze_desat.h"
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/libraw_desat.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/pipeline.h"
 #include "wavelet_utils.h"
 
 namespace raw_mono {
 
-MonoImage amaze_hybrid_wavelet_from_rgb(const AmazeRgbImage& rgb,
+MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
                                          const ProcessingBuffer& buf,
                                          const HybridWaveletParams& params,
                                          const float* filter_weights)
@@ -20,27 +21,27 @@ MonoImage amaze_hybrid_wavelet_from_rgb(const AmazeRgbImage& rgb,
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)
     auto direct = bayer_to_mono(buf, /*strength=*/0.0f);
 
-    // 2. Desaturate AMaZE RGB — always Rec.709 (neutral, clean)
-    auto amaze = amaze_desaturate_rgb(rgb);
+    // 2. Desaturate demosaiced RGB — always Rec.709 (neutral, clean)
+    auto ref = desaturate_rgb(rgb);
 
     // 3. Verify dimensions match
-    assert(direct.width == amaze.width);
-    assert(direct.height == amaze.height);
+    assert(direct.width == ref.width);
+    assert(direct.height == ref.height);
 
     const int W = direct.width;
     const int H = direct.height;
     const size_t N = static_cast<size_t>(W) * H;
 
     const float inv_direct_wl = 1.0f / direct.white_level;
-    const float inv_amaze_wl  = 1.0f / amaze.white_level;
+    const float inv_ref_wl  = 1.0f / ref.white_level;
 
-    // 4. Normalise and compute diff = direct_norm - amaze_norm
+    // 4. Normalise and compute diff = direct_norm - ref_norm
     //    Both are neutral/unfiltered, so the diff is small and captures only
-    //    genuine detail that AMaZE lost during interpolation.
+    //    genuine detail that the demosaic ref lost during interpolation.
     //    Reuse direct.data as the diff/smooth buffer.
     std::vector<float>& smooth = direct.data;
     for (size_t i = 0; i < N; ++i)
-        smooth[i] = smooth[i] * inv_direct_wl - amaze.data[i] * inv_amaze_wl;
+        smooth[i] = smooth[i] * inv_direct_wl - ref.data[i] * inv_ref_wl;
 
     // 5. Compute alpha map from buf (colour-strength)
     std::vector<float> alpha(N);
@@ -105,7 +106,7 @@ MonoImage amaze_hybrid_wavelet_from_rgb(const AmazeRgbImage& rgb,
         }
     }
 
-    // 8. Reconstruct: result = (amaze_norm + strength * recovered) * wl
+    // 8. Reconstruct: result = (ref_norm + strength * recovered) * wl
     const float wl = direct.white_level;
     const float strength = params.strength;
 
@@ -116,11 +117,11 @@ MonoImage amaze_hybrid_wavelet_from_rgb(const AmazeRgbImage& rgb,
     result.data.resize(N);
 
     for (size_t i = 0; i < N; ++i) {
-        float val = (amaze.data[i] * inv_amaze_wl + strength * recovered[i]) * wl;
+        float val = (ref.data[i] * inv_ref_wl + strength * recovered[i]) * wl;
         result.data[i] = std::clamp(val, 0.0f, wl);
     }
 
-    // 9. Apply colour filter as a smooth gain map from AMaZE RGB.
+    // 9. Apply colour filter as a smooth gain map from demosaiced RGB.
     //    The gain map captures per-pixel colour-dependent brightness without
     //    introducing channel noise — it's a smooth spatial adjustment.
     if (filter_weights) {
@@ -132,13 +133,13 @@ MonoImage amaze_hybrid_wavelet_from_rgb(const AmazeRgbImage& rgb,
     return result;
 }
 
-MonoImage amaze_hybrid_wavelet(const char* raw_path,
+MonoImage libraw_hybrid_wavelet(const char* raw_path,
                                const ProcessingBuffer& buf,
                                const HybridWaveletParams& params,
                                const float* filter_weights)
 {
-    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true);
-    return amaze_hybrid_wavelet_from_rgb(rgb, buf, params, filter_weights);
+    auto rgb = libraw_demosaic(raw_path, /*preserve_orientation=*/true);
+    return hybrid_wavelet_from_rgb(rgb, buf, params, filter_weights);
 }
 
 } // namespace raw_mono

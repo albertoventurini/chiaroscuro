@@ -1,80 +1,17 @@
-#include "raw_mono/amaze_desat.h"
+#include "raw_mono/demosaic_common.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <stdexcept>
-#include <string>
 #include <vector>
-
-#include <libraw/libraw.h>
 
 #include "amaze_demosaic.h"
 #include "ahd_demosaic.h"
 
 namespace raw_mono {
 
-AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation)
-{
-    LibRaw raw;
+// --- 3×3 matrix helpers ---
 
-    int err = raw.open_file(raw_path);
-    if (err != LIBRAW_SUCCESS)
-        throw std::runtime_error(std::string("AMaZE: cannot open '") +
-                                 raw_path + "': " + libraw_strerror(err));
-
-    // Configure for AMaZE demosaic, linear output, camera WB
-    auto& p = raw.imgdata.params;
-    if (preserve_orientation)
-        p.user_flip = 0;              // no EXIF rotation — match raw sensor dims
-    p.user_qual      = 10;        // AMaZE
-    p.output_color   = 1;         // sRGB colour space
-    p.use_camera_wb  = 1;         // camera white balance
-    p.no_auto_bright = 1;         // no auto-brightness
-    p.gamm[0]        = 1.0;       // linear gamma (power)
-    p.gamm[1]        = 1.0;       // linear gamma (toe slope)
-    p.output_bps     = 16;        // 16-bit for precision
-    p.no_auto_scale  = 0;         // auto-scale to full 16-bit range
-    p.fbdd_noiserd   = 0;         // no noise reduction
-
-    err = raw.unpack();
-    if (err != LIBRAW_SUCCESS)
-        throw std::runtime_error(std::string("AMaZE: unpack failed: ") +
-                                 libraw_strerror(err));
-
-    err = raw.dcraw_process();
-    if (err != LIBRAW_SUCCESS)
-        throw std::runtime_error(std::string("AMaZE: dcraw_process failed: ") +
-                                 libraw_strerror(err));
-
-    // Get the processed RGB image
-    libraw_processed_image_t* img = raw.dcraw_make_mem_image(&err);
-    if (!img || err != LIBRAW_SUCCESS)
-        throw std::runtime_error(std::string("AMaZE: make_mem_image failed: ") +
-                                 libraw_strerror(err));
-
-    if (img->type != LIBRAW_IMAGE_BITMAP || img->colors != 3 || img->bits != 16) {
-        LibRaw::dcraw_clear_mem(img);
-        throw std::runtime_error("AMaZE: unexpected image format from LibRaw");
-    }
-
-    AmazeRgbImage result;
-    result.width  = img->width;
-    result.height = img->height;
-    const size_t n = static_cast<size_t>(result.width) * result.height * 3;
-    result.data.resize(n);
-    std::memcpy(result.data.data(), img->data, n * sizeof(uint16_t));
-
-    LibRaw::dcraw_clear_mem(img);
-    raw.recycle();
-
-    return result;
-}
-
-// --- 3×3 matrix helpers (column-major not needed, all row-major) ---
-
-// Invert a 3×3 matrix using Cramer's rule.  Returns false if singular.
 static bool invert3x3(const float m[3][3], float inv[3][3])
 {
     float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
@@ -94,7 +31,6 @@ static bool invert3x3(const float m[3][3], float inv[3][3])
     return true;
 }
 
-// C = A × B  (3×3)
 static void mul3x3(const float a[3][3], const float b[3][3], float c[3][3])
 {
     for (int i = 0; i < 3; ++i)
@@ -102,10 +38,11 @@ static void mul3x3(const float a[3][3], const float b[3][3], float c[3][3])
             c[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
 }
 
-void apply_camera_to_srgb(AmazeRgbImage& rgb, const float cam_xyz[4][3])
+// --- Shared demosaic utilities ---
+
+void apply_camera_to_srgb(DemosaicRgbImage& rgb, const float cam_xyz[4][3])
 {
     // cam_xyz is 4×3, rows = R,G,B,G2 camera channels.
-    // Extract top 3×3: XYZ-from-Camera^-1 = Camera-from-XYZ ... no:
     // cam_xyz maps XYZ→Camera.  We need Camera→XYZ, so invert 3×3.
     float xyz_from_cam[3][3];
     {
@@ -154,15 +91,15 @@ void apply_camera_to_srgb(AmazeRgbImage& rgb, const float cam_xyz[4][3])
     }
 }
 
-AmazeRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
+DemosaicRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
 {
     auto result = amaze_demosaic_buffer(
         buf.data.data(), buf.width, buf.height,
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level);
 
-    // Convert float RGB → uint16 RGB (AmazeRgbImage format)
-    AmazeRgbImage rgb;
+    // Convert float RGB → uint16 RGB (DemosaicRgbImage format)
+    DemosaicRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
     rgb.data.resize(result.rgb.size());
@@ -173,8 +110,8 @@ AmazeRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
     return rgb;
 }
 
-MonoImage amaze_desaturate_rgb(const AmazeRgbImage& rgb,
-                                const float* channel_weights)
+MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
+                         const float* channel_weights)
 {
     // Default: Rec.709 luminance weights
     float wr = 0.2126f, wg = 0.7152f, wb = 0.0722f;
@@ -210,7 +147,7 @@ MonoImage amaze_desaturate_rgb(const AmazeRgbImage& rgb,
 }
 
 std::vector<float> compute_colour_gain_map(
-    const AmazeRgbImage& rgb,
+    const DemosaicRgbImage& rgb,
     const float filter_weights[3],
     float epsilon)
 {
@@ -248,8 +185,8 @@ std::vector<float> compute_colour_gain_map(
     return gain;
 }
 
-AmazeRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
-                                   const float cam_xyz[4][3])
+DemosaicRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
+                                     const float cam_xyz[4][3])
 {
     auto result = ahd_demosaic_buffer(
         buf.data.data(), buf.width, buf.height,
@@ -257,17 +194,11 @@ AmazeRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
         buf.white_level, cam_xyz);
 
     // AHD now operates in uint16 internally and outputs [0, 65535] directly
-    AmazeRgbImage rgb;
+    DemosaicRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
     rgb.data = std::move(result.rgb);
     return rgb;
-}
-
-MonoImage amaze_desaturate(const char* raw_path, bool preserve_orientation)
-{
-    auto rgb = amaze_demosaic(raw_path, preserve_orientation);
-    return amaze_desaturate_rgb(rgb);
 }
 
 } // namespace raw_mono

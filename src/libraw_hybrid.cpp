@@ -1,43 +1,44 @@
-#include "raw_mono/amaze_hybrid.h"
+#include "raw_mono/libraw_hybrid.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <vector>
 
-#include "raw_mono/amaze_desat.h"
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/libraw_desat.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/pipeline.h"
 #include "wavelet_utils.h"
 
 namespace raw_mono {
 
-MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
+MonoImage hybrid_from_rgb(const DemosaicRgbImage& rgb,
                                  const ProcessingBuffer& buf,
-                                 const AmazeHybridParams& params,
+                                 const HybridParams& params,
                                  const float* filter_weights)
 {
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)
     auto direct = bayer_to_mono(buf, /*strength=*/0.0f);
 
-    // 2. Desaturate AMaZE RGB — always Rec.709 (neutral, clean)
-    auto amaze = amaze_desaturate_rgb(rgb);
+    // 2. Desaturate demosaiced RGB — always Rec.709 (neutral, clean)
+    auto ref = desaturate_rgb(rgb);
 
     // 3. Verify dimensions match
-    assert(direct.width == amaze.width);
-    assert(direct.height == amaze.height);
+    assert(direct.width == ref.width);
+    assert(direct.height == ref.height);
 
     const int W = direct.width;
     const int H = direct.height;
     const size_t N = static_cast<size_t>(W) * H;
 
     const float inv_direct_wl = 1.0f / direct.white_level;
-    const float inv_amaze_wl  = 1.0f / amaze.white_level;
+    const float inv_ref_wl  = 1.0f / ref.white_level;
 
-    // 4. Normalise and compute diff = direct_norm - amaze_norm
+    // 4. Normalise and compute diff = direct_norm - ref_norm
     std::vector<float> diff(N);
     for (size_t i = 0; i < N; ++i)
-        diff[i] = direct.data[i] * inv_direct_wl - amaze.data[i] * inv_amaze_wl;
+        diff[i] = direct.data[i] * inv_direct_wl - ref.data[i] * inv_ref_wl;
 
     // 5. Notch-filter the diff: [1/4, 1/2, 1/4] separable lowpass.
     //    H(0) = 1 (passes DC / genuine detail), H(pi) = 0 (zeros CB component).
@@ -45,7 +46,7 @@ MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
     std::vector<float> tmp(N);
     detail::notch_filter_3tap(diff.data(), smoothed.data(), tmp.data(), W, H);
 
-    // 6. Reconstruct: result = (amaze_norm + smoothed_diff) * wl
+    // 6. Reconstruct: result = (ref_norm + smoothed_diff) * wl
     const float wl = direct.white_level;
 
     MonoImage result;
@@ -55,11 +56,11 @@ MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
     result.data.resize(N);
 
     for (size_t i = 0; i < N; ++i) {
-        float val = (amaze.data[i] * inv_amaze_wl + smoothed[i]) * wl;
+        float val = (ref.data[i] * inv_ref_wl + smoothed[i]) * wl;
         result.data[i] = std::clamp(val, 0.0f, wl);
     }
 
-    // 7. Apply colour filter as a smooth gain map from AMaZE RGB.
+    // 7. Apply colour filter as a smooth gain map from demosaiced RGB.
     if (filter_weights) {
         auto gain = compute_colour_gain_map(rgb, filter_weights);
         for (size_t i = 0; i < N; ++i)
@@ -69,13 +70,13 @@ MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
     return result;
 }
 
-MonoImage amaze_hybrid(const char* raw_path,
+MonoImage libraw_hybrid(const char* raw_path,
                        const ProcessingBuffer& buf,
-                       const AmazeHybridParams& params,
+                       const HybridParams& params,
                        const float* filter_weights)
 {
-    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true);
-    return amaze_hybrid_from_rgb(rgb, buf, params, filter_weights);
+    auto rgb = libraw_demosaic(raw_path, /*preserve_orientation=*/true);
+    return hybrid_from_rgb(rgb, buf, params, filter_weights);
 }
 
 } // namespace raw_mono
