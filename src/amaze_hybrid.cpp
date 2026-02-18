@@ -14,12 +14,13 @@ namespace raw_mono {
 
 MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
                                  const ProcessingBuffer& buf,
-                                 const AmazeHybridParams& params)
+                                 const AmazeHybridParams& params,
+                                 const float* filter_weights)
 {
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)
     auto direct = bayer_to_mono(buf, /*strength=*/0.0f);
 
-    // 2. Desaturate AMaZE RGB (Rec.709)
+    // 2. Desaturate AMaZE RGB — always Rec.709 (neutral, clean)
     auto amaze = amaze_desaturate_rgb(rgb);
 
     // 3. Verify dimensions match
@@ -44,18 +45,25 @@ MonoImage amaze_hybrid_from_rgb(const AmazeRgbImage& rgb,
     std::vector<float> tmp(N);
     detail::notch_filter_3tap(diff.data(), smoothed.data(), tmp.data(), W, H);
 
-    // 6. Reconstruct: result = (amaze_norm + smoothed_diff) * direct.white_level
-    //    Clamp to [0, direct.white_level].
+    // 6. Reconstruct: result = (amaze_norm + smoothed_diff) * wl
+    const float wl = direct.white_level;
+
     MonoImage result;
     result.width  = W;
     result.height = H;
-    result.white_level = direct.white_level;
+    result.white_level = wl;
     result.data.resize(N);
 
-    const float wl = direct.white_level;
     for (size_t i = 0; i < N; ++i) {
         float val = (amaze.data[i] * inv_amaze_wl + smoothed[i]) * wl;
         result.data[i] = std::clamp(val, 0.0f, wl);
+    }
+
+    // 7. Apply colour filter as a smooth gain map from AMaZE RGB.
+    if (filter_weights) {
+        auto gain = compute_colour_gain_map(rgb, filter_weights);
+        for (size_t i = 0; i < N; ++i)
+            result.data[i] = std::clamp(result.data[i] * gain[i], 0.0f, wl);
     }
 
     return result;
@@ -66,9 +74,8 @@ MonoImage amaze_hybrid(const char* raw_path,
                        const AmazeHybridParams& params,
                        const float* filter_weights)
 {
-    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true,
-                               filter_weights);
-    return amaze_hybrid_from_rgb(rgb, buf, params);
+    auto rgb = amaze_demosaic(raw_path, /*preserve_orientation=*/true);
+    return amaze_hybrid_from_rgb(rgb, buf, params, filter_weights);
 }
 
 } // namespace raw_mono

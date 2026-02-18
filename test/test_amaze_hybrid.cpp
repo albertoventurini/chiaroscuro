@@ -139,30 +139,34 @@ static void test_gain_map_red_filter_range()
     ASSERT(gmax > 1.5f);
 }
 
-// Test 5: Hybrid wavelet with neutral filter_weights produces output
-// identical to hybrid wavelet without filter_weights (nullptr).
-// Neutral callback applies weights [1,1,1,1] → no change to Bayer data.
+// Test 5: Hybrid wavelet with neutral Bayer filter + no desaturation weights
+// produces identical output to unfiltered Bayer + no desaturation weights.
+// Neutral Bayer filter is a no-op, so both paths should be identical.
 static void test_hybrid_wavelet_neutral_identity()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
-    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+    // No Bayer filter applied (neutral is identity)
 
-    // Without filter_weights
     raw_mono::HybridWaveletParams params;
     auto mono_none = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params);
 
-    // With neutral filter_weights (callback should be a no-op)
-    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf, params,
-                                                        raw_mono::filter_neutral.weights);
+    // Now with explicit neutral Bayer filter (should be a no-op)
+    auto img2 = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img2);
+    auto buf2 = raw_mono::subtract_black(img2);
+    raw_mono::normalise_channels(buf2, img2.cam_mul);
+    raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
+
+    auto mono_neutral = raw_mono::amaze_hybrid_wavelet(TEST_RAW_FILE, buf2, params);
 
     ASSERT(mono_none.width == mono_neutral.width);
     ASSERT(mono_none.height == mono_neutral.height);
     ASSERT(mono_none.white_level == mono_neutral.white_level);
 
-    // Mono output should be byte-identical (neutral filter is no-op)
+    // Mono output should be identical (neutral Bayer filter is no-op)
     float max_err = 0.0f;
     for (size_t i = 0; i < mono_none.data.size(); ++i) {
         float err = std::fabs(mono_none.data[i] - mono_neutral.data[i]);

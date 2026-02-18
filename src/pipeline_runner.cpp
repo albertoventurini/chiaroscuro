@@ -288,11 +288,15 @@ int run_pipeline(const Options& opts)
         ? opts.custom_weights
         : opts.filter->weights;
 
-    // Apply colour filter in the Bayer domain for all modes.
-    // LibRaw hybrid modes also get the filter via a pre-demosaic callback,
-    // but the direct readout path in hybrid fusion still needs the Bayer
-    // filter applied to buf.
-    raw_mono::apply_colour_filter(buf, filter_weights);
+    // Apply colour filter in the Bayer domain.
+    // LibRaw hybrid modes skip this: they keep buf unfiltered so the direct
+    // readout and AMaZE reference compute the same (neutral) luminance map,
+    // producing a small, clean diff.  The filter effect is applied post-demosaic
+    // as desaturation weights on the AMaZE RGB.
+    bool is_libraw_hybrid = (opts.fusion == Options::FusionMode::ahd_hybrid_wavelet
+                          || opts.fusion == Options::FusionMode::ahd_hybrid);
+    if (!is_libraw_hybrid)
+        raw_mono::apply_colour_filter(buf, filter_weights);
 
     if (opts.verbose) {
         if (opts.has_custom_weights) {
@@ -348,7 +352,8 @@ int run_pipeline(const Options& opts)
                     wb_gain[c] = wb[c] / divisor;
             }
             for (int c = 0; c < 4; ++c)
-                noise_aware.eff_gain[c] = wb_gain[c] * filter_weights[c];
+                noise_aware.eff_gain[c] = wb_gain[c]
+                    * (is_libraw_hybrid ? 1.0f : filter_weights[c]);
 
             if (opts.verbose) {
                 std::printf("  Noise:      %s %s, ISO %.0f"
@@ -384,6 +389,16 @@ int run_pipeline(const Options& opts)
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
 
+    // For LibRaw hybrid modes, pass non-neutral filter weights as desaturation
+    // weights.  Neutral weights ({1,1,1}) would produce equal-weight
+    // desaturation instead of Rec.709, so pass nullptr for neutral.
+    const float* desat_weights = nullptr;
+    if (is_libraw_hybrid
+        && !(filter_weights[0] == filter_weights[1]
+          && filter_weights[1] == filter_weights[2])) {
+        desat_weights = filter_weights;  // {R, G, B} — first 3 elements
+    }
+
     if (opts.fusion == Options::FusionMode::ahd_hybrid_wavelet) {
         // Wire shared thresholds, noise profile, and channel weights
         // Note: opts is const, so we copy the params locally
@@ -394,7 +409,7 @@ int run_pipeline(const Options& opts)
             hwp.noise_aware = &noise_aware;
         try {
             mono = raw_mono::amaze_hybrid_wavelet(opts.input_path, buf, hwp,
-                                                   filter_weights);
+                                                   desat_weights);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -413,7 +428,7 @@ int run_pipeline(const Options& opts)
         raw_mono::AmazeHybridParams hybrid_params;
         try {
             mono = raw_mono::amaze_hybrid(opts.input_path, buf, hybrid_params,
-                                           filter_weights);
+                                           desat_weights);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;

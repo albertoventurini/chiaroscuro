@@ -22,8 +22,8 @@ struct AmazeHybridParams {
 //   4. Notch-filter diff (removes CB, preserves genuine detail)
 //   5. result = amaze_norm + smoothed_diff, scaled back to white_level
 //
-// filter_weights: RGGB colour filter weights passed to LibRaw callback.
-// nullptr = no filter.
+// filter_weights: {R, G, B} colour filter weights applied during RGB→mono
+// desaturation (post-demosaic). nullptr = Rec.709 luminance weights.
 MonoImage amaze_hybrid(const char* raw_path,
                        const ProcessingBuffer& buf,
                        const AmazeHybridParams& params = {},
@@ -34,7 +34,8 @@ struct AmazeRgbImage;  // forward declaration
 MonoImage amaze_hybrid_from_rgb(
     const AmazeRgbImage& rgb,
     const ProcessingBuffer& buf,
-    const AmazeHybridParams& params = {});
+    const AmazeHybridParams& params = {},
+    const float* filter_weights = nullptr);
 
 } // namespace raw_mono
 

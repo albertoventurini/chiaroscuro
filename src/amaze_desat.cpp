@@ -10,19 +10,14 @@
 
 #include <libraw/libraw.h>
 
-#include "filtered_libraw.h"
 #include "amaze_demosaic.h"
 #include "ahd_demosaic.h"
 
 namespace raw_mono {
 
-AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation,
-                              const float* filter_weights)
+AmazeRgbImage amaze_demosaic(const char* raw_path, bool preserve_orientation)
 {
-    FilteredLibRaw raw;
-
-    if (filter_weights)
-        raw.enable_color_filter(filter_weights);
+    LibRaw raw;
 
     int err = raw.open_file(raw_path);
     if (err != LIBRAW_SUCCESS)
@@ -234,6 +229,9 @@ std::vector<float> compute_colour_gain_map(
     float wg = filter_weights[1] / sum;
     float wb = filter_weights[2] / sum;
 
+    // Rec.709 weights for neutral reference (matches hybrid fusion base)
+    constexpr float nr = 0.2126f, ng = 0.7152f, nb = 0.0722f;
+
     std::vector<float> gain(n);
     const auto* pixels = rgb.data.data();
 
@@ -243,7 +241,7 @@ std::vector<float> compute_colour_gain_map(
         float b = static_cast<float>(pixels[i * 3 + 2]);
 
         float l_filtered = wr * r + wg * g + wb * b;
-        float l_neutral  = (r + g + b) / 3.0f;
+        float l_neutral  = nr * r + ng * g + nb * b;
         gain[i] = l_filtered / (l_neutral + epsilon);
     }
 

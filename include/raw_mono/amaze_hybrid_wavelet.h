@@ -31,8 +31,8 @@ struct HybridWaveletParams {
 //   - Coloured areas: scale 1 is notch-filtered (removes CB)
 //   - Scales 2+: always pass through (genuine detail at lower frequencies)
 //
-// filter_weights: RGGB colour filter weights passed to LibRaw callback.
-// nullptr = no filter.
+// filter_weights: {R, G, B} colour filter weights applied during RGB→mono
+// desaturation (post-demosaic). nullptr = Rec.709 luminance weights.
 MonoImage amaze_hybrid_wavelet(const char* raw_path,
                         const ProcessingBuffer& buf,
                         const HybridWaveletParams& params = {},
@@ -44,7 +44,8 @@ struct AmazeRgbImage;  // forward declaration
 MonoImage amaze_hybrid_wavelet_from_rgb(
     const AmazeRgbImage& rgb,
     const ProcessingBuffer& buf,
-    const HybridWaveletParams& params = {});
+    const HybridWaveletParams& params = {},
+    const float* filter_weights = nullptr);
 
 } // namespace raw_mono
 
