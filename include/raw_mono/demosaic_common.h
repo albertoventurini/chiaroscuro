@@ -31,12 +31,6 @@ std::vector<float> compute_colour_gain_map(
     const float filter_weights[3],
     float epsilon = 1e-6f);
 
-// Apply camera-to-sRGB colour matrix to demosaiced RGB in-place.
-// cam_xyz is the XYZ-to-Camera matrix (DNG ColorMatrix convention).
-// After this call, rgb contains sRGB-linear values and Rec.709
-// desaturation weights are correct.
-void apply_camera_to_srgb(DemosaicRgbImage& rgb, const float cam_xyz[4][3]);
-
 // AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses clean-room AMaZE operating on the in-memory buffer, so virtual
 // colour filters applied in the Bayer domain are visible to the demosaicer.

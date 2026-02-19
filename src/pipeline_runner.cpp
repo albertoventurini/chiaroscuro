@@ -443,7 +443,6 @@ int run_pipeline(const Options& opts)
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
         auto rgb = raw_mono::amaze_demosaic_native(buf);
-        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::hybrid_wavelet_from_rgb(rgb, buf, hwp);
 
         if (opts.verbose) {
@@ -459,7 +458,6 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::amaze_native_hybrid) {
         raw_mono::HybridParams hp;
         auto rgb = raw_mono::amaze_demosaic_native(buf);
-        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::hybrid_from_rgb(rgb, buf, hp);
 
         if (opts.verbose) {
@@ -467,7 +465,6 @@ int run_pipeline(const Options& opts)
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
         auto rgb = raw_mono::amaze_demosaic_native(buf);
-        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::desaturate_rgb(rgb);
 
         if (opts.verbose) {
@@ -481,7 +478,6 @@ int run_pipeline(const Options& opts)
             hwp.noise_aware = &noise_aware;
 
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::hybrid_wavelet_from_rgb(rgb, buf, hwp);
 
         if (opts.verbose) {
@@ -497,7 +493,6 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::ahd_native_hybrid) {
         raw_mono::HybridParams hp;
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::hybrid_from_rgb(rgb, buf, hp);
 
         if (opts.verbose) {
@@ -505,7 +500,6 @@ int run_pipeline(const Options& opts)
         }
     } else if (opts.fusion == Options::FusionMode::ahd_native) {
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-        raw_mono::apply_camera_to_srgb(rgb, img.cam_xyz);
         mono = raw_mono::desaturate_rgb(rgb);
 
         if (opts.verbose) {
