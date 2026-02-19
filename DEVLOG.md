@@ -1,5 +1,26 @@
 # Development Log
 
+## 2026-02-19 — Gaussian blur on gain map: creates halos (DO NOT RETRY)
+
+**Problem:** The colour gain map (for virtual filters in hybrid fusion modes) is
+noisy because it's computed per-pixel from demosaiced RGB with chroma noise.
+With extreme weights like `1.5, 0.6, -0.3`, the noise is visually obvious.
+
+**Attempted fix:** Gaussian blur the gain map (sigma=8) before applying it.
+
+**Result:** White halos around high-contrast edges (e.g. dark trees against
+bright sky). The blur smears gain values across luminance/colour boundaries,
+which is exactly what you'd expect — a dark tree pixel gets gain blended with
+adjacent bright sky pixels.
+
+**Why it's unfixable with spatial blur:** The gain map noise and edge detail
+are both per-pixel variation. Any isotropic spatial filter that removes one
+also destroys the other. This is fundamental, not a tuning problem.
+
+**Status:** Reverted. The gain map remains unsmoothed. Any future approach to
+gain map noise must be edge-aware (bilateral, guided filter, median, or
+joint bilateral upsampling from coarser resolution).
+
 ## 2026-02-19 — Native demosaic checkerboard: post-filtering approaches exhausted
 
 **Problem:** Native demosaicer has ~6× more checkerboard than AMaZE hybrid-wavelet
