@@ -1,5 +1,57 @@
 # Development Log
 
+## 2026-02-19 — Native demosaic checkerboard: post-filtering approaches exhausted
+
+**Problem:** Native demosaicer has ~6× more checkerboard than AMaZE hybrid-wavelet
+(global_cb 0.045 vs 0.007). The existing `notch_filter_3tap` on `diff` only
+handles the CFA's own grid pattern; it cannot remove checkerboard baked into
+`L_demosaic = G_est - w_R*dGR - w_B*dGB` from interpolation errors.
+
+**Root cause analysis:** The checkerboard in L_demosaic leaks through in both
+coloured regions (alpha≈1, L=L_demosaic directly) and neutral regions (the
+`(L_demosaic - notch(L_demosaic))` residual term). No amount of post-filtering
+on `diff` can fix this — the base signal itself is contaminated.
+
+**Approaches tried (all reverted):**
+
+1. **Wavelet decompose diff, notch scale 1 only** — Identical metrics to the
+   existing global notch. The B3-spline à-trous at spacing=1 isolates such a
+   narrow band near Nyquist that it captures essentially the same content.
+
+2. **Notch L_demosaic with separable [1/4,1/2,1/4]** — Checkerboard eliminated
+   (0.0001) but sharpness halved (13.65→6.45). The separable notch zeros THREE
+   Nyquist points: (π,π), (π,0), (0,π). The last two are horizontal/vertical
+   Nyquist — genuine edge detail, not artifacts.
+
+3. **Targeted (π,π)-only notch on L_demosaic** — Derived a non-separable 3×3
+   kernel [-1/16,1/8,-1/16; 1/8,3/4,1/8; -1/16,1/8,-1/16] that zeros only
+   (π,π) while preserving cardinal Nyquist perfectly. Checkerboard reduced to
+   0.0001, sharpness improved to 8.60 (from 6.45 with broad notch) but still
+   37% below baseline 13.65. The double-notch cascade (L_demosaic + diff)
+   over-attenuates near (π,π). Removing the diff notch recovers sharpness but
+   fails `test_notch_reduces_checkerboard` (CFA grid leaks in transition
+   regions where 0 < alpha < 1).
+
+4. **Hybrid-wavelet architecture** (restructure Phase 4 to match AMaZE HW path)
+   — Not attempted in full. Analysis showed this can't help alone because the
+   native demosaicer's L_demosaic IS the base signal (unlike AMaZE HW where
+   the base is checkerboard-free desaturated RGB). Adding wavelet-recovered
+   detail at scales 2+ would also reintroduce colour contamination since diff
+   carries colour-dependent residuals.
+
+**Key insight:** `notch_filter_3tap` is a separable lowpass, not a targeted
+notch. Its 2D response `H(ωx,ωy) = (0.5+0.5cos(ωx))(0.5+0.5cos(ωy))` zeros
+(π,0) and (0,π) in addition to (π,π). The targeted kernel we derived is the
+correct (π,π)-only notch, but even that can't overcome the fundamental issue:
+the native demosaicer's interpolation creates checkerboard errors that are
+entangled with genuine high-frequency detail. Post-filtering cannot separate
+them without collateral damage.
+
+**Conclusion:** Further checkerboard improvement in the native demosaicer
+requires fixing the interpolation itself (better G_est / colour-difference
+estimates at edges) rather than post-filtering. The current notch-on-diff
+approach is the best achievable without changing the interpolation algorithm.
+
 ## 2026-02-17 — Native AHD demosaicing
 
 Implemented native AHD (Hirakawa & Parks 2005) operating on ProcessingBuffer,
