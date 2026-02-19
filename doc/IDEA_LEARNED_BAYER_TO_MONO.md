@@ -578,6 +578,72 @@ trades interpretability for joint optimality.
    mapping. For R/B sites, it must interpolate — the same task as demosaicing,
    but learned rather than hand-coded.
 
+## Fundamental limitation: the CNN learns to demosaic, not to transcend demosaicing
+
+The claimed advantage — "jointly learns demosaicing and channel mixing end-to-end,
+eliminating sequential error accumulation" — does not survive scrutiny. The CNN
+would converge to approximately what AMaZE + weighted desaturation already
+produces, because that is exactly what the training signal defines as "correct."
+
+### The ground truth IS demosaic + weighted desaturation
+
+The training target is `L = w_R·R + w_G·G + w_B·B` computed from full-resolution
+RGB images where all three channels are known at every pixel. This is identically
+what a perfect demosaicer followed by weighted desaturation would produce. The
+CNN's quality ceiling is defined by this ground truth — it cannot discover
+information that isn't in the training signal.
+
+### The information-theoretic constraint is unchanged
+
+At any Bayer pixel site, one colour channel is observed; the other two must be
+estimated from neighbours. This is true whether the estimation uses AMaZE's
+hand-crafted directional interpolation or learned CNN weights. Same input
+information, same target output, same underdetermined system.
+
+The DEVLOG (2026-02-14) quantified this ceiling: the genuine detail advantage of
+using all Bayer pixels over AMaZE + desaturation is only ~9%, concentrated at the
+Nyquist limit — exactly where checkerboard artifacts also live. A CNN trained
+against `w·RGB` ground truth will not find this 9% because the ground truth is
+computed from full RGB, not from raw Bayer data. The CNN converges toward
+AMaZE-quality interpolation because that is what the loss function rewards.
+
+### The colour filter case: kernel of truth, but already solved
+
+The colour filter problem (§Motivation) is the one scenario where joint
+optimisation has a theoretical edge. With a red filter (0.7, 0.2, 0.1), the CNN
+knows from the start that R matters 7× more than B and could weight spatial
+R-channel correlation over inter-channel colour-difference smoothness, potentially
+avoiding the CFA-frequency artifact in the hybrid diff.
+
+However, the gain map approach (DEVLOG 2026-02-16, "v6") already solves this
+pragmatically: apply the gain map before BM3D, let the denoiser clean up the
+noise. The residual problem is gain map noise, which BM3D handles. The CNN trades
+a well-understood, debuggable fix for a black box that achieves the same ceiling.
+
+### The "sequential error accumulation" claim is misleading
+
+The errors in the current pipeline are not caused by its sequential structure.
+They are caused by the interpolation problem itself: estimating missing channels
+from spatially displaced neighbours at edges. Whether you interpolate with
+directional gradients (AMaZE) or learned convolutions (CNN), you are solving the
+same problem with the same information. The CNN might make slightly different
+trade-offs (perhaps fewer checkerboard artifacts in exchange for slightly softer
+edges), but it operates within the same information budget.
+
+### What would actually beat AMaZE + desaturation
+
+Something that uses genuinely different information: multi-frame fusion (multiple
+exposures of the same scene), or a physically different sensor (monochrome sensor
+without a CFA). Within the single-frame Bayer constraint, the ceiling is firm and
+AMaZE is already close to it.
+
+### Verdict
+
+This idea should stay parked unless a specific, measurable failure mode in the
+current pipeline resists all hand-crafted fixes. The complexity (training
+infrastructure, per-camera fine-tuning, ~5 MB weight files, black-box debugging)
+is not justified by the marginal improvement over AMaZE + v6 gain map.
+
 ## PyTorch training prototype
 
 The following is a self-contained training script for initial validation. It
