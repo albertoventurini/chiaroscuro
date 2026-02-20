@@ -127,10 +127,13 @@ static void print_help(const char* prog)
 "  --no-sharpen-bilateral       Disable bilateral adjoint (use plain Gaussian)\n"
 "\n"
 "DENOISE:\n"
-"  --denoise [strength]         Enable BM3D denoising (optional strength 0-2,\n"
+"  --denoise [strength]         Enable denoising (optional strength 0-2,\n"
 "                               default: 1.0)\n"
+"  --denoise-mode <mode>        Algorithm: wavelet (default) | nlm | bm3d\n"
 "  --denoise-sigma <value>      Explicit noise sigma (implies --denoise).\n"
 "                               Default: auto-estimated from noise profile or MAD.\n"
+"  --nlm-patch <n>              NLM patch radius (default: 3, NLM mode only)\n"
+"  --nlm-search <n>             NLM search radius (default: 10, NLM mode only)\n"
 "\n"
 "NOISE (off by default, useful for high-ISO files):\n"
 "  --noise-profile [path]       Enable profiled noise reduction. Optional path to\n"
@@ -650,6 +653,43 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.denoise = true;  // implies --denoise
+            continue;
+        }
+        if (arg == "--denoise-mode") {
+            const char* val = next_arg(argc, argv, i, "--denoise-mode");
+            if (!val) return false;
+            if (std::strcmp(val, "wavelet") == 0)
+                opts.denoise_mode = raw_mono::DenoiseMode::wavelet;
+            else if (std::strcmp(val, "nlm") == 0)
+                opts.denoise_mode = raw_mono::DenoiseMode::nlm;
+            else if (std::strcmp(val, "bm3d") == 0)
+                opts.denoise_mode = raw_mono::DenoiseMode::bm3d;
+            else {
+                std::fprintf(stderr, "Error: unknown --denoise-mode '%s'"
+                             " (use: wavelet, nlm, bm3d).\n", val);
+                return false;
+            }
+            opts.denoise = true;  // implies --denoise
+            continue;
+        }
+        if (arg == "--nlm-patch") {
+            const char* val = next_arg(argc, argv, i, "--nlm-patch");
+            if (!val) return false;
+            opts.nlm_patch = std::atoi(val);
+            if (opts.nlm_patch < 1 || opts.nlm_patch > 10) {
+                std::fprintf(stderr, "Error: --nlm-patch must be 1-10.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--nlm-search") {
+            const char* val = next_arg(argc, argv, i, "--nlm-search");
+            if (!val) return false;
+            opts.nlm_search = std::atoi(val);
+            if (opts.nlm_search < 1 || opts.nlm_search > 30) {
+                std::fprintf(stderr, "Error: --nlm-search must be 1-30.\n");
+                return false;
+            }
             continue;
         }
         if (arg == "--capture-sharpen") {

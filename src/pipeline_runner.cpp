@@ -550,20 +550,26 @@ int run_pipeline(const Options& opts)
     // ── Post-fusion denoise ──
     if (opts.denoise) {
         raw_mono::DenoiseParams dp;
+        dp.mode = opts.denoise_mode;
         dp.sigma = opts.denoise_sigma;
         dp.strength = opts.denoise_strength;
+        dp.nlm_patch = opts.nlm_patch;
+        dp.nlm_search = opts.nlm_search;
         if (noise_profile_loaded) {
             dp.noise_coeffs = &noise_aware.coeffs;
             dp.raw_white_level = raw_white_level;
             for (int c = 0; c < 4; ++c)
                 dp.eff_gain[c] = noise_aware.eff_gain[c];
         }
+        const char* mode_str = "wavelet";
+        if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
+        else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
         if (!opts.quiet) {
-            std::printf("  Denoise:    BM3D (strength=%.2f, sigma=%s)\n",
-                        dp.strength,
+            std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
+                        mode_str, dp.strength,
                         dp.sigma > 0 ? "explicit" : "auto");
         }
-        mono = raw_mono::denoise_bm3d(mono, dp);
+        mono = raw_mono::denoise(mono, dp);
         if (opts.verbose) {
             std::printf("  Denoise:    complete\n");
         }

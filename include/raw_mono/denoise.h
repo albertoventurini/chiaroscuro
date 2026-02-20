@@ -6,30 +6,44 @@
 
 namespace raw_mono {
 
+enum class DenoiseMode {
+    wavelet,   // A-trous wavelet + BayesShrink (fast, default)
+    nlm,       // Non-Local Means with integral images
+    bm3d       // Block-Matching and 3D Filtering (slow, highest quality)
+};
+
 struct DenoiseParams {
+    DenoiseMode mode = DenoiseMode::wavelet;
+
     float sigma = 0.0f;           // 0 = auto-estimate
     float strength = 1.0f;        // scales sigma (0 = no-op, 1 = full)
     const NoiseCoeffs* noise_coeffs = nullptr;  // from noise profile
     float raw_white_level = 0.0f;
     float eff_gain[4] = {1, 1, 1, 1};
-    int pstep = 3;                // patch step (3 = quality, 4 = faster)
+    int pstep = 3;                // BM3D patch step (3 = quality, 4 = faster)
+
+    // NLM-specific parameters
+    int nlm_patch = 3;            // NLM patch radius
+    int nlm_search = 10;          // NLM search radius
 };
 
-// Denoise a monochrome image using BM3D (Block-Matching and 3D Filtering).
+// Estimate noise sigma from the image, using noise profile or MAD fallback.
+// Returns sigma in image units (not normalised).
+// Priority: 1. params.sigma if > 0, 2. noise profile, 3. MAD estimator.
+// Does NOT apply strength scaling — caller handles that.
+float estimate_sigma(const MonoImage& img, const DenoiseParams& params);
+
+// Top-level denoise dispatch. Calls the appropriate backend based on
+// params.mode:
+//   - wavelet: a-trous wavelet + BayesShrink
+//   - nlm: Non-Local Means with integral images
+//   - bm3d: Block-Matching and 3D Filtering
 //
-// Two-stage algorithm:
-//   Stage 1: hard thresholding with DCT-II (produces basic estimate)
-//   Stage 2: Wiener filtering with Bior-1.5 guided by basic estimate
-//
-// Sigma estimation (in priority order):
-//   1. Explicit: params.sigma > 0
-//   2. From noise profile: if params.noise_coeffs provided, derive sigma
-//      from per-channel (a,b) coefficients at the image's median signal level
-//   3. Donoho MAD: finest-scale wavelet detail coefficient median absolute
-//      deviation, sigma = MAD / 0.6745
-//
+// Sigma estimation is shared across all backends.
 // If strength == 0, returns a copy of the input (no-op).
-// If strength < 1, sigma is scaled by strength before processing.
+MonoImage denoise(const MonoImage& input, const DenoiseParams& params = {});
+
+// Denoise using BM3D directly (legacy API, still available).
 MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params = {});
 
 } // namespace raw_mono

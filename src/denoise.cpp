@@ -1,11 +1,12 @@
 #include "raw_mono/denoise.h"
+#include "raw_mono/denoise_wavelet.h"
+#include "raw_mono/denoise_nlm.h"
 #include "bm3d/bm3d_stage1.h"
 #include "bm3d/bm3d_stage2.h"
 #include "wavelet_utils.h"
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 #include <vector>
 
 namespace raw_mono {
@@ -77,56 +78,110 @@ static float estimate_sigma_mad(const MonoImage& img)
     detail::atrous_blur(img.data.data(), blurred.data(), tmp.data(), w, h, 1);
 
     // Detail = original - blurred
-    std::vector<float> detail(n);
+    std::vector<float> detail_buf(n);
     for (size_t i = 0; i < n; i++)
-        detail[i] = std::fabs(img.data[i] - blurred[i]);
+        detail_buf[i] = std::fabs(img.data[i] - blurred[i]);
 
     // MAD: median of |detail|
-    std::nth_element(detail.begin(), detail.begin() + n / 2, detail.end());
-    float mad = detail[n / 2];
+    std::nth_element(detail_buf.begin(), detail_buf.begin() + n / 2, detail_buf.end());
+    float mad = detail_buf[n / 2];
 
     return mad / 0.6745f;
 }
 
-// ── Public API ───────────────────────────────────────────────────────────
+// ── Shared sigma estimation ──────────────────────────────────────────────
 
-MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params)
+float estimate_sigma(const MonoImage& img, const DenoiseParams& params)
 {
-    // No-op if strength is zero
-    if (params.strength <= 0.0f) {
-        MonoImage out;
-        out.width = input.width;
-        out.height = input.height;
-        out.white_level = input.white_level;
-        out.data = input.data;
-        return out;
-    }
-
-    // ── Determine sigma ──
     float sigma = params.sigma;
 
     if (sigma <= 0.0f && params.noise_coeffs) {
         sigma = estimate_sigma_from_profile(
-            input, *params.noise_coeffs,
+            img, *params.noise_coeffs,
             params.raw_white_level, params.eff_gain);
     }
 
     if (sigma <= 0.0f) {
-        sigma = estimate_sigma_mad(input);
+        sigma = estimate_sigma_mad(img);
     }
+
+    return sigma;
+}
+
+// ── Helper: make a no-op copy ────────────────────────────────────────────
+
+static MonoImage copy_image(const MonoImage& input)
+{
+    MonoImage out;
+    out.width = input.width;
+    out.height = input.height;
+    out.white_level = input.white_level;
+    out.data = input.data;
+    return out;
+}
+
+// ── Top-level dispatch ───────────────────────────────────────────────────
+
+MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
+{
+    if (params.strength <= 0.0f)
+        return copy_image(input);
+
+    // Estimate and scale sigma
+    float sigma = estimate_sigma(input, params);
+    sigma *= params.strength;
+
+    if (sigma <= 0.0f)
+        return copy_image(input);
+
+    switch (params.mode) {
+    case DenoiseMode::wavelet: {
+        WaveletDenoiseParams wp;
+        wp.strength = params.strength;
+        if (params.noise_coeffs) {
+            wp.noise_coeffs = params.noise_coeffs;
+            wp.raw_white_level = params.raw_white_level;
+            for (int c = 0; c < 4; c++)
+                wp.eff_gain[c] = params.eff_gain[c];
+        }
+        return denoise_wavelet(input, sigma, wp);
+    }
+    case DenoiseMode::nlm: {
+        NlmDenoiseParams np;
+        np.patch_radius = params.nlm_patch;
+        np.search_radius = params.nlm_search;
+        np.strength = params.strength;
+        if (params.noise_coeffs) {
+            np.noise_coeffs = params.noise_coeffs;
+            np.raw_white_level = params.raw_white_level;
+            for (int c = 0; c < 4; c++)
+                np.eff_gain[c] = params.eff_gain[c];
+        }
+        return denoise_nlm(input, sigma, np);
+    }
+    case DenoiseMode::bm3d:
+        return denoise_bm3d(input, params);
+    }
+
+    return copy_image(input);  // unreachable, but keeps compiler happy
+}
+
+// ── BM3D backend ─────────────────────────────────────────────────────────
+
+MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params)
+{
+    // No-op if strength is zero
+    if (params.strength <= 0.0f)
+        return copy_image(input);
+
+    // ── Determine sigma ──
+    float sigma = estimate_sigma(input, params);
 
     // Apply strength scaling
     sigma *= params.strength;
 
-    if (sigma <= 0.0f) {
-        // Nothing to denoise
-        MonoImage out;
-        out.width = input.width;
-        out.height = input.height;
-        out.white_level = input.white_level;
-        out.data = input.data;
-        return out;
-    }
+    if (sigma <= 0.0f)
+        return copy_image(input);
 
     const int w = input.width;
     const int h = input.height;

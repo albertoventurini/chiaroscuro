@@ -1,5 +1,28 @@
 # Development Log
 
+## 2026-02-20 — Multi-backend denoiser (wavelet + NLM)
+
+Added a-trous wavelet BayesShrink and Non-Local Means denoisers alongside
+existing BM3D. Wavelet is the new default (`--denoise` now uses wavelet mode).
+
+- Wavelet: 5-7 scale a-trous decomposition, BayesShrink soft thresholding per
+  scale, noise variance propagation via empirical cascade factor (VARF ≈ 0.8535).
+- NLM: integral-image accelerated patch distance computation, O(N * S^2)
+  complexity independent of patch size. h = sigma gives good baseline.
+- Sigma estimation extracted into shared `estimate_sigma()` function used by
+  all three backends (priority: explicit > noise profile > MAD).
+- NLM h parameter: using h = sigma directly (not h = k*sigma*strength) since
+  the dispatcher already scales sigma by strength before calling backends.
+  Initial k=0.5*strength caused double-strength application and near-zero
+  weights for similar patches.
+- Signal-dependent noise: both wavelet and NLM now accept optional NoiseCoeffs.
+  When provided, wavelet uses per-pixel BayesShrink thresholds from the noise
+  model evaluated at the lowpass signal estimate at each scale. NLM precomputes
+  a per-pixel inv_h_sq map from the noise model. Key benefit: avoids
+  over-smoothing dark regions where noise is lower than the global sigma
+  estimate. h(x) floored at 10% of global sigma to avoid instability in
+  near-black areas.
+
 ## 2026-02-20 — Removed unused hybrid fusion modes
 
 Removed 5 fusion modes that were unused: `libraw-hybrid`, `ahd-native-hybrid`,

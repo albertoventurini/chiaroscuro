@@ -11,6 +11,8 @@
 
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/denoise.h"
+#include "raw_mono/denoise_wavelet.h"
+#include "raw_mono/denoise_nlm.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/raw_image.h"
 
@@ -307,6 +309,487 @@ void test_output_preserves_dimensions()
     }
 }
 
+// ── Wavelet denoise tests ────────────────────────────────────────────────
+
+void test_wavelet_constant_unchanged()
+{
+    raw_mono::MonoImage img;
+    img.width = 64;
+    img.height = 64;
+    img.white_level = 1.0f;
+    img.data.assign(64 * 64, 0.5f);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::wavelet;
+    dp.sigma = 0.01f;
+
+    auto result = raw_mono::denoise(img, dp);
+
+    ASSERT(result.width == 64);
+    ASSERT(result.height == 64);
+    for (size_t i = 0; i < result.data.size(); i++)
+        ASSERT_NEAR(result.data[i], 0.5f, 0.01f);
+}
+
+void test_wavelet_strength_zero_noop()
+{
+    raw_mono::MonoImage img;
+    img.width = 32;
+    img.height = 32;
+    img.white_level = 1.0f;
+    img.data.resize(32 * 32);
+    for (size_t i = 0; i < img.data.size(); i++)
+        img.data[i] = 0.1f * (i % 10);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::wavelet;
+    dp.strength = 0.0f;
+    dp.sigma = 0.1f;
+
+    auto result = raw_mono::denoise(img, dp);
+
+    ASSERT(result.data.size() == img.data.size());
+    for (size_t i = 0; i < img.data.size(); i++)
+        ASSERT(result.data[i] == img.data[i]);
+}
+
+void test_wavelet_psnr_improvement()
+{
+    const int w = 64, h = 64;
+    const float sigma = 0.05f;
+
+    raw_mono::MonoImage clean_img;
+    clean_img.width = w;
+    clean_img.height = h;
+    clean_img.white_level = 1.0f;
+    clean_img.data.resize(w * h);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean_img.data[r * w + c] = 0.2f + 0.6f * static_cast<float>(c) / w;
+
+    raw_mono::MonoImage noisy_img = clean_img;
+    std::mt19937 rng(42);
+    std::normal_distribution<float> noise_dist(0.0f, sigma);
+    for (size_t i = 0; i < noisy_img.data.size(); i++)
+        noisy_img.data[i] = std::clamp(noisy_img.data[i] + noise_dist(rng), 0.0f, 1.0f);
+
+    double mse_noisy = 0;
+    for (size_t i = 0; i < clean_img.data.size(); i++) {
+        double d = noisy_img.data[i] - clean_img.data[i];
+        mse_noisy += d * d;
+    }
+    mse_noisy /= clean_img.data.size();
+    double psnr_noisy = 10.0 * std::log10(1.0 / mse_noisy);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::wavelet;
+    dp.sigma = sigma;
+
+    auto denoised = raw_mono::denoise(noisy_img, dp);
+
+    double mse_denoised = 0;
+    for (size_t i = 0; i < clean_img.data.size(); i++) {
+        double d = denoised.data[i] - clean_img.data[i];
+        mse_denoised += d * d;
+    }
+    mse_denoised /= clean_img.data.size();
+    double psnr_denoised = 10.0 * std::log10(1.0 / mse_denoised);
+
+    std::printf("[PSNR noisy=%.1f dB, denoised=%.1f dB, gain=+%.1f dB] ",
+                psnr_noisy, psnr_denoised, psnr_denoised - psnr_noisy);
+
+    ASSERT(psnr_denoised > psnr_noisy + 2.0);
+}
+
+// ── NLM denoise tests ───────────────────────────────────────────────────
+
+void test_nlm_constant_unchanged()
+{
+    raw_mono::MonoImage img;
+    img.width = 32;
+    img.height = 32;
+    img.white_level = 1.0f;
+    img.data.assign(32 * 32, 0.5f);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::nlm;
+    dp.sigma = 0.01f;
+    dp.nlm_patch = 2;
+    dp.nlm_search = 5;
+
+    auto result = raw_mono::denoise(img, dp);
+
+    ASSERT(result.width == 32);
+    ASSERT(result.height == 32);
+    for (size_t i = 0; i < result.data.size(); i++)
+        ASSERT_NEAR(result.data[i], 0.5f, 0.01f);
+}
+
+void test_nlm_strength_zero_noop()
+{
+    raw_mono::MonoImage img;
+    img.width = 32;
+    img.height = 32;
+    img.white_level = 1.0f;
+    img.data.resize(32 * 32);
+    for (size_t i = 0; i < img.data.size(); i++)
+        img.data[i] = 0.1f * (i % 10);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::nlm;
+    dp.strength = 0.0f;
+    dp.sigma = 0.1f;
+
+    auto result = raw_mono::denoise(img, dp);
+
+    ASSERT(result.data.size() == img.data.size());
+    for (size_t i = 0; i < img.data.size(); i++)
+        ASSERT(result.data[i] == img.data[i]);
+}
+
+void test_nlm_psnr_improvement()
+{
+    const int w = 48, h = 48;
+    const float sigma = 0.05f;
+
+    raw_mono::MonoImage clean_img;
+    clean_img.width = w;
+    clean_img.height = h;
+    clean_img.white_level = 1.0f;
+    clean_img.data.resize(w * h);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean_img.data[r * w + c] = 0.2f + 0.6f * static_cast<float>(c) / w;
+
+    raw_mono::MonoImage noisy_img = clean_img;
+    std::mt19937 rng(42);
+    std::normal_distribution<float> noise_dist(0.0f, sigma);
+    for (size_t i = 0; i < noisy_img.data.size(); i++)
+        noisy_img.data[i] = std::clamp(noisy_img.data[i] + noise_dist(rng), 0.0f, 1.0f);
+
+    double mse_noisy = 0;
+    for (size_t i = 0; i < clean_img.data.size(); i++) {
+        double d = noisy_img.data[i] - clean_img.data[i];
+        mse_noisy += d * d;
+    }
+    mse_noisy /= clean_img.data.size();
+    double psnr_noisy = 10.0 * std::log10(1.0 / mse_noisy);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::nlm;
+    dp.sigma = sigma;
+    dp.nlm_patch = 2;
+    dp.nlm_search = 5;
+
+    auto denoised = raw_mono::denoise(noisy_img, dp);
+
+    double mse_denoised = 0;
+    for (size_t i = 0; i < clean_img.data.size(); i++) {
+        double d = denoised.data[i] - clean_img.data[i];
+        mse_denoised += d * d;
+    }
+    mse_denoised /= clean_img.data.size();
+    double psnr_denoised = 10.0 * std::log10(1.0 / mse_denoised);
+
+    std::printf("[PSNR noisy=%.1f dB, denoised=%.1f dB, gain=+%.1f dB] ",
+                psnr_noisy, psnr_denoised, psnr_denoised - psnr_noisy);
+
+    ASSERT(psnr_denoised > psnr_noisy + 1.0);
+}
+
+// ── Dispatch tests ──────────────────────────────────────────────────────
+
+void test_dispatch_selects_correct_backend()
+{
+    // Verify that denoise() with mode=bm3d produces same result as denoise_bm3d()
+    raw_mono::MonoImage img;
+    img.width = 32;
+    img.height = 32;
+    img.white_level = 1.0f;
+    img.data.assign(32 * 32, 0.5f);
+    std::mt19937 rng(7);
+    std::normal_distribution<float> noise(0.0f, 0.05f);
+    for (auto& v : img.data)
+        v = std::clamp(v + noise(rng), 0.0f, 1.0f);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::bm3d;
+    dp.sigma = 0.05f;
+
+    auto result_dispatch = raw_mono::denoise(img, dp);
+    auto result_direct = raw_mono::denoise_bm3d(img, dp);
+
+    ASSERT(result_dispatch.data.size() == result_direct.data.size());
+    for (size_t i = 0; i < result_dispatch.data.size(); i++)
+        ASSERT(result_dispatch.data[i] == result_direct.data[i]);
+}
+
+void test_all_modes_improve_psnr()
+{
+    // Same noisy image, all three backends should improve PSNR
+    const int w = 48, h = 48;
+    const float sigma = 0.05f;
+
+    raw_mono::MonoImage clean_img;
+    clean_img.width = w;
+    clean_img.height = h;
+    clean_img.white_level = 1.0f;
+    clean_img.data.resize(w * h);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean_img.data[r * w + c] = 0.2f + 0.6f * static_cast<float>(c) / w;
+
+    raw_mono::MonoImage noisy_img = clean_img;
+    std::mt19937 rng(42);
+    std::normal_distribution<float> noise_dist(0.0f, sigma);
+    for (size_t i = 0; i < noisy_img.data.size(); i++)
+        noisy_img.data[i] = std::clamp(noisy_img.data[i] + noise_dist(rng), 0.0f, 1.0f);
+
+    double mse_noisy = 0;
+    for (size_t i = 0; i < clean_img.data.size(); i++) {
+        double d = noisy_img.data[i] - clean_img.data[i];
+        mse_noisy += d * d;
+    }
+    mse_noisy /= clean_img.data.size();
+    double psnr_noisy = 10.0 * std::log10(1.0 / mse_noisy);
+
+    const char* mode_names[] = {"wavelet", "nlm", "bm3d"};
+    raw_mono::DenoiseMode modes[] = {
+        raw_mono::DenoiseMode::wavelet,
+        raw_mono::DenoiseMode::nlm,
+        raw_mono::DenoiseMode::bm3d
+    };
+
+    for (int m = 0; m < 3; m++) {
+        raw_mono::DenoiseParams dp;
+        dp.mode = modes[m];
+        dp.sigma = sigma;
+        dp.nlm_patch = 2;
+        dp.nlm_search = 5;
+
+        auto denoised = raw_mono::denoise(noisy_img, dp);
+
+        double mse_denoised = 0;
+        for (size_t i = 0; i < clean_img.data.size(); i++) {
+            double d = denoised.data[i] - clean_img.data[i];
+            mse_denoised += d * d;
+        }
+        mse_denoised /= clean_img.data.size();
+        double psnr_denoised = 10.0 * std::log10(1.0 / mse_denoised);
+
+        std::printf("[%s: +%.1f dB] ", mode_names[m],
+                    psnr_denoised - psnr_noisy);
+
+        // All modes should improve PSNR
+        ASSERT(psnr_denoised > psnr_noisy);
+    }
+}
+
+// ── Sigma estimation tests ──────────────────────────────────────────────
+
+void test_estimate_sigma_explicit()
+{
+    raw_mono::MonoImage img;
+    img.width = 16;
+    img.height = 16;
+    img.white_level = 1.0f;
+    img.data.assign(16 * 16, 0.5f);
+
+    raw_mono::DenoiseParams dp;
+    dp.sigma = 0.05f;
+
+    float s = raw_mono::estimate_sigma(img, dp);
+    ASSERT_NEAR(s, 0.05f, 1e-6f);
+}
+
+void test_estimate_sigma_mad_fallback()
+{
+    raw_mono::MonoImage img;
+    img.width = 64;
+    img.height = 64;
+    img.white_level = 1.0f;
+    img.data.resize(64 * 64);
+
+    std::mt19937 rng(42);
+    std::normal_distribution<float> noise(0.0f, 0.04f);
+    for (auto& v : img.data)
+        v = std::clamp(0.5f + noise(rng), 0.0f, 1.0f);
+
+    raw_mono::DenoiseParams dp;
+    // sigma = 0 → triggers MAD estimation
+    float s = raw_mono::estimate_sigma(img, dp);
+
+    // Should be in the right ballpark (MAD on a nearly-flat image)
+    ASSERT(s > 0.01f);
+    ASSERT(s < 0.15f);
+    std::printf("[estimated sigma=%.4f] ", s);
+}
+
+// ── Signal-dependent noise tests ─────────────────────────────────────────
+
+void test_wavelet_signal_dependent_smoothing()
+{
+    // Create an image with a dark half and a bright half.
+    // Add Poisson-like noise (more noise in bright region).
+    // With a noise profile, the wavelet denoiser should smooth the bright
+    // half more aggressively than the dark half. Without a profile (global
+    // sigma), both halves get the same treatment.
+    const int w = 64, h = 64;
+    const size_t n = w * h;
+    const float wl = 1.0f;
+
+    // Noise profile: a=0.001 (shot noise), b=0.0001 (read noise)
+    // At signal 0.2: var = 0.001*0.2 + 0.0001 = 0.0003 → sigma ≈ 0.017
+    // At signal 0.8: var = 0.001*0.8 + 0.0001 = 0.0009 → sigma ≈ 0.030
+    // Ratio ~1.7x more noise in bright region
+    raw_mono::NoiseCoeffs coeffs;
+    coeffs.a = {0.001, 0.001, 0.001};
+    coeffs.b = {0.0001, 0.0001, 0.0001};
+
+    raw_mono::MonoImage clean_img;
+    clean_img.width = w;
+    clean_img.height = h;
+    clean_img.white_level = wl;
+    clean_img.data.resize(n);
+
+    // Dark half (left, signal=0.2), bright half (right, signal=0.8)
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean_img.data[r * w + c] = (c < w / 2) ? 0.2f : 0.8f;
+
+    // Add signal-dependent noise
+    raw_mono::MonoImage noisy_img = clean_img;
+    std::mt19937 rng(42);
+    for (size_t i = 0; i < n; i++) {
+        float sig = clean_img.data[i];
+        float noise_sigma = std::sqrt(0.001f * sig + 0.0001f);
+        std::normal_distribution<float> noise_dist(0.0f, noise_sigma);
+        noisy_img.data[i] = std::clamp(sig + noise_dist(rng), 0.0f, wl);
+    }
+
+    // Compute MSE in each half before denoising
+    auto mse_halves = [&](const raw_mono::MonoImage& img) {
+        double mse_dark = 0, mse_bright = 0;
+        int n_dark = 0, n_bright = 0;
+        for (int r = 0; r < h; r++) {
+            for (int c = 0; c < w; c++) {
+                double d = img.data[r * w + c] - clean_img.data[r * w + c];
+                if (c < w / 2) { mse_dark += d * d; n_dark++; }
+                else           { mse_bright += d * d; n_bright++; }
+            }
+        }
+        return std::pair{mse_dark / n_dark, mse_bright / n_bright};
+    };
+
+    // Denoise WITH noise profile (signal-dependent)
+    raw_mono::WaveletDenoiseParams wp_profile;
+    wp_profile.noise_coeffs = &coeffs;
+    wp_profile.raw_white_level = wl;
+    // eff_gain = 1 (no WB/filter)
+    float sigma_global = 0.025f;  // approximate mid-range sigma
+    auto result_profile = raw_mono::denoise_wavelet(noisy_img, sigma_global, wp_profile);
+
+    // Denoise WITHOUT noise profile (global sigma)
+    raw_mono::WaveletDenoiseParams wp_global;
+    auto result_global = raw_mono::denoise_wavelet(noisy_img, sigma_global, wp_global);
+
+    auto [mse_dark_profile, mse_bright_profile] = mse_halves(result_profile);
+    auto [mse_dark_global, mse_bright_global] = mse_halves(result_global);
+    auto [mse_dark_noisy, mse_bright_noisy] = mse_halves(noisy_img);
+
+    double mse_total_profile = (mse_dark_profile + mse_bright_profile) / 2;
+    double mse_total_global  = (mse_dark_global  + mse_bright_global) / 2;
+
+    std::printf("[dark MSE: noisy=%.6f, global=%.6f, profile=%.6f] ",
+                mse_dark_noisy, mse_dark_global, mse_dark_profile);
+    std::printf("[bright MSE: noisy=%.6f, global=%.6f, profile=%.6f] ",
+                mse_bright_noisy, mse_bright_global, mse_bright_profile);
+
+    // Both should improve over noisy
+    ASSERT(mse_dark_profile < mse_dark_noisy);
+    ASSERT(mse_bright_profile < mse_bright_noisy);
+
+    // Key property: signal-dependent denoising avoids over-smoothing the dark
+    // half (where noise is lower than the global sigma estimate). The global
+    // approach uses a sigma too high for shadows, causing damage.
+    ASSERT(mse_dark_profile < mse_dark_global);
+
+    // Overall: profile-aware should have lower total MSE than global
+    ASSERT(mse_total_profile < mse_total_global);
+}
+
+void test_nlm_signal_dependent_smoothing()
+{
+    // Same setup as wavelet test: dark/bright halves with signal-dependent noise.
+    // With noise profile, NLM should adapt h per pixel.
+    const int w = 32, h = 32;
+    const size_t n = w * h;
+    const float wl = 1.0f;
+
+    raw_mono::NoiseCoeffs coeffs;
+    coeffs.a = {0.001, 0.001, 0.001};
+    coeffs.b = {0.0001, 0.0001, 0.0001};
+
+    raw_mono::MonoImage clean_img;
+    clean_img.width = w;
+    clean_img.height = h;
+    clean_img.white_level = wl;
+    clean_img.data.resize(n);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean_img.data[r * w + c] = (c < w / 2) ? 0.2f : 0.8f;
+
+    raw_mono::MonoImage noisy_img = clean_img;
+    std::mt19937 rng(42);
+    for (size_t i = 0; i < n; i++) {
+        float sig = clean_img.data[i];
+        float noise_sigma = std::sqrt(0.001f * sig + 0.0001f);
+        std::normal_distribution<float> noise_dist(0.0f, noise_sigma);
+        noisy_img.data[i] = std::clamp(sig + noise_dist(rng), 0.0f, wl);
+    }
+
+    float sigma_global = 0.025f;
+
+    // Denoise WITH noise profile
+    raw_mono::NlmDenoiseParams np_profile;
+    np_profile.patch_radius = 2;
+    np_profile.search_radius = 5;
+    np_profile.noise_coeffs = &coeffs;
+    np_profile.raw_white_level = wl;
+    auto result_profile = raw_mono::denoise_nlm(noisy_img, sigma_global, np_profile);
+
+    // Denoise WITHOUT noise profile
+    raw_mono::NlmDenoiseParams np_global;
+    np_global.patch_radius = 2;
+    np_global.search_radius = 5;
+    auto result_global = raw_mono::denoise_nlm(noisy_img, sigma_global, np_global);
+
+    // Measure MSE in bright half
+    double mse_bright_profile = 0, mse_bright_global = 0, mse_bright_noisy = 0;
+    int n_bright = 0;
+    for (int r = 0; r < h; r++) {
+        for (int c = w / 2; c < w; c++) {
+            double dn = noisy_img.data[r * w + c] - clean_img.data[r * w + c];
+            double dp = result_profile.data[r * w + c] - clean_img.data[r * w + c];
+            double dg = result_global.data[r * w + c] - clean_img.data[r * w + c];
+            mse_bright_noisy += dn * dn;
+            mse_bright_profile += dp * dp;
+            mse_bright_global += dg * dg;
+            n_bright++;
+        }
+    }
+    mse_bright_noisy /= n_bright;
+    mse_bright_profile /= n_bright;
+    mse_bright_global /= n_bright;
+
+    std::printf("[bright MSE: noisy=%.6f, global=%.6f, profile=%.6f] ",
+                mse_bright_noisy, mse_bright_global, mse_bright_profile);
+
+    // Profile-aware should do better on the bright half
+    ASSERT(mse_bright_profile < mse_bright_noisy);
+    ASSERT(mse_bright_profile < mse_bright_global);
+}
+
 // ── Integration tests ───────────────────────────────────────────────────
 
 #ifdef TEST_RAW_FILE
@@ -367,16 +850,40 @@ int main()
     RUN_TEST(test_dct_known_values);
     RUN_TEST(test_dct_energy_preservation);
 
-    // Denoise API tests
-    std::printf("\nDenoise API tests:\n");
+    // BM3D API tests
+    std::printf("\nBM3D denoise tests:\n");
     RUN_TEST(test_constant_image_unchanged);
     RUN_TEST(test_strength_zero_is_noop);
     RUN_TEST(test_output_preserves_dimensions);
-
-    // These tests are slower (run BM3D on synthetic images)
-    std::printf("\nDenoise quality tests:\n");
     RUN_TEST(test_synthetic_noise_psnr_improvement);
     RUN_TEST(test_mad_estimator_accuracy);
+
+    // Wavelet denoise tests
+    std::printf("\nWavelet denoise tests:\n");
+    RUN_TEST(test_wavelet_constant_unchanged);
+    RUN_TEST(test_wavelet_strength_zero_noop);
+    RUN_TEST(test_wavelet_psnr_improvement);
+
+    // NLM denoise tests
+    std::printf("\nNLM denoise tests:\n");
+    RUN_TEST(test_nlm_constant_unchanged);
+    RUN_TEST(test_nlm_strength_zero_noop);
+    RUN_TEST(test_nlm_psnr_improvement);
+
+    // Dispatch and comparative tests
+    std::printf("\nDispatch and comparative tests:\n");
+    RUN_TEST(test_dispatch_selects_correct_backend);
+    RUN_TEST(test_all_modes_improve_psnr);
+
+    // Sigma estimation tests
+    std::printf("\nSigma estimation tests:\n");
+    RUN_TEST(test_estimate_sigma_explicit);
+    RUN_TEST(test_estimate_sigma_mad_fallback);
+
+    // Signal-dependent noise tests
+    std::printf("\nSignal-dependent noise tests:\n");
+    RUN_TEST(test_wavelet_signal_dependent_smoothing);
+    RUN_TEST(test_nlm_signal_dependent_smoothing);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests:\n");

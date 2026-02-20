@@ -43,6 +43,8 @@ add_executable(raw-mono
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
     src/bm3d/bm3d_transform.cpp
@@ -332,6 +334,8 @@ add_test(NAME libraw_hybrid COMMAND test_libraw_hybrid)
 add_executable(test_denoise
     test/test_denoise.cpp
     src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
     src/bm3d/bm3d_transform.cpp
     src/bm3d/bm3d_patch.cpp
     src/bm3d/bm3d_group.cpp

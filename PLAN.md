@@ -609,7 +609,12 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
 - [ ] Virtual colour filter preset tuning (against real images)
-- [x] Pre-output noise reduction (BM3D, single channel)
+- [x] **Pre-output noise reduction** — Multi-backend denoiser with shared sigma
+  estimation (noise profile or MAD fallback). Three modes: a-trous wavelet +
+  BayesShrink (default, fast), NLM with integral-image acceleration, BM3D
+  (slow, highest quality). CLI: `--denoise`, `--denoise-mode wavelet|nlm|bm3d`,
+  `--nlm-patch`, `--nlm-search`. See `src/denoise.cpp`, `src/denoise_wavelet.cpp`,
+  `src/denoise_nlm.cpp`.
 - [x] Capture sharpening (Richardson-Lucy deconvolution on linear MonoImage; `src/capture_sharpen.cpp`, `--capture-sharpen`)
 - [x] **Capture sharpening optimisation & improvements** — OpenMP threading
   on blur passes and RL per-pixel loops, buffer reuse across RL iterations,
