@@ -130,6 +130,29 @@ int run_pipeline(const Options& opts)
                         opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
         }
 
+        // Post-fusion denoise (LibRaw path)
+        if (opts.denoise) {
+            raw_mono::DenoiseParams dp;
+            dp.mode = opts.denoise_mode;
+            dp.sigma = opts.denoise_sigma;
+            dp.strength = opts.denoise_strength;
+            dp.nlm_patch = opts.nlm_patch;
+            dp.nlm_search = opts.nlm_search;
+            // No noise profile available in libraw path — use explicit sigma
+            const char* mode_str = "wavelet";
+            if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
+            else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
+            if (!opts.quiet) {
+                std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
+                            mode_str, dp.strength,
+                            dp.sigma > 0 ? "explicit" : "auto");
+            }
+            mono = raw_mono::denoise(mono, dp);
+            if (opts.verbose) {
+                std::printf("  Denoise:    complete\n");
+            }
+        }
+
         // Capture sharpening (LibRaw path)
         if (opts.sharpen) {
             raw_mono::CaptureSharpParams sp;
