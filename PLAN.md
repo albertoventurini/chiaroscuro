@@ -387,9 +387,8 @@ CONVERSION:
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: libraw-hybrid-wavelet (default) |
                              native | adaptive | direct | frequency |
-                             residual | direct-notch | libraw | libraw-hybrid |
-                             ahd-native | ahd-native-hybrid |
-                             ahd-native-hybrid-wavelet
+                             residual | direct-notch | libraw |
+                             ahd-native | amaze-native
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -594,33 +593,18 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [x] **LibRaw desaturation comparison mode** — `--fusion libraw` uses LibRaw's
   demosaic → Rec.709 desaturation as a conventional baseline. Source:
   `src/libraw_desat.cpp`. Completely separate code path (own LibRaw instance).
-- [x] **LibRaw hybrid fusion** — uses LibRaw demosaic as a smooth reference to
-  eliminate CB artifacts from our direct readout. Computes diff (direct − ref),
-  notch-filters to remove CB component, adds genuine detail back.
-  Result: cb/hf 0.004 (half of adaptive), p99 sharpness +5% over LibRaw,
-  +27% over adaptive, highest edge detail of all modes. See
-  `src/libraw_hybrid.cpp` and DEVLOG.md for full 3-way comparison.
-  CLI: `--fusion libraw-hybrid`.
 - [x] **LibRaw hybrid wavelet fusion** — spatially-selective wavelet-domain
-  variant of libraw-hybrid. Decomposes (direct − ref) into wavelet scales,
-  notch-filters scale 1 only in coloured areas (alpha-modulated), passes
-  scales 2+ and neutral areas untouched. Preserves full detail in neutral
-  areas where no CB exists. See DEVLOG.md 2026-02-17 entry.
+  hybrid. Decomposes (direct − ref) into wavelet scales, notch-filters
+  scale 1 only in coloured areas (alpha-modulated), passes scales 2+ and
+  neutral areas untouched. See `src/libraw_hybrid_wavelet.cpp`.
   CLI: `--fusion libraw-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
   Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
 - [x] **Native AHD demosaicing** — AHD (Hirakawa & Parks 2005) on ProcessingBuffer
-  with CIELab homogeneity-directed selection. Three modes: `ahd-native`,
-  `ahd-native-hybrid`, `ahd-native-hybrid-wavelet`. Eliminates LibRaw round-trip,
-  enables Bayer-domain colour filters for AHD modes. Float32 throughout.
+  with CIELab homogeneity-directed selection. CLI: `--fusion ahd-native`.
   See `src/ahd_demosaic.{h,cpp}`, `doc/TASK_NATIVE_AHD.md`.
 - [x] **Clean-room AMaZE demosaicing** — independent implementation from
   Konecny's thesis (2025), operating on in-memory ProcessingBuffer.
-  Eliminates double file I/O, enables Bayer-domain colour filters for AMaZE
-  modes. Three new fusion modes: `amaze-native`, `amaze-native-hybrid`,
-  `amaze-native-hybrid-wavelet`. Adapter + `_from_rgb()` refactors allow
-  existing hybrid functions to accept pre-computed RGB. CB artifact fix:
-  4 bugs fixed (CR formula, gradient weight direction, green-site w_hv,
-  rbint undefined at green sites). Final cb/hf = 0.008 (was 0.046).
+  CLI: `--fusion amaze-native`.
   See `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion

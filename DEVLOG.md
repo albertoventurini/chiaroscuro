@@ -1,5 +1,19 @@
 # Development Log
 
+## 2026-02-20 — Removed unused hybrid fusion modes
+
+Removed 5 fusion modes that were unused: `libraw-hybrid`, `ahd-native-hybrid`,
+`ahd-native-hybrid-wavelet`, `amaze-native-hybrid`, `amaze-native-hybrid-wavelet`.
+
+These modes combined native or LibRaw demosaicing with hybrid detail injection
+(notch-filter or wavelet-domain). In practice, only `libraw-hybrid-wavelet`
+(the default) was used. The simpler `*-hybrid` (notch) variants and the
+native-demosaic hybrid variants added complexity without clear benefit.
+
+Deleted: `src/libraw_hybrid.cpp`, `include/raw_mono/libraw_hybrid.h`.
+Made `hybrid_wavelet_from_rgb()` internal to `libraw_hybrid_wavelet.cpp`.
+Kept: `ahd-native`, `amaze-native` (plain demosaic + Rec.709 desaturation).
+
 ## 2026-02-19 — Gaussian blur on gain map: creates halos (DO NOT RETRY)
 
 **Problem:** The colour gain map (for virtual filters in hybrid fusion modes) is

@@ -39,7 +39,6 @@ add_executable(raw-mono
     src/native_demosaic.cpp
     src/demosaic_common.cpp
     src/libraw_desat.cpp
-    src/libraw_hybrid.cpp
     src/libraw_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
@@ -305,7 +304,6 @@ add_executable(test_libraw_hybrid
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
-    src/libraw_hybrid.cpp
     src/libraw_hybrid_wavelet.cpp
     src/wavelet_utils.cpp
     src/raw_import.cpp

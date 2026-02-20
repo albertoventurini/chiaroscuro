@@ -7,7 +7,6 @@
 
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
-#include "raw_mono/libraw_hybrid.h"
 #include "raw_mono/libraw_hybrid_wavelet.h"
 
 // =========================================================================

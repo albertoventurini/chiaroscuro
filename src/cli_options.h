@@ -33,11 +33,11 @@ struct Options {
     enum class FusionMode {
         direct, adaptive, frequency, residual, direct_notch,
         // LibRaw demosaic (delegates to LibRaw's internal algorithm)
-        libraw, libraw_hybrid, libraw_hybrid_wavelet,
+        libraw, libraw_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
-        amaze_native, amaze_native_hybrid, amaze_native_hybrid_wavelet,
+        amaze_native,
         // Native AHD (buffer-based, smooth base for hybrid-wavelet)
-        ahd_native, ahd_native_hybrid, ahd_native_hybrid_wavelet,
+        ahd_native,
         native
     };
     FusionMode fusion         = FusionMode::libraw_hybrid_wavelet;
