@@ -114,10 +114,16 @@ int run_pipeline(const Options& opts)
 
     // LibRaw desaturation: completely separate code path — LibRaw handles
     // black sub, WB, demosaic internally; we just desaturate the RGB output.
+    // Colour filter is applied post-fusion as a guided gain map.
     if (opts.fusion == Options::FusionMode::libraw) {
         raw_mono::MonoImage mono;
         try {
-            mono = raw_mono::libraw_desaturate(opts.input_path);
+            auto rgb = raw_mono::libraw_demosaic(opts.input_path);
+            mono = raw_mono::desaturate_rgb(rgb);
+            const float* fw = opts.has_custom_weights
+                ? opts.custom_weights
+                : opts.filter->weights;
+            raw_mono::apply_guided_gain_map(mono, rgb, fw);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -311,12 +317,13 @@ int run_pipeline(const Options& opts)
         : opts.filter->weights;
 
     // Apply colour filter in the Bayer domain.
-    // LibRaw hybrid wavelet skips this: it keeps buf unfiltered so the direct
-    // readout and LibRaw reference compute the same (neutral) luminance map,
-    // producing a small, clean diff.  The filter effect is applied post-demosaic
-    // as desaturation weights on the LibRaw RGB.
-    bool is_libraw_hybrid = (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet);
-    if (!is_libraw_hybrid)
+    // Modes that produce demosaiced RGB skip this: they keep buf unfiltered
+    // and apply the filter effect post-fusion as a guided gain map on the
+    // mono image. This avoids CFA-frequency spatial modulation artefacts.
+    bool uses_gain_map = (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
+                       || opts.fusion == Options::FusionMode::amaze_native
+                       || opts.fusion == Options::FusionMode::ahd_native);
+    if (!uses_gain_map)
         raw_mono::apply_colour_filter(buf, filter_weights);
 
     if (opts.verbose) {
@@ -372,7 +379,7 @@ int run_pipeline(const Options& opts)
             }
             for (int c = 0; c < 4; ++c)
                 noise_aware.eff_gain[c] = wb_gain[c]
-                    * (is_libraw_hybrid ? 1.0f : filter_weights[c]);
+                    * (uses_gain_map ? 1.0f : filter_weights[c]);
 
             if (opts.verbose) {
                 std::printf("  Noise:      %s %s, ISO %.0f"
@@ -408,11 +415,11 @@ int run_pipeline(const Options& opts)
     // Stage 7: Bayer-to-mono conversion
     raw_mono::MonoImage mono;
 
-    // For LibRaw hybrid modes, pass non-neutral filter weights as desaturation
-    // weights.  Neutral weights ({1,1,1}) would produce equal-weight
-    // desaturation instead of Rec.709, so pass nullptr for neutral.
+    // For LibRaw hybrid wavelet, pass non-neutral filter weights as
+    // desaturation weights.  Neutral weights ({1,1,1}) would produce
+    // equal-weight desaturation instead of Rec.709, so pass nullptr.
     const float* desat_weights = nullptr;
-    if (is_libraw_hybrid
+    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
         && !(filter_weights[0] == filter_weights[1]
           && filter_weights[1] == filter_weights[2])) {
         desat_weights = filter_weights;  // {R, G, B} — first 3 elements
@@ -446,6 +453,7 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
         auto rgb = raw_mono::amaze_demosaic_native(buf);
         mono = raw_mono::desaturate_rgb(rgb);
+        raw_mono::apply_guided_gain_map(mono, rgb, filter_weights);
 
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
@@ -453,6 +461,7 @@ int run_pipeline(const Options& opts)
     } else if (opts.fusion == Options::FusionMode::ahd_native) {
         auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         mono = raw_mono::desaturate_rgb(rgb);
+        raw_mono::apply_guided_gain_map(mono, rgb, filter_weights);
 
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
@@ -644,8 +653,12 @@ int run_pipeline(const Options& opts)
                 eff[c] = wb[c] / divisor;
         }
 
-        for (int c = 0; c < 4; ++c)
-            eff[c] *= filter_weights[c];
+        // Gain-map modes apply the filter post-fusion, so filter weights
+        // don't inflate the Bayer white_level and shouldn't affect baseline.
+        if (!uses_gain_map) {
+            for (int c = 0; c < 4; ++c)
+                eff[c] *= filter_weights[c];
+        }
 
         float max_g = *std::max_element(eff, eff + 4);
         float avg_g = (eff[0] + eff[1] + eff[2] + eff[3]) / 4.0f;

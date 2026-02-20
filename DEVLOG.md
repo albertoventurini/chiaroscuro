@@ -1,5 +1,22 @@
 # Development Log
 
+## 2026-02-20 — Guided filter for gain map colour filters
+
+Replaced the raw (noisy) gain map with a guided-filter-smoothed version.
+The guided filter (He et al. 2013) smooths the gain map while preserving
+edges present in the fused mono image — solving the halo problem from the
+Gaussian blur attempt (2026-02-19).
+
+- `src/guided_filter.cpp`: O(N) guided filter via box filter decomposition.
+  6 box passes + 5 element-wise passes. Parameters: radius=8, epsilon=0.01.
+- `src/demosaic_common.cpp`: `apply_guided_gain_map()` shared helper normalises
+  the mono guide to [0,1] so epsilon is scale-independent.
+- Gain map now applied to all demosaic-to-RGB modes: libraw-hybrid-wavelet
+  (was raw gain map), libraw (was no filter support), amaze-native and
+  ahd-native (were Bayer-domain filter, now post-fusion gain map).
+- Stage 6 Bayer-domain filter skipped for all gain-map modes (not just
+  libraw-hybrid-wavelet).
+
 ## 2026-02-20 — Multi-backend denoiser (wavelet + NLM)
 
 Added a-trous wavelet BayesShrink and Non-Local Means denoisers alongside

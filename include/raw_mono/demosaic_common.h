@@ -16,6 +16,13 @@ struct DemosaicRgbImage {
     int height = 0;
 };
 
+// Apply a colour filter to a MonoImage via guided-filter-smoothed gain map.
+// Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
+// RGB, smooths it with a guided filter using the mono image as guide, then
+// multiplies. No-op if filter_weights are neutral (all equal).
+void apply_guided_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
+                           const float filter_weights[3]);
+
 // Desaturate RGB to mono.
 // channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.
 // nullptr = Rec.709 luminance weights.

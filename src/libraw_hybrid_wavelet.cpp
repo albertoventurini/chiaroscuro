@@ -122,13 +122,9 @@ MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
         result.data[i] = std::clamp(val, 0.0f, wl);
     }
 
-    // 9. Apply colour filter as a smooth gain map from demosaiced RGB.
-    //    The gain map captures per-pixel colour-dependent brightness without
-    //    introducing channel noise — it's a smooth spatial adjustment.
+    // 9. Apply colour filter as a guided-filter-smoothed gain map.
     if (filter_weights) {
-        auto gain = compute_colour_gain_map(rgb, filter_weights);
-        for (size_t i = 0; i < N; ++i)
-            result.data[i] = std::clamp(result.data[i] * gain[i], 0.0f, wl);
+        apply_guided_gain_map(result, rgb, filter_weights);
     }
 
     return result;

@@ -1,4 +1,5 @@
 #include "raw_mono/demosaic_common.h"
+#include "raw_mono/guided_filter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -104,6 +105,32 @@ std::vector<float> compute_colour_gain_map(
     }
 
     return gain;
+}
+
+void apply_guided_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
+                           const float filter_weights[3])
+{
+    // Skip if neutral filter
+    if (filter_weights[0] == filter_weights[1] &&
+        filter_weights[1] == filter_weights[2])
+        return;
+
+    auto gain = compute_colour_gain_map(rgb, filter_weights);
+
+    // Normalize guide to [0,1] so epsilon is scale-independent
+    const size_t N = mono.data.size();
+    const float inv_wl = 1.0f / mono.white_level;
+    std::vector<float> guide(N);
+    for (size_t i = 0; i < N; ++i)
+        guide[i] = mono.data[i] * inv_wl;
+
+    std::vector<float> smooth(N);
+    guided_filter(guide.data(), gain.data(), smooth.data(),
+                  mono.width, mono.height, /*radius=*/8, /*epsilon=*/0.01f);
+
+    const float wl = mono.white_level;
+    for (size_t i = 0; i < N; ++i)
+        mono.data[i] = std::clamp(mono.data[i] * smooth[i], 0.0f, wl);
 }
 
 DemosaicRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,

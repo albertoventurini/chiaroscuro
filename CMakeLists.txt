@@ -26,6 +26,7 @@ add_executable(raw-mono
     src/dng_writer.cpp
     src/metadata.cpp
     src/gaussian_blur.cpp
+    src/guided_filter.cpp
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp
@@ -303,6 +304,7 @@ add_test(NAME direct_notch_fusion COMMAND test_direct_notch_fusion)
 add_executable(test_libraw_hybrid
     test/test_libraw_hybrid.cpp
     src/demosaic_common.cpp
+    src/guided_filter.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
@@ -386,6 +388,21 @@ endif()
 
 add_test(NAME local_laplacian COMMAND test_local_laplacian)
 
+add_executable(test_guided_filter
+    test/test_guided_filter.cpp
+    src/guided_filter.cpp
+)
+
+target_include_directories(test_guided_filter PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_guided_filter PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME guided_filter COMMAND test_guided_filter)
+
 add_executable(test_bilateral_blur
     test/test_bilateral_blur.cpp
     src/bilateral_blur.cpp
@@ -445,6 +462,7 @@ add_executable(test_amaze_demosaic
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/demosaic_common.cpp
+    src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp
     src/raw_import.cpp
@@ -479,6 +497,7 @@ add_executable(test_ahd_demosaic
     src/ahd_demosaic.cpp
     src/amaze_demosaic.cpp
     src/demosaic_common.cpp
+    src/guided_filter.cpp
     src/libraw_desat.cpp
     src/raw_import.cpp
     src/pipeline.cpp
