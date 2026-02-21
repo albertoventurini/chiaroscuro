@@ -143,6 +143,11 @@ static void print_help(const char* prog)
 "  --noise-sigma <n>            Noise threshold factor (default: 3.0, range 1-6)\n"
 "  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
+"PREVIEW:\n"
+"  --preview                    Show GPU-accelerated preview window before\n"
+"                               writing output. Zoom: scroll, Pan: drag,\n"
+"                               Close: ESC/Q. Requires SDL3.\n"
+"\n"
 "INFORMATION:\n"
 "  --info                       Print RAW metadata and exit (no conversion)\n"
 "  --list-filters               List available filter presets and exit\n"
@@ -229,6 +234,10 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--jpeg") {
             opts.output_jpeg = true;
+            continue;
+        }
+        if (arg == "--preview") {
+            opts.preview = true;
             continue;
         }
 

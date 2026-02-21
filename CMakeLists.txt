@@ -15,6 +15,8 @@ pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 
 find_package(OpenMP)
 
+pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
+
 # --- Executable ---
 add_executable(raw-mono
     src/main.cpp
@@ -53,6 +55,7 @@ add_executable(raw-mono
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/preview.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -69,6 +72,11 @@ target_link_libraries(raw-mono PRIVATE
 
 if(OpenMP_CXX_FOUND)
     target_link_libraries(raw-mono PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(SDL3_FOUND)
+    target_compile_definitions(raw-mono PRIVATE HAS_PREVIEW=1)
+    target_link_libraries(raw-mono PRIVATE PkgConfig::SDL3)
 endif()
 
 # --- Tests ---

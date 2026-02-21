@@ -98,6 +98,7 @@ struct Options {
     // Actions
     bool  info_only           = false;
     bool  list_filters        = false;
+    bool  preview             = false;
 
     // Verbosity
     bool  verbose             = false;

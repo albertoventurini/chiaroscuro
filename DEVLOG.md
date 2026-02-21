@@ -1,5 +1,22 @@
 # Development Log
 
+## 2026-02-21 — GPU preview window (--preview)
+
+Added opt-in `--preview` flag using SDL3 + SDL_GPU.  Opens a window showing the
+display-referred (tone-mapped sRGB) image before writing output files.
+
+- SDL3 is optional: detected via pkg-config, guarded by `HAS_PREVIEW` define.
+  Without SDL3, `--preview` prints an error and proceeds normally.
+- Rendering: SPIRV shaders (vertex + fragment) compiled with glslc, embedded as
+  `constexpr uint8_t[]` in `src/preview_shaders.h`.  R32_FLOAT texture for the
+  monochrome data.  Fullscreen quad with UV transform uniforms for zoom/pan.
+- Zoom: scroll wheel at cursor position, clamped to [fit, 8x fit].
+  Pan: left-click drag, clamped to image bounds.
+- Pipeline integration: extracted `apply_display_processing()` from
+  `write_jpeg_output()`.  For JPEG, display-processes then previews then writes.
+  For DNG, previews a display-processed copy while preserving original for DNG.
+- ESC or Q closes the window and proceeds to write output.
+
 ## 2026-02-21 — Native demosaic parameter sweep: homo_eps, direction selection, alpha thresholds
 
 Systematic investigation of native demosaic Phase 2 (direction selection) and

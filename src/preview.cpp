@@ -1,0 +1,434 @@
+#include "raw_mono/preview.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#if HAS_PREVIEW
+
+#include <SDL3/SDL.h>
+#include "preview_shaders.h"
+
+namespace raw_mono {
+
+// Zoom/pan view state
+struct ViewState {
+    float zoom;       // image pixels per screen pixel
+    float pan_x;      // image x coord of viewport centre
+    float pan_y;      // image y coord of viewport centre
+    float fit_zoom;   // zoom that fits entire image in window
+    int   win_w;
+    int   win_h;
+    int   img_w;
+    int   img_h;
+
+    void compute_fit() {
+        fit_zoom = std::min(static_cast<float>(win_w) / img_w,
+                            static_cast<float>(win_h) / img_h);
+    }
+
+    void reset() {
+        compute_fit();
+        zoom = fit_zoom;
+        pan_x = img_w * 0.5f;
+        pan_y = img_h * 0.5f;
+    }
+
+    void zoom_at(float mx, float my, float factor) {
+        // Convert cursor to image coords
+        float img_x = pan_x + (mx - win_w * 0.5f) / zoom;
+        float img_y = pan_y + (my - win_h * 0.5f) / zoom;
+        zoom *= factor;
+        zoom = std::clamp(zoom, fit_zoom, fit_zoom * 8.0f);
+        // Recompute pan so cursor stays on same image point
+        pan_x = img_x - (mx - win_w * 0.5f) / zoom;
+        pan_y = img_y - (my - win_h * 0.5f) / zoom;
+        clamp_pan();
+    }
+
+    void pan(float dx, float dy) {
+        pan_x -= dx / zoom;
+        pan_y -= dy / zoom;
+        clamp_pan();
+    }
+
+    void clamp_pan() {
+        float half_vw = win_w * 0.5f / zoom;
+        float half_vh = win_h * 0.5f / zoom;
+        pan_x = std::clamp(pan_x, half_vw, img_w - half_vw);
+        pan_y = std::clamp(pan_y, half_vh, img_h - half_vh);
+    }
+};
+
+// UV uniform data matching the shader layout
+struct UVParams {
+    float uv_offset[2];
+    float uv_scale[2];
+};
+
+static UVParams compute_uv(const ViewState& v) {
+    UVParams p;
+    p.uv_scale[0] = static_cast<float>(v.win_w) / (v.zoom * v.img_w);
+    p.uv_scale[1] = static_cast<float>(v.win_h) / (v.zoom * v.img_h);
+    p.uv_offset[0] = v.pan_x / v.img_w - p.uv_scale[0] * 0.5f;
+    p.uv_offset[1] = v.pan_y / v.img_h - p.uv_scale[1] * 0.5f;
+    return p;
+}
+
+static SDL_GPUShader* create_shader(SDL_GPUDevice* device,
+                                    SDL_GPUShaderStage stage,
+                                    const uint8_t* code, size_t code_size,
+                                    int num_samplers, int num_uniform_buffers)
+{
+    SDL_GPUShaderCreateInfo info = {};
+    info.code = code;
+    info.code_size = code_size;
+    info.entrypoint = "main";
+    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    info.stage = stage;
+    info.num_samplers = num_samplers;
+    info.num_uniform_buffers = num_uniform_buffers;
+    return SDL_CreateGPUShader(device, &info);
+}
+
+bool show_preview(const MonoImage& img, const char* title)
+{
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
+        return false;
+    }
+
+    // Create GPU device (prefer Vulkan for SPIRV)
+    SDL_GPUDevice* device = SDL_CreateGPUDevice(
+        SDL_GPU_SHADERFORMAT_SPIRV, false, nullptr);
+    if (!device) {
+        std::fprintf(stderr, "Preview: SDL_CreateGPUDevice failed: %s\n",
+                     SDL_GetError());
+        SDL_Quit();
+        return false;
+    }
+
+    // Determine initial window size: 80% of display, clamped to image size
+    SDL_DisplayID display = SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(display);
+    int init_w = img.width, init_h = img.height;
+    if (dm) {
+        int max_w = static_cast<int>(dm->w * 0.8f);
+        int max_h = static_cast<int>(dm->h * 0.8f);
+        if (init_w > max_w || init_h > max_h) {
+            float scale = std::min(static_cast<float>(max_w) / init_w,
+                                   static_cast<float>(max_h) / init_h);
+            init_w = static_cast<int>(init_w * scale);
+            init_h = static_cast<int>(init_h * scale);
+        }
+    }
+
+    SDL_Window* window = SDL_CreateWindow(
+        title ? title : "raw-mono preview",
+        init_w, init_h,
+        SDL_WINDOW_RESIZABLE);
+    if (!window) {
+        std::fprintf(stderr, "Preview: SDL_CreateWindow failed: %s\n",
+                     SDL_GetError());
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return false;
+    }
+
+    if (!SDL_ClaimWindowForGPUDevice(device, window)) {
+        std::fprintf(stderr, "Preview: SDL_ClaimWindowForGPUDevice failed: %s\n",
+                     SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return false;
+    }
+
+    // Create shaders
+    SDL_GPUShader* vert_shader = create_shader(
+        device, SDL_GPU_SHADERSTAGE_VERTEX,
+        preview_vert_spv, preview_vert_spv_len,
+        0, 1);  // 0 samplers, 1 uniform buffer (Params)
+    SDL_GPUShader* frag_shader = create_shader(
+        device, SDL_GPU_SHADERSTAGE_FRAGMENT,
+        preview_frag_spv, preview_frag_spv_len,
+        1, 0);  // 1 sampler, 0 uniform buffers
+    if (!vert_shader || !frag_shader) {
+        std::fprintf(stderr, "Preview: shader creation failed: %s\n",
+                     SDL_GetError());
+        if (vert_shader) SDL_ReleaseGPUShader(device, vert_shader);
+        if (frag_shader) SDL_ReleaseGPUShader(device, frag_shader);
+        SDL_ReleaseWindowFromGPUDevice(device, window);
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return false;
+    }
+
+    // Create graphics pipeline
+    SDL_GPUVertexBufferDescription vbuf_desc = {};
+    vbuf_desc.slot = 0;
+    vbuf_desc.pitch = sizeof(float) * 2;  // vec2 per vertex
+    vbuf_desc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    SDL_GPUVertexAttribute vattr = {};
+    vattr.location = 0;
+    vattr.buffer_slot = 0;
+    vattr.format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    vattr.offset = 0;
+
+    SDL_GPUColorTargetDescription ct_desc = {};
+    ct_desc.format = SDL_GetGPUSwapchainTextureFormat(device, window);
+
+    SDL_GPUGraphicsPipelineCreateInfo pipe_info = {};
+    pipe_info.vertex_shader = vert_shader;
+    pipe_info.fragment_shader = frag_shader;
+    pipe_info.vertex_input_state.vertex_buffer_descriptions = &vbuf_desc;
+    pipe_info.vertex_input_state.num_vertex_buffers = 1;
+    pipe_info.vertex_input_state.vertex_attributes = &vattr;
+    pipe_info.vertex_input_state.num_vertex_attributes = 1;
+    pipe_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+    pipe_info.target_info.color_target_descriptions = &ct_desc;
+    pipe_info.target_info.num_color_targets = 1;
+
+    SDL_GPUGraphicsPipeline* pipeline =
+        SDL_CreateGPUGraphicsPipeline(device, &pipe_info);
+    SDL_ReleaseGPUShader(device, vert_shader);
+    SDL_ReleaseGPUShader(device, frag_shader);
+
+    if (!pipeline) {
+        std::fprintf(stderr, "Preview: pipeline creation failed: %s\n",
+                     SDL_GetError());
+        SDL_ReleaseWindowFromGPUDevice(device, window);
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return false;
+    }
+
+    // Create image texture (R32_FLOAT)
+    SDL_GPUTextureCreateInfo tex_info = {};
+    tex_info.type = SDL_GPU_TEXTURETYPE_2D;
+    tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tex_info.width = img.width;
+    tex_info.height = img.height;
+    tex_info.layer_count_or_depth = 1;
+    tex_info.num_levels = 1;
+
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &tex_info);
+    if (!texture) {
+        std::fprintf(stderr, "Preview: texture creation failed: %s\n",
+                     SDL_GetError());
+        SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+        SDL_ReleaseWindowFromGPUDevice(device, window);
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return false;
+    }
+
+    // Upload image data via transfer buffer
+    size_t tex_bytes = static_cast<size_t>(img.width) * img.height * sizeof(float);
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(tex_bytes);
+    SDL_GPUTransferBuffer* tbuf = SDL_CreateGPUTransferBuffer(device, &tbuf_info);
+
+    void* mapped = SDL_MapGPUTransferBuffer(device, tbuf, false);
+    std::memcpy(mapped, img.data.data(), tex_bytes);
+    SDL_UnmapGPUTransferBuffer(device, tbuf);
+
+    SDL_GPUCommandBuffer* upload_cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(upload_cmd);
+
+    SDL_GPUTextureTransferInfo src = {};
+    src.transfer_buffer = tbuf;
+    src.pixels_per_row = img.width;
+    src.rows_per_layer = img.height;
+
+    SDL_GPUTextureRegion dst = {};
+    dst.texture = texture;
+    dst.w = img.width;
+    dst.h = img.height;
+    dst.d = 1;
+
+    SDL_UploadToGPUTexture(copy_pass, &src, &dst, false);
+    SDL_EndGPUCopyPass(copy_pass);
+
+    // Also upload vertex buffer in same command buffer
+    static constexpr float quad_verts[] = {
+        -1.0f, -1.0f,
+         1.0f, -1.0f,
+        -1.0f,  1.0f,
+         1.0f,  1.0f,
+    };
+
+    SDL_GPUBufferCreateInfo vbuf_create = {};
+    vbuf_create.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    vbuf_create.size = sizeof(quad_verts);
+    SDL_GPUBuffer* vertex_buffer = SDL_CreateGPUBuffer(device, &vbuf_create);
+
+    SDL_GPUTransferBufferCreateInfo vtbuf_info = {};
+    vtbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    vtbuf_info.size = sizeof(quad_verts);
+    SDL_GPUTransferBuffer* vtbuf = SDL_CreateGPUTransferBuffer(device, &vtbuf_info);
+
+    void* vmapped = SDL_MapGPUTransferBuffer(device, vtbuf, false);
+    std::memcpy(vmapped, quad_verts, sizeof(quad_verts));
+    SDL_UnmapGPUTransferBuffer(device, vtbuf);
+
+    SDL_GPUCopyPass* vcopy = SDL_BeginGPUCopyPass(upload_cmd);
+    SDL_GPUTransferBufferLocation vt_src = {};
+    vt_src.transfer_buffer = vtbuf;
+    SDL_GPUBufferRegion vb_dst = {};
+    vb_dst.buffer = vertex_buffer;
+    vb_dst.size = sizeof(quad_verts);
+    SDL_UploadToGPUBuffer(vcopy, &vt_src, &vb_dst, false);
+    SDL_EndGPUCopyPass(vcopy);
+
+    SDL_SubmitGPUCommandBuffer(upload_cmd);
+    SDL_ReleaseGPUTransferBuffer(device, tbuf);
+    SDL_ReleaseGPUTransferBuffer(device, vtbuf);
+
+    // Create sampler (linear filtering, clamp to border)
+    SDL_GPUSamplerCreateInfo samp_info = {};
+    samp_info.min_filter = SDL_GPU_FILTER_LINEAR;
+    samp_info.mag_filter = SDL_GPU_FILTER_LINEAR;
+    samp_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samp_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    SDL_GPUSampler* sampler = SDL_CreateGPUSampler(device, &samp_info);
+
+    // Initialise view state
+    ViewState view;
+    view.img_w = img.width;
+    view.img_h = img.height;
+    view.win_w = init_w;
+    view.win_h = init_h;
+    view.reset();
+
+    // Event loop
+    bool running = true;
+    bool dragging = false;
+
+    while (running) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            switch (ev.type) {
+            case SDL_EVENT_QUIT:
+                running = false;
+                break;
+
+            case SDL_EVENT_KEY_DOWN:
+                if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q)
+                    running = false;
+                else if (ev.key.key == SDLK_0 || ev.key.key == SDLK_HOME)
+                    view.reset();
+                break;
+
+            case SDL_EVENT_WINDOW_RESIZED:
+                view.win_w = ev.window.data1;
+                view.win_h = ev.window.data2;
+                view.compute_fit();
+                view.zoom = std::max(view.zoom, view.fit_zoom);
+                view.clamp_pan();
+                break;
+
+            case SDL_EVENT_MOUSE_WHEEL:
+                {
+                    float mx, my;
+                    SDL_GetMouseState(&mx, &my);
+                    float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
+                    view.zoom_at(mx, my, factor);
+                }
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (ev.button.button == SDL_BUTTON_LEFT)
+                    dragging = true;
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (ev.button.button == SDL_BUTTON_LEFT)
+                    dragging = false;
+                break;
+
+            case SDL_EVENT_MOUSE_MOTION:
+                if (dragging)
+                    view.pan(ev.motion.xrel, ev.motion.yrel);
+                break;
+            }
+        }
+
+        // Render frame
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+        if (!cmd) continue;
+
+        SDL_GPUTexture* swapchain = nullptr;
+        Uint32 sc_w, sc_h;
+        if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window,
+                                                    &swapchain, &sc_w, &sc_h)) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            continue;
+        }
+        if (!swapchain) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            continue;
+        }
+
+        // Push uniforms
+        UVParams uv = compute_uv(view);
+        SDL_PushGPUVertexUniformData(cmd, 0, &uv, sizeof(uv));
+
+        // Begin render pass
+        SDL_GPUColorTargetInfo ct = {};
+        ct.texture = swapchain;
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.clear_color = {0.18f, 0.18f, 0.18f, 1.0f};
+
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+
+        SDL_GPUBufferBinding vb_bind = {};
+        vb_bind.buffer = vertex_buffer;
+        SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
+
+        SDL_GPUTextureSamplerBinding ts_bind = {};
+        ts_bind.texture = texture;
+        ts_bind.sampler = sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
+
+        SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+
+    // Cleanup
+    SDL_ReleaseGPUSampler(device, sampler);
+    SDL_ReleaseGPUBuffer(device, vertex_buffer);
+    SDL_ReleaseGPUTexture(device, texture);
+    SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+    SDL_ReleaseWindowFromGPUDevice(device, window);
+    SDL_DestroyWindow(window);
+    SDL_DestroyGPUDevice(device);
+    SDL_Quit();
+    return true;
+}
+
+} // namespace raw_mono
+
+#else // !HAS_PREVIEW
+
+namespace raw_mono {
+
+bool show_preview(const MonoImage&, const char*)
+{
+    std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
+    return false;
+}
+
+} // namespace raw_mono
+
+#endif // HAS_PREVIEW
