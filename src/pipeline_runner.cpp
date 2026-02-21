@@ -26,6 +26,7 @@
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/preview.h"
+#include "display_processing.h"
 
 // Build auto output path: replace extension with suffix + ext
 static std::string make_output_path(const char* input, const char* suffix,
@@ -40,48 +41,14 @@ static std::string make_output_path(const char* input, const char* suffix,
     return out;
 }
 
-// Display processing: auto-exposure → tone curve → clarity → sRGB gamma
-// Transforms scene-referred linear data to display-referred sRGB [0,1].
-static void apply_display_processing(raw_mono::MonoImage& mono,
-                                     const Options& opts)
-{
-    float contrast = 0.0f;
-    float black_point = 0.0f;
-    if (opts.has_manual_exposure) {
-        float gain = std::pow(2.0f, opts.exposure_ev);
-        raw_mono::apply_exposure(mono, gain);
-        if (opts.verbose)
-            std::printf("  Exposure:   manual %+.2f EV (gain %.2f)\n",
-                        opts.exposure_ev, gain);
-    } else if (!opts.no_auto_exposure) {
-        auto ae = raw_mono::compute_auto_exposure(mono);
-        raw_mono::apply_exposure(mono, ae.gain);
-        contrast = ae.contrast;
-        black_point = ae.black_point;
-        if (opts.verbose)
-            std::printf("  Auto-exposure: %+.2f EV (gain %.2f), "
-                        "scene DR %.1f stops, contrast %+.2f\n"
-                        "    Zone V at %.0f, Zone III at %.0f, "
-                        "Zone VII at %.0f\n",
-                        ae.exposure_ev, ae.gain, ae.scene_dr,
-                        ae.contrast, ae.zone_v, ae.zone_iii,
-                        ae.zone_vii);
-    }
-
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(mono, tc, black_point, 1.0f, contrast);
-    if (opts.clarity != 0.0f)
-        raw_mono::apply_clarity(mono, opts.clarity, opts.clarity_radius);
-    raw_mono::apply_srgb_gamma(mono);
-}
-
 // JPEG pipeline: display processing → JPEG
 static void write_jpeg_output(raw_mono::MonoImage& mono,
                               const Options& opts,
                               const char* out_path,
                               const char* src_path)
 {
-    apply_display_processing(mono, opts);
+    auto dp = raw_mono::compute_display_params(mono, opts);
+    raw_mono::apply_display_chain(mono, dp, 0.0f);
     raw_mono::write_jpeg(out_path, mono, opts.jpeg_quality);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
@@ -194,34 +161,23 @@ int run_pipeline(const Options& opts)
         }
 
         if (opts.preview) {
-            if (opts.output_jpeg) {
-                // JPEG: display-process then preview, then write
-                apply_display_processing(mono, opts);
-                raw_mono::show_preview(mono, "raw-mono preview");
-                try {
+            auto dp = raw_mono::compute_display_params(mono, opts);
+            float ev_offset = raw_mono::show_preview_interactive(
+                mono, dp, "raw-mono preview");
+            try {
+                if (opts.output_jpeg) {
+                    raw_mono::apply_display_chain(mono, dp, ev_offset);
                     raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
                     raw_mono::copy_exif_jpeg(opts.input_path, out_path.c_str());
-                } catch (const std::exception& e) {
-                    std::fprintf(stderr, "Error writing output: %s\n", e.what());
-                    return 1;
-                }
-            } else {
-                // DNG: preview a display-processed copy, write original
-                raw_mono::MonoImage preview_copy;
-                preview_copy.data = mono.data;
-                preview_copy.width = mono.width;
-                preview_copy.height = mono.height;
-                preview_copy.white_level = mono.white_level;
-                apply_display_processing(preview_copy, opts);
-                raw_mono::show_preview(preview_copy, "raw-mono preview");
-                try {
+                } else {
                     raw_mono::write_dng(out_path.c_str(), mono, img,
-                                        opts.clip, opts.output_bits, baseline_exp);
+                                        opts.clip, opts.output_bits,
+                                        baseline_exp + ev_offset);
                     raw_mono::copy_exif(opts.input_path, out_path.c_str());
-                } catch (const std::exception& e) {
-                    std::fprintf(stderr, "Error writing output: %s\n", e.what());
-                    return 1;
                 }
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "Error writing output: %s\n", e.what());
+                return 1;
             }
         } else {
             try {
@@ -715,34 +671,23 @@ int run_pipeline(const Options& opts)
 
     // ── Output ──
     if (opts.preview) {
-        if (opts.output_jpeg) {
-            // JPEG: display-process then preview, then write
-            apply_display_processing(mono, opts);
-            raw_mono::show_preview(mono, "raw-mono preview");
-            try {
+        auto disp_params = raw_mono::compute_display_params(mono, opts);
+        float ev_offset = raw_mono::show_preview_interactive(
+            mono, disp_params, "raw-mono preview");
+        try {
+            if (opts.output_jpeg) {
+                raw_mono::apply_display_chain(mono, disp_params, ev_offset);
                 raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
                 raw_mono::copy_exif_jpeg(opts.input_path, out_path.c_str());
-            } catch (const std::exception& e) {
-                std::fprintf(stderr, "Error writing output: %s\n", e.what());
-                return 1;
-            }
-        } else {
-            // DNG: preview a display-processed copy, write original
-            raw_mono::MonoImage preview_copy;
-            preview_copy.data = mono.data;
-            preview_copy.width = mono.width;
-            preview_copy.height = mono.height;
-            preview_copy.white_level = mono.white_level;
-            apply_display_processing(preview_copy, opts);
-            raw_mono::show_preview(preview_copy, "raw-mono preview");
-            try {
+            } else {
                 raw_mono::write_dng(out_path.c_str(), mono, img,
-                                    opts.clip, opts.output_bits, baseline_exp);
+                                    opts.clip, opts.output_bits,
+                                    baseline_exp + ev_offset);
                 raw_mono::copy_exif(opts.input_path, out_path.c_str());
-            } catch (const std::exception& e) {
-                std::fprintf(stderr, "Error writing output: %s\n", e.what());
-                return 1;
             }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Error writing output: %s\n", e.what());
+            return 1;
         }
     } else {
         try {

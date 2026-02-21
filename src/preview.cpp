@@ -1,4 +1,5 @@
 #include "raw_mono/preview.h"
+#include "display_processing.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,9 @@
 
 #include <SDL3/SDL.h>
 #include "preview_shaders.h"
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlgpu3.h"
 
 namespace raw_mono {
 
@@ -417,9 +421,434 @@ bool show_preview(const MonoImage& img, const char* title)
     return true;
 }
 
+float show_preview_interactive(const MonoImage& scene,
+                               const DisplayParams& dp,
+                               const char* title)
+{
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
+        return 0.0f;
+    }
+
+    SDL_GPUDevice* device = SDL_CreateGPUDevice(
+        SDL_GPU_SHADERFORMAT_SPIRV, false, nullptr);
+    if (!device) {
+        std::fprintf(stderr, "Preview: SDL_CreateGPUDevice failed: %s\n",
+                     SDL_GetError());
+        SDL_Quit();
+        return 0.0f;
+    }
+
+    SDL_DisplayID display = SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(display);
+    int init_w = scene.width, init_h = scene.height;
+    if (dm) {
+        int max_w = static_cast<int>(dm->w * 0.8f);
+        int max_h = static_cast<int>(dm->h * 0.8f);
+        if (init_w > max_w || init_h > max_h) {
+            float scale = std::min(static_cast<float>(max_w) / init_w,
+                                   static_cast<float>(max_h) / init_h);
+            init_w = static_cast<int>(init_w * scale);
+            init_h = static_cast<int>(init_h * scale);
+        }
+    }
+
+    SDL_Window* window = SDL_CreateWindow(
+        title ? title : "raw-mono preview",
+        init_w, init_h,
+        SDL_WINDOW_RESIZABLE);
+    if (!window) {
+        std::fprintf(stderr, "Preview: SDL_CreateWindow failed: %s\n",
+                     SDL_GetError());
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return 0.0f;
+    }
+
+    if (!SDL_ClaimWindowForGPUDevice(device, window)) {
+        std::fprintf(stderr, "Preview: SDL_ClaimWindowForGPUDevice failed: %s\n",
+                     SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return 0.0f;
+    }
+
+    // --- ImGui init ---
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;  // no imgui.ini
+    ImGui::StyleColorsDark();
+
+    ImGui_ImplSDL3_InitForSDLGPU(window);
+    ImGui_ImplSDLGPU3_InitInfo gpu_init = {};
+    gpu_init.Device = device;
+    gpu_init.ColorTargetFormat = SDL_GetGPUSwapchainTextureFormat(device, window);
+    ImGui_ImplSDLGPU3_Init(&gpu_init);
+
+    // --- Create shaders and pipeline (same as show_preview) ---
+    SDL_GPUShader* vert_shader = create_shader(
+        device, SDL_GPU_SHADERSTAGE_VERTEX,
+        preview_vert_spv, preview_vert_spv_len,
+        0, 1);
+    SDL_GPUShader* frag_shader = create_shader(
+        device, SDL_GPU_SHADERSTAGE_FRAGMENT,
+        preview_frag_spv, preview_frag_spv_len,
+        1, 0);
+    if (!vert_shader || !frag_shader) {
+        std::fprintf(stderr, "Preview: shader creation failed: %s\n",
+                     SDL_GetError());
+        if (vert_shader) SDL_ReleaseGPUShader(device, vert_shader);
+        if (frag_shader) SDL_ReleaseGPUShader(device, frag_shader);
+        ImGui_ImplSDLGPU3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_ReleaseWindowFromGPUDevice(device, window);
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return 0.0f;
+    }
+
+    SDL_GPUVertexBufferDescription vbuf_desc = {};
+    vbuf_desc.slot = 0;
+    vbuf_desc.pitch = sizeof(float) * 2;
+    vbuf_desc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    SDL_GPUVertexAttribute vattr = {};
+    vattr.location = 0;
+    vattr.buffer_slot = 0;
+    vattr.format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    vattr.offset = 0;
+
+    SDL_GPUColorTargetDescription ct_desc = {};
+    ct_desc.format = SDL_GetGPUSwapchainTextureFormat(device, window);
+    // Enable blending so ImGui overlay composites correctly
+    ct_desc.blend_state.enable_blend = true;
+    ct_desc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    ct_desc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ct_desc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    ct_desc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    ct_desc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ct_desc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUGraphicsPipelineCreateInfo pipe_info = {};
+    pipe_info.vertex_shader = vert_shader;
+    pipe_info.fragment_shader = frag_shader;
+    pipe_info.vertex_input_state.vertex_buffer_descriptions = &vbuf_desc;
+    pipe_info.vertex_input_state.num_vertex_buffers = 1;
+    pipe_info.vertex_input_state.vertex_attributes = &vattr;
+    pipe_info.vertex_input_state.num_vertex_attributes = 1;
+    pipe_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+    pipe_info.target_info.color_target_descriptions = &ct_desc;
+    pipe_info.target_info.num_color_targets = 1;
+
+    SDL_GPUGraphicsPipeline* pipeline =
+        SDL_CreateGPUGraphicsPipeline(device, &pipe_info);
+    SDL_ReleaseGPUShader(device, vert_shader);
+    SDL_ReleaseGPUShader(device, frag_shader);
+
+    if (!pipeline) {
+        std::fprintf(stderr, "Preview: pipeline creation failed: %s\n",
+                     SDL_GetError());
+        ImGui_ImplSDLGPU3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_ReleaseWindowFromGPUDevice(device, window);
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return 0.0f;
+    }
+
+    // --- Create texture ---
+    SDL_GPUTextureCreateInfo tex_info = {};
+    tex_info.type = SDL_GPU_TEXTURETYPE_2D;
+    tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tex_info.width = scene.width;
+    tex_info.height = scene.height;
+    tex_info.layer_count_or_depth = 1;
+    tex_info.num_levels = 1;
+
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &tex_info);
+    if (!texture) {
+        std::fprintf(stderr, "Preview: texture creation failed: %s\n",
+                     SDL_GetError());
+        SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+        ImGui_ImplSDLGPU3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_ReleaseWindowFromGPUDevice(device, window);
+        SDL_DestroyWindow(window);
+        SDL_DestroyGPUDevice(device);
+        SDL_Quit();
+        return 0.0f;
+    }
+
+    // --- Persistent transfer buffer for re-upload on slider change ---
+    size_t tex_bytes = static_cast<size_t>(scene.width) * scene.height * sizeof(float);
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(tex_bytes);
+    SDL_GPUTransferBuffer* reup_tbuf = SDL_CreateGPUTransferBuffer(device, &tbuf_info);
+
+    // --- Upload vertex buffer ---
+    static constexpr float quad_verts[] = {
+        -1.0f, -1.0f,
+         1.0f, -1.0f,
+        -1.0f,  1.0f,
+         1.0f,  1.0f,
+    };
+
+    SDL_GPUBufferCreateInfo vbuf_create = {};
+    vbuf_create.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    vbuf_create.size = sizeof(quad_verts);
+    SDL_GPUBuffer* vertex_buffer = SDL_CreateGPUBuffer(device, &vbuf_create);
+
+    SDL_GPUTransferBufferCreateInfo vtbuf_info = {};
+    vtbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    vtbuf_info.size = sizeof(quad_verts);
+    SDL_GPUTransferBuffer* vtbuf = SDL_CreateGPUTransferBuffer(device, &vtbuf_info);
+
+    void* vmapped = SDL_MapGPUTransferBuffer(device, vtbuf, false);
+    std::memcpy(vmapped, quad_verts, sizeof(quad_verts));
+    SDL_UnmapGPUTransferBuffer(device, vtbuf);
+
+    SDL_GPUCommandBuffer* upload_cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* vcopy = SDL_BeginGPUCopyPass(upload_cmd);
+    SDL_GPUTransferBufferLocation vt_src = {};
+    vt_src.transfer_buffer = vtbuf;
+    SDL_GPUBufferRegion vb_dst = {};
+    vb_dst.buffer = vertex_buffer;
+    vb_dst.size = sizeof(quad_verts);
+    SDL_UploadToGPUBuffer(vcopy, &vt_src, &vb_dst, false);
+    SDL_EndGPUCopyPass(vcopy);
+    SDL_SubmitGPUCommandBuffer(upload_cmd);
+    SDL_ReleaseGPUTransferBuffer(device, vtbuf);
+
+    // --- Sampler ---
+    SDL_GPUSamplerCreateInfo samp_info = {};
+    samp_info.min_filter = SDL_GPU_FILTER_LINEAR;
+    samp_info.mag_filter = SDL_GPU_FILTER_LINEAR;
+    samp_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samp_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    SDL_GPUSampler* sampler = SDL_CreateGPUSampler(device, &samp_info);
+
+    // --- View state ---
+    ViewState view;
+    view.img_w = scene.width;
+    view.img_h = scene.height;
+    view.win_w = init_w;
+    view.win_h = init_h;
+    view.reset();
+
+    // --- Interactive state ---
+    float ev_slider  = 0.0f;
+    bool  dirty      = true;
+    MonoImage working;
+
+    bool running = true;
+    bool dragging = false;
+
+    while (running) {
+        // 1. Reprocess if dirty
+        if (dirty) {
+            working = scene;  // reset to scene-referred
+            apply_display_chain(working, dp, ev_slider);
+
+            void* mapped = SDL_MapGPUTransferBuffer(device, reup_tbuf, false);
+            std::memcpy(mapped, working.data.data(), tex_bytes);
+            SDL_UnmapGPUTransferBuffer(device, reup_tbuf);
+
+            SDL_GPUCommandBuffer* copy_cmd = SDL_AcquireGPUCommandBuffer(device);
+            SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(copy_cmd);
+
+            SDL_GPUTextureTransferInfo tsrc = {};
+            tsrc.transfer_buffer = reup_tbuf;
+            tsrc.pixels_per_row = scene.width;
+            tsrc.rows_per_layer = scene.height;
+
+            SDL_GPUTextureRegion tdst = {};
+            tdst.texture = texture;
+            tdst.w = scene.width;
+            tdst.h = scene.height;
+            tdst.d = 1;
+
+            SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
+            SDL_EndGPUCopyPass(cp);
+            SDL_SubmitGPUCommandBuffer(copy_cmd);
+
+            dirty = false;
+        }
+
+        // 2. Poll events
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            ImGui_ImplSDL3_ProcessEvent(&ev);
+
+            switch (ev.type) {
+            case SDL_EVENT_QUIT:
+                running = false;
+                break;
+
+            case SDL_EVENT_KEY_DOWN:
+                if (!io.WantCaptureKeyboard) {
+                    if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q)
+                        running = false;
+                    else if (ev.key.key == SDLK_0 || ev.key.key == SDLK_HOME)
+                        view.reset();
+                }
+                break;
+
+            case SDL_EVENT_WINDOW_RESIZED:
+                view.win_w = ev.window.data1;
+                view.win_h = ev.window.data2;
+                view.compute_fit();
+                view.zoom = std::max(view.zoom, view.fit_zoom);
+                view.clamp_pan();
+                break;
+
+            case SDL_EVENT_MOUSE_WHEEL:
+                if (!io.WantCaptureMouse) {
+                    float mx, my;
+                    SDL_GetMouseState(&mx, &my);
+                    float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
+                    view.zoom_at(mx, my, factor);
+                }
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT)
+                    dragging = true;
+                break;
+
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (ev.button.button == SDL_BUTTON_LEFT)
+                    dragging = false;
+                break;
+
+            case SDL_EVENT_MOUSE_MOTION:
+                if (dragging && !io.WantCaptureMouse)
+                    view.pan(ev.motion.xrel, ev.motion.yrel);
+                break;
+            }
+        }
+
+        // 3. Build ImGui frame
+        ImGui_ImplSDLGPU3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        // Exposure panel: bottom-centre, semi-transparent
+        {
+            const float panel_w = 400.0f;
+            const float panel_h = 0.0f;  // auto-size height
+            ImGui::SetNextWindowPos(
+                ImVec2(view.win_w * 0.5f, view.win_h - 10.0f),
+                ImGuiCond_Always,
+                ImVec2(0.5f, 1.0f));  // anchor bottom-centre
+            ImGui::SetNextWindowSize(ImVec2(panel_w, panel_h), ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.75f);
+
+            ImGui::Begin("##exposure", nullptr,
+                         ImGuiWindowFlags_NoTitleBar |
+                         ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_AlwaysAutoResize);
+
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 60.0f);
+            if (ImGui::SliderFloat("##ev", &ev_slider, -3.0f, 5.0f, "%+.2f EV"))
+                dirty = true;
+
+            ImGui::SameLine();
+            if (ImGui::Button("Reset")) {
+                ev_slider = 0.0f;
+                dirty = true;
+            }
+
+            ImGui::End();
+        }
+
+        ImGui::Render();
+        ImDrawData* draw_data = ImGui::GetDrawData();
+
+        // 4. Acquire swapchain
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+        if (!cmd) continue;
+
+        SDL_GPUTexture* swapchain = nullptr;
+        Uint32 sc_w, sc_h;
+        if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, window,
+                                                    &swapchain, &sc_w, &sc_h)) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            continue;
+        }
+        if (!swapchain) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            continue;
+        }
+
+        // 5. PrepareDrawData BEFORE render pass
+        ImGui_ImplSDLGPU3_PrepareDrawData(draw_data, cmd);
+
+        // 6. Push uniforms
+        UVParams uv = compute_uv(view);
+        SDL_PushGPUVertexUniformData(cmd, 0, &uv, sizeof(uv));
+
+        // 7. Render pass
+        SDL_GPUColorTargetInfo ct = {};
+        ct.texture = swapchain;
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.clear_color = {0.18f, 0.18f, 0.18f, 1.0f};
+
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+
+        // Draw image quad
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+
+        SDL_GPUBufferBinding vb_bind = {};
+        vb_bind.buffer = vertex_buffer;
+        SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
+
+        SDL_GPUTextureSamplerBinding ts_bind = {};
+        ts_bind.texture = texture;
+        ts_bind.sampler = sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
+
+        SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
+
+        // Draw ImGui overlay
+        ImGui_ImplSDLGPU3_RenderDrawData(draw_data, cmd, pass, nullptr);
+
+        SDL_EndGPURenderPass(pass);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+
+    // --- Cleanup ---
+    ImGui_ImplSDLGPU3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+
+    SDL_ReleaseGPUTransferBuffer(device, reup_tbuf);
+    SDL_ReleaseGPUSampler(device, sampler);
+    SDL_ReleaseGPUBuffer(device, vertex_buffer);
+    SDL_ReleaseGPUTexture(device, texture);
+    SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+    SDL_ReleaseWindowFromGPUDevice(device, window);
+    SDL_DestroyWindow(window);
+    SDL_DestroyGPUDevice(device);
+    SDL_Quit();
+    return ev_slider;
+}
+
 } // namespace raw_mono
 
 #else // !HAS_PREVIEW
+
+#include "display_processing.h"
 
 namespace raw_mono {
 
@@ -427,6 +856,12 @@ bool show_preview(const MonoImage&, const char*)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return false;
+}
+
+float show_preview_interactive(const MonoImage&, const DisplayParams&, const char*)
+{
+    std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
+    return 0.0f;
 }
 
 } // namespace raw_mono

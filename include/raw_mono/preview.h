@@ -5,11 +5,20 @@
 
 namespace raw_mono {
 
+struct DisplayParams;
+
 // Display a preview window showing the processed monochrome image.
 // Takes display-referred MonoImage (sRGB [0,1]).
 // Blocks until user closes the window (ESC or window close).
 // Returns true on success, false if preview is unavailable.
 bool show_preview(const MonoImage& img, const char* title);
+
+// Interactive preview with exposure slider.
+// Takes scene-referred linear image + precomputed display params.
+// Returns the EV offset the user chose (0.0 = no change from auto/manual).
+float show_preview_interactive(const MonoImage& scene,
+                               const DisplayParams& dp,
+                               const char* title);
 
 } // namespace raw_mono
 

@@ -56,6 +56,7 @@ add_executable(raw-mono
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
     src/preview.cpp
+    src/display_processing.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -77,6 +78,19 @@ endif()
 if(SDL3_FOUND)
     target_compile_definitions(raw-mono PRIVATE HAS_PREVIEW=1)
     target_link_libraries(raw-mono PRIVATE PkgConfig::SDL3)
+
+    target_sources(raw-mono PRIVATE
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/backends/imgui_impl_sdl3.cpp
+        third_party/imgui/backends/imgui_impl_sdlgpu3.cpp
+    )
+    target_include_directories(raw-mono PRIVATE
+        ${CMAKE_SOURCE_DIR}/third_party/imgui
+        ${CMAKE_SOURCE_DIR}/third_party/imgui/backends
+    )
 endif()
 
 # --- Tests ---
