@@ -1,5 +1,72 @@
 # Development Log
 
+## 2026-02-21 — Native demosaic parameter sweep: homo_eps, direction selection, alpha thresholds
+
+Systematic investigation of native demosaic Phase 2 (direction selection) and
+Phase 4 (alpha blend) parameters.  Tested on 6 images across 3 cameras
+(Olympus E-M10, Canon, Fuji X-T2).
+
+**homo_eps sweep (0.02–10.0):** Controls the homogeneity consistency threshold
+for H/V direction selection.  Lower values make homogeneity counting more
+discriminating; higher values create more ties (resolved by VH_Dir gradient
+analysis).  At eps=10 (effectively VH_Dir-only), 5/6 images improved: less
+checkerboard, more sharpness, higher MF%.  One image (P5250641, dense isotropic
+foliage) showed 6.5× checkerboard increase — but visually imperceptible at
+100% zoom.  The absolute CB level (0.020) is still below where we started
+before removing the median pre-filter.
+
+**Adaptive direction selection (two attempts, both reverted):**
+1. Confidence thresholding: use VH_Dir when confident (|VH_Dir-0.5| > 0.15),
+   fall back to homogeneity when ambiguous.  Result: identical to VH_Dir-only
+   because VH_Dir is confident even when wrong — its magnitude doesn't
+   correlate with correctness.
+2. Weighted voting: sum VH_Dir vote (scaled by confidence) and homogeneity
+   vote (scaled by margin).  Same result — VH_Dir's vote magnitude always
+   dominates.  The fundamental problem is VH_Dir doesn't produce ambiguous
+   values (near 0.5) in isotropic texture; it picks a direction confidently,
+   just incorrectly more often.
+
+**Conclusion:** Kept homo_eps=0.10 (current default).  VH_Dir-only is better
+on average but regresses one image type.  The regression is visually
+imperceptible but measurable.
+
+**Alpha threshold sweep (lo=0.02–0.15, hi=0.10–0.50):** Controls the
+smoothstep blend between raw CFA (alpha=0) and L_demosaic (alpha=1) based on
+local colour strength.  Across 9 parameter combinations: checkerboard varied
+12%, sharpness 1.6%, MF% 3%.  The thresholds have minimal impact on this
+(mostly neutral) test image.  Current defaults (lo=0.05, hi=0.20) are in the
+sweet spot.
+
+**Camera-specific panchromatic weights (investigated, not implemented):**
+Derived Y-row weights from inv(cam_xyz) for Olympus E-M10: [0.238, 0.762, 0.000].
+Blue gets zero weight (negative raw Y-row value clamped).  Difference from
+Rec.709 [0.213, 0.715, 0.072] is small — would shift R/G weights by 2-5
+percentage points.  Not worth the added complexity of passing cam_xyz to native
+demosaic for negligible gain.
+
+## 2026-02-21 — Wavelet detail injection for native demosaic: made things worse (reverted)
+
+Attempted to port the libraw hybrid-wavelet detail injection approach to the
+native demosaic. Replaced Phase 4b/4c (notch + alpha blend) with à trous wavelet
+decomposition of the diff signal: scale 1 gets alpha-modulated notch treatment,
+scales 2+ and lowpass injected unconditionally. Result: checkerboard DOUBLED
+(0.0062→0.0127), MF% dropped (2.32→2.17).
+
+Root cause: the native diff = cfa - L_demosaic has ~100 DN peak-to-peak CFA
+amplitude (raw colour values minus mono luminance estimate). The libraw path's
+diff = direct_mono - ref_mono is tiny (mono vs mono). With large CFA amplitude,
+nonlinear mixing at edges creates sidebands that leak into scales 2+, which are
+injected unconditionally. The approach is fundamentally unsuitable for the
+native demosaic's signal structure.
+
+## 2026-02-21 — Edge-directed LPF for RCD ratio estimation: marginal (reverted)
+
+Tested using VH_Dir from Phase 1 to make the 3×3 LPF in Phase 2a anisotropic
+(horizontal-only or vertical-only averaging based on local edge direction).
+Result: +2% edge sharpness vs +30% checkerboard. The isotropic blur gives the
+ratio method a smoother brightness field, producing more consistent colour
+differences. Reverted; added comment documenting the tradeoff.
+
 ## 2026-02-21 — Remove median pre-filter and noise-aware weights (native demosaic)
 
 Removed two operations from native demosaic that were destroying information:
