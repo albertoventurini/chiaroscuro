@@ -307,45 +307,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         }
     }
 
-    // 3a½: Median pre-filter — reduce noise in known colour differences
-    // Uses direction from Phase 2 to pick 2 same-colour neighbors along
-    // the selected interpolation direction.
-    {
-        auto median3 = [](float a, float b, float c) -> float {
-            return std::max(std::min(a, b), std::min(std::max(a, b), c));
-        };
-
-        std::vector<float> dGR_filt(dGR);
-        std::vector<float> dGB_filt(dGB);
-
-        for (int r = BORDER; r < H - BORDER; ++r) {
-            for (int c = BORDER; c < W - BORDER; ++c) {
-                int ch = buf.cfa_color(r, c);
-                size_t i = idx(r, c, W);
-                if (ch == 0) {
-                    // R site: median-filter dGR along selected direction
-                    if (dir_map[i] == 1) {
-                        // H selected: use (r, c-2) and (r, c+2)
-                        dGR_filt[i] = median3(dGR[i], dGR[idx(r, c-2, W)], dGR[idx(r, c+2, W)]);
-                    } else {
-                        // V selected: use (r-2, c) and (r+2, c)
-                        dGR_filt[i] = median3(dGR[i], dGR[idx(r-2, c, W)], dGR[idx(r+2, c, W)]);
-                    }
-                } else if (ch == 2) {
-                    // B site: median-filter dGB along selected direction
-                    if (dir_map[i] == 1) {
-                        dGB_filt[i] = median3(dGB[i], dGB[idx(r, c-2, W)], dGB[idx(r, c+2, W)]);
-                    } else {
-                        dGB_filt[i] = median3(dGB[i], dGB[idx(r-2, c, W)], dGB[idx(r+2, c, W)]);
-                    }
-                }
-            }
-        }
-        dGR.swap(dGR_filt);
-        dGB.swap(dGB_filt);
-    }
-
-    // Free dir_map
+    // dir_map no longer needed (was used by removed median pre-filter)
     { std::vector<uint8_t>().swap(dir_map); }
 
     // 3b-3c: Interpolate dGR to non-R sites and dGB to non-B sites.
@@ -779,8 +741,6 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                               params.lo_threshold, params.hi_threshold,
                               params.eps, params.noise_aware);
 
-    const bool have_noise = (params.noise_aware != nullptr);
-
     MonoImage out;
     out.width = W;
     out.height = H;
@@ -788,38 +748,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     out.data.resize(N);
 
     // 4a: Compute L_demosaic into out.data, and diff = cfa - L_demosaic
+    // Rec.709 weights — spectral response, not noise suppression.
+    // Noise suppression belongs in the dedicated denoise stage.
+    static constexpr float w_R = 0.2126f;
+    static constexpr float w_B = 0.0722f;
+
     std::vector<float> diff(N);
 
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             size_t i = idx(r, c, W);
-
-            float w_R = 0.2126f;
-            float w_B = 0.0722f;
-
-            if (have_noise) {
-                const auto& na = *params.noise_aware;
-                const auto& coeff = na.coeffs;
-                float wl = na.raw_white_level;
-                float gain_R = na.eff_gain[0];
-                float gain_G = na.eff_gain[1];
-                float gain_B = na.eff_gain[2];
-
-                float raw_norm = G_est[i] / (gain_G * wl + eps);
-                raw_norm = std::clamp(raw_norm, 0.0f, 1.0f);
-
-                float var_R = sqr(gain_R) * static_cast<float>(coeff.a[0]*raw_norm + coeff.b[0]);
-                float var_G = sqr(gain_G) * static_cast<float>(coeff.a[1]*raw_norm + coeff.b[1]);
-                float var_B = sqr(gain_B) * static_cast<float>(coeff.a[2]*raw_norm + coeff.b[2]);
-                var_R = std::max(var_R, eps);
-                var_G = std::max(var_G, eps);
-                var_B = std::max(var_B, eps);
-
-                float inv_sum = 1.0f/var_R + 1.0f/var_G + 1.0f/var_B;
-                w_R = (1.0f/var_R) / inv_sum;
-                w_B = (1.0f/var_B) / inv_sum;
-            }
-
             float L_demosaic = G_est[i] - w_R * dGR[i] - w_B * dGB[i];
             out.data[i] = L_demosaic;
             diff[i] = cfa[i] - L_demosaic;

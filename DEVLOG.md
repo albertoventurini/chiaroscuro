@@ -1,5 +1,59 @@
 # Development Log
 
+## 2026-02-21 — Remove median pre-filter and noise-aware weights (native demosaic)
+
+Removed two operations from native demosaic that were destroying information:
+
+**Median pre-filter (Phase 3a½):** Replaced known colour differences at R/B
+sites with median-of-3 along interpolation direction. Was introducing
+CFA-frequency discontinuities that the cubic interpolation (1.125/-0.125
+coefficients) amplified into artifacts — visible as white pixel spikes under
+sharpening. Measured impact: checkerboard dropped 4× (0.0255→0.0062),
+nyquist energy dropped 12×, flat-region HF dropped 30%. The apparent
+"sharpness loss" (mean gradient 9.29→8.46) was artifact energy removal, not
+genuine detail loss.
+
+**Noise-aware luminance weights (Phase 4a):** Inverse-variance weights heavily
+favored green (~85%+), discarding the actual R/B measurement at R/B pixels in
+favor of interpolated G. Noise suppression belongs in the denoise stage.
+Luminance weights now always Rec.709. Noise-aware alpha thresholds in
+compute_alpha_map are unaffected.
+
+## 2026-02-20 — 5×5 (π,π)-only notch filter: no measurable improvement (reverted)
+
+Removed inverse-variance (BLUE) weight computation from Phase 4a luminance
+assembly. The noise-aware weights heavily favored green (~85%+), discarding
+the actual R/B measurement at R/B pixel positions in favor of interpolated G.
+This reduced noise but also reduced sharpness — interpolated values can't
+capture high-frequency content that the real sample does.
+
+Luminance weights are now always Rec.709 (w_R=0.2126, w_G=0.7152, w_B=0.0722).
+These reflect spectral response, not noise. Noise suppression belongs in the
+dedicated denoise stage (BM3D/wavelet), which uses proper spatial methods that
+distinguish noise from detail.
+
+Noise-aware alpha thresholds (in compute_alpha_map) are unaffected — they still
+use the noise model to distinguish noise from colour in the alpha map.
+
+## 2026-02-20 — 5×5 (π,π)-only notch filter: no measurable improvement (reverted)
+
+Designed and implemented a 5×5 non-separable notch filter with
+H(ωx,ωy) = 1 - (1/16)(1-cos ωx)²(1-cos ωy)² to replace the separable 3-tap
+[1/4, 1/2, 1/4] in native demosaic. The 3-tap zeros three Nyquist points
+((π,π), (π,0), (0,π)); the 5×5 zeros only (π,π) checkerboard, preserving 5×
+more detail at (3π/4, 3π/4). Mathematically correct, all tests passed.
+
+**Result: no measurable difference.** Checkerboard metrics, sharpness, and flat
+noise were essentially identical. Root cause: the notch filter operates on
+`diff = cfa - L_demosaic`, a small correction term blended with `(1 - alpha)`.
+In neutral areas (alpha≈0), the full diff reconstructs the original CFA
+regardless of filter. In coloured areas (alpha≈1), the diff is suppressed by
+alpha regardless of filter. Only the narrow transition band (0.05–0.20 colour
+strength) is affected — too small to matter.
+
+Same reasoning applies to adaptive notch strength (modulating filter by local
+(π,π) energy): it optimises a negligible signal path. Not worth pursuing.
+
 ## 2026-02-20 — Guided filter for gain map colour filters
 
 Replaced the raw (noisy) gain map with a guided-filter-smoothed version.
