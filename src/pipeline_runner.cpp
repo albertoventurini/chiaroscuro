@@ -673,7 +673,7 @@ int run_pipeline(const Options& opts)
     if (opts.preview) {
         auto disp_params = raw_mono::compute_display_params(mono, opts);
         float ev_offset = raw_mono::show_preview_interactive(
-            mono, disp_params, "raw-mono preview");
+            mono, disp_params, "raw-mono preview", img.orientation);
         try {
             if (opts.output_jpeg) {
                 raw_mono::apply_display_chain(mono, disp_params, ev_offset);

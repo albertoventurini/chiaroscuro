@@ -19,35 +19,38 @@ namespace raw_mono {
 // Zoom/pan view state
 struct ViewState {
     float zoom;       // image pixels per screen pixel
-    float pan_x;      // image x coord of viewport centre
-    float pan_y;      // image y coord of viewport centre
+    float pan_x;      // display-space x coord of viewport centre
+    float pan_y;      // display-space y coord of viewport centre
     float fit_zoom;   // zoom that fits entire image in window
     int   win_w;
     int   win_h;
-    int   img_w;
-    int   img_h;
+    int   img_w;      // raw texture width (unrotated)
+    int   img_h;      // raw texture height (unrotated)
+    int   orientation = 1;
+
+    // Display dimensions (after EXIF rotation)
+    int display_w() const { return (orientation == 6 || orientation == 8) ? img_h : img_w; }
+    int display_h() const { return (orientation == 6 || orientation == 8) ? img_w : img_h; }
 
     void compute_fit() {
-        fit_zoom = std::min(static_cast<float>(win_w) / img_w,
-                            static_cast<float>(win_h) / img_h);
+        fit_zoom = std::min(static_cast<float>(win_w) / display_w(),
+                            static_cast<float>(win_h) / display_h());
     }
 
     void reset() {
         compute_fit();
         zoom = fit_zoom;
-        pan_x = img_w * 0.5f;
-        pan_y = img_h * 0.5f;
+        pan_x = display_w() * 0.5f;
+        pan_y = display_h() * 0.5f;
     }
 
     void zoom_at(float mx, float my, float factor) {
-        // Convert cursor to image coords
-        float img_x = pan_x + (mx - win_w * 0.5f) / zoom;
-        float img_y = pan_y + (my - win_h * 0.5f) / zoom;
+        float disp_x = pan_x + (mx - win_w * 0.5f) / zoom;
+        float disp_y = pan_y + (my - win_h * 0.5f) / zoom;
         zoom *= factor;
         zoom = std::clamp(zoom, fit_zoom, fit_zoom * 8.0f);
-        // Recompute pan so cursor stays on same image point
-        pan_x = img_x - (mx - win_w * 0.5f) / zoom;
-        pan_y = img_y - (my - win_h * 0.5f) / zoom;
+        pan_x = disp_x - (mx - win_w * 0.5f) / zoom;
+        pan_y = disp_y - (my - win_h * 0.5f) / zoom;
         clamp_pan();
     }
 
@@ -60,23 +63,68 @@ struct ViewState {
     void clamp_pan() {
         float half_vw = win_w * 0.5f / zoom;
         float half_vh = win_h * 0.5f / zoom;
-        pan_x = std::clamp(pan_x, half_vw, img_w - half_vw);
-        pan_y = std::clamp(pan_y, half_vh, img_h - half_vh);
+        pan_x = std::clamp(pan_x, half_vw, display_w() - half_vw);
+        pan_y = std::clamp(pan_y, half_vh, display_h() - half_vh);
     }
 };
 
-// UV uniform data matching the shader layout
+// UV uniform data matching the shader std140 layout.
+// mat2 columns are each padded to vec4 (16 bytes) in std140.
 struct UVParams {
-    float uv_offset[2];
-    float uv_scale[2];
+    float uv_offset[2];  // offset 0
+    float _pad0[2];       // offset 8  (align mat2 to 16)
+    float col0[4];        // offset 16 (mat2 column 0: xy used, zw padding)
+    float col1[4];        // offset 32 (mat2 column 1: xy used, zw padding)
 };
+static_assert(sizeof(UVParams) == 48, "UVParams must match std140 layout");
 
 static UVParams compute_uv(const ViewState& v) {
-    UVParams p;
-    p.uv_scale[0] = static_cast<float>(v.win_w) / (v.zoom * v.img_w);
-    p.uv_scale[1] = static_cast<float>(v.win_h) / (v.zoom * v.img_h);
-    p.uv_offset[0] = v.pan_x / v.img_w - p.uv_scale[0] * 0.5f;
-    p.uv_offset[1] = v.pan_y / v.img_h - p.uv_scale[1] * 0.5f;
+    UVParams p = {};
+
+    // Viewport extent in display-space normalised coords [0,1].
+    // At fit zoom these are both 1.0 (entire image visible).
+    float vw = static_cast<float>(v.win_w) / (v.zoom * v.display_w());
+    float vh = static_cast<float>(v.win_h) / (v.zoom * v.display_h());
+
+    // Pan centre in display-space normalised coords
+    float cx = v.pan_x / v.display_w();
+    float cy = v.pan_y / v.display_h();
+
+    // Map display-normalised coords to texture UV based on EXIF orientation.
+    // display_uv = (cx, cy) + (base_uv - 0.5) * (vw, vh)
+    // Then rotate display_uv → texture_uv per orientation.
+    // mat2 is col-major: col0 = (m00, m10), col1 = (m01, m11)
+    switch (v.orientation) {
+    default:
+    case 1: // Normal: tex = display
+        p.col0[0] = vw;   p.col0[1] = 0.0f;
+        p.col1[0] = 0.0f; p.col1[1] = vh;
+        p.uv_offset[0] = cx - vw * 0.5f;
+        p.uv_offset[1] = cy - vh * 0.5f;
+        break;
+
+    case 3: // 180°: tex = 1 - display
+        p.col0[0] = -vw;  p.col0[1] = 0.0f;
+        p.col1[0] = 0.0f; p.col1[1] = -vh;
+        p.uv_offset[0] = 1.0f - cx + vw * 0.5f;
+        p.uv_offset[1] = 1.0f - cy + vh * 0.5f;
+        break;
+
+    case 6: // 90° CW: tex_u = display_y, tex_v = 1 - display_x
+        p.col0[0] = 0.0f;  p.col0[1] = -vw;
+        p.col1[0] = vh;    p.col1[1] = 0.0f;
+        p.uv_offset[0] = cy - vh * 0.5f;
+        p.uv_offset[1] = 1.0f - cx + vw * 0.5f;
+        break;
+
+    case 8: // 90° CCW: tex_u = 1 - display_y, tex_v = display_x
+        p.col0[0] = 0.0f;  p.col0[1] = vw;
+        p.col1[0] = -vh;   p.col1[1] = 0.0f;
+        p.uv_offset[0] = 1.0f - cy + vh * 0.5f;
+        p.uv_offset[1] = cx - vw * 0.5f;
+        break;
+    }
+
     return p;
 }
 
@@ -96,7 +144,7 @@ static SDL_GPUShader* create_shader(SDL_GPUDevice* device,
     return SDL_CreateGPUShader(device, &info);
 }
 
-bool show_preview(const MonoImage& img, const char* title)
+bool show_preview(const MonoImage& img, const char* title, int orientation)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
@@ -113,10 +161,14 @@ bool show_preview(const MonoImage& img, const char* title)
         return false;
     }
 
-    // Determine initial window size: 80% of display, clamped to image size
+    // Determine initial window size: 80% of display, using display dimensions
+    bool rotated = (orientation == 6 || orientation == 8);
+    int disp_w = rotated ? img.height : img.width;
+    int disp_h = rotated ? img.width  : img.height;
+
     SDL_DisplayID display = SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(display);
-    int init_w = img.width, init_h = img.height;
+    int init_w = disp_w, init_h = disp_h;
     if (dm) {
         int max_w = static_cast<int>(dm->w * 0.8f);
         int max_h = static_cast<int>(dm->h * 0.8f);
@@ -308,6 +360,7 @@ bool show_preview(const MonoImage& img, const char* title)
     ViewState view;
     view.img_w = img.width;
     view.img_h = img.height;
+    view.orientation = orientation;
     view.win_w = init_w;
     view.win_h = init_h;
     view.reset();
@@ -423,7 +476,8 @@ bool show_preview(const MonoImage& img, const char* title)
 
 float show_preview_interactive(const MonoImage& scene,
                                const DisplayParams& dp,
-                               const char* title)
+                               const char* title,
+                               int orientation)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
@@ -439,9 +493,13 @@ float show_preview_interactive(const MonoImage& scene,
         return 0.0f;
     }
 
+    bool rotated = (orientation == 6 || orientation == 8);
+    int disp_w = rotated ? scene.height : scene.width;
+    int disp_h = rotated ? scene.width  : scene.height;
+
     SDL_DisplayID display = SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(display);
-    int init_w = scene.width, init_h = scene.height;
+    int init_w = disp_w, init_h = disp_h;
     if (dm) {
         int max_w = static_cast<int>(dm->w * 0.8f);
         int max_h = static_cast<int>(dm->h * 0.8f);
@@ -639,6 +697,7 @@ float show_preview_interactive(const MonoImage& scene,
     ViewState view;
     view.img_w = scene.width;
     view.img_h = scene.height;
+    view.orientation = orientation;
     view.win_w = init_w;
     view.win_h = init_h;
     view.reset();
@@ -852,13 +911,13 @@ float show_preview_interactive(const MonoImage& scene,
 
 namespace raw_mono {
 
-bool show_preview(const MonoImage&, const char*)
+bool show_preview(const MonoImage&, const char*, int)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return false;
 }
 
-float show_preview_interactive(const MonoImage&, const DisplayParams&, const char*)
+float show_preview_interactive(const MonoImage&, const DisplayParams&, const char*, int)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return 0.0f;
