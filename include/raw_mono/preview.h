@@ -13,11 +13,11 @@ struct DisplayParams;
 // Returns true on success, false if preview is unavailable.
 bool show_preview(const MonoImage& img, const char* title, int orientation = 1);
 
-// Interactive preview with exposure slider.
-// Takes scene-referred linear image + precomputed display params.
+// Interactive preview with exposure slider and zone system controls.
+// Takes scene-referred linear image + display params (zones may be edited).
 // Returns the EV offset the user chose (0.0 = no change from auto/manual).
 float show_preview_interactive(const MonoImage& scene,
-                               const DisplayParams& dp,
+                               DisplayParams& dp,
                                const char* title,
                                int orientation = 1);
 

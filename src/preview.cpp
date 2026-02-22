@@ -474,8 +474,23 @@ bool show_preview(const MonoImage& img, const char* title, int orientation)
     return true;
 }
 
+static void enforce_zone_monotonicity(float zones[11], int changed) {
+    constexpr float gap = 0.005f;
+    zones[changed] = std::clamp(zones[changed],
+                                 changed * gap,
+                                 1.0f - (10 - changed) * gap);
+    for (int i = changed - 1; i >= 1; --i) {
+        float ceil = zones[i + 1] - gap;
+        if (zones[i] > ceil) zones[i] = std::max(0.0f, ceil);
+    }
+    for (int i = changed + 1; i <= 9; ++i) {
+        float floor = zones[i - 1] + gap;
+        if (zones[i] < floor) zones[i] = std::min(1.0f, floor);
+    }
+}
+
 float show_preview_interactive(const MonoImage& scene,
-                               const DisplayParams& dp,
+                               DisplayParams& dp,
                                const char* title,
                                int orientation)
 {
@@ -707,6 +722,12 @@ float show_preview_interactive(const MonoImage& scene,
     bool  dirty      = true;
     MonoImage working;
 
+    // Zone system working copy
+    float zone_values[11];
+    float original_zones[11];
+    std::memcpy(zone_values, dp.curve.zones, sizeof(zone_values));
+    std::memcpy(original_zones, dp.curve.zones, sizeof(original_zones));
+
     bool running = true;
     bool dragging = false;
 
@@ -798,6 +819,77 @@ float show_preview_interactive(const MonoImage& scene,
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+
+        // Zone System panel: top-left, semi-transparent, collapsed by default
+        {
+            ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowBgAlpha(0.75f);
+
+            ImGui::Begin("Zone System", nullptr,
+                         ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoFocusOnAppearing);
+
+            static const char* zone_labels[] = {
+                "0", "I", "II", "III", "IV", "V",
+                "VI", "VII", "VIII", "IX", "X"
+            };
+
+            if (ImGui::CollapsingHeader("Zones")) {
+                // Zone 0 — fixed
+                ImGui::Text("%-5s", zone_labels[0]);
+                ImGui::SameLine(50.0f);
+                ImGui::Text("%.3f (fixed)", zone_values[0]);
+
+                // Zones I–IX — editable
+                for (int z = 1; z <= 9; ++z) {
+                    ImGui::PushID(z);
+
+                    ImGui::Text("%-5s", zone_labels[z]);
+                    ImGui::SameLine(50.0f);
+
+                    if (ImGui::Button("-", ImVec2(20.0f, 0.0f))) {
+                        zone_values[z] -= 0.01f;
+                        enforce_zone_monotonicity(zone_values, z);
+                        std::memcpy(dp.curve.zones, zone_values, sizeof(zone_values));
+                        dirty = true;
+                    }
+                    ImGui::SameLine();
+
+                    ImGui::SetNextItemWidth(160.0f);
+                    char label[16];
+                    std::snprintf(label, sizeof(label), "##zone%d", z);
+                    if (ImGui::SliderFloat(label, &zone_values[z], 0.0f, 1.0f, "%.3f")) {
+                        enforce_zone_monotonicity(zone_values, z);
+                        std::memcpy(dp.curve.zones, zone_values, sizeof(zone_values));
+                        dirty = true;
+                    }
+                    ImGui::SameLine();
+
+                    if (ImGui::Button("+", ImVec2(20.0f, 0.0f))) {
+                        zone_values[z] += 0.01f;
+                        enforce_zone_monotonicity(zone_values, z);
+                        std::memcpy(dp.curve.zones, zone_values, sizeof(zone_values));
+                        dirty = true;
+                    }
+
+                    ImGui::PopID();
+                }
+
+                // Zone X — fixed
+                ImGui::Text("%-5s", zone_labels[10]);
+                ImGui::SameLine(50.0f);
+                ImGui::Text("%.3f (fixed)", zone_values[10]);
+
+                // Reset button
+                if (ImGui::Button("Reset Zones")) {
+                    std::memcpy(zone_values, original_zones, sizeof(zone_values));
+                    std::memcpy(dp.curve.zones, zone_values, sizeof(zone_values));
+                    dirty = true;
+                }
+            }
+
+            ImGui::End();
+        }
 
         // Exposure panel: bottom-centre, semi-transparent
         {
@@ -917,7 +1009,7 @@ bool show_preview(const MonoImage&, const char*, int)
     return false;
 }
 
-float show_preview_interactive(const MonoImage&, const DisplayParams&, const char*, int)
+float show_preview_interactive(const MonoImage&, DisplayParams&, const char*, int)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return 0.0f;
