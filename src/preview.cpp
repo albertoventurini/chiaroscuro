@@ -63,8 +63,10 @@ struct ViewState {
     void clamp_pan() {
         float half_vw = win_w * 0.5f / zoom;
         float half_vh = win_h * 0.5f / zoom;
-        pan_x = std::clamp(pan_x, half_vw, display_w() - half_vw);
-        pan_y = std::clamp(pan_y, half_vh, display_h() - half_vh);
+        float lo_x = half_vw, hi_x = display_w() - half_vw;
+        float lo_y = half_vh, hi_y = display_h() - half_vh;
+        pan_x = (lo_x <= hi_x) ? std::clamp(pan_x, lo_x, hi_x) : display_w() * 0.5f;
+        pan_y = (lo_y <= hi_y) ? std::clamp(pan_y, lo_y, hi_y) : display_h() * 0.5f;
     }
 };
 
