@@ -80,6 +80,15 @@ struct UVParams {
 };
 static_assert(sizeof(UVParams) == 48, "UVParams must match std140 layout");
 
+// Zone highlight uniform data matching the fragment shader's ZoneHighlight block.
+struct ZoneHighlightParams {
+    float zone_lo;
+    float zone_hi;
+    float enabled;
+    float _pad;
+};
+static_assert(sizeof(ZoneHighlightParams) == 16, "ZoneHighlightParams must be 16 bytes");
+
 static UVParams compute_uv(const ViewState& v) {
     UVParams p = {};
 
@@ -211,7 +220,7 @@ bool show_preview(const MonoImage& img, const char* title, int orientation)
     SDL_GPUShader* frag_shader = create_shader(
         device, SDL_GPU_SHADERSTAGE_FRAGMENT,
         preview_frag_spv, preview_frag_spv_len,
-        1, 0);  // 1 sampler, 0 uniform buffers
+        1, 1);  // 1 sampler, 1 uniform buffer (ZoneHighlight)
     if (!vert_shader || !frag_shader) {
         std::fprintf(stderr, "Preview: shader creation failed: %s\n",
                      SDL_GetError());
@@ -459,6 +468,9 @@ bool show_preview(const MonoImage& img, const char* title, int orientation)
         ts_bind.sampler = sampler;
         SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
 
+        ZoneHighlightParams zh = {};
+        SDL_PushGPUFragmentUniformData(cmd, 0, &zh, sizeof(zh));
+
         SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
         SDL_SubmitGPUCommandBuffer(cmd);
@@ -569,7 +581,7 @@ float show_preview_interactive(const MonoImage& scene,
     SDL_GPUShader* frag_shader = create_shader(
         device, SDL_GPU_SHADERSTAGE_FRAGMENT,
         preview_frag_spv, preview_frag_spv_len,
-        1, 0);
+        1, 1);  // 1 sampler, 1 uniform buffer (ZoneHighlight)
     if (!vert_shader || !frag_shader) {
         std::fprintf(stderr, "Preview: shader creation failed: %s\n",
                      SDL_GetError());
@@ -722,6 +734,8 @@ float show_preview_interactive(const MonoImage& scene,
     // --- Interactive state ---
     float ev_slider  = 0.0f;
     bool  dirty      = true;
+    bool  zone_highlight_enabled = false;
+    int   hovered_zone = -1;
     MonoImage working;
 
     // Zone system working copy
@@ -836,11 +850,17 @@ float show_preview_interactive(const MonoImage& scene,
                 "VI", "VII", "VIII", "IX", "X"
             };
 
+            ImGui::Checkbox("Highlight zones", &zone_highlight_enabled);
+
+            hovered_zone = -1;
+
             if (ImGui::CollapsingHeader("Zones")) {
                 // Zone 0 — fixed
                 ImGui::Text("%-5s", zone_labels[0]);
                 ImGui::SameLine(50.0f);
                 ImGui::Text("%.3f (fixed)", zone_values[0]);
+                if (zone_highlight_enabled && ImGui::IsItemHovered())
+                    hovered_zone = 0;
 
                 // Zones I–IX — editable
                 for (int z = 1; z <= 9; ++z) {
@@ -865,6 +885,8 @@ float show_preview_interactive(const MonoImage& scene,
                         std::memcpy(dp.curve.zones, zone_values, sizeof(zone_values));
                         dirty = true;
                     }
+                    if (zone_highlight_enabled && ImGui::IsItemHovered())
+                        hovered_zone = z;
                     ImGui::SameLine();
 
                     if (ImGui::Button("+", ImVec2(20.0f, 0.0f))) {
@@ -881,6 +903,8 @@ float show_preview_interactive(const MonoImage& scene,
                 ImGui::Text("%-5s", zone_labels[10]);
                 ImGui::SameLine(50.0f);
                 ImGui::Text("%.3f (fixed)", zone_values[10]);
+                if (zone_highlight_enabled && ImGui::IsItemHovered())
+                    hovered_zone = 10;
 
                 // Reset button
                 if (ImGui::Button("Reset Zones")) {
@@ -970,6 +994,14 @@ float show_preview_interactive(const MonoImage& scene,
         ts_bind.texture = texture;
         ts_bind.sampler = sampler;
         SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
+
+        ZoneHighlightParams zh = {};
+        if (zone_highlight_enabled && hovered_zone >= 0) {
+            zh.zone_lo = zone_values[hovered_zone];
+            zh.zone_hi = (hovered_zone < 10) ? zone_values[hovered_zone + 1] : 1.001f;
+            zh.enabled = 1.0f;
+        }
+        SDL_PushGPUFragmentUniformData(cmd, 0, &zh, sizeof(zh));
 
         SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
 
