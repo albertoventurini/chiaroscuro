@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/presets.h"
 
 // =========================================================================
 // Helpers
@@ -57,15 +58,14 @@ static raw_mono::MonoImage make_flat(int w, int h, float value,
 }
 
 // =========================================================================
-// Tone curve tests
+// Tone curve tests (zone-based)
 // =========================================================================
 
 static void test_tone_curve_black_maps_to_black()
 {
     auto img = make_flat(4, 4, 0.0f, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
-    // Black input should map to near-zero output (black_point=0)
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
+    // Black input should map to near-zero output
     for (float v : img.data)
         ASSERT(v < 0.01f);
 }
@@ -73,9 +73,8 @@ static void test_tone_curve_black_maps_to_black()
 static void test_tone_curve_white_maps_near_white()
 {
     auto img = make_flat(4, 4, 1000.0f, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
-    // White input should map to near 1.0 (white_point=1)
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
+    // White input should map to near 1.0
     for (float v : img.data)
         ASSERT(v > 0.90f);
 }
@@ -83,8 +82,7 @@ static void test_tone_curve_white_maps_near_white()
 static void test_tone_curve_monotonic()
 {
     auto img = make_ramp(256, 1, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
     // Output must be monotonically non-decreasing
     for (int i = 1; i < 256; ++i)
         ASSERT(img.data[i] >= img.data[i - 1] - 1e-6f);
@@ -92,21 +90,17 @@ static void test_tone_curve_monotonic()
 
 static void test_tone_curve_midtones_compressed()
 {
-    // A filmic curve compresses highlights: mid-value input should map
-    // to output > 0.5 (lifted midtones relative to linear)
+    // A zone-based curve should lift midtones above linear
     auto img = make_flat(4, 4, 500.0f, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
-    // Filmic curves lift midtones above the linear diagonal
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
     ASSERT(img.data[0] > 0.4f);
-    ASSERT(img.data[0] < 0.95f);
+    ASSERT(img.data[0] < 0.99f);
 }
 
 static void test_tone_curve_output_range()
 {
     auto img = make_ramp(1024, 1, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
     for (float v : img.data) {
         ASSERT(v >= 0.0f);
         ASSERT(v <= 1.0f);
@@ -117,27 +111,25 @@ static void test_tone_curve_output_range()
 static void test_tone_curve_black_point_lift()
 {
     auto img = make_flat(4, 4, 0.0f, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc, 0.05f, 1.0f, 0.0f);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve, 0.05f, 1.0f);
     // Black should map to black_point = 0.05
     for (float v : img.data)
         ASSERT(std::fabs(v - 0.05f) < 0.02f);
 }
 
-static void test_tone_curve_contrast()
+static void test_tone_curve_standard_more_contrast_than_flat()
 {
-    // With positive contrast, the curve should be steeper in midtones
-    auto img_base = make_ramp(256, 1, 1000.0f);
-    auto img_contrast = make_ramp(256, 1, 1000.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img_base, tc, 0.0f, 1.0f, 0.0f);
-    raw_mono::apply_tone_curve(img_contrast, tc, 0.0f, 1.0f, 0.5f);
+    // standard preset should produce higher midtone contrast than flat
+    auto img_flat = make_ramp(256, 1, 1000.0f);
+    auto img_std  = make_ramp(256, 1, 1000.0f);
 
-    // With positive contrast, shadows should be darker and highlights brighter
-    // Check a shadow value (index ~64 = 25% of range)
-    ASSERT(img_contrast.data[64] < img_base.data[64] + 0.01f);
-    // Check a highlight value (index ~192 = 75% of range)
-    ASSERT(img_contrast.data[192] > img_base.data[192] - 0.01f);
+    raw_mono::apply_tone_curve(img_flat, raw_mono::preset_flat.curve);
+    raw_mono::apply_tone_curve(img_std,  raw_mono::preset_standard.curve);
+
+    // Compare midtone slope: difference between index 128 and 64
+    float slope_flat = img_flat.data[128] - img_flat.data[64];
+    float slope_std  = img_std.data[128]  - img_std.data[64];
+    ASSERT(slope_std > slope_flat);
 }
 
 // =========================================================================
@@ -350,8 +342,7 @@ static void test_clarity_zero_is_identity()
 {
     auto img = make_ramp(64, 64, 1.0f);
     // Tone-map to [0,1] first (clarity operates on display-referred data)
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
     auto original = img.data;
 
     raw_mono::apply_clarity(img, 0.0f, 60.0f);
@@ -415,8 +406,7 @@ static void test_clarity_output_clamped()
 {
     // With extreme clarity, output should still be in [0, 1]
     auto img = make_ramp(64, 64, 1.0f);
-    raw_mono::ToneCurve tc;
-    raw_mono::apply_tone_curve(img, tc);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
 
     raw_mono::apply_clarity(img, 1.0f, 20.0f);
 
@@ -441,7 +431,7 @@ int main()
     RUN_TEST(test_tone_curve_midtones_compressed);
     RUN_TEST(test_tone_curve_output_range);
     RUN_TEST(test_tone_curve_black_point_lift);
-    RUN_TEST(test_tone_curve_contrast);
+    RUN_TEST(test_tone_curve_standard_more_contrast_than_flat);
 
     std::printf("\n  sRGB gamma:\n");
     RUN_TEST(test_srgb_black_stays_black);

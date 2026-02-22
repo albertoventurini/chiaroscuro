@@ -94,10 +94,15 @@ struct Options {
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0
     float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)
+    bool  has_manual_clarity  = false;   // true when --clarity was given
+
+    // Preset
+    const char* preset_name   = nullptr; // film simulation preset name
 
     // Actions
     bool  info_only           = false;
     bool  list_filters        = false;
+    bool  list_presets        = false;
     bool  preview             = false;
 
     // Verbosity

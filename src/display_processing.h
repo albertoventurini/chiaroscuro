@@ -1,6 +1,7 @@
 #pragma once
 
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/presets.h"
 
 struct Options;  // forward-declare
 
@@ -8,8 +9,9 @@ namespace raw_mono {
 
 struct DisplayParams {
     float base_gain      = 1.0f;  // from auto-exposure or manual --exposure
-    float contrast       = 0.0f;  // from AutoExposure
-    float black_point    = 0.0f;  // from AutoExposure
+    float black_point    = 0.0f;  // preset output black
+    float white_point    = 1.0f;  // preset output white
+    ZoneCurve curve      = preset_flat.curve;  // zone output placements
     float clarity        = 0.0f;
     float clarity_radius = 60.0f;
 };

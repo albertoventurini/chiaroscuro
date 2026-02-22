@@ -15,9 +15,13 @@ int main(int argc, char* argv[])
     if (!parse_args(argc, argv, opts))
         return 1;
 
-    // --list-filters: print and exit (no input file needed)
+    // --list-filters / --list-presets: print and exit (no input file needed)
     if (opts.list_filters) {
         print_filter_list();
+        return 0;
+    }
+    if (opts.list_presets) {
+        print_preset_list();
         return 0;
     }
 

@@ -11,110 +11,89 @@
 
 namespace raw_mono {
 
-// ── Hable filmic tone mapping ───────────────────────────────────────────
+// ── Fritsch-Carlson monotone cubic Hermite interpolation ────────────────
 //
-// John Hable's Uncharted 2 filmic operator, parameterised via ToneCurve.
-// The operator is:
-//
-//   f(x) = ((x*(A*x + C*B) + D*E) / (x*(A*x + B) + D*F)) - E/F
-//
-// where:
-//   A = shoulder strength   B = linear strength
-//   C = linear angle        D = toe strength
-//   E = toe numerator       F = toe denominator
-//
-// The ToneCurve struct parameters map to these coefficients:
-//   A ← shoulder_strength  (scaled to [0.05, 0.50])
-//   B ← gamma              (scaled to [0.30, 0.70])
-//   C   fixed at 0.10
-//   D ← toe_strength       (scaled to [0.05, 0.40])
-//   E ← toe_length         (controls toe shape, [0.01, 0.04])
-//   F ← 1 - toe_length     (controls toe denominator, [0.10, 0.50])
-//
-// The curve maps [0, ∞) → [0, 1) and is normalised so that
-// f(white_level) → 1.0.
-
-static float hable_partial(float x,
-                           float A, float B, float C,
-                           float D, float E, float F)
-{
-    return ((x * (A * x + C * B) + D * E) /
-            (x * (A * x + B) + D * F)) - E / F;
-}
+// Builds a 65536-entry LUT from 11 zone (input, output) control points.
+// Guarantees monotonicity using the Fritsch-Carlson method (1980).
 
 static void build_tone_lut(float* lut, int size,
-                           const ToneCurve& tc,
-                           float white_level,
-                           float black_point,
-                           float white_point,
-                           float contrast)
+                            const float* xi, const float* yi, int n,
+                            float black_point, float white_point)
 {
-    // Map ToneCurve parameters to Hable coefficients
-    float A = 0.05f + tc.shoulder_strength * 0.45f;   // [0.05, 0.50]
-    float B = 0.30f + (tc.gamma - 0.5f) * 0.40f;      // gamma=1 → B=0.50
-    B = std::clamp(B, 0.20f, 0.80f);
-    float C = 0.10f;
-    float D = 0.05f + tc.toe_strength * 0.35f;        // [0.05, 0.40]
-    float E = 0.01f + tc.toe_length * 0.03f;           // [0.01, 0.04]
-    float F = 0.10f + (1.0f - tc.toe_length) * 0.40f; // [0.10, 0.50]
+    // Compute secants (delta_k = (y_{k+1} - y_k) / (x_{k+1} - x_k))
+    float delta[10];  // n-1 intervals
+    for (int k = 0; k < n - 1; ++k) {
+        float dx = xi[k + 1] - xi[k];
+        delta[k] = (dx > 1e-12f) ? (yi[k + 1] - yi[k]) / dx : 0.0f;
+    }
 
-    // Shoulder length affects the white point used for normalisation.
-    // A shorter shoulder means the curve reaches its maximum sooner,
-    // compressing highlights more aggressively.
-    float curve_white = 1.0f + tc.shoulder_length * 10.0f; // input mapped to 1.0
+    // Initial tangent estimates (3-point formula)
+    float m[11];
+    m[0] = delta[0];
+    for (int k = 1; k < n - 1; ++k)
+        m[k] = (delta[k - 1] + delta[k]) * 0.5f;
+    m[n - 1] = delta[n - 2];
 
-    float denom = hable_partial(curve_white, A, B, C, D, E, F);
-    if (denom < 1e-6f) denom = 1e-6f;
+    // Fritsch-Carlson monotonicity correction
+    for (int k = 0; k < n - 1; ++k) {
+        if (std::fabs(delta[k]) < 1e-12f) {
+            // Flat segment: zero tangents at both endpoints
+            m[k] = 0.0f;
+            m[k + 1] = 0.0f;
+        } else {
+            float alpha = m[k] / delta[k];
+            float beta  = m[k + 1] / delta[k];
+            // Restrict to monotonicity region
+            float r2 = alpha * alpha + beta * beta;
+            if (r2 > 9.0f) {
+                float tau = 3.0f / std::sqrt(r2);
+                m[k]     = tau * alpha * delta[k];
+                m[k + 1] = tau * beta  * delta[k];
+            }
+        }
+    }
+
+    // Evaluate cubic Hermite at each LUT entry
+    float inv_size = 1.0f / (size - 1);
+    int seg = 0;
 
     for (int i = 0; i < size; ++i) {
-        // Map LUT index to scene-referred linear value
-        float x = (static_cast<float>(i) / (size - 1)) * white_level;
+        float x = static_cast<float>(i) * inv_size;  // normalised [0, 1]
 
-        // Normalise input so that white_level maps to curve_white
-        float xn = (x / white_level) * curve_white;
+        // Advance to correct segment
+        while (seg < n - 2 && x > xi[seg + 1])
+            ++seg;
 
-        // Apply Hable filmic
-        float y = hable_partial(xn, A, B, C, D, E, F) / denom;
+        float h = xi[seg + 1] - xi[seg];
+        float t = (h > 1e-12f) ? (x - xi[seg]) / h : 0.0f;
+        t = std::clamp(t, 0.0f, 1.0f);
 
-        // Apply gamma
-        if (tc.gamma != 1.0f && y > 0.0f)
-            y = std::pow(y, 1.0f / tc.gamma);
+        // Cubic Hermite basis
+        float t2 = t * t;
+        float t3 = t2 * t;
+        float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f;
+        float h10 = t3 - 2.0f * t2 + t;
+        float h01 = -2.0f * t3 + 3.0f * t2;
+        float h11 = t3 - t2;
 
-        // Apply additional contrast (centred S-curve via sigmoid)
-        // contrast > 0: S-curve (increase contrast, like N+ development)
-        // contrast < 0: inverse S-curve (decrease contrast, like N-)
-        if (contrast != 0.0f) {
-            float k = std::abs(contrast) * 5.0f;
-            // Compute S-curve using |k| (always a contrast increase)
-            float s = 1.0f / (1.0f + std::exp(-k * (y - 0.5f)));
-            float s0 = 1.0f / (1.0f + std::exp(-k * (0.0f - 0.5f)));
-            float s1 = 1.0f / (1.0f + std::exp(-k * (1.0f - 0.5f)));
-            float y_scurve = (s - s0) / (s1 - s0);
-            if (contrast > 0.0f)
-                y = y_scurve;                // S-curve: increase contrast
-            else
-                y = y + (y - y_scurve);      // mirror across identity: decrease
-        }
+        float y = h00 * yi[seg] + h10 * h * m[seg]
+                + h01 * yi[seg + 1] + h11 * h * m[seg + 1];
 
         // Apply black/white point mapping
         y = black_point + y * (white_point - black_point);
-
-        // Clamp
-        y = std::clamp(y, 0.0f, 1.0f);
-
-        lut[i] = y;
+        lut[i] = std::clamp(y, 0.0f, 1.0f);
     }
 }
 
-void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
-                      float black_point, float white_point,
-                      float contrast)
+void apply_tone_curve(MonoImage& img, const ZoneCurve& curve,
+                      float black_point, float white_point)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
 
-    build_tone_lut(lut.data(), LUT_SIZE, curve,
-                   img.white_level, black_point, white_point, contrast);
+    build_tone_lut(lut.data(), LUT_SIZE,
+                   zone_inputs, curve.zones, 11,
+                   black_point, white_point);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 

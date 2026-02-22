@@ -230,6 +230,22 @@ endif()
 
 add_test(NAME jpeg_pipeline COMMAND test_jpeg_pipeline)
 
+add_executable(test_presets
+    test/test_presets.cpp
+    src/gaussian_blur.cpp
+    src/jpeg_pipeline.cpp
+)
+
+target_include_directories(test_presets PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_presets PRIVATE
+    PkgConfig::LIBJPEG
+)
+
+add_test(NAME presets COMMAND test_presets)
+
 add_executable(test_noise_profile
     test/test_noise_profile.cpp
     src/noise_profile.cpp

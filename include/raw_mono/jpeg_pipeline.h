@@ -3,31 +3,21 @@
 
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/gaussian_blur.h"
+#include "raw_mono/presets.h"
 
 namespace raw_mono {
 
-// Tone curve parameters — Hable filmic piecewise power curve.
-// Default values produce a pleasant, general-purpose filmic response.
-struct ToneCurve {
-    float toe_strength      = 0.50f;   // 0.0-1.0: shadow compression
-    float toe_length        = 0.50f;   // 0.0-1.0: extent of toe region
-    float shoulder_strength = 0.50f;   // 0.0-1.0: highlight compression
-    float shoulder_length   = 0.50f;   // 0.0-1.0: extent of shoulder region
-    float shoulder_angle    = 0.0f;    // 0.0-1.0 (reserved)
-    float gamma             = 1.0f;    // output gamma (applied within curve)
-};
-
 // ── Stage 11: Tone curve ────────────────────────────────────────────────
 // Maps scene-referred linear data to display-referred [0, 1].
-// Uses a Hable filmic curve implemented as a LUT for performance.
+// Uses Fritsch-Carlson monotone cubic Hermite interpolation from
+// zone control points, built into a 65536-entry LUT.
 //
+//   curve:       11 zone output values (Zones 0–X)
 //   black_point: output black (0.0 = true black, >0 = lifted/faded)
 //   white_point: output white (1.0 = full white, <1 = subdued highlights)
-//   contrast:    additional S-curve strength (-1.0 to +1.0, 0 = none)
-void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
+void apply_tone_curve(MonoImage& img, const ZoneCurve& curve,
                       float black_point = 0.0f,
-                      float white_point = 1.0f,
-                      float contrast    = 0.0f);
+                      float white_point = 1.0f);
 
 // ── Stage 12: Local contrast / clarity ────────────────────────────────
 // Large-radius unsharp mask for local contrast enhancement.

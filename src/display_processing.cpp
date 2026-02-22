@@ -12,9 +12,36 @@ namespace raw_mono {
 DisplayParams compute_display_params(const MonoImage& scene, const Options& opts)
 {
     DisplayParams dp;
-    dp.clarity        = opts.clarity;
-    dp.clarity_radius = opts.clarity_radius;
 
+    // Resolve preset
+    const FilmPreset* preset = nullptr;
+    if (opts.preset_name) {
+        preset = find_preset(opts.preset_name);
+        // Already validated by CLI parser, so preset is non-null
+    } else if (opts.output_jpeg || opts.preview) {
+        preset = &preset_standard;
+    } else {
+        preset = &preset_flat;
+    }
+
+    dp.curve       = preset->curve;
+    dp.black_point = preset->black_point;
+    dp.white_point = preset->white_point;
+    dp.clarity     = preset->clarity;
+    dp.clarity_radius = preset->clarity_radius;
+
+    // Manual clarity overrides preset
+    if (opts.has_manual_clarity) {
+        dp.clarity        = opts.clarity;
+        dp.clarity_radius = opts.clarity_radius;
+    }
+
+    if (opts.verbose)
+        std::printf("  Preset:     %.*s\n",
+                    static_cast<int>(preset->name.size()),
+                    preset->name.data());
+
+    // Exposure
     if (opts.has_manual_exposure) {
         dp.base_gain = std::pow(2.0f, opts.exposure_ev);
         if (opts.verbose)
@@ -22,17 +49,14 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
                         opts.exposure_ev, dp.base_gain);
     } else if (!opts.no_auto_exposure) {
         auto ae = compute_auto_exposure(scene);
-        dp.base_gain   = ae.gain;
-        dp.contrast    = ae.contrast;
-        dp.black_point = ae.black_point;
+        dp.base_gain = ae.gain;
         if (opts.verbose)
             std::printf("  Auto-exposure: %+.2f EV (gain %.2f), "
-                        "scene DR %.1f stops, contrast %+.2f\n"
+                        "scene DR %.1f stops\n"
                         "    Zone V at %.0f, Zone III at %.0f, "
                         "Zone VII at %.0f\n",
                         ae.exposure_ev, ae.gain, ae.scene_dr,
-                        ae.contrast, ae.zone_v, ae.zone_iii,
-                        ae.zone_vii);
+                        ae.zone_v, ae.zone_iii, ae.zone_vii);
     }
 
     return dp;
@@ -44,8 +68,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
     float total_gain = dp.base_gain * std::pow(2.0f, ev_offset);
     apply_exposure(working, total_gain);
 
-    ToneCurve tc;
-    apply_tone_curve(working, tc, dp.black_point, 1.0f, dp.contrast);
+    apply_tone_curve(working, dp.curve, dp.black_point, dp.white_point);
 
     if (dp.clarity != 0.0f)
         apply_clarity(working, dp.clarity, dp.clarity_radius);

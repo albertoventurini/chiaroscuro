@@ -1,4 +1,5 @@
 #include "cli_parser.h"
+#include "raw_mono/presets.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -78,8 +79,13 @@ static void print_help(const char* prog)
 "                               Disables auto-exposure. Negative values darken.\n"
 "  --no-auto-exposure           Disable auto-exposure (legacy behaviour)\n"
 "\n"
+"PRESET:\n"
+"  --preset <name>              Film simulation preset (default: standard for\n"
+"                               JPEG/preview, flat otherwise).\n"
+"                               Use --list-presets to see available presets.\n"
+"\n"
 "LOCAL CONTRAST:\n"
-"  --clarity <amount>           Local contrast (-1.0 to +1.0, default: 0)\n"
+"  --clarity <amount>           Local contrast (-1.0 to +1.0, default: from preset)\n"
 "  --clarity-radius <px>        Clarity blur radius (20-100, default: 60)\n"
 "\n"
 "WHITE BALANCE / NORMALISATION:\n"
@@ -151,6 +157,7 @@ static void print_help(const char* prog)
 "INFORMATION:\n"
 "  --info                       Print RAW metadata and exit (no conversion)\n"
 "  --list-filters               List available filter presets and exit\n"
+"  --list-presets               List available film simulation presets and exit\n"
 "\n"
 "GENERAL:\n"
 "  -v, --verbose                Verbose output\n"
@@ -198,6 +205,19 @@ void print_filter_list()
     }
 }
 
+void print_preset_list()
+{
+    std::printf("Available film simulation presets:\n\n");
+    std::printf("  %-16s  %s\n", "Name", "Description");
+    std::printf("  %-16s  %s\n", "----", "-----------");
+
+    for (const auto& p : raw_mono::all_presets) {
+        std::printf("  %-16.*s  %.*s\n",
+                    static_cast<int>(p.name.size()), p.name.data(),
+                    static_cast<int>(p.description.size()), p.description.data());
+    }
+}
+
 // ── Argument parsing ─────────────────────────────────────────────────────
 
 bool parse_args(int argc, char* argv[], Options& opts)
@@ -216,6 +236,10 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--list-filters") {
             opts.list_filters = true;
+            return true;
+        }
+        if (arg == "--list-presets") {
+            opts.list_presets = true;
             return true;
         }
         if (arg == "--info") {
@@ -560,6 +584,18 @@ bool parse_args(int argc, char* argv[], Options& opts)
             }
             continue;
         }
+        if (arg == "--preset") {
+            const char* val = next_arg(argc, argv, i, "--preset");
+            if (!val) return false;
+            if (!raw_mono::find_preset(val)) {
+                std::fprintf(stderr, "Error: unknown preset '%s'."
+                             " Use --list-presets to see available presets.\n",
+                             val);
+                return false;
+            }
+            opts.preset_name = val;
+            continue;
+        }
         if (arg == "--clarity") {
             const char* val = next_arg(argc, argv, i, "--clarity");
             if (!val) return false;
@@ -569,6 +605,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --clarity must be -1.0 to +1.0.\n");
                 return false;
             }
+            opts.has_manual_clarity = true;
             continue;
         }
         if (arg == "--clarity-radius") {
