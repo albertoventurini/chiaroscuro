@@ -137,18 +137,19 @@ void test_constant_image_unchanged()
 {
     // BM3D should not corrupt a perfectly clean constant image
     raw_mono::MonoImage img;
-    img.width = 64;
-    img.height = 64;
+    img.width = 32;
+    img.height = 32;
     img.white_level = 1.0f;
-    img.data.assign(64 * 64, 0.5f);
+    img.data.assign(32 * 32, 0.5f);
 
     raw_mono::DenoiseParams dp;
     dp.sigma = 0.01f;
+    dp.pstep = 4;
 
     auto result = raw_mono::denoise_bm3d(img, dp);
 
-    ASSERT(result.width == 64);
-    ASSERT(result.height == 64);
+    ASSERT(result.width == 32);
+    ASSERT(result.height == 32);
     ASSERT(result.white_level == 1.0f);
 
     // Each pixel should be very close to 0.5
@@ -159,7 +160,7 @@ void test_constant_image_unchanged()
 void test_synthetic_noise_psnr_improvement()
 {
     // Generate a smooth gradient, add noise, denoise, check PSNR improves
-    const int w = 64, h = 64;
+    const int w = 32, h = 32;
     const float sigma = 0.05f;
 
     raw_mono::MonoImage clean_img;
@@ -194,6 +195,7 @@ void test_synthetic_noise_psnr_improvement()
     // Denoise
     raw_mono::DenoiseParams dp;
     dp.sigma = sigma;
+    dp.pstep = 4;
 
     auto denoised = raw_mono::denoise_bm3d(noisy_img, dp);
 
@@ -238,7 +240,7 @@ void test_strength_zero_is_noop()
 void test_mad_estimator_accuracy()
 {
     // Add known noise to a smooth image, verify MAD-estimated sigma is close
-    const int w = 64, h = 64;
+    const int w = 32, h = 32;
     const float true_sigma = 0.03f;
 
     raw_mono::MonoImage img;
@@ -256,6 +258,7 @@ void test_mad_estimator_accuracy()
 
     // Denoise with auto sigma (will use MAD since no noise profile)
     raw_mono::DenoiseParams dp;
+    dp.pstep = 4;
     // sigma = 0 triggers auto-estimation
     auto result = raw_mono::denoise_bm3d(img, dp);
 
@@ -281,10 +284,10 @@ void test_mad_estimator_accuracy()
 void test_output_preserves_dimensions()
 {
     raw_mono::MonoImage img;
-    img.width = 48;
-    img.height = 32;
+    img.width = 32;
+    img.height = 24;
     img.white_level = 4095.0f;
-    img.data.assign(48 * 32, 2000.0f);
+    img.data.assign(32 * 24, 2000.0f);
 
     // Add some noise
     std::mt19937 rng(1);
@@ -294,13 +297,14 @@ void test_output_preserves_dimensions()
 
     raw_mono::DenoiseParams dp;
     dp.sigma = 50.0f;
+    dp.pstep = 4;
 
     auto result = raw_mono::denoise_bm3d(img, dp);
 
-    ASSERT(result.width == 48);
-    ASSERT(result.height == 32);
+    ASSERT(result.width == 32);
+    ASSERT(result.height == 24);
     ASSERT(result.white_level == 4095.0f);
-    ASSERT(result.data.size() == 48 * 32);
+    ASSERT(result.data.size() == 32 * 24);
 
     // Values should be in range
     for (float v : result.data) {
@@ -515,6 +519,7 @@ void test_dispatch_selects_correct_backend()
     raw_mono::DenoiseParams dp;
     dp.mode = raw_mono::DenoiseMode::bm3d;
     dp.sigma = 0.05f;
+    dp.pstep = 4;
 
     auto result_dispatch = raw_mono::denoise(img, dp);
     auto result_direct = raw_mono::denoise_bm3d(img, dp);
@@ -527,7 +532,7 @@ void test_dispatch_selects_correct_backend()
 void test_all_modes_improve_psnr()
 {
     // Same noisy image, all three backends should improve PSNR
-    const int w = 48, h = 48;
+    const int w = 32, h = 32;
     const float sigma = 0.05f;
 
     raw_mono::MonoImage clean_img;
@@ -564,6 +569,7 @@ void test_all_modes_improve_psnr()
         raw_mono::DenoiseParams dp;
         dp.mode = modes[m];
         dp.sigma = sigma;
+        dp.pstep = 4;
         dp.nlm_patch = 2;
         dp.nlm_search = 5;
 

@@ -152,6 +152,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME pipeline COMMAND test_pipeline)
+set_tests_properties(pipeline PROPERTIES LABELS "slow")
 
 add_executable(test_dng_writer
     test/test_dng_writer.cpp
@@ -207,6 +208,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME metadata COMMAND test_metadata)
+set_tests_properties(metadata PROPERTIES LABELS "slow")
 
 add_executable(test_jpeg_pipeline
     test/test_jpeg_pipeline.cpp
@@ -283,6 +285,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME freq_fusion COMMAND test_freq_fusion)
+set_tests_properties(freq_fusion PROPERTIES LABELS "slow")
 
 add_executable(test_residual_fusion
     test/test_residual_fusion.cpp
@@ -311,6 +314,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME residual_fusion COMMAND test_residual_fusion)
+set_tests_properties(residual_fusion PROPERTIES LABELS "slow")
 
 add_executable(test_direct_notch_fusion
     test/test_direct_notch_fusion.cpp
@@ -338,6 +342,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME direct_notch_fusion COMMAND test_direct_notch_fusion)
+set_tests_properties(direct_notch_fusion PROPERTIES LABELS "slow")
 
 add_executable(test_libraw_hybrid
     test/test_libraw_hybrid.cpp
@@ -370,6 +375,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME libraw_hybrid COMMAND test_libraw_hybrid)
+set_tests_properties(libraw_hybrid PROPERTIES LABELS "slow")
 
 add_executable(test_denoise
     test/test_denoise.cpp
@@ -408,6 +414,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME denoise COMMAND test_denoise)
+set_tests_properties(denoise PROPERTIES LABELS "slow")
 
 add_executable(test_local_laplacian
     test/test_local_laplacian.cpp
@@ -494,6 +501,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME native_demosaic COMMAND test_native_demosaic)
+set_tests_properties(native_demosaic PROPERTIES LABELS "slow")
 
 add_executable(test_amaze_demosaic
     test/test_amaze_demosaic.cpp
@@ -529,6 +537,7 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME amaze_demosaic COMMAND test_amaze_demosaic)
+set_tests_properties(amaze_demosaic PROPERTIES LABELS "slow")
 
 add_executable(test_ahd_demosaic
     test/test_ahd_demosaic.cpp
@@ -563,4 +572,5 @@ if(TEST_RAW_FILE)
 endif()
 
 add_test(NAME ahd_demosaic COMMAND test_ahd_demosaic)
+set_tests_properties(ahd_demosaic PROPERTIES LABELS "slow")
 
