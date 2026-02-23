@@ -34,38 +34,35 @@ struct CrosstalkCoeffs {
     bool valid = false;
 };
 
-static CrosstalkCoeffs compute_crosstalk_coeffs(const float (*cam_xyz)[3])
+static CrosstalkCoeffs compute_crosstalk_coeffs()
 {
+    // Typical Bayer CFA spectral crosstalk estimates.
+    //
+    // Each colour filter transmits mostly its own band but also passes
+    // ~5-15% of adjacent bands.  Green filters are broadest (they sit
+    // between R and B in wavelength) so they leak the most.  Red and
+    // blue filters have less overlap with each other because their
+    // bands are far apart in wavelength.
+    //
+    // These are conservative estimates based on published CFA filter
+    // transmission curves for typical consumer sensors.  Only the
+    // off-diagonal (leakage) terms are stored; diagonals are zero
+    // because the correction formula is:
+    //   corrected[i] = raw[i] - sum_{j!=i} mix[i][j] * neighbour_est[j]
+
     CrosstalkCoeffs ct;
-    if (!cam_xyz) return ct;
 
-    // Extract 3x3 (drop G2 row — same spectral response as G1)
-    float cx[3][3];
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j)
-            cx[i][j] = cam_xyz[i][j];
+    // R filter: ~87% R, ~10% G, ~3% B
+    ct.mix[0][1] = 0.10f;  // G leaking into R
+    ct.mix[0][2] = 0.03f;  // B leaking into R
 
-    float cam_to_xyz[3][3];
-    if (!invert3x3(cx, cam_to_xyz)) return ct;
+    // G filter: ~85% G, ~8% R, ~7% B
+    ct.mix[1][0] = 0.08f;  // R leaking into G
+    ct.mix[1][2] = 0.07f;  // B leaking into G
 
-    // Normalise each row so it sums to 1.
-    // Off-diagonal elements approximate the crosstalk fractions.
-    for (int i = 0; i < 3; ++i) {
-        float sum = 0.0f;
-        for (int j = 0; j < 3; ++j)
-            sum += cam_to_xyz[i][j];
-        if (std::fabs(sum) < 1e-6f) return ct;
-        for (int j = 0; j < 3; ++j)
-            ct.mix[i][j] = cam_to_xyz[i][j] / sum;
-    }
-
-    // The diagonal elements represent the "self" fraction (should be dominant).
-    // The off-diagonal elements are the crosstalk we want to subtract.
-    // For the correction we only need the off-diagonal elements:
-    //   corrected_ch[i] = raw_ch[i] - sum_{j!=i} mix[i][j] * neighbour_est[j]
-    // So we zero the diagonals to simplify the correction loop.
-    for (int i = 0; i < 3; ++i)
-        ct.mix[i][i] = 0.0f;
+    // B filter: ~88% B, ~9% G, ~3% R
+    ct.mix[2][0] = 0.03f;  // R leaking into B
+    ct.mix[2][1] = 0.09f;  // G leaking into B
 
     ct.valid = true;
     return ct;
@@ -163,8 +160,8 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // We correct each pixel by subtracting the estimated contamination from
     // neighbouring other-channel pixels.
 
-    if (params.xtalk_correct && params.cam_xyz) {
-        CrosstalkCoeffs ct = compute_crosstalk_coeffs(params.cam_xyz);
+    if (params.xtalk_correct) {
+        CrosstalkCoeffs ct = compute_crosstalk_coeffs();
         if (ct.valid) {
             const float et = params.xtalk_edge_thresh;
 
