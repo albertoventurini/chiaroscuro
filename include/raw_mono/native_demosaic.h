@@ -27,6 +27,7 @@ struct NativeDemosaicParams {
     // Phase 0: spectral crosstalk correction
     const float (*cam_xyz)[3] = nullptr; // XYZ→Camera matrix (for crosstalk coeffs)
     bool  xtalk_correct     = false;   // enable spectral crosstalk correction (off by default)
+    float xtalk_strength    = 1.0f;    // scale all crosstalk coefficients (0=off, 1=typical, 2=aggressive)
     float xtalk_edge_thresh = 0.3f;    // relative gradient threshold for edge rejection
 
     // Phase 1: directional analysis

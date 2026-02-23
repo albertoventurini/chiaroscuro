@@ -113,6 +113,7 @@ static void print_help(const char* prog)
 "  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
 "  --xtalk-correct              Enable spectral crosstalk correction (default: off)\n"
 "  --no-xtalk-correct           Disable spectral crosstalk correction\n"
+"  --xtalk-strength <f>         Crosstalk coefficient scale 0-3 (default: 1.0)\n"
 "  --xtalk-edge-thresh <f>      Crosstalk edge rejection threshold 0-1 (default: 0.3)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
@@ -524,6 +525,18 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--no-xtalk-correct") {
             opts.native_params.xtalk_correct = false;
+            continue;
+        }
+        if (arg == "--xtalk-strength") {
+            const char* val = next_arg(argc, argv, i, "--xtalk-strength");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.xtalk_strength = std::strtof(val, &end);
+            if (end == val || opts.native_params.xtalk_strength < 0.0f
+                           || opts.native_params.xtalk_strength > 3.0f) {
+                std::fprintf(stderr, "Error: --xtalk-strength must be 0.0-3.0.\n");
+                return false;
+            }
             continue;
         }
         if (arg == "--xtalk-edge-thresh") {

@@ -163,6 +163,13 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     if (params.xtalk_correct) {
         CrosstalkCoeffs ct = compute_crosstalk_coeffs();
         if (ct.valid) {
+            // Scale coefficients by strength parameter
+            const float s = params.xtalk_strength;
+            if (s != 1.0f) {
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        ct.mix[i][j] *= s;
+            }
             const float et = params.xtalk_edge_thresh;
 
             for (int r = 1; r < H - 1; ++r) {
