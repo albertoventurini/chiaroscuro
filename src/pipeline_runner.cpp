@@ -627,9 +627,15 @@ int run_pipeline(const Options& opts)
     // ── Compute DNG BaselineExposure ──
     // Auto-component: compensate for WB gain inflation of white_level.
     // After normalisation, white_level is scaled by max_gain, but the
-    // average Bayer pixel (across RGGB) is scaled by avg_gain.  The
-    // difference makes the image appear darker than expected in readers
-    // that don't auto-expose (e.g. darktable).
+    // average luminance pixel is scaled by a luminance-weighted average
+    // of the per-channel gains.  The difference makes the image appear
+    // darker than expected in readers that don't auto-expose.
+    //
+    // We use Rec.709 luminance weights (R=0.2126, G=0.7152, B=0.0722)
+    // to approximate how the native demosaic combines channels.  This
+    // is more accurate than a simple arithmetic mean of channel gains,
+    // because green dominates luminance (~71%) and typically has the
+    // lowest WB gain.
     float auto_baseline = 0.0f;
     {
         float eff[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -659,7 +665,11 @@ int run_pipeline(const Options& opts)
         }
 
         float max_g = *std::max_element(eff, eff + 4);
-        float avg_g = (eff[0] + eff[1] + eff[2] + eff[3]) / 4.0f;
+        // Luminance-weighted average: eff[0]=R, eff[1]=G, eff[2]=B, eff[3]=G2
+        // G and G2 have the same spectral response, average them for the G weight.
+        float avg_g = 0.2126f * eff[0]
+                    + 0.7152f * 0.5f * (eff[1] + eff[3])
+                    + 0.0722f * eff[2];
         if (max_g > avg_g && avg_g > 0.0f)
             auto_baseline = std::log2f(max_g / avg_g);
     }
