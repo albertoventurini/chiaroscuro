@@ -687,15 +687,17 @@ JPEG artistic controls (each adds one visual knob, any order):
 - [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
 - [ ] Vignette (radial falloff)
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
-- [ ] Tone curve controls (manual N+/N- zone modulation, direct zone editing via UI)
+- [x] Tone curve redesign: ToneCurve (arbitrary control points) + ParametricAdjust
+  (shadow lift, highlight comp, midtone contrast). Replaces fixed 11-zone ZoneCurve.
+  Parametric sliders + curve display in preview UI. See `include/raw_mono/presets.h`.
 - [x] EXIF copying to JPEG
 
 JPEG presets & batch:
 
 - [x] Film simulation presets (built-in definitions + `--preset` CLI)
-  Zone-based tone curves (Fritsch-Carlson monotone cubic → 65536-entry LUT).
+  ToneCurve control points + Fritsch-Carlson monotone cubic → 65536-entry LUT.
   8 presets: flat, standard, l-mono-d, tri-x, acros, hp5, tmax100, high-contrast.
-  Replaces Hable filmic + S-curve contrast. See `include/raw_mono/presets.h`.
+  See `include/raw_mono/presets.h`.
 - [ ] Resize (Lanczos-3 downsampling, `--resize WxH`)
 - [ ] Output sharpening (USM after resize)
 - [ ] Batch processing (`--outdir`, `--parallel`)

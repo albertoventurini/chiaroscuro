@@ -11,10 +11,14 @@ struct DisplayParams {
     float base_gain      = 1.0f;  // from auto-exposure or manual --exposure
     float black_point    = 0.0f;  // preset output black
     float white_point    = 1.0f;  // preset output white
-    ZoneCurve curve      = preset_flat.curve;  // zone output placements
+    ToneCurve base_curve = preset_flat.curve;  // mutable copy of preset curve
+    ParametricAdjust parametric;               // offsets relative to base_curve
     float clarity        = 0.0f;
     float clarity_radius = 60.0f;
 };
+
+// Apply parametric offsets to a base curve, producing the effective curve.
+ToneCurve apply_parametric(const ToneCurve& base, const ParametricAdjust& pa);
 
 // Compute display params from scene-referred image + Options.
 // Runs histogram analysis (compute_auto_exposure) but does NOT mutate the image.

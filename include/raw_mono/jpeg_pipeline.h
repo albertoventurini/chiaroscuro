@@ -10,12 +10,12 @@ namespace raw_mono {
 // ── Stage 11: Tone curve ────────────────────────────────────────────────
 // Maps scene-referred linear data to display-referred [0, 1].
 // Uses Fritsch-Carlson monotone cubic Hermite interpolation from
-// zone control points, built into a 65536-entry LUT.
+// arbitrary control points, built into a 65536-entry LUT.
 //
-//   curve:       11 zone output values (Zones 0–X)
+//   curve:       ToneCurve with N control points (input, output)
 //   black_point: output black (0.0 = true black, >0 = lifted/faded)
 //   white_point: output white (1.0 = full white, <1 = subdued highlights)
-void apply_tone_curve(MonoImage& img, const ZoneCurve& curve,
+void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f);
 

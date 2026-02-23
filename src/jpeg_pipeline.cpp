@@ -13,7 +13,7 @@ namespace raw_mono {
 
 // ── Fritsch-Carlson monotone cubic Hermite interpolation ────────────────
 //
-// Builds a 65536-entry LUT from 11 zone (input, output) control points.
+// Builds a 65536-entry LUT from N (input, output) control points.
 // Guarantees monotonicity using the Fritsch-Carlson method (1980).
 
 static void build_tone_lut(float* lut, int size,
@@ -21,14 +21,14 @@ static void build_tone_lut(float* lut, int size,
                             float black_point, float white_point)
 {
     // Compute secants (delta_k = (y_{k+1} - y_k) / (x_{k+1} - x_k))
-    float delta[10];  // n-1 intervals
+    float delta[ToneCurve::MAX_POINTS];  // n-1 intervals (MAX_POINTS > max n-1)
     for (int k = 0; k < n - 1; ++k) {
         float dx = xi[k + 1] - xi[k];
         delta[k] = (dx > 1e-12f) ? (yi[k + 1] - yi[k]) / dx : 0.0f;
     }
 
     // Initial tangent estimates (3-point formula)
-    float m[11];
+    float m[ToneCurve::MAX_POINTS];
     m[0] = delta[0];
     for (int k = 1; k < n - 1; ++k)
         m[k] = (delta[k - 1] + delta[k]) * 0.5f;
@@ -85,14 +85,21 @@ static void build_tone_lut(float* lut, int size,
     }
 }
 
-void apply_tone_curve(MonoImage& img, const ZoneCurve& curve,
+void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point, float white_point)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
 
+    // Unpack ToneCurve points into xi[], yi[] arrays
+    float xi[ToneCurve::MAX_POINTS], yi[ToneCurve::MAX_POINTS];
+    for (int i = 0; i < curve.num_points; ++i) {
+        xi[i] = curve.points[i].input;
+        yi[i] = curve.points[i].output;
+    }
+
     build_tone_lut(lut.data(), LUT_SIZE,
-                   zone_inputs, curve.zones, 11,
+                   xi, yi, curve.num_points,
                    black_point, white_point);
 
     float scale = (LUT_SIZE - 1) / img.white_level;

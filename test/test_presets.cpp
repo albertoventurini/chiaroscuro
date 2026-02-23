@@ -78,7 +78,7 @@ static void test_preset_count()
 }
 
 // =========================================================================
-// Zone curve monotonicity tests
+// Tone curve control point tests
 // =========================================================================
 
 static void test_zone_inputs_monotonic()
@@ -87,13 +87,31 @@ static void test_zone_inputs_monotonic()
         ASSERT(raw_mono::zone_inputs[i] > raw_mono::zone_inputs[i - 1]);
 }
 
-static void test_all_preset_curves_monotonic_output()
+static void test_all_preset_curves_have_endpoints()
 {
-    // Each preset's zone outputs should be monotonically non-decreasing
     for (int p = 0; p < raw_mono::num_presets; ++p) {
         const auto& curve = raw_mono::all_presets[p].curve;
-        for (int i = 1; i < 11; ++i)
-            ASSERT(curve.zones[i] >= curve.zones[i - 1]);
+        ASSERT(curve.num_points >= 2);
+        ASSERT(curve.points[0].input == 0.0f);
+        ASSERT(curve.points[curve.num_points - 1].input == 1.0f);
+    }
+}
+
+static void test_all_preset_curves_monotonic_input()
+{
+    for (int p = 0; p < raw_mono::num_presets; ++p) {
+        const auto& curve = raw_mono::all_presets[p].curve;
+        for (int i = 1; i < curve.num_points; ++i)
+            ASSERT(curve.points[i].input > curve.points[i - 1].input);
+    }
+}
+
+static void test_all_preset_curves_monotonic_output()
+{
+    for (int p = 0; p < raw_mono::num_presets; ++p) {
+        const auto& curve = raw_mono::all_presets[p].curve;
+        for (int i = 1; i < curve.num_points; ++i)
+            ASSERT(curve.points[i].output >= curve.points[i - 1].output);
     }
 }
 
@@ -143,7 +161,6 @@ static void test_high_contrast_crushed_shadows()
     auto img = make_ramp(256, 1, 1.0f);
     raw_mono::apply_tone_curve(img, raw_mono::preset_high_contrast.curve);
     // At 10% input (~index 25), output should be very low
-    // (Zone IV at 0.090 maps to 0.10 in high-contrast, cubic may slightly exceed)
     ASSERT(img.data[25] < 0.15f);
 }
 
@@ -161,8 +178,10 @@ int main()
     RUN_TEST(test_all_presets_findable);
     RUN_TEST(test_preset_count);
 
-    std::printf("\n  Zone curve properties:\n");
+    std::printf("\n  Tone curve properties:\n");
     RUN_TEST(test_zone_inputs_monotonic);
+    RUN_TEST(test_all_preset_curves_have_endpoints);
+    RUN_TEST(test_all_preset_curves_monotonic_input);
     RUN_TEST(test_all_preset_curves_monotonic_output);
 
     std::printf("\n  Fritsch-Carlson LUT:\n");

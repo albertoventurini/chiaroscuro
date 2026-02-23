@@ -5,76 +5,129 @@
 
 namespace raw_mono {
 
-struct ZoneCurve {
-    float zones[11];  // output values for Zones 0–X
+// ── Tone curve: arbitrary control points ────────────────────────────────
+
+struct ToneCurve {
+    struct Point {
+        float input;    // [0, 1] normalised to white level
+        float output;   // [0, 1] display-referred
+    };
+
+    static constexpr int MAX_POINTS = 32;
+    Point points[MAX_POINTS];
+    int num_points = 0;
+
+    // Endpoints (input 0.0 and 1.0) must always be present.
+    // Points sorted by input. Output must be monotonically non-decreasing.
 };
 
-// Zone input positions (normalised to white_level), fixed.
-// Zones 0–VII are stop-spaced from Zone V (18% of white).
-// Zones VIII–X are compressed into the remaining highlight region.
+// ── Parametric adjustments ──────────────────────────────────────────────
+
+struct ParametricAdjust {
+    float shadow_lift       = 0.0f;  // raises shadow output    [-0.2, +0.2]
+    float highlight_comp    = 0.0f;  // lowers highlight output  [-0.2, +0.2]
+    float midtone_contrast  = 0.0f;  // S-curve steepness        [-0.5, +0.5]
+};
+
+// ── Zone reference marks ────────────────────────────────────────────────
+// Zone input positions (normalised to white_level), kept as UI reference.
+// Zones 0-VII are stop-spaced from Zone V (18% of white).
+// Zones VIII-X are compressed into the remaining highlight region.
 inline constexpr float zone_inputs[11] = {
     0.000f, 0.011f, 0.023f, 0.045f, 0.090f,  // 0, I, II, III, IV
     0.180f,                                     // V (middle gray)
     0.360f, 0.720f, 0.850f, 0.950f, 1.000f     // VI, VII, VIII, IX, X
 };
 
+inline constexpr const char* zone_labels[11] = {
+    "0", "I", "II", "III", "IV", "V",
+    "VI", "VII", "VIII", "IX", "X"
+};
+
+// ── Film preset ─────────────────────────────────────────────────────────
+
 struct FilmPreset {
     std::string_view name;
     std::string_view description;
-    ZoneCurve curve;
-    float clarity;           // -1.0 to +1.0
-    float clarity_radius;    // pixels
-    float black_point;       // output black (0 = true black, >0 = faded)
-    float white_point;       // output white (1.0 = full white)
+    ToneCurve curve;              // arbitrary control points
+    ParametricAdjust parametric;  // parametric offsets (part of preset character)
+    float clarity;                // -1.0 to +1.0
+    float clarity_radius;         // pixels
+    float black_point;            // output black (0 = true black, >0 = faded)
+    float white_point;            // output white (1.0 = full white)
 };
 
-// ── Preset definitions ────────────────────────────────────────────────
+// ── Preset definitions ──────────────────────────────────────────────────
 
 inline constexpr FilmPreset preset_flat = {
     "flat", "Maximum latitude, minimal manipulation",
-    {{0.00f, 0.02f, 0.06f, 0.12f, 0.22f, 0.40f, 0.58f, 0.76f, 0.88f, 0.96f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.12f},
+      {0.090f, 0.22f}, {0.180f, 0.40f}, {0.360f, 0.58f}, {0.720f, 0.76f},
+      {0.850f, 0.88f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_standard = {
     "standard", "Good default, moderate contrast",
-    {{0.00f, 0.01f, 0.04f, 0.10f, 0.20f, 0.42f, 0.64f, 0.82f, 0.92f, 0.97f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.04f}, {0.045f, 0.10f},
+      {0.090f, 0.20f}, {0.180f, 0.42f}, {0.360f, 0.64f}, {0.720f, 0.82f},
+      {0.850f, 0.92f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_l_mono_d = {
     "l-mono-d", "Deep blacks, dimensional",
-    {{0.00f, 0.01f, 0.03f, 0.08f, 0.17f, 0.40f, 0.65f, 0.84f, 0.93f, 0.97f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.03f}, {0.045f, 0.08f},
+      {0.090f, 0.17f}, {0.180f, 0.40f}, {0.360f, 0.65f}, {0.720f, 0.84f},
+      {0.850f, 0.93f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tri_x = {
     "tri-x", "Punchy, shoulder rolloff",
-    {{0.00f, 0.01f, 0.04f, 0.10f, 0.21f, 0.44f, 0.66f, 0.83f, 0.91f, 0.96f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.04f}, {0.045f, 0.10f},
+      {0.090f, 0.21f}, {0.180f, 0.44f}, {0.360f, 0.66f}, {0.720f, 0.83f},
+      {0.850f, 0.91f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_acros = {
     "acros", "Soft shadows, hard highlights",
-    {{0.00f, 0.02f, 0.06f, 0.15f, 0.27f, 0.46f, 0.64f, 0.80f, 0.90f, 0.96f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.15f},
+      {0.090f, 0.27f}, {0.180f, 0.46f}, {0.360f, 0.64f}, {0.720f, 0.80f},
+      {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_hp5 = {
     "hp5", "Soft, creamy, wide dynamic range",
-    {{0.00f, 0.02f, 0.06f, 0.14f, 0.25f, 0.43f, 0.60f, 0.77f, 0.88f, 0.95f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.14f},
+      {0.090f, 0.25f}, {0.180f, 0.43f}, {0.360f, 0.60f}, {0.720f, 0.77f},
+      {0.850f, 0.88f}, {0.950f, 0.95f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tmax100 = {
     "tmax100", "Precise, long tonal range",
-    {{0.00f, 0.02f, 0.05f, 0.13f, 0.24f, 0.42f, 0.61f, 0.79f, 0.90f, 0.96f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.05f}, {0.045f, 0.13f},
+      {0.090f, 0.24f}, {0.180f, 0.42f}, {0.360f, 0.61f}, {0.720f, 0.79f},
+      {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_high_contrast = {
     "high-contrast", "Moriyama-style, extreme contrast",
-    {{0.00f, 0.00f, 0.01f, 0.03f, 0.10f, 0.45f, 0.75f, 0.92f, 0.97f, 0.99f, 1.00f}},
+    {{{0.000f, 0.00f}, {0.011f, 0.00f}, {0.023f, 0.01f}, {0.045f, 0.03f},
+      {0.090f, 0.10f}, {0.180f, 0.45f}, {0.360f, 0.75f}, {0.720f, 0.92f},
+      {0.850f, 0.97f}, {0.950f, 0.99f}, {1.000f, 1.00f}}, 11},
+    {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
