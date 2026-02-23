@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -205,6 +206,11 @@ def main():
         default=None,
         help="Crop region as x,y,w,h (top-left corner + dimensions)",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output results as JSON (one object per image)",
+    )
     args = parser.parse_args()
 
     paths = collect_images(args.inputs)
@@ -235,12 +241,42 @@ def main():
 
     names = list(imgs.keys())
 
+    # Collect all metrics per image
+    ref = imgs[names[0]]
+    ref_edges = sobel_magnitude(ref)
+    edge_mask = ref_edges > np.percentile(ref_edges, 90)
+
+    all_metrics = {}
+    for name in names:
+        m = {}
+        m.update(analyse_checkerboard(imgs[name]))
+        m.update(analyse_noise(imgs[name]))
+        m.update(analyse_sharpness(imgs[name]))
+        m.update(analyse_spectrum(imgs[name]))
+        m.update(analyse_edges(imgs[name], edge_mask))
+        all_metrics[name] = m
+
+    if args.json:
+        # Convert numpy types to plain Python for JSON serialisation
+        def to_python(obj):
+            if isinstance(obj, (np.floating, np.float64)):
+                return float(obj)
+            if isinstance(obj, (np.integer,)):
+                return int(obj)
+            return obj
+
+        out = {name: {k: to_python(v) for k, v in m.items()}
+               for name, m in all_metrics.items()}
+        json.dump(out, sys.stdout, indent=2)
+        print()
+        return
+
     # --- Checkerboard ---
     print("=== Checkerboard artifact detection ===\n")
     headers = ["image", "global_cb", "cb_ratio", "hf_rms", "cb_component", "cb/hf"]
     rows = []
     for name in names:
-        r = analyse_checkerboard(imgs[name])
+        r = all_metrics[name]
         rows.append([
             name,
             f"{r['global_cb_corr']:.4f}",
@@ -256,7 +292,7 @@ def main():
     headers = ["image", "flat_noise_std", "flat_mean_lum"]
     rows = []
     for name in names:
-        r = analyse_noise(imgs[name])
+        r = all_metrics[name]
         rows.append([name, f"{r['flat_noise_std']:.3f}", f"{r['flat_mean_lum']:.1f}"])
     print_table(headers, rows)
 
@@ -265,7 +301,7 @@ def main():
     headers = ["image", "mean", "p90", "p99"]
     rows = []
     for name in names:
-        r = analyse_sharpness(imgs[name])
+        r = all_metrics[name]
         rows.append([
             name,
             f"{r['mean_gradient']:.2f}",
@@ -279,7 +315,7 @@ def main():
     headers = ["image", "LF%", "MF%", "HF%", "nyquist%"]
     rows = []
     for name in names:
-        r = analyse_spectrum(imgs[name])
+        r = all_metrics[name]
         rows.append([
             name,
             f"{r['lf_pct']:.2f}",
@@ -290,15 +326,11 @@ def main():
     print_table(headers, rows)
 
     # --- Edge-specific analysis ---
-    ref = imgs[names[0]]
-    ref_edges = sobel_magnitude(ref)
-    edge_mask = ref_edges > np.percentile(ref_edges, 90)
-
     print(f"\n=== Edge-region analysis (edges from '{names[0]}') ===\n")
     headers = ["image", "hf_rms_edges", "hf_rms_flat", "cb_at_edges"]
     rows = []
     for name in names:
-        r = analyse_edges(imgs[name], edge_mask)
+        r = all_metrics[name]
         rows.append([
             name,
             f"{r['hf_rms_edges']:.3f}",

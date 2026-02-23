@@ -111,6 +111,9 @@ static void print_help(const char* prog)
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
 "  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
+"  --xtalk-correct              Enable spectral crosstalk correction (default: off)\n"
+"  --no-xtalk-correct           Disable spectral crosstalk correction\n"
+"  --xtalk-edge-thresh <f>      Crosstalk edge rejection threshold 0-1 (default: 0.3)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
@@ -511,6 +514,26 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.hybrid_wavelet_params.scale1_strength < 0.0f
                            || opts.hybrid_wavelet_params.scale1_strength > 1.0f) {
                 std::fprintf(stderr, "Error: --hybrid-s1 must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--xtalk-correct") {
+            opts.native_params.xtalk_correct = true;
+            continue;
+        }
+        if (arg == "--no-xtalk-correct") {
+            opts.native_params.xtalk_correct = false;
+            continue;
+        }
+        if (arg == "--xtalk-edge-thresh") {
+            const char* val = next_arg(argc, argv, i, "--xtalk-edge-thresh");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.xtalk_edge_thresh = std::strtof(val, &end);
+            if (end == val || opts.native_params.xtalk_edge_thresh < 0.0f
+                           || opts.native_params.xtalk_edge_thresh > 1.0f) {
+                std::fprintf(stderr, "Error: --xtalk-edge-thresh must be 0.0-1.0.\n");
                 return false;
             }
             continue;

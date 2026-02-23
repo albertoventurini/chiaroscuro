@@ -1,4 +1,5 @@
 #include "raw_mono/native_demosaic.h"
+#include "math_utils.h"
 #include "wavelet_utils.h"
 
 #include <algorithm>
@@ -26,6 +27,117 @@ static inline size_t idx(int r, int c, int W)
 // Is this pixel a green site?
 static inline bool is_green(int cfa) { return cfa == 1 || cfa == 3; }
 
+// ── Spectral crosstalk coefficients ─────────────────────────────────
+
+struct CrosstalkCoeffs {
+    float mix[3][3] = {};  // mix[i][j] = fraction of channel j leaking into channel i
+    bool valid = false;
+};
+
+static CrosstalkCoeffs compute_crosstalk_coeffs(const float (*cam_xyz)[3])
+{
+    CrosstalkCoeffs ct;
+    if (!cam_xyz) return ct;
+
+    // Extract 3x3 (drop G2 row — same spectral response as G1)
+    float cx[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            cx[i][j] = cam_xyz[i][j];
+
+    float cam_to_xyz[3][3];
+    if (!invert3x3(cx, cam_to_xyz)) return ct;
+
+    // Normalise each row so it sums to 1.
+    // Off-diagonal elements approximate the crosstalk fractions.
+    for (int i = 0; i < 3; ++i) {
+        float sum = 0.0f;
+        for (int j = 0; j < 3; ++j)
+            sum += cam_to_xyz[i][j];
+        if (std::fabs(sum) < 1e-6f) return ct;
+        for (int j = 0; j < 3; ++j)
+            ct.mix[i][j] = cam_to_xyz[i][j] / sum;
+    }
+
+    // The diagonal elements represent the "self" fraction (should be dominant).
+    // The off-diagonal elements are the crosstalk we want to subtract.
+    // For the correction we only need the off-diagonal elements:
+    //   corrected_ch[i] = raw_ch[i] - sum_{j!=i} mix[i][j] * neighbour_est[j]
+    // So we zero the diagonals to simplify the correction loop.
+    for (int i = 0; i < 3; ++i)
+        ct.mix[i][i] = 0.0f;
+
+    ct.valid = true;
+    return ct;
+}
+
+// Edge-aware estimation: average two same-channel neighbours with edge rejection.
+// Returns the estimated value of the other channel at the current pixel.
+static inline float edge_aware_avg2(float a, float b, float centre,
+                                     float edge_thresh)
+{
+    float mx = std::max(a, b);
+    if (mx < 1e-6f) return 0.5f * (a + b);  // both near zero
+
+    float grad = std::fabs(a - b) / mx;
+    if (grad < edge_thresh) {
+        // No edge: simple average
+        return 0.5f * (a + b);
+    }
+    // Edge detected: use the neighbour closer in value to centre
+    return (std::fabs(a - centre) <= std::fabs(b - centre)) ? a : b;
+}
+
+// Edge-aware estimation for 4 cardinal neighbours (2 pairs).
+// Returns average, or uses only the non-edge pair(s).
+static inline float edge_aware_avg4_cardinal(float n, float s, float e, float w,
+                                              float centre, float edge_thresh,
+                                              bool& valid)
+{
+    float mx_ns = std::max(n, s);
+    float mx_ew = std::max(e, w);
+    bool ns_ok = (mx_ns < 1e-6f) || (std::fabs(n - s) / mx_ns < edge_thresh);
+    bool ew_ok = (mx_ew < 1e-6f) || (std::fabs(e - w) / mx_ew < edge_thresh);
+
+    if (ns_ok && ew_ok) {
+        valid = true;
+        return 0.25f * (n + s + e + w);
+    } else if (ns_ok) {
+        valid = true;
+        return 0.5f * (n + s);
+    } else if (ew_ok) {
+        valid = true;
+        return 0.5f * (e + w);
+    }
+    // Both axes have edges — skip correction
+    valid = false;
+    return 0.0f;
+}
+
+// Edge-aware estimation for 4 diagonal neighbours (2 pairs).
+static inline float edge_aware_avg4_diagonal(float nw, float se, float ne, float sw,
+                                              float centre, float edge_thresh,
+                                              bool& valid)
+{
+    float mx_p = std::max(nw, se);
+    float mx_q = std::max(ne, sw);
+    bool p_ok = (mx_p < 1e-6f) || (std::fabs(nw - se) / mx_p < edge_thresh);
+    bool q_ok = (mx_q < 1e-6f) || (std::fabs(ne - sw) / mx_q < edge_thresh);
+
+    if (p_ok && q_ok) {
+        valid = true;
+        return 0.25f * (nw + se + ne + sw);
+    } else if (p_ok) {
+        valid = true;
+        return 0.5f * (nw + se);
+    } else if (q_ok) {
+        valid = true;
+        return 0.5f * (ne + sw);
+    }
+    valid = false;
+    return 0.0f;
+}
+
 // ── Main function ────────────────────────────────────────────────────
 
 MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
@@ -36,8 +148,100 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     const size_t N = static_cast<size_t>(W) * H;
     constexpr int BORDER = 5;
 
-    const auto& cfa = buf.data;
+    // Work on a mutable copy of CFA data so Phase 0 can correct in place
+    std::vector<float> cfa_buf(buf.data.begin(), buf.data.end());
+    const auto& cfa = cfa_buf;
     const float eps = params.eps;
+
+    // ═══════════════════════════════════════════════════════════════════
+    // Phase 0: Spectral Crosstalk Correction
+    // ═══════════════════════════════════════════════════════════════════
+    //
+    // Each CFA filter transmits ~5-15% of "wrong" wavelengths.  After WB
+    // normalisation, this creates different effective luminance weights at
+    // R/G/B sites, producing a subtle CFA grid pattern in coloured areas.
+    // We correct each pixel by subtracting the estimated contamination from
+    // neighbouring other-channel pixels.
+
+    if (params.xtalk_correct && params.cam_xyz) {
+        CrosstalkCoeffs ct = compute_crosstalk_coeffs(params.cam_xyz);
+        if (ct.valid) {
+            const float et = params.xtalk_edge_thresh;
+
+            for (int r = 1; r < H - 1; ++r) {
+                for (int c = 1; c < W - 1; ++c) {
+                    int ch = buf.cfa_color(r, c);
+                    size_t i = idx(r, c, W);
+                    float raw = cfa_buf[i];
+
+                    if (ch == 1) {
+                        // Gr (green on red row): R at c-1,c+1; B at r-1,r+1
+                        float R_est = edge_aware_avg2(
+                            cfa_buf[idx(r, c-1, W)], cfa_buf[idx(r, c+1, W)],
+                            raw, et);
+                        float B_est = edge_aware_avg2(
+                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
+                            raw, et);
+                        cfa_buf[i] = raw - ct.mix[1][0] * R_est
+                                         - ct.mix[1][2] * B_est;
+
+                    } else if (ch == 3) {
+                        // Gb (green on blue row): R at r-1,r+1; B at c-1,c+1
+                        float R_est = edge_aware_avg2(
+                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
+                            raw, et);
+                        float B_est = edge_aware_avg2(
+                            cfa_buf[idx(r, c-1, W)], cfa_buf[idx(r, c+1, W)],
+                            raw, et);
+                        cfa_buf[i] = raw - ct.mix[1][0] * R_est
+                                         - ct.mix[1][2] * B_est;
+
+                    } else if (ch == 0) {
+                        // R pixel: G at 4 cardinal, B at 4 diagonals
+                        if (r < 2 || r >= H - 2 || c < 2 || c >= W - 2)
+                            continue;
+                        bool g_valid = false;
+                        float G_est = edge_aware_avg4_cardinal(
+                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
+                            cfa_buf[idx(r, c+1, W)], cfa_buf[idx(r, c-1, W)],
+                            raw, et, g_valid);
+                        bool b_valid = false;
+                        float B_est = edge_aware_avg4_diagonal(
+                            cfa_buf[idx(r-1, c-1, W)], cfa_buf[idx(r+1, c+1, W)],
+                            cfa_buf[idx(r-1, c+1, W)], cfa_buf[idx(r+1, c-1, W)],
+                            raw, et, b_valid);
+                        if (g_valid || b_valid) {
+                            float correction = 0.0f;
+                            if (g_valid) correction += ct.mix[0][1] * G_est;
+                            if (b_valid) correction += ct.mix[0][2] * B_est;
+                            cfa_buf[i] = raw - correction;
+                        }
+
+                    } else {
+                        // B pixel: G at 4 cardinal, R at 4 diagonals
+                        if (r < 2 || r >= H - 2 || c < 2 || c >= W - 2)
+                            continue;
+                        bool g_valid = false;
+                        float G_est = edge_aware_avg4_cardinal(
+                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
+                            cfa_buf[idx(r, c+1, W)], cfa_buf[idx(r, c-1, W)],
+                            raw, et, g_valid);
+                        bool r_valid = false;
+                        float R_est = edge_aware_avg4_diagonal(
+                            cfa_buf[idx(r-1, c-1, W)], cfa_buf[idx(r+1, c+1, W)],
+                            cfa_buf[idx(r-1, c+1, W)], cfa_buf[idx(r+1, c-1, W)],
+                            raw, et, r_valid);
+                        if (g_valid || r_valid) {
+                            float correction = 0.0f;
+                            if (g_valid) correction += ct.mix[2][1] * G_est;
+                            if (r_valid) correction += ct.mix[2][0] * R_est;
+                            cfa_buf[i] = raw - correction;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // ═══════════════════════════════════════════════════════════════════
     // Phase 1: Directional Analysis

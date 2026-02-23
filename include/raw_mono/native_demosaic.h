@@ -24,6 +24,11 @@ namespace raw_mono {
 // See doc/TASK_NATIVE_MONO_DEMOSAIC.md for the full algorithm.
 
 struct NativeDemosaicParams {
+    // Phase 0: spectral crosstalk correction
+    const float (*cam_xyz)[3] = nullptr; // XYZ→Camera matrix (for crosstalk coeffs)
+    bool  xtalk_correct     = false;   // enable spectral crosstalk correction (off by default)
+    float xtalk_edge_thresh = 0.3f;    // relative gradient threshold for edge rejection
+
     // Phase 1: directional analysis
     float eps               = 1e-6f;   // numerical stability
 

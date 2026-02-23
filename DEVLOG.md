@@ -1,5 +1,56 @@
 # Development Log
 
+## 2026-02-23 — Native demosaic quality diagnostic (Phase A)
+
+### Infrastructure
+- Created `scripts/compare_fusion_modes.sh` — runs native vs libraw on all RAW files,
+  then compares via `compare_images.py`.
+- Added `--json` flag to `compare_images.py` for machine-readable output.
+- Moved `invert3x3` from `ahd_demosaic.cpp` to shared `src/math_utils.h`.
+
+### Spectral crosstalk correction (disabled by default)
+Implemented Phase 0 in native demosaic: derive spectral crosstalk coefficients from
+`cam_xyz`, subtract estimated contamination from neighbouring channels per CFA pixel.
+CLI flags: `--xtalk-correct`, `--no-xtalk-correct`, `--xtalk-edge-thresh`.
+
+**Finding: counterproductive for monochrome.** Crosstalk (filter spectral overlap) makes
+channels *more* similar, which *reduces* CFA grid artifacts. Correcting it pushes channels
+apart, amplifying the grid. cb/hf went from 0.0009 → 0.0061 (6.8x worse) on test image.
+Additionally, the `inverse(cam_xyz)` approach gives nonsensical coefficients (negative
+values, too-large magnitudes) — it's a colour-science transform, not a spectral mixing
+matrix. Disabled by default.
+
+### Diagnostic results (10 images, Canon G16 + OM-5)
+- **Sharpness**: native lags libraw by 5–24% (p90 gradient). Biggest gap on low-detail
+  scenes (IMG_0934 -21%, IMG_0936 -24%). High-detail scenes closer (-1% to -7%).
+- **Checkerboard artifacts**: mixed globally (native better on ~4/10 images), but native
+  has significantly worse cb_at_edges on coloured scenes (P3150359: 0.116 vs -0.002).
+- **Noise**: comparable (both near-zero in flat regions after tone mapping).
+- **Orientation bug**: some images show swapped dimensions (native applies EXIF rotation,
+  libraw doesn't?). Worth investigating.
+
+### Next steps (Phase B)
+- Notch filter strength parameter (main lever for sharpness)
+- Luminance weight tuning
+- Optuna parameter optimisation
+
+## 2026-02-22 — Tone curve system redesign
+
+Replaced fixed 11-zone `ZoneCurve` with flexible `ToneCurve` (arbitrary control
+points, up to 32). Added `ParametricAdjust` for shadow lift, highlight compression,
+and midtone contrast. All 8 existing presets migrated mechanically — same 11 zone
+input/output pairs, now as `ToneCurve::Point` structs.
+
+- `apply_parametric()` computes effective curve from base curve + parametric offsets.
+  Shadow/highlight use quadratic weight functions; midtone contrast uses sin(pi*x).
+- Preview window: zone sliders replaced with 3 parametric sliders + curve display
+  (Fritsch-Carlson LUT drawn as line, control points as draggable dots, zone marks
+  as tick labels on input axis).
+- `zone_inputs[]` and `zone_labels[]` kept as UI reference marks, no longer part
+  of the data model.
+- `build_tone_lut()` arrays changed from fixed [10]/[11] to [MAX_POINTS] to handle
+  variable point counts.
+
 ## 2026-02-21 — GPU preview window (--preview)
 
 Added opt-in `--preview` flag using SDL3 + SDL_GPU.  Opens a window showing the

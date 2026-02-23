@@ -526,17 +526,19 @@ int run_pipeline(const Options& opts)
         auto np = opts.native_params;
         np.lo_threshold = opts.adaptive_params.lo_threshold;
         np.hi_threshold = opts.adaptive_params.hi_threshold;
+        np.cam_xyz = img.cam_xyz;
         if (noise_profile_loaded)
             np.noise_aware = &noise_aware;
 
         mono = raw_mono::bayer_to_mono_native(buf, np);
         if (opts.verbose) {
-            std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f%s%s)\n",
+            std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f%s%s%s)\n",
                         np.lo_threshold,
                         np.hi_threshold,
                         np.arthresh,
                         noise_profile_loaded ? ", noise-aware" : "",
-                        np.nyquist_refine ? ", nyquist" : "");
+                        np.nyquist_refine ? ", nyquist" : "",
+                        np.xtalk_correct ? ", xtalk-correct" : "");
         }
     } else if (opts.fusion == Options::FusionMode::adaptive) {
         auto ap = opts.adaptive_params;

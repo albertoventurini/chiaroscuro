@@ -10,6 +10,7 @@
 // producing results on par with LibRaw's AHD.
 
 #include "ahd_demosaic.h"
+#include "math_utils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -58,24 +59,7 @@ struct LabState {
     bool valid = false;
 };
 
-static bool invert3x3(const float m[3][3], float inv[3][3])
-{
-    float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-              - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-              + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if (std::fabs(det) < 1e-10f) return false;
-    float id = 1.0f / det;
-    inv[0][0] =  (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * id;
-    inv[0][1] = -(m[0][1] * m[2][2] - m[0][2] * m[2][1]) * id;
-    inv[0][2] =  (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * id;
-    inv[1][0] = -(m[1][0] * m[2][2] - m[1][2] * m[2][0]) * id;
-    inv[1][1] =  (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * id;
-    inv[1][2] = -(m[0][0] * m[1][2] - m[0][2] * m[1][0]) * id;
-    inv[2][0] =  (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * id;
-    inv[2][1] = -(m[0][0] * m[2][1] - m[0][1] * m[2][0]) * id;
-    inv[2][2] =  (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * id;
-    return true;
-}
+// invert3x3 is now in math_utils.h
 
 static LabState build_lab_state(const float cam_xyz[4][3])
 {
