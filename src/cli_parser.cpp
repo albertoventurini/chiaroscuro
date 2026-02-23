@@ -111,6 +111,11 @@ static void print_help(const char* prog)
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
 "  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
+"  --notch-strength <f>          Notch filter blend 0-1 (default: 1.0, native mode)\n"
+"  --lum-weights <R,B>           Luminance weights R,B (default: 0.2126,0.0722)\n"
+"  --refine-iters <N>            Green refinement iterations 0-3 (default: 1)\n"
+"  --arthresh <f>                Ratio threshold for HA fallback (default: 0.75)\n"
+"  --homo-eps <f>                Homogeneity threshold (default: 0.10)\n"
 "  --xtalk-correct              Enable spectral crosstalk correction (default: off)\n"
 "  --no-xtalk-correct           Disable spectral crosstalk correction\n"
 "  --xtalk-strength <f>         Crosstalk coefficient scale 0-3 (default: 1.0)\n"
@@ -515,6 +520,69 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.hybrid_wavelet_params.scale1_strength < 0.0f
                            || opts.hybrid_wavelet_params.scale1_strength > 1.0f) {
                 std::fprintf(stderr, "Error: --hybrid-s1 must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--notch-strength") {
+            const char* val = next_arg(argc, argv, i, "--notch-strength");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.notch_strength = std::strtof(val, &end);
+            if (end == val || opts.native_params.notch_strength < 0.0f
+                           || opts.native_params.notch_strength > 1.0f) {
+                std::fprintf(stderr, "Error: --notch-strength must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--lum-weights") {
+            const char* val = next_arg(argc, argv, i, "--lum-weights");
+            if (!val) return false;
+            float w[2];
+            if (!parse_floats(val, w, 2)) {
+                std::fprintf(stderr, "Error: --lum-weights expects 2 "
+                             "comma-separated floats (R,B).\n");
+                return false;
+            }
+            opts.native_params.lum_weight_r = w[0];
+            opts.native_params.lum_weight_b = w[1];
+            if (w[0] + w[1] >= 1.0f) {
+                std::fprintf(stderr, "Error: --lum-weights R+B must be < 1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--refine-iters") {
+            const char* val = next_arg(argc, argv, i, "--refine-iters");
+            if (!val) return false;
+            opts.native_params.refine_iters = std::atoi(val);
+            if (opts.native_params.refine_iters < 0 || opts.native_params.refine_iters > 3) {
+                std::fprintf(stderr, "Error: --refine-iters must be 0-3.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--arthresh") {
+            const char* val = next_arg(argc, argv, i, "--arthresh");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.arthresh = std::strtof(val, &end);
+            if (end == val || opts.native_params.arthresh < 0.0f
+                           || opts.native_params.arthresh > 2.0f) {
+                std::fprintf(stderr, "Error: --arthresh must be 0.0-2.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--homo-eps") {
+            const char* val = next_arg(argc, argv, i, "--homo-eps");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.homo_eps = std::strtof(val, &end);
+            if (end == val || opts.native_params.homo_eps < 0.0f
+                           || opts.native_params.homo_eps > 1.0f) {
+                std::fprintf(stderr, "Error: --homo-eps must be 0.0-1.0.\n");
                 return false;
             }
             continue;

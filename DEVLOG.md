@@ -1,5 +1,28 @@
 # Development Log
 
+## 2026-02-23 — Native demosaic Phase B: tunable params + Optuna
+
+### New CLI flags (all `--fusion native` only)
+- `--notch-strength <f>` — blend raw/filtered diff (0=no filter, 1=full). Most
+  impactful for sharpness vs artifact trade-off.
+- `--lum-weights <R,B>` — override Rec.709 luminance weights.
+- `--refine-iters <N>` — green refinement iterations (0=skip, 1=default, max 3).
+- `--arthresh <f>` — HA fallback ratio threshold (already existed in struct,
+  now exposed as CLI flag).
+- `--homo-eps <f>` — homogeneity threshold (same).
+
+### Optuna optimisation
+- `scripts/optimize_native.py` — Bayesian optimisation over 11 parameters.
+  Generates libraw baselines once, then trials. Composite score: sharpness,
+  checkerboard fraction, edge CB, noise, Nyquist energy.
+- Study stored in SQLite (`scripts/optuna_study.db`) for resume.
+
+### Implementation notes
+- Notch filter bypass: when `notch_strength=0`, skip filter entirely (no alloc).
+  When 0<s<1, blend: `s*filtered + (1-s)*raw`.
+- Phase 2b refinement loop: entire 3-step block (refine G, recompute diffs,
+  re-interpolate) wrapped in `for (refine_iter...)`. PQ_Dir freed after loop.
+
 ## 2026-02-23 — Native demosaic quality diagnostic (Phase A)
 
 ### Infrastructure

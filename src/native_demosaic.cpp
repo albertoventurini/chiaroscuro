@@ -724,7 +724,10 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // Phase 2b: Iterative Green Refinement
     // ═══════════════════════════════════════════════════════════════════
     // Refine G_est at R/B sites using the now-interpolated colour differences,
-    // then recompute and re-interpolate dGR/dGB once.
+    // then recompute and re-interpolate dGR/dGB.  Wrapped in a loop controlled
+    // by params.refine_iters (default 1 = original single-pass behaviour).
+
+    for (int refine_iter = 0; refine_iter < params.refine_iters; ++refine_iter) {
 
     // Step 1: Refine G_est at R/B sites
     for (int r = BORDER; r < H - BORDER; ++r) {
@@ -937,6 +940,8 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         }
     }
 
+    } // end refine_iters loop
+
     // Free PQ_Dir
     { std::vector<float>().swap(PQ_Dir); }
 
@@ -956,10 +961,9 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     out.data.resize(N);
 
     // 4a: Compute L_demosaic into out.data, and diff = cfa - L_demosaic
-    // Rec.709 weights — spectral response, not noise suppression.
-    // Noise suppression belongs in the dedicated denoise stage.
-    static constexpr float w_R = 0.2126f;
-    static constexpr float w_B = 0.0722f;
+    // Luminance weights — default Rec.709, overridable via params.
+    const float w_R = params.lum_weight_r;
+    const float w_B = params.lum_weight_b;
 
     std::vector<float> diff(N);
 
@@ -973,9 +977,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     }
 
     // 4b: Notch-filter the difference to suppress checkerboard at (pi,pi)
-    std::vector<float> tmp(N);
-    detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
-    { std::vector<float>().swap(tmp); }
+    if (params.notch_strength > 0.0f) {
+        std::vector<float> diff_raw(diff);  // save unfiltered
+        std::vector<float> tmp(N);
+        detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
+        if (params.notch_strength < 1.0f) {
+            float s = params.notch_strength;
+            for (size_t i = 0; i < N; ++i)
+                diff[i] = s * diff[i] + (1.0f - s) * diff_raw[i];
+        }
+    }
 
     // 4c: Blend — apply Nyquist refinement to alpha, then combine
     for (int r = 0; r < H; ++r) {

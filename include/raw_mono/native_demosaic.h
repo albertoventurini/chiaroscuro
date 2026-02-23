@@ -37,10 +37,14 @@ struct NativeDemosaicParams {
     float arthresh          = 0.75f;   // ratio threshold for HA fallback
     float homo_eps          = 0.10f;   // homogeneity colour-difference consistency
                                        // threshold (fraction of local signal level)
+    int   refine_iters      = 1;       // green refinement iterations (0=skip, 1=default, max 3)
 
     // Phase 4: luminance assembly
     float lo_threshold      = 0.05f;   // alpha map: neutral below this
     float hi_threshold      = 0.20f;   // alpha map: fully coloured above this
+    float lum_weight_r      = 0.2126f; // Rec.709 R weight for luminance
+    float lum_weight_b      = 0.0722f; // Rec.709 B weight for luminance
+    float notch_strength    = 1.0f;    // notch filter blend: 0=off, 1=full filter
     const NoiseAwareParams* noise_aware = nullptr;  // noise-adaptive alpha + weights
 
     // Phase 5: Nyquist refinement (optional)

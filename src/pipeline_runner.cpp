@@ -532,10 +532,15 @@ int run_pipeline(const Options& opts)
 
         mono = raw_mono::bayer_to_mono_native(buf, np);
         if (opts.verbose) {
-            std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f%s%s%s)\n",
+            std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f,"
+                        " notch=%.2f, lum=%.3f/%.3f, refine=%d%s%s%s)\n",
                         np.lo_threshold,
                         np.hi_threshold,
                         np.arthresh,
+                        np.notch_strength,
+                        np.lum_weight_r,
+                        np.lum_weight_b,
+                        np.refine_iters,
                         noise_profile_loaded ? ", noise-aware" : "",
                         np.nyquist_refine ? ", nyquist" : "",
                         np.xtalk_correct ? ", xtalk-correct" : "");

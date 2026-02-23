@@ -571,7 +571,9 @@ information that conventional colour-then-desaturate pipelines discard.
   2D edge-directed colour-difference interpolation, noise-optimal luminance
   assembly, optional Nyquist refinement.  See `src/native_demosaic.cpp` and
   `doc/TASK_NATIVE_MONO_DEMOSAIC.md`.
-  CLI: `--fusion native`.
+  CLI: `--fusion native`.  Phase B tunable params: `--notch-strength`,
+  `--lum-weights`, `--refine-iters`, `--arthresh`, `--homo-eps`.
+  Optimisation: `scripts/optimize_native.py` (Optuna Bayesian search).
 - [x] ~~**Native hybrid wavelet**~~ — **removed.** The `(direct − native)` diff
   is near-zero (mean 0.39% of wl) because native already incorporates raw CFA
   values via alpha blending.  The wavelet decomposes noise-floor signal and the
