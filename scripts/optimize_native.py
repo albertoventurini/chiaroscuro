@@ -118,10 +118,10 @@ def analyse(arr: np.ndarray) -> dict:
 def composite_score(metrics: dict) -> float:
     """Weighted score (higher = better)."""
     return (
-        +1.0 * metrics["p90_gradient"]
-        + 2.0 * metrics["hf_rms_edges"]
-        - 50.0 * metrics["cb_fraction_of_hf"]
-        - 5.0 * abs(metrics["cb_at_edges"])
+        +2.0 * metrics["p90_gradient"]
+        + 4.0 * metrics["hf_rms_edges"]
+        - 25.0 * metrics["cb_fraction_of_hf"]
+        - 2.5 * abs(metrics["cb_at_edges"])
         - 2.0 * metrics["flat_noise_std"]
         - 100.0 * metrics["nyquist_pct"]
     )
