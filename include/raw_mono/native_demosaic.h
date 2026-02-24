@@ -26,24 +26,24 @@ namespace raw_mono {
 struct NativeDemosaicParams {
     // Phase 0: spectral crosstalk correction
     const float (*cam_xyz)[3] = nullptr; // XYZ→Camera matrix (for crosstalk coeffs)
-    bool  xtalk_correct     = false;   // enable spectral crosstalk correction (off by default)
-    float xtalk_strength    = 1.0f;    // scale all crosstalk coefficients (0=off, 1=typical, 2=aggressive)
-    float xtalk_edge_thresh = 0.3f;    // relative gradient threshold for edge rejection
+    bool  xtalk_correct     = true;      // enable spectral crosstalk correction
+    float xtalk_strength    = 1.9717f;   // scale all crosstalk coefficients (0=off, 1=typical, 2=aggressive)
+    float xtalk_edge_thresh = 0.4640f;   // relative gradient threshold for edge rejection
 
     // Phase 1: directional analysis
     float eps               = 1e-6f;   // numerical stability
 
     // Phase 2: green interpolation
-    float arthresh          = 0.75f;   // ratio threshold for HA fallback
-    float homo_eps          = 0.10f;   // homogeneity colour-difference consistency
+    float arthresh          = 0.8185f; // ratio threshold for HA fallback
+    float homo_eps          = 0.1344f; // homogeneity colour-difference consistency
                                        // threshold (fraction of local signal level)
-    int   refine_iters      = 1;       // green refinement iterations (0=skip, 1=default, max 3)
+    int   refine_iters      = 2;       // green refinement iterations (0=skip, max 3)
 
     // Phase 4: luminance assembly
-    float lo_threshold      = 0.05f;   // alpha map: neutral below this
-    float hi_threshold      = 0.20f;   // alpha map: fully coloured above this
-    float lum_weight_r      = 0.2126f; // Rec.709 R weight for luminance
-    float lum_weight_b      = 0.0722f; // Rec.709 B weight for luminance
+    float lo_threshold      = 0.0206f; // alpha map: neutral below this
+    float hi_threshold      = 0.4358f; // alpha map: fully coloured above this
+    float lum_weight_r      = 0.1095f; // luminance R weight (green implicit: 1-R-B)
+    float lum_weight_b      = 0.0310f; // luminance B weight
     float notch_strength    = 1.0f;    // notch filter blend: 0=off, 1=full filter
     const NoiseAwareParams* noise_aware = nullptr;  // noise-adaptive alpha + weights
 

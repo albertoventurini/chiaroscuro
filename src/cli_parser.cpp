@@ -112,14 +112,14 @@ static void print_help(const char* prog)
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
 "  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
 "  --notch-strength <f>          Notch filter blend 0-1 (default: 1.0, native mode)\n"
-"  --lum-weights <R,B>           Luminance weights R,B (default: 0.2126,0.0722)\n"
-"  --refine-iters <N>            Green refinement iterations 0-3 (default: 1)\n"
-"  --arthresh <f>                Ratio threshold for HA fallback (default: 0.75)\n"
-"  --homo-eps <f>                Homogeneity threshold (default: 0.10)\n"
-"  --xtalk-correct              Enable spectral crosstalk correction (default: off)\n"
+"  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
+"  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
+"  --arthresh <f>                Ratio threshold for HA fallback (default: 0.8185)\n"
+"  --homo-eps <f>                Homogeneity threshold (default: 0.1344)\n"
+"  --xtalk-correct              Enable spectral crosstalk correction (default: on)\n"
 "  --no-xtalk-correct           Disable spectral crosstalk correction\n"
-"  --xtalk-strength <f>         Crosstalk coefficient scale 0-3 (default: 1.0)\n"
-"  --xtalk-edge-thresh <f>      Crosstalk edge rejection threshold 0-1 (default: 0.3)\n"
+"  --xtalk-strength <f>         Crosstalk coefficient scale 0-3 (default: 1.9717)\n"
+"  --xtalk-edge-thresh <f>      Crosstalk edge rejection threshold 0-1 (default: 0.4640)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
@@ -395,6 +395,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --fusion-lo must be >= 0.\n");
                 return false;
             }
+            opts.native_params.lo_threshold = opts.adaptive_params.lo_threshold;
             continue;
         }
         if (arg == "--fusion-hi") {
@@ -406,6 +407,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --fusion-hi must be >= 0.\n");
                 return false;
             }
+            opts.native_params.hi_threshold = opts.adaptive_params.hi_threshold;
             continue;
         }
         if (arg == "--freq-scales") {

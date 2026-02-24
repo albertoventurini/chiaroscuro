@@ -524,8 +524,6 @@ int run_pipeline(const Options& opts)
         }
     } else if (opts.fusion == Options::FusionMode::native) {
         auto np = opts.native_params;
-        np.lo_threshold = opts.adaptive_params.lo_threshold;
-        np.hi_threshold = opts.adaptive_params.hi_threshold;
         np.cam_xyz = img.cam_xyz;
         if (noise_profile_loaded)
             np.noise_aware = &noise_aware;

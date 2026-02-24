@@ -77,10 +77,11 @@ def analyse(arr: np.ndarray) -> dict:
     rms_local = float(np.sqrt(np.mean(local_diff**2)))
     cb_fraction_of_hf = abs(cb_local) / (rms_local + 1e-10)
 
-    # Edge-specific checkerboard
+    # Edge-specific measures
     edge_mask = grad > np.percentile(grad, 90)
     edge_inner = edge_mask[1:-1, 1:-1]
     cb_at_edges = float(np.mean((local_diff * cb2)[edge_inner])) if edge_inner.any() else 0.0
+    hf_rms_edges = float(np.sqrt(np.mean(local_diff[edge_inner] ** 2))) if edge_inner.any() else 0.0
 
     # Noise (flattest blocks)
     block_size = 8
@@ -106,6 +107,7 @@ def analyse(arr: np.ndarray) -> dict:
 
     return {
         "p90_gradient": p90_gradient,
+        "hf_rms_edges": hf_rms_edges,
         "cb_fraction_of_hf": cb_fraction_of_hf,
         "cb_at_edges": cb_at_edges,
         "flat_noise_std": flat_noise_std,
@@ -117,6 +119,7 @@ def composite_score(metrics: dict) -> float:
     """Weighted score (higher = better)."""
     return (
         +1.0 * metrics["p90_gradient"]
+        + 2.0 * metrics["hf_rms_edges"]
         - 50.0 * metrics["cb_fraction_of_hf"]
         - 5.0 * abs(metrics["cb_at_edges"])
         - 2.0 * metrics["flat_noise_std"]
