@@ -120,6 +120,12 @@ static void print_help(const char* prog)
 "  --no-xtalk-correct           Disable spectral crosstalk correction\n"
 "  --xtalk-strength <f>         Crosstalk coefficient scale 0-3 (default: 1.9717)\n"
 "  --xtalk-edge-thresh <f>      Crosstalk edge rejection threshold 0-1 (default: 0.4640)\n"
+"  --cd-sharpness <f>           Colour-diff interpolation 0-2 (default: 1.0,\n"
+"                               0=bilinear, 1=cubic)\n"
+"  --edge-gamma <f>             Edge-weight exponent 0.1-3.0 (default: 1.0,\n"
+"                               >1=sharper, <1=smoother)\n"
+"  --nyquist-thresh <f>         Nyquist detection threshold 0-2 (default: 0.5)\n"
+"  --lpf-spread <f>             LPF kernel spread 0-3 (default: 1.0)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
@@ -617,6 +623,54 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.native_params.xtalk_edge_thresh < 0.0f
                            || opts.native_params.xtalk_edge_thresh > 1.0f) {
                 std::fprintf(stderr, "Error: --xtalk-edge-thresh must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--cd-sharpness") {
+            const char* val = next_arg(argc, argv, i, "--cd-sharpness");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.cd_sharpness = std::strtof(val, &end);
+            if (end == val || opts.native_params.cd_sharpness < 0.0f
+                           || opts.native_params.cd_sharpness > 2.0f) {
+                std::fprintf(stderr, "Error: --cd-sharpness must be 0.0-2.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--edge-gamma") {
+            const char* val = next_arg(argc, argv, i, "--edge-gamma");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.edge_gamma = std::strtof(val, &end);
+            if (end == val || opts.native_params.edge_gamma < 0.1f
+                           || opts.native_params.edge_gamma > 3.0f) {
+                std::fprintf(stderr, "Error: --edge-gamma must be 0.1-3.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--nyquist-thresh") {
+            const char* val = next_arg(argc, argv, i, "--nyquist-thresh");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.nyquist_thresh = std::strtof(val, &end);
+            if (end == val || opts.native_params.nyquist_thresh < 0.0f
+                           || opts.native_params.nyquist_thresh > 2.0f) {
+                std::fprintf(stderr, "Error: --nyquist-thresh must be 0.0-2.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--lpf-spread") {
+            const char* val = next_arg(argc, argv, i, "--lpf-spread");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.lpf_spread = std::strtof(val, &end);
+            if (end == val || opts.native_params.lpf_spread < 0.0f
+                           || opts.native_params.lpf_spread > 3.0f) {
+                std::fprintf(stderr, "Error: --lpf-spread must be 0.0-3.0.\n");
                 return false;
             }
             continue;

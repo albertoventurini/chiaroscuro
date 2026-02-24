@@ -231,6 +231,10 @@ class NativeOptimizer:
         xtalk_strength = trial.suggest_float("xtalk_strength", 0.3, 2.0)
         xtalk_edge_thresh = trial.suggest_float("xtalk_edge_thresh", 0.05, 0.5)
         refine_iters = trial.suggest_int("refine_iters", 0, 3)
+        cd_sharpness = trial.suggest_float("cd_sharpness", 0.0, 2.0)
+        edge_gamma = trial.suggest_float("edge_gamma", 0.3, 2.5)
+        nyquist_thresh = trial.suggest_float("nyquist_thresh", 0.1, 1.5)
+        lpf_spread = trial.suggest_float("lpf_spread", 0.2, 2.0)
 
         # Ensure R+B < 1.0
         if lum_weight_r + lum_weight_b >= 0.99:
@@ -247,6 +251,10 @@ class NativeOptimizer:
             "--refine-iters", str(refine_iters),
             "--xtalk-strength", f"{xtalk_strength:.4f}",
             "--xtalk-edge-thresh", f"{xtalk_edge_thresh:.4f}",
+            "--cd-sharpness", f"{cd_sharpness:.4f}",
+            "--edge-gamma", f"{edge_gamma:.4f}",
+            "--nyquist-thresh", f"{nyquist_thresh:.4f}",
+            "--lpf-spread", f"{lpf_spread:.4f}",
         ]
         if xtalk_correct:
             extra.append("--xtalk-correct")
@@ -395,6 +403,10 @@ def main():
         f"--refine-iters {p['refine_iters']}",
         f"--xtalk-strength {p['xtalk_strength']:.4f}",
         f"--xtalk-edge-thresh {p['xtalk_edge_thresh']:.4f}",
+        f"--cd-sharpness {p['cd_sharpness']:.4f}",
+        f"--edge-gamma {p['edge_gamma']:.4f}",
+        f"--nyquist-thresh {p['nyquist_thresh']:.4f}",
+        f"--lpf-spread {p['lpf_spread']:.4f}",
     ]
     if p["xtalk_correct"]:
         flags.append("--xtalk-correct")

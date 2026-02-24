@@ -39,6 +39,13 @@ struct NativeDemosaicParams {
                                        // threshold (fraction of local signal level)
     int   refine_iters      = 2;       // green refinement iterations (0=skip, max 3)
 
+    // Phase 2a: low-pass filter
+    float lpf_spread        = 1.0f;    // LPF kernel spread (0=centre-only, 1=default, >1=wider)
+
+    // Phase 3: colour difference interpolation
+    float cd_sharpness      = 1.0f;    // interpolation sharpness (0=bilinear, 1=cubic)
+    float edge_gamma        = 1.0f;    // edge-weight exponent (>1=sharper, <1=smoother)
+
     // Phase 4: luminance assembly
     float lo_threshold      = 0.0206f; // alpha map: neutral below this
     float hi_threshold      = 0.4358f; // alpha map: fully coloured above this
@@ -50,6 +57,7 @@ struct NativeDemosaicParams {
     // Phase 5: Nyquist refinement (optional)
     bool  nyquist_refine    = false;   // enable Nyquist texture handling
     float nyquist_reduction = 0.3f;    // correction reduction at Nyquist pixels
+    float nyquist_thresh    = 0.5f;    // Nyquist detection threshold (vcd-hcd divergence)
 };
 
 MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,

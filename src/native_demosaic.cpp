@@ -351,14 +351,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // ═══════════════════════════════════════════════════════════════════
 
     // 2a: Low-pass filter
+    const float lpf_card = 0.5f * params.lpf_spread;
+    const float lpf_diag = 0.25f * params.lpf_spread;
     std::vector<float> LPF(N);
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             float v = cfa[idx(r, c, W)];
-            v += 0.5f * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
-                       + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
-            v += 0.25f * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
-                        + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
+            v += lpf_card * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
+                           + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
+            v += lpf_diag * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
+                           + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
             LPF[idx(r, c, W)] = v;
         }
     }
@@ -500,6 +502,18 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // Phase 3: Colour Difference Computation and Interpolation
     // ═══════════════════════════════════════════════════════════════════
 
+    // Colour-difference interpolation coefficients.
+    // cd_sharpness=1 → cubic (1.125, -0.125), cd_sharpness=0 → bilinear (1, 0).
+    const float cd_near = 1.0f + 0.125f * params.cd_sharpness;
+    const float cd_far  = -0.125f * params.cd_sharpness;
+    // Edge-weight exponent for directional weighting.
+    const float eg = params.edge_gamma;
+    // Inverse-gradient weight with tunable exponent.
+    auto ew = [eps, eg](float diff) -> float {
+        float d = std::fabs(diff) + eps;
+        return (eg == 1.0f) ? 1.0f / d : 1.0f / std::pow(d, eg);
+    };
+
     std::vector<float> dGR(N, 0.0f);
     std::vector<float> dGB(N, 0.0f);
 
@@ -559,17 +573,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGR_SW = dGR[idx(r+2, c-1, W)];
                     float dGR_SE = dGR[idx(r+2, c+1, W)];
 
-                    float est_W = 1.125f * dGR_W - 0.125f * dGR[idx(r, c-3, W)];
-                    float est_E = 1.125f * dGR_E - 0.125f * dGR[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (1.125f * dGR_NW - 0.125f * dGR[idx(r-4, c-1, W)]
-                                         + 1.125f * dGR_SW - 0.125f * dGR[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (1.125f * dGR_NE - 0.125f * dGR[idx(r-4, c+1, W)]
-                                         + 1.125f * dGR_SE - 0.125f * dGR[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGR_W + cd_far * dGR[idx(r, c-3, W)];
+                    float est_E = cd_near * dGR_E + cd_far * dGR[idx(r, c+3, W)];
+                    float est_VL = 0.5f * (cd_near * dGR_NW + cd_far * dGR[idx(r-4, c-1, W)]
+                                         + cd_near * dGR_SW + cd_far * dGR[idx(r+4, c-1, W)]);
+                    float est_VR = 0.5f * (cd_near * dGR_NE + cd_far * dGR[idx(r-4, c+1, W)]
+                                         + cd_near * dGR_SE + cd_far * dGR[idx(r+4, c+1, W)]);
 
-                    float wt_W  = 1.0f / (std::fabs(dGR_W - dGR_E) + eps);
+                    float wt_W  = ew(dGR_W - dGR_E);
                     float wt_E  = wt_W;  // symmetric gradient
-                    float wt_VL = 1.0f / (std::fabs(dGR_NW - dGR_SW) + eps);
-                    float wt_VR = 1.0f / (std::fabs(dGR_NE - dGR_SE) + eps);
+                    float wt_VL = ew(dGR_NW - dGR_SW);
+                    float wt_VR = ew(dGR_NE - dGR_SE);
 
                     dGR[i] = (wt_W*est_W + wt_E*est_E + wt_VL*est_VL + wt_VR*est_VR)
                            / (wt_W + wt_E + wt_VL + wt_VR);
@@ -583,17 +597,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGR_SL = dGR[idx(r+1, c-2, W)];
                     float dGR_SR = dGR[idx(r+1, c+2, W)];
 
-                    float est_N = 1.125f * dGR_N - 0.125f * dGR[idx(r-3, c, W)];
-                    float est_S = 1.125f * dGR_S - 0.125f * dGR[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (1.125f * dGR_NL - 0.125f * dGR[idx(r-1, c-4, W)]
-                                         + 1.125f * dGR_SL - 0.125f * dGR[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (1.125f * dGR_NR - 0.125f * dGR[idx(r-1, c+4, W)]
-                                         + 1.125f * dGR_SR - 0.125f * dGR[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGR_N + cd_far * dGR[idx(r-3, c, W)];
+                    float est_S = cd_near * dGR_S + cd_far * dGR[idx(r+3, c, W)];
+                    float est_HL = 0.5f * (cd_near * dGR_NL + cd_far * dGR[idx(r-1, c-4, W)]
+                                         + cd_near * dGR_SL + cd_far * dGR[idx(r+1, c-4, W)]);
+                    float est_HR = 0.5f * (cd_near * dGR_NR + cd_far * dGR[idx(r-1, c+4, W)]
+                                         + cd_near * dGR_SR + cd_far * dGR[idx(r+1, c+4, W)]);
 
-                    float wt_N  = 1.0f / (std::fabs(dGR_N - dGR_S) + eps);
+                    float wt_N  = ew(dGR_N - dGR_S);
                     float wt_S  = wt_N;
-                    float wt_HL = 1.0f / (std::fabs(dGR_NL - dGR_SL) + eps);
-                    float wt_HR = 1.0f / (std::fabs(dGR_NR - dGR_SR) + eps);
+                    float wt_HL = ew(dGR_NL - dGR_SL);
+                    float wt_HR = ew(dGR_NR - dGR_SR);
 
                     dGR[i] = (wt_N*est_N + wt_S*est_S + wt_HL*est_HL + wt_HR*est_HR)
                            / (wt_N + wt_S + wt_HL + wt_HR);
@@ -605,16 +619,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGR_SW = dGR[idx(r+1, c-1, W)];
                     float dGR_SE = dGR[idx(r+1, c+1, W)];
 
-                    float est_NW = 1.125f * dGR_NW - 0.125f * dGR[idx(r-3, c-3, W)];
-                    float est_SE = 1.125f * dGR_SE - 0.125f * dGR[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGR_NW + cd_far * dGR[idx(r-3, c-3, W)];
+                    float est_SE = cd_near * dGR_SE + cd_far * dGR[idx(r+3, c+3, W)];
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = 1.125f * dGR_NE - 0.125f * dGR[idx(r-3, c+3, W)];
-                    float est_SW = 1.125f * dGR_SW - 0.125f * dGR[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGR_NE + cd_far * dGR[idx(r-3, c+3, W)];
+                    float est_SW = cd_near * dGR_SW + cd_far * dGR[idx(r+3, c-3, W)];
                     float est_Q = 0.5f * (est_NE + est_SW);
 
-                    float wt_P = 1.0f / (std::fabs(dGR_NW - dGR_SE) + eps);
-                    float wt_Q = 1.0f / (std::fabs(dGR_NE - dGR_SW) + eps);
+                    float wt_P = ew(dGR_NW - dGR_SE);
+                    float wt_Q = ew(dGR_NE - dGR_SW);
                     float pq = PQ_Dir[i];
                     wt_P *= (1.0f - pq);
                     wt_Q *= pq;
@@ -654,17 +668,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGB_SW = dGB[idx(r+2, c-1, W)];
                     float dGB_SE = dGB[idx(r+2, c+1, W)];
 
-                    float est_W = 1.125f * dGB_W - 0.125f * dGB[idx(r, c-3, W)];
-                    float est_E = 1.125f * dGB_E - 0.125f * dGB[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (1.125f * dGB_NW - 0.125f * dGB[idx(r-4, c-1, W)]
-                                         + 1.125f * dGB_SW - 0.125f * dGB[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (1.125f * dGB_NE - 0.125f * dGB[idx(r-4, c+1, W)]
-                                         + 1.125f * dGB_SE - 0.125f * dGB[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGB_W + cd_far * dGB[idx(r, c-3, W)];
+                    float est_E = cd_near * dGB_E + cd_far * dGB[idx(r, c+3, W)];
+                    float est_VL = 0.5f * (cd_near * dGB_NW + cd_far * dGB[idx(r-4, c-1, W)]
+                                         + cd_near * dGB_SW + cd_far * dGB[idx(r+4, c-1, W)]);
+                    float est_VR = 0.5f * (cd_near * dGB_NE + cd_far * dGB[idx(r-4, c+1, W)]
+                                         + cd_near * dGB_SE + cd_far * dGB[idx(r+4, c+1, W)]);
 
-                    float wt_W  = 1.0f / (std::fabs(dGB_W - dGB_E) + eps);
+                    float wt_W  = ew(dGB_W - dGB_E);
                     float wt_E  = wt_W;
-                    float wt_VL = 1.0f / (std::fabs(dGB_NW - dGB_SW) + eps);
-                    float wt_VR = 1.0f / (std::fabs(dGB_NE - dGB_SE) + eps);
+                    float wt_VL = ew(dGB_NW - dGB_SW);
+                    float wt_VR = ew(dGB_NE - dGB_SE);
 
                     dGB[i] = (wt_W*est_W + wt_E*est_E + wt_VL*est_VL + wt_VR*est_VR)
                            / (wt_W + wt_E + wt_VL + wt_VR);
@@ -678,17 +692,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGB_SL = dGB[idx(r+1, c-2, W)];
                     float dGB_SR = dGB[idx(r+1, c+2, W)];
 
-                    float est_N = 1.125f * dGB_N - 0.125f * dGB[idx(r-3, c, W)];
-                    float est_S = 1.125f * dGB_S - 0.125f * dGB[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (1.125f * dGB_NL - 0.125f * dGB[idx(r-1, c-4, W)]
-                                         + 1.125f * dGB_SL - 0.125f * dGB[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (1.125f * dGB_NR - 0.125f * dGB[idx(r-1, c+4, W)]
-                                         + 1.125f * dGB_SR - 0.125f * dGB[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGB_N + cd_far * dGB[idx(r-3, c, W)];
+                    float est_S = cd_near * dGB_S + cd_far * dGB[idx(r+3, c, W)];
+                    float est_HL = 0.5f * (cd_near * dGB_NL + cd_far * dGB[idx(r-1, c-4, W)]
+                                         + cd_near * dGB_SL + cd_far * dGB[idx(r+1, c-4, W)]);
+                    float est_HR = 0.5f * (cd_near * dGB_NR + cd_far * dGB[idx(r-1, c+4, W)]
+                                         + cd_near * dGB_SR + cd_far * dGB[idx(r+1, c+4, W)]);
 
-                    float wt_N  = 1.0f / (std::fabs(dGB_N - dGB_S) + eps);
+                    float wt_N  = ew(dGB_N - dGB_S);
                     float wt_S  = wt_N;
-                    float wt_HL = 1.0f / (std::fabs(dGB_NL - dGB_SL) + eps);
-                    float wt_HR = 1.0f / (std::fabs(dGB_NR - dGB_SR) + eps);
+                    float wt_HL = ew(dGB_NL - dGB_SL);
+                    float wt_HR = ew(dGB_NR - dGB_SR);
 
                     dGB[i] = (wt_N*est_N + wt_S*est_S + wt_HL*est_HL + wt_HR*est_HR)
                            / (wt_N + wt_S + wt_HL + wt_HR);
@@ -700,16 +714,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGB_SW = dGB[idx(r+1, c-1, W)];
                     float dGB_SE = dGB[idx(r+1, c+1, W)];
 
-                    float est_NW = 1.125f * dGB_NW - 0.125f * dGB[idx(r-3, c-3, W)];
-                    float est_SE = 1.125f * dGB_SE - 0.125f * dGB[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGB_NW + cd_far * dGB[idx(r-3, c-3, W)];
+                    float est_SE = cd_near * dGB_SE + cd_far * dGB[idx(r+3, c+3, W)];
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = 1.125f * dGB_NE - 0.125f * dGB[idx(r-3, c+3, W)];
-                    float est_SW = 1.125f * dGB_SW - 0.125f * dGB[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGB_NE + cd_far * dGB[idx(r-3, c+3, W)];
+                    float est_SW = cd_near * dGB_SW + cd_far * dGB[idx(r+3, c-3, W)];
                     float est_Q = 0.5f * (est_NE + est_SW);
 
-                    float wt_P = 1.0f / (std::fabs(dGB_NW - dGB_SE) + eps);
-                    float wt_Q = 1.0f / (std::fabs(dGB_NE - dGB_SW) + eps);
+                    float wt_P = ew(dGB_NW - dGB_SE);
+                    float wt_Q = ew(dGB_NE - dGB_SW);
                     float pq = PQ_Dir[i];
                     wt_P *= (1.0f - pq);
                     wt_Q *= pq;
@@ -788,17 +802,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGR_SW = dGR[idx(r+2, c-1, W)];
                     float dGR_SE = dGR[idx(r+2, c+1, W)];
 
-                    float est_W = 1.125f * dGR_W - 0.125f * dGR[idx(r, c-3, W)];
-                    float est_E = 1.125f * dGR_E - 0.125f * dGR[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (1.125f * dGR_NW - 0.125f * dGR[idx(r-4, c-1, W)]
-                                         + 1.125f * dGR_SW - 0.125f * dGR[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (1.125f * dGR_NE - 0.125f * dGR[idx(r-4, c+1, W)]
-                                         + 1.125f * dGR_SE - 0.125f * dGR[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGR_W + cd_far * dGR[idx(r, c-3, W)];
+                    float est_E = cd_near * dGR_E + cd_far * dGR[idx(r, c+3, W)];
+                    float est_VL = 0.5f * (cd_near * dGR_NW + cd_far * dGR[idx(r-4, c-1, W)]
+                                         + cd_near * dGR_SW + cd_far * dGR[idx(r+4, c-1, W)]);
+                    float est_VR = 0.5f * (cd_near * dGR_NE + cd_far * dGR[idx(r-4, c+1, W)]
+                                         + cd_near * dGR_SE + cd_far * dGR[idx(r+4, c+1, W)]);
 
-                    float wt_W  = 1.0f / (std::fabs(dGR_W - dGR_E) + eps);
+                    float wt_W  = ew(dGR_W - dGR_E);
                     float wt_E  = wt_W;
-                    float wt_VL = 1.0f / (std::fabs(dGR_NW - dGR_SW) + eps);
-                    float wt_VR = 1.0f / (std::fabs(dGR_NE - dGR_SE) + eps);
+                    float wt_VL = ew(dGR_NW - dGR_SW);
+                    float wt_VR = ew(dGR_NE - dGR_SE);
 
                     dGR[i] = (wt_W*est_W + wt_E*est_E + wt_VL*est_VL + wt_VR*est_VR)
                            / (wt_W + wt_E + wt_VL + wt_VR);
@@ -811,17 +825,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGR_SL = dGR[idx(r+1, c-2, W)];
                     float dGR_SR = dGR[idx(r+1, c+2, W)];
 
-                    float est_N = 1.125f * dGR_N - 0.125f * dGR[idx(r-3, c, W)];
-                    float est_S = 1.125f * dGR_S - 0.125f * dGR[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (1.125f * dGR_NL - 0.125f * dGR[idx(r-1, c-4, W)]
-                                         + 1.125f * dGR_SL - 0.125f * dGR[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (1.125f * dGR_NR - 0.125f * dGR[idx(r-1, c+4, W)]
-                                         + 1.125f * dGR_SR - 0.125f * dGR[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGR_N + cd_far * dGR[idx(r-3, c, W)];
+                    float est_S = cd_near * dGR_S + cd_far * dGR[idx(r+3, c, W)];
+                    float est_HL = 0.5f * (cd_near * dGR_NL + cd_far * dGR[idx(r-1, c-4, W)]
+                                         + cd_near * dGR_SL + cd_far * dGR[idx(r+1, c-4, W)]);
+                    float est_HR = 0.5f * (cd_near * dGR_NR + cd_far * dGR[idx(r-1, c+4, W)]
+                                         + cd_near * dGR_SR + cd_far * dGR[idx(r+1, c+4, W)]);
 
-                    float wt_N  = 1.0f / (std::fabs(dGR_N - dGR_S) + eps);
+                    float wt_N  = ew(dGR_N - dGR_S);
                     float wt_S  = wt_N;
-                    float wt_HL = 1.0f / (std::fabs(dGR_NL - dGR_SL) + eps);
-                    float wt_HR = 1.0f / (std::fabs(dGR_NR - dGR_SR) + eps);
+                    float wt_HL = ew(dGR_NL - dGR_SL);
+                    float wt_HR = ew(dGR_NR - dGR_SR);
 
                     dGR[i] = (wt_N*est_N + wt_S*est_S + wt_HL*est_HL + wt_HR*est_HR)
                            / (wt_N + wt_S + wt_HL + wt_HR);
@@ -832,16 +846,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGR_SW = dGR[idx(r+1, c-1, W)];
                     float dGR_SE = dGR[idx(r+1, c+1, W)];
 
-                    float est_NW = 1.125f * dGR_NW - 0.125f * dGR[idx(r-3, c-3, W)];
-                    float est_SE = 1.125f * dGR_SE - 0.125f * dGR[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGR_NW + cd_far * dGR[idx(r-3, c-3, W)];
+                    float est_SE = cd_near * dGR_SE + cd_far * dGR[idx(r+3, c+3, W)];
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = 1.125f * dGR_NE - 0.125f * dGR[idx(r-3, c+3, W)];
-                    float est_SW = 1.125f * dGR_SW - 0.125f * dGR[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGR_NE + cd_far * dGR[idx(r-3, c+3, W)];
+                    float est_SW = cd_near * dGR_SW + cd_far * dGR[idx(r+3, c-3, W)];
                     float est_Q = 0.5f * (est_NE + est_SW);
 
-                    float wt_P = 1.0f / (std::fabs(dGR_NW - dGR_SE) + eps);
-                    float wt_Q = 1.0f / (std::fabs(dGR_NE - dGR_SW) + eps);
+                    float wt_P = ew(dGR_NW - dGR_SE);
+                    float wt_Q = ew(dGR_NE - dGR_SW);
                     float pq = PQ_Dir[i];
                     wt_P *= (1.0f - pq);
                     wt_Q *= pq;
@@ -876,17 +890,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGB_SW = dGB[idx(r+2, c-1, W)];
                     float dGB_SE = dGB[idx(r+2, c+1, W)];
 
-                    float est_W = 1.125f * dGB_W - 0.125f * dGB[idx(r, c-3, W)];
-                    float est_E = 1.125f * dGB_E - 0.125f * dGB[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (1.125f * dGB_NW - 0.125f * dGB[idx(r-4, c-1, W)]
-                                         + 1.125f * dGB_SW - 0.125f * dGB[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (1.125f * dGB_NE - 0.125f * dGB[idx(r-4, c+1, W)]
-                                         + 1.125f * dGB_SE - 0.125f * dGB[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGB_W + cd_far * dGB[idx(r, c-3, W)];
+                    float est_E = cd_near * dGB_E + cd_far * dGB[idx(r, c+3, W)];
+                    float est_VL = 0.5f * (cd_near * dGB_NW + cd_far * dGB[idx(r-4, c-1, W)]
+                                         + cd_near * dGB_SW + cd_far * dGB[idx(r+4, c-1, W)]);
+                    float est_VR = 0.5f * (cd_near * dGB_NE + cd_far * dGB[idx(r-4, c+1, W)]
+                                         + cd_near * dGB_SE + cd_far * dGB[idx(r+4, c+1, W)]);
 
-                    float wt_W  = 1.0f / (std::fabs(dGB_W - dGB_E) + eps);
+                    float wt_W  = ew(dGB_W - dGB_E);
                     float wt_E  = wt_W;
-                    float wt_VL = 1.0f / (std::fabs(dGB_NW - dGB_SW) + eps);
-                    float wt_VR = 1.0f / (std::fabs(dGB_NE - dGB_SE) + eps);
+                    float wt_VL = ew(dGB_NW - dGB_SW);
+                    float wt_VR = ew(dGB_NE - dGB_SE);
 
                     dGB[i] = (wt_W*est_W + wt_E*est_E + wt_VL*est_VL + wt_VR*est_VR)
                            / (wt_W + wt_E + wt_VL + wt_VR);
@@ -899,17 +913,17 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGB_SL = dGB[idx(r+1, c-2, W)];
                     float dGB_SR = dGB[idx(r+1, c+2, W)];
 
-                    float est_N = 1.125f * dGB_N - 0.125f * dGB[idx(r-3, c, W)];
-                    float est_S = 1.125f * dGB_S - 0.125f * dGB[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (1.125f * dGB_NL - 0.125f * dGB[idx(r-1, c-4, W)]
-                                         + 1.125f * dGB_SL - 0.125f * dGB[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (1.125f * dGB_NR - 0.125f * dGB[idx(r-1, c+4, W)]
-                                         + 1.125f * dGB_SR - 0.125f * dGB[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGB_N + cd_far * dGB[idx(r-3, c, W)];
+                    float est_S = cd_near * dGB_S + cd_far * dGB[idx(r+3, c, W)];
+                    float est_HL = 0.5f * (cd_near * dGB_NL + cd_far * dGB[idx(r-1, c-4, W)]
+                                         + cd_near * dGB_SL + cd_far * dGB[idx(r+1, c-4, W)]);
+                    float est_HR = 0.5f * (cd_near * dGB_NR + cd_far * dGB[idx(r-1, c+4, W)]
+                                         + cd_near * dGB_SR + cd_far * dGB[idx(r+1, c+4, W)]);
 
-                    float wt_N  = 1.0f / (std::fabs(dGB_N - dGB_S) + eps);
+                    float wt_N  = ew(dGB_N - dGB_S);
                     float wt_S  = wt_N;
-                    float wt_HL = 1.0f / (std::fabs(dGB_NL - dGB_SL) + eps);
-                    float wt_HR = 1.0f / (std::fabs(dGB_NR - dGB_SR) + eps);
+                    float wt_HL = ew(dGB_NL - dGB_SL);
+                    float wt_HR = ew(dGB_NR - dGB_SR);
 
                     dGB[i] = (wt_N*est_N + wt_S*est_S + wt_HL*est_HL + wt_HR*est_HR)
                            / (wt_N + wt_S + wt_HL + wt_HR);
@@ -920,16 +934,16 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                     float dGB_SW = dGB[idx(r+1, c-1, W)];
                     float dGB_SE = dGB[idx(r+1, c+1, W)];
 
-                    float est_NW = 1.125f * dGB_NW - 0.125f * dGB[idx(r-3, c-3, W)];
-                    float est_SE = 1.125f * dGB_SE - 0.125f * dGB[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGB_NW + cd_far * dGB[idx(r-3, c-3, W)];
+                    float est_SE = cd_near * dGB_SE + cd_far * dGB[idx(r+3, c+3, W)];
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = 1.125f * dGB_NE - 0.125f * dGB[idx(r-3, c+3, W)];
-                    float est_SW = 1.125f * dGB_SW - 0.125f * dGB[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGB_NE + cd_far * dGB[idx(r-3, c+3, W)];
+                    float est_SW = cd_near * dGB_SW + cd_far * dGB[idx(r+3, c-3, W)];
                     float est_Q = 0.5f * (est_NE + est_SW);
 
-                    float wt_P = 1.0f / (std::fabs(dGB_NW - dGB_SE) + eps);
-                    float wt_Q = 1.0f / (std::fabs(dGB_NE - dGB_SW) + eps);
+                    float wt_P = ew(dGB_NW - dGB_SE);
+                    float wt_Q = ew(dGB_NE - dGB_SW);
                     float pq = PQ_Dir[i];
                     wt_P *= (1.0f - pq);
                     wt_Q *= pq;
@@ -999,7 +1013,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
                 && r >= BORDER && r < H - BORDER && c >= BORDER && c < W - BORDER) {
                 float cddiff_sq = sqr(vcd[i] - hcd[i]);
                 float local_var = sqr(vcd[i]) + sqr(hcd[i]) + eps;
-                if (cddiff_sq > 0.5f * local_var)
+                if (cddiff_sq > params.nyquist_thresh * local_var)
                     alpha *= params.nyquist_reduction;
             }
 

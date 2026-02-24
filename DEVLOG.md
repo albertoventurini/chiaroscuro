@@ -1,5 +1,72 @@
 # Development Log
 
+## 2026-02-24 — Expose 4 new native demosaic tunables
+
+Added parameters for hardcoded constants in the native fusion algorithm:
+
+- `cd_sharpness` (0–2, default 1.0): Controls colour-difference interpolation
+  between bilinear (0) and cubic (1). Cubic overshoots at sharp colour
+  boundaries; backing off trades marginal sharpness for fewer ringing artifacts.
+  Effect is attenuated by the low R/B luminance weights (~14% of output).
+- `edge_gamma` (0.1–3.0, default 1.0): Exponent on inverse-gradient directional
+  weights in Phase 3. Higher = more aggressive direction selection at edges.
+- `nyquist_thresh` (0–2, default 0.5): Detection threshold for Nyquist-frequency
+  texture in Phase 5. Lower = more pixels flagged for reduction.
+- `lpf_spread` (0–3, default 1.0): Scales the cardinal/diagonal weights of the
+  low-pass filter used in Phase 2 ratio estimation. 0 = centre-only (no spatial
+  context), 1 = original kernel.
+
+All four are wired through CLI (`--cd-sharpness`, `--edge-gamma`,
+`--nyquist-thresh`, `--lpf-spread`) and added to the Optuna script as new
+search dimensions.  Default values produce bit-identical output to previous code.
+
+## 2026-02-24 — Optuna results: new native demosaic defaults
+
+### Optimisation run
+102 trials (TPE Bayesian, ~5 min/trial) across multiple test RAW files.
+Best trial surpassed libraw baseline: score 27.57 vs 25.26 (+2.31).
+
+### New defaults (from Optuna best trial #102)
+
+| Parameter | Old | New | Rationale |
+|-----------|-----|-----|-----------|
+| lum_weight_r | 0.2126 | 0.1095 | Heavier green (w_G=0.86 vs 0.72): green has 2x sampling density, real measurements at green sites |
+| lum_weight_b | 0.0722 | 0.0310 | R/B contribute only 14% — reduces interpolation noise in luminance |
+| xtalk_correct | false | true | Safe with low R/B weight; cleans up R/B estimates for better dGR/dGB |
+| xtalk_strength | 1.0 | 1.9717 | Aggressive correction, attenuated by low R/B luminance weight |
+| xtalk_edge_thresh | 0.3 | 0.4640 | More relaxed edge rejection |
+| refine_iters | 1 | 2 | Second pass measurably improves green estimate |
+| lo_threshold | 0.05 | 0.0206 | Wider, gentler alpha transition band |
+| hi_threshold | 0.20 | 0.4358 | (same — more pixels in partial blend) |
+| arthresh | 0.75 | 0.8185 | Slightly more trust in RCD ratio method |
+| homo_eps | 0.10 | 0.1344 | Slightly more lenient homogeneity test |
+| notch_strength | 1.0 | 1.0 | Unchanged — optimizer confirmed full notch is optimal |
+
+### Comparison (P1310272.ORF, Olympus E-M10)
+
+| Metric | native (old) | native (optimised) | libraw |
+|--------|-------------|-------------------|--------|
+| p90_gradient | 18.68 | 20.62 (+10%) | 18.87 |
+| hf_rms_edges | 5.19 | 6.44 (+24%) | 5.45 |
+| MF% | 0.81 | 0.92 (+14%) | 0.85 |
+| cb/hf | 0.0010 | 0.0054 | 0.0003 |
+
+CB increase is acceptable — in monochrome, CB looks like film grain, not
+false colour.  Visually: optimised native + capture sharpen approaches
+libraw-hybrid-wavelet sharpness without the zipper artifacts.
+
+### Score function caveat
+Initial Optuna score over-penalised CB artifacts (-50x cb_fraction, -100x
+nyquist_pct), pushing the optimizer toward soft images.  The best parameters
+still won because sharpness gains outweighed penalties, but score weights
+should be revisited if re-running.  Added `hf_rms_edges` (+2.0) to the
+composite score as a noise-robust sharpness measure.
+
+### Infrastructure fix
+`--fusion-lo` / `--fusion-hi` now set `native_params` directly in cli_parser.
+Previously, pipeline_runner unconditionally overwrote native lo/hi from
+adaptive_params defaults, ignoring the native-specific defaults.
+
 ## 2026-02-23 — Native demosaic Phase B: tunable params + Optuna
 
 ### New CLI flags (all `--fusion native` only)
