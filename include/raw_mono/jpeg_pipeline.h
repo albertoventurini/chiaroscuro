@@ -19,6 +19,16 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f);
 
+// Overload: build LUT from curve, apply region offsets, then apply per-pixel.
+void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
+                      const ParametricAdjust& pa,
+                      float black_point = 0.0f,
+                      float white_point = 1.0f);
+
+// Apply parametric region offsets to a pre-built tone LUT.
+// Uses raised-cosine blending in log domain, enforces monotonicity.
+void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa);
+
 // ── Stage 12: Local contrast / clarity ────────────────────────────────
 // Large-radius unsharp mask for local contrast enhancement.
 //   amount > 0: increases local contrast ("pop")

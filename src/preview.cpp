@@ -1,4 +1,5 @@
 #include "raw_mono/preview.h"
+#include "raw_mono/jpeg_pipeline.h"
 #include "display_processing.h"
 
 #include <algorithm>
@@ -571,6 +572,51 @@ static float screen_to_linear(float sx, float curve_w) {
     return std::clamp(0.18f * std::exp2(stops), 0.0f, 1.0f);
 }
 
+// Convert screen mouse position to image pixel coordinates.
+// Returns false if outside the image bounds.
+static bool screen_to_image_pixel(const ViewState& v, float mx, float my,
+                                  int& col, int& row)
+{
+    // Screen → display-space
+    float disp_x = v.pan_x + (mx - v.win_w * 0.5f) / v.zoom;
+    float disp_y = v.pan_y + (my - v.win_h * 0.5f) / v.zoom;
+
+    // Display-space → texture-space (reverse of orientation transform)
+    // Display coords are in pixels: (0,0) top-left of displayed image.
+    // Texture coords: col [0, img_w), row [0, img_h).
+    float tex_x, tex_y;
+
+    switch (v.orientation) {
+    default:
+    case 1: // Normal
+        tex_x = disp_x; tex_y = disp_y; break;
+    case 3: // 180°
+        tex_x = v.img_w - disp_x; tex_y = v.img_h - disp_y; break;
+    case 6: // 90° CW: display (x,y) → tex (y, img_h - x)
+        tex_x = disp_y; tex_y = v.img_h - disp_x; break;
+    case 8: // 90° CCW: display (x,y) → tex (img_w - y, x)
+        tex_x = v.img_w - disp_y; tex_y = disp_x; break;
+    }
+
+    col = static_cast<int>(tex_x);
+    row = static_cast<int>(tex_y);
+    return col >= 0 && col < v.img_w && row >= 0 && row < v.img_h;
+}
+
+// Map a linear [0,1] tone value to the nearest parametric region index (0–3).
+static int value_to_region(float x)
+{
+    float log_x = std::log2(std::max(x, 1e-6f) / 0.18f);
+    int best = 0;
+    float best_dist = 1e9f;
+    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+        float log_c = std::log2(std::max(raw_mono::region_centres[r], 1e-6f) / 0.18f);
+        float d = std::fabs(log_x - log_c);
+        if (d < best_dist) { best_dist = d; best = r; }
+    }
+    return best;
+}
+
 float show_preview_interactive(const MonoImage& scene,
                                DisplayParams& dp,
                                const char* title,
@@ -888,8 +934,24 @@ float show_preview_interactive(const MonoImage& scene,
                 if (!io.WantCaptureMouse) {
                     float mx, my;
                     SDL_GetMouseState(&mx, &my);
-                    float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
-                    view.zoom_at(mx, my, factor);
+                    bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    if (shift) {
+                        // Region adjustment: read pixel under cursor
+                        int col, row;
+                        if (screen_to_image_pixel(view, mx, my, col, row)) {
+                            float scene_val = scene.data[row * scene.width + col];
+                            float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
+                            float exposed = scene_val * total_gain / scene.white_level;
+                            int region = value_to_region(exposed);
+                            dp.parametric[region] += 0.01f * ev.wheel.y;
+                            dp.parametric[region] = std::clamp(dp.parametric[region], -0.3f, 0.3f);
+                            dirty = true;
+                            curve_lut_dirty = true;
+                        }
+                    } else {
+                        float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
+                        view.zoom_at(mx, my, factor);
+                    }
                 }
                 break;
 
@@ -925,37 +987,26 @@ float show_preview_interactive(const MonoImage& scene,
             ImGui::Begin("Develop", nullptr, ImGuiWindowFlags_NoScrollbar);
 
             // Compute slider width: leave room for the longest label
-            float label_w = ImGui::CalcTextSize("Midtone contrast").x
+            float label_w = ImGui::CalcTextSize("Highlights").x
                           + ImGui::GetStyle().ItemInnerSpacing.x;
             float slider_w = ImGui::GetContentRegionAvail().x - label_w;
 
             // EV slider
             ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("EV", &ev_slider, -5.0f, 5.0f, "%+.2f"))
+            if (ImGui::SliderFloat("EV", &ev_slider, -2.5f, 2.5f, "%+.2f"))
                 dirty = true;
 
             ImGui::Separator();
 
-            // Parametric sliders
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Shadow lift", &dp.parametric.shadow_lift,
-                                   -0.2f, 0.2f, "%+.2f")) {
-                dirty = true;
-                curve_lut_dirty = true;
-            }
-
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Highlight comp", &dp.parametric.highlight_comp,
-                                   -0.2f, 0.2f, "%+.2f")) {
-                dirty = true;
-                curve_lut_dirty = true;
-            }
-
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Midtone contrast", &dp.parametric.midtone_contrast,
-                                   -0.5f, 0.5f, "%+.2f")) {
-                dirty = true;
-                curve_lut_dirty = true;
+            // Parametric region sliders
+            ImGui::Text("Parametric");
+            for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                        &dp.parametric[r], -0.3f, 0.3f, "%+.2f")) {
+                    dirty = true;
+                    curve_lut_dirty = true;
+                }
             }
 
             if (ImGui::Button("Reset")) {
@@ -973,11 +1024,12 @@ float show_preview_interactive(const MonoImage& scene,
 
             // Rebuild curve LUTs if needed
             if (curve_lut_dirty) {
-                ToneCurve effective = apply_parametric(dp.base_curve, dp.parametric);
-                build_display_lut(curve_lut, CURVE_LUT_SIZE, effective,
-                                  dp.black_point, dp.white_point);
+                // Base curve LUT (bright white line)
                 build_display_lut(base_lut, CURVE_LUT_SIZE, dp.base_curve,
                                   dp.black_point, dp.white_point);
+                // Effective curve = base + region offsets (faint overlay)
+                std::memcpy(curve_lut, base_lut, sizeof(curve_lut));
+                apply_region_offsets_to_lut(curve_lut, CURVE_LUT_SIZE, dp.parametric);
                 curve_lut_dirty = false;
             }
 
@@ -1175,6 +1227,25 @@ float show_preview_interactive(const MonoImage& scene,
             ImGui::End();
         }
 
+        // Cursor readout tooltip (when hovering over image, not ImGui)
+        if (!io.WantCaptureMouse) {
+            float mx = io.MousePos.x, my = io.MousePos.y;
+            int col, row;
+            if (screen_to_image_pixel(view, mx, my, col, row)) {
+                float scene_val = scene.data[row * scene.width + col];
+                float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
+                float exposed = std::clamp(scene_val * total_gain / scene.white_level,
+                                           0.0f, 1.0f);
+                int region = value_to_region(exposed);
+                ImGui::SetNextWindowBgAlpha(0.7f);
+                ImGui::BeginTooltip();
+                ImGui::Text("%.1f%%  %s", exposed * 100.0f,
+                            raw_mono::region_labels[region]);
+                ImGui::TextDisabled("Shift+scroll to adjust");
+                ImGui::EndTooltip();
+            }
+        }
+
         ImGui::Render();
         ImDrawData* draw_data = ImGui::GetDrawData();
 
@@ -1224,11 +1295,20 @@ float show_preview_interactive(const MonoImage& scene,
 
         ZoneHighlightParams zh = {};
         if (zone_highlight_enabled && hovered_zone >= 0) {
-            ToneCurve eff = apply_parametric(dp.base_curve, dp.parametric);
-            if (hovered_zone < eff.num_points) {
-                zh.zone_lo = eff.points[hovered_zone].output;
-                zh.zone_hi = (hovered_zone < eff.num_points - 1)
-                    ? eff.points[hovered_zone + 1].output : 1.001f;
+            if (hovered_zone < dp.base_curve.num_points) {
+                // Look up effective output from curve_lut at control point input
+                float in_lo = dp.base_curve.points[hovered_zone].input;
+                int idx_lo = std::clamp(static_cast<int>(in_lo * (CURVE_LUT_SIZE - 1)),
+                                        0, CURVE_LUT_SIZE - 1);
+                zh.zone_lo = curve_lut[idx_lo];
+                if (hovered_zone < dp.base_curve.num_points - 1) {
+                    float in_hi = dp.base_curve.points[hovered_zone + 1].input;
+                    int idx_hi = std::clamp(static_cast<int>(in_hi * (CURVE_LUT_SIZE - 1)),
+                                            0, CURVE_LUT_SIZE - 1);
+                    zh.zone_hi = curve_lut[idx_hi];
+                } else {
+                    zh.zone_hi = 1.001f;
+                }
                 zh.enabled = 1.0f;
             }
         }

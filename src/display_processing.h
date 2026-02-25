@@ -17,9 +17,6 @@ struct DisplayParams {
     float clarity_radius = 60.0f;
 };
 
-// Apply parametric offsets to a base curve, producing the effective curve.
-ToneCurve apply_parametric(const ToneCurve& base, const ParametricAdjust& pa);
-
 // Compute display params from scene-referred image + Options.
 // Runs histogram analysis (compute_auto_exposure) but does NOT mutate the image.
 DisplayParams compute_display_params(const MonoImage& scene, const Options& opts);

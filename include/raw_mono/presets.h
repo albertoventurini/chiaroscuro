@@ -21,12 +21,27 @@ struct ToneCurve {
     // Points sorted by input. Output must be monotonically non-decreasing.
 };
 
-// ── Parametric adjustments ──────────────────────────────────────────────
+// ── Parametric adjustments (4 region-based controls) ────────────────────
 
 struct ParametricAdjust {
-    float shadow_lift       = 0.0f;  // raises shadow output    [-0.2, +0.2]
-    float highlight_comp    = 0.0f;  // lowers highlight output  [-0.2, +0.2]
-    float midtone_contrast  = 0.0f;  // S-curve steepness        [-0.5, +0.5]
+    float shadows    = 0.0f;  // [-0.3, +0.3]  deep shadows (~3 stops below mid-gray)
+    float darks      = 0.0f;  // [-0.3, +0.3]  dark tones (~1 stop below mid-gray)
+    float lights     = 0.0f;  // [-0.3, +0.3]  light tones (~1 stop above mid-gray)
+    float highlights = 0.0f;  // [-0.3, +0.3]  bright highlights (~2.2 stops above mid-gray)
+
+    // Indexed access for iteration
+    float  operator[](int i) const { return (&shadows)[i]; }
+    float& operator[](int i)       { return (&shadows)[i]; }
+};
+
+// Tonal regions for parametric adjustments.
+// Each region is a smooth raised-cosine band in log-luminance space.
+// Centres are expressed as linear input values [0,1] normalised to white level.
+inline constexpr int    NUM_REGIONS = 4;
+inline constexpr float  region_centres[NUM_REGIONS] = { 0.023f, 0.090f, 0.360f, 0.850f };
+inline constexpr float  region_half_width = 2.0f; // stops (log2 domain)
+inline constexpr const char* region_labels[NUM_REGIONS] = {
+    "Shadows", "Darks", "Lights", "Highlights"
 };
 
 // ── Zone reference marks ────────────────────────────────────────────────
@@ -59,74 +74,69 @@ struct FilmPreset {
 
 // ── Preset definitions ──────────────────────────────────────────────────
 
+// 5-point presets at zones {0, III, V, VII, X}.
+// Input positions: {0.000, 0.045, 0.180, 0.720, 1.000}.
+
 inline constexpr FilmPreset preset_flat = {
     "flat", "Maximum latitude, minimal manipulation",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.12f},
-      {0.090f, 0.22f}, {0.180f, 0.40f}, {0.360f, 0.58f}, {0.720f, 0.76f},
-      {0.850f, 0.88f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.12f}, {0.180f, 0.40f},
+      {0.720f, 0.76f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_standard = {
     "standard", "Good default, moderate contrast",
-    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.04f}, {0.045f, 0.10f},
-      {0.090f, 0.20f}, {0.180f, 0.42f}, {0.360f, 0.64f}, {0.720f, 0.82f},
-      {0.850f, 0.92f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.10f}, {0.180f, 0.42f},
+      {0.720f, 0.82f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_l_mono_d = {
     "l-mono-d", "Deep blacks, dimensional",
-    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.03f}, {0.045f, 0.08f},
-      {0.090f, 0.17f}, {0.180f, 0.40f}, {0.360f, 0.65f}, {0.720f, 0.84f},
-      {0.850f, 0.93f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.08f}, {0.180f, 0.40f},
+      {0.720f, 0.84f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tri_x = {
     "tri-x", "Punchy, shoulder rolloff",
-    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.04f}, {0.045f, 0.10f},
-      {0.090f, 0.21f}, {0.180f, 0.44f}, {0.360f, 0.66f}, {0.720f, 0.83f},
-      {0.850f, 0.91f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.10f}, {0.180f, 0.44f},
+      {0.720f, 0.83f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_acros = {
     "acros", "Soft shadows, hard highlights",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.15f},
-      {0.090f, 0.27f}, {0.180f, 0.46f}, {0.360f, 0.64f}, {0.720f, 0.80f},
-      {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.15f}, {0.180f, 0.46f},
+      {0.720f, 0.80f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_hp5 = {
     "hp5", "Soft, creamy, wide dynamic range",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.14f},
-      {0.090f, 0.25f}, {0.180f, 0.43f}, {0.360f, 0.60f}, {0.720f, 0.77f},
-      {0.850f, 0.88f}, {0.950f, 0.95f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.14f}, {0.180f, 0.43f},
+      {0.720f, 0.77f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tmax100 = {
     "tmax100", "Precise, long tonal range",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.05f}, {0.045f, 0.13f},
-      {0.090f, 0.24f}, {0.180f, 0.42f}, {0.360f, 0.61f}, {0.720f, 0.79f},
-      {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.13f}, {0.180f, 0.42f},
+      {0.720f, 0.79f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_high_contrast = {
     "high-contrast", "Moriyama-style, extreme contrast",
-    {{{0.000f, 0.00f}, {0.011f, 0.00f}, {0.023f, 0.01f}, {0.045f, 0.03f},
-      {0.090f, 0.10f}, {0.180f, 0.45f}, {0.360f, 0.75f}, {0.720f, 0.92f},
-      {0.850f, 0.97f}, {0.950f, 0.99f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.00f}, {0.045f, 0.03f}, {0.180f, 0.45f},
+      {0.720f, 0.92f}, {1.000f, 1.00f}}, 5},
     {},
     0.0f, 60.0f, 0.0f, 1.0f
 };

@@ -128,6 +128,80 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     img.white_level = 1.0f;
 }
 
+// ── Region-based parametric offset (applied to LUT) ─────────────────────
+
+void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa)
+{
+    // Fast path: no adjustments
+    bool all_zero = true;
+    for (int r = 0; r < NUM_REGIONS; ++r)
+        if (pa[r] != 0.0f) { all_zero = false; break; }
+    if (all_zero) return;
+
+    // Precompute region centres in log domain (stops from zone V / 18%)
+    float log_centres[NUM_REGIONS];
+    for (int r = 0; r < NUM_REGIONS; ++r)
+        log_centres[r] = std::log2(std::max(region_centres[r], 1e-6f) / 0.18f);
+
+    constexpr float pi = 3.14159265358979f;
+    float inv_size = 1.0f / (size - 1);
+
+    for (int i = 0; i < size; ++i) {
+        float x = static_cast<float>(i) * inv_size;
+        float log_x = std::log2(std::max(x, 1e-6f) / 0.18f);
+
+        float offset = 0.0f;
+        for (int r = 0; r < NUM_REGIONS; ++r) {
+            float dist = std::fabs(log_x - log_centres[r]) / region_half_width;
+            if (dist < 1.0f) {
+                // Raised cosine: 0.5 * (1 + cos(pi * dist))
+                float weight = 0.5f * (1.0f + std::cos(pi * dist));
+                offset += pa[r] * weight;
+            }
+        }
+
+        lut[i] = std::clamp(lut[i] + offset, 0.0f, 1.0f);
+    }
+
+    // Forward monotonicity pass
+    for (int i = 1; i < size; ++i)
+        if (lut[i] < lut[i - 1])
+            lut[i] = lut[i - 1];
+}
+
+void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
+                      const ParametricAdjust& pa,
+                      float black_point, float white_point)
+{
+    constexpr int LUT_SIZE = 65536;
+    std::vector<float> lut(LUT_SIZE);
+
+    float xi[ToneCurve::MAX_POINTS], yi[ToneCurve::MAX_POINTS];
+    for (int i = 0; i < curve.num_points; ++i) {
+        xi[i] = curve.points[i].input;
+        yi[i] = curve.points[i].output;
+    }
+
+    build_tone_lut(lut.data(), LUT_SIZE,
+                   xi, yi, curve.num_points,
+                   black_point, white_point);
+
+    apply_region_offsets_to_lut(lut.data(), LUT_SIZE, pa);
+
+    float scale = (LUT_SIZE - 1) / img.white_level;
+
+    for (float& px : img.data) {
+        float idx_f = px * scale;
+        if (idx_f <= 0.0f) { px = lut[0]; continue; }
+        if (idx_f >= LUT_SIZE - 1) { px = lut[LUT_SIZE - 1]; continue; }
+        int idx = static_cast<int>(idx_f);
+        float frac = idx_f - idx;
+        px = lut[idx] + frac * (lut[idx + 1] - lut[idx]);
+    }
+
+    img.white_level = 1.0f;
+}
+
 // ── Local contrast / clarity ────────────────────────────────────────────
 
 void apply_clarity(MonoImage& img, float amount, float radius)
