@@ -12,7 +12,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 RAW_MONO="$REPO_DIR/build/raw-mono"
-COMPARE="$REPO_DIR/compare_images.py"
+COMPARE="$REPO_DIR/scripts/compare_images.py"
 
 RAW_DIR="/home/alberto/Pictures/raw-monochrome"
 CROP=""

@@ -5,19 +5,26 @@ Finds parameter settings for `--fusion native` that match or surpass
 `--fusion libraw` on a composite quality score (sharpness, artifacts, noise).
 
 Usage:
-    python3 scripts/optimize_native.py [--n-trials 100] [--raw-dir DIR] [--jobs 1]
+    python3 scripts/optimize_native.py [--n-trials 100] [--raw-dir DIR]
 
 Requirements:
     pip install optuna numpy pillow
 """
 
 import argparse
-import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+
+# Restrict NumPy/BLAS internal threading — must be set before numpy import
+# so that worker subprocesses inherit single-threaded BLAS.
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 try:
     import optuna
@@ -25,151 +32,12 @@ except ImportError:
     print("Error: optuna not installed. Run: pip install optuna", file=sys.stderr)
     sys.exit(1)
 
-try:
-    import numpy as np
-    from PIL import Image, ImageOps
-except ImportError:
-    print("Error: numpy/Pillow not installed. Run: pip install numpy pillow",
-          file=sys.stderr)
-    sys.exit(1)
+from image_metrics import analyse_all, load_grey
+
 
 # ---------------------------------------------------------------------------
-# Image analysis (subset of compare_images.py, inlined for self-containment)
+# Scoring (Optuna-specific weighting)
 # ---------------------------------------------------------------------------
-
-def load_grey(path: Path) -> np.ndarray:
-    img = ImageOps.exif_transpose(Image.open(path)).convert("L")
-    return np.array(img, dtype=np.float64)
-
-
-def checkerboard_mask(rows: int, cols: int) -> np.ndarray:
-    cb = np.ones((rows, cols))
-    cb[0::2, 1::2] = -1
-    cb[1::2, 0::2] = -1
-    return cb
-
-
-def sobel_magnitude(arr: np.ndarray) -> np.ndarray:
-    gx = np.zeros_like(arr)
-    gx[:, 1:-1] = -arr[:, :-2] + arr[:, 2:]
-    gy = np.zeros_like(arr)
-    gy[1:-1, :] = -arr[:-2, :] + arr[2:, :]
-    return np.sqrt(gx**2 + gy**2)
-
-
-def analyse(arr: np.ndarray) -> dict:
-    """Return the metrics used in the composite score."""
-    rows, cols = arr.shape
-
-    # Sharpness
-    grad = sobel_magnitude(arr)
-    p90_gradient = float(np.percentile(grad, 90))
-
-    # Checkerboard
-    inner = arr[1:-1, 1:-1]
-    neighbours = (
-        arr[:-2, 1:-1] + arr[2:, 1:-1] + arr[1:-1, :-2] + arr[1:-1, 2:]
-    ) / 4.0
-    local_diff = inner - neighbours
-    r2, c2 = local_diff.shape
-    cb2 = checkerboard_mask(r2, c2)
-    cb_local = float(np.mean(local_diff * cb2))
-    rms_local = float(np.sqrt(np.mean(local_diff**2)))
-    cb_fraction_of_hf = abs(cb_local) / (rms_local + 1e-10)
-
-    # Edge-specific measures
-    edge_mask = grad > np.percentile(grad, 90)
-    edge_inner = edge_mask[1:-1, 1:-1]
-    cb_at_edges = float(np.mean((local_diff * cb2)[edge_inner])) if edge_inner.any() else 0.0
-    hf_rms_edges = float(np.sqrt(np.mean(local_diff[edge_inner] ** 2))) if edge_inner.any() else 0.0
-
-    # Zipper metric: perpendicular extremum fraction & amplitude at edges
-    # At a zipper edge, pixels alternate min/max perpendicular to the edge.
-    # At a clean edge, the perpendicular profile is monotonic (few extrema).
-    zipper_frac = 0.0
-    zipper_rms = 0.0
-    # Work on interior (2:-2) so we have ±1 neighbours for extremum check
-    interior = arr[2:-2, 2:-2]
-    gx_full = np.zeros_like(arr)
-    gy_full = np.zeros_like(arr)
-    gx_full[:, 1:-1] = -arr[:, :-2] + arr[:, 2:]
-    gy_full[1:-1, :] = -arr[:-2, :] + arr[2:, :]
-    gx_int = gx_full[2:-2, 2:-2]
-    gy_int = gy_full[2:-2, 2:-2]
-    grad_int = grad[2:-2, 2:-2]
-    edge_int = grad_int > np.percentile(grad, 90)
-
-    if edge_int.any():
-        agx = np.abs(gx_int)
-        agy = np.abs(gy_int)
-
-        # Vertical edges (|gx| > |gy|): check vertical extremum
-        v_edge = edge_int & (agx > agy)
-        # Horizontal edges (|gy| > |gx|): check horizontal extremum
-        h_edge = edge_int & (agy > agx)
-
-        # Perpendicular deviations
-        N = arr[1:-3, 2:-2]  # north of interior
-        S = arr[3:-1, 2:-2]  # south of interior
-        W = arr[2:-2, 1:-3]  # west of interior
-        E = arr[2:-2, 3:-1]  # east of interior
-
-        # Vertical extremum: (c-n)*(c-s) > 0
-        v_ext = v_edge & ((interior - N) * (interior - S) > 0)
-        # Horizontal extremum: (c-w)*(c-e) > 0
-        h_ext = h_edge & ((interior - W) * (interior - E) > 0)
-
-        all_edge_count = int(v_edge.sum() + h_edge.sum())
-        ext_count = int(v_ext.sum() + h_ext.sum())
-
-        if all_edge_count > 0:
-            zipper_frac = ext_count / all_edge_count
-
-            # RMS amplitude of the extremum deviations
-            devs = []
-            if v_ext.any():
-                v_dev = interior[v_ext] - 0.5 * (N[v_ext] + S[v_ext])
-                devs.append(v_dev)
-            if h_ext.any():
-                h_dev = interior[h_ext] - 0.5 * (W[h_ext] + E[h_ext])
-                devs.append(h_dev)
-            if devs:
-                all_devs = np.concatenate(devs)
-                zipper_rms = float(np.sqrt(np.mean(all_devs ** 2)))
-
-    # Noise (flattest blocks)
-    block_size = 8
-    variances = []
-    for r in range(0, rows - block_size, block_size):
-        for c in range(0, cols - block_size, block_size):
-            block = arr[r:r + block_size, c:c + block_size]
-            variances.append((np.var(block), r, c))
-    variances.sort()
-    flat_blocks = variances[:20]
-    noise_stds = [np.std(arr[r:r + block_size, c:c + block_size])
-                  for _, r, c in flat_blocks]
-    flat_noise_std = float(np.mean(noise_stds))
-
-    # Nyquist energy
-    fft = np.fft.fft2(arr - arr.mean())
-    power = np.abs(fft) ** 2
-    total = power.sum()
-    nr, nc = rows // 2, cols // 2
-    m = 3
-    nyquist = power[nr - m:nr + m + 1, nc - m:nc + m + 1].sum()
-    nyquist_pct = float(nyquist / total * 100)
-
-    return {
-        "p90_gradient": p90_gradient,
-        "hf_rms_edges": hf_rms_edges,
-        "cb_fraction_of_hf": cb_fraction_of_hf,
-        "cb_at_edges": cb_at_edges,
-        "flat_noise_std": flat_noise_std,
-        "nyquist_pct": nyquist_pct,
-        "zipper_frac": zipper_frac,
-        "zipper_rms": zipper_rms,
-    }
-
 
 def composite_score(metrics: dict) -> float:
     """Weighted score (higher = better)."""
@@ -232,6 +100,19 @@ def collect_raw_files(raw_dir: str) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
+# Parallel per-image worker
+# ---------------------------------------------------------------------------
+
+def _trial_image_worker(binary, raw_path, out_path, fusion, extra_args):
+    """Run raw-mono on one image and return analyse_all() metrics, or None."""
+    ok = run_raw_mono(binary, raw_path, out_path, fusion, extra_args)
+    if not ok:
+        return None
+    arr = load_grey(Path(out_path))
+    return analyse_all(arr)
+
+
+# ---------------------------------------------------------------------------
 # Optuna objective
 # ---------------------------------------------------------------------------
 
@@ -260,7 +141,7 @@ class NativeOptimizer:
                     continue
 
             arr = load_grey(Path(out_path))
-            metrics = analyse(arr)
+            metrics = analyse_all(arr)
             score = composite_score(metrics)
             self.baseline_metrics[name] = metrics
             self.baseline_scores[name] = score
@@ -328,37 +209,38 @@ class NativeOptimizer:
         trial_dir = self.work_dir / f"trial_{trial.number}"
         trial_dir.mkdir(exist_ok=True)
 
-        scores = []
+        # Build work items for parallel execution
+        work_items = []
         for raw_path in self.raw_files:
             name = raw_path.stem
             if name not in self.baseline_scores:
                 continue
-
             out_path = str(trial_dir / f"{name}_native.jpg")
-            ok = run_raw_mono(self.binary, str(raw_path), out_path,
-                              "native", extra)
-            if not ok:
-                return float("-inf")
+            work_items.append((name, str(raw_path), out_path))
 
-            arr = load_grey(Path(out_path))
-            metrics = analyse(arr)
-            score = composite_score(metrics)
-            scores.append(score)
-
-            # Report intermediate (per-image) for pruning
-            trial.report(score, len(scores) - 1)
-            if trial.should_prune():
-                raise optuna.TrialPruned()
-
-        if not scores:
+        if not work_items:
             return float("-inf")
+
+        # Run all images in parallel
+        scores = []
+        workers = min(len(work_items), os.cpu_count() or 1)
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = {
+                name: pool.submit(_trial_image_worker, self.binary,
+                                  raw_path, out_path, "native", extra)
+                for name, raw_path, out_path in work_items
+            }
+            for name, fut in futures.items():
+                metrics = fut.result()
+                if metrics is None:
+                    shutil.rmtree(trial_dir, ignore_errors=True)
+                    return float("-inf")
+                scores.append(composite_score(metrics))
 
         avg_score = sum(scores) / len(scores)
 
         # Clean up trial outputs to save disk
-        for f in trial_dir.iterdir():
-            f.unlink()
-        trial_dir.rmdir()
+        shutil.rmtree(trial_dir, ignore_errors=True)
 
         return avg_score
 
@@ -374,8 +256,6 @@ def main():
                         help="Number of Optuna trials (default: 100)")
     parser.add_argument("--raw-dir", type=str, default=None,
                         help="Directory containing test RAW files")
-    parser.add_argument("--jobs", type=int, default=1,
-                        help="Parallel jobs (default: 1)")
     parser.add_argument("--study-name", type=str, default="native_demosaic",
                         help="Optuna study name")
     args = parser.parse_args()
@@ -429,7 +309,7 @@ def main():
     print(f"\nStarting optimisation ({args.n_trials} trials)...")
     print(f"Study stored at: {db_path}\n")
 
-    study.optimize(optimizer, n_trials=args.n_trials, n_jobs=args.jobs)
+    study.optimize(optimizer, n_trials=args.n_trials, n_jobs=1)
 
     # Report results
     print("\n" + "=" * 70)

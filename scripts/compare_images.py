@@ -6,6 +6,7 @@ Analyses a set of images for:
   - Noise in flat regions (local variance in 8x8 blocks)
   - Sharpness / edge acutance (gradient percentiles)
   - Frequency spectrum breakdown (LF / MF / HF power)
+  - Zipper artifact detection (perpendicular extrema at edges)
 
 Accepts any image format supported by Pillow (PNG, JPG, TIFF, etc.).
 
@@ -38,134 +39,19 @@ os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 import numpy as np
-from PIL import Image, ImageOps
+
+from image_metrics import (
+    analyse_checkerboard,
+    analyse_edges,
+    analyse_noise,
+    analyse_sharpness,
+    analyse_spectrum,
+    analyse_zipper,
+    load_grey,
+    sobel_magnitude,
+)
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tiff", ".tif"}
-
-
-def load_grey(path: Path, crop=None) -> np.ndarray:
-    img = ImageOps.exif_transpose(Image.open(path)).convert("L")
-    if crop:
-        x, y, w, h = crop
-        img = img.crop((x, y, x + w, y + h))
-    return np.array(img, dtype=np.float64)
-
-
-def checkerboard_mask(rows: int, cols: int) -> np.ndarray:
-    cb = np.ones((rows, cols))
-    cb[0::2, 1::2] = -1
-    cb[1::2, 0::2] = -1
-    return cb
-
-
-def analyse_checkerboard(arr: np.ndarray) -> dict:
-    rows, cols = arr.shape
-    cb = checkerboard_mask(rows, cols)
-
-    cb_energy = np.abs(np.mean(arr * cb))
-    img_energy = np.mean(np.abs(arr - arr.mean()))
-    cb_ratio = cb_energy / (img_energy + 1e-10)
-
-    # Local high-frequency: pixel minus average of 4-neighbours
-    inner = arr[1:-1, 1:-1]
-    neighbours = (
-        arr[:-2, 1:-1] + arr[2:, 1:-1] + arr[1:-1, :-2] + arr[1:-1, 2:]
-    ) / 4.0
-    local_diff = inner - neighbours
-
-    r2, c2 = local_diff.shape
-    cb2 = checkerboard_mask(r2, c2)
-    cb_local = np.mean(local_diff * cb2)
-    rms_local = np.sqrt(np.mean(local_diff**2))
-
-    return {
-        "global_cb_corr": cb_energy,
-        "global_cb_ratio": cb_ratio,
-        "hf_rms": rms_local,
-        "cb_component": cb_local,
-        "cb_fraction_of_hf": abs(cb_local) / (rms_local + 1e-10),
-    }
-
-
-def analyse_noise(arr: np.ndarray, block_size: int = 8, n_blocks: int = 20) -> dict:
-    bh = bw = block_size
-    rows, cols = arr.shape
-    # Trim to exact multiples of block_size, reshape into (N, bh, bw) blocks
-    nr, nc = rows // bh, cols // bw
-    blocks = (arr[:nr * bh, :nc * bw]
-              .reshape(nr, bh, nc, bw)
-              .transpose(0, 2, 1, 3)
-              .reshape(-1, bh, bw))
-    block_vars = blocks.var(axis=(1, 2))
-    block_means = blocks.mean(axis=(1, 2))
-    # Select the n_blocks flattest (lowest variance)
-    idx = np.argpartition(block_vars, n_blocks)[:n_blocks]
-    return {
-        "flat_noise_std": np.sqrt(block_vars[idx]).mean(),
-        "flat_mean_lum": block_means[idx].mean(),
-    }
-
-
-def sobel_magnitude(arr: np.ndarray) -> np.ndarray:
-    gx = np.zeros_like(arr)
-    gx[:, 1:-1] = -arr[:, :-2] + arr[:, 2:]
-    gy = np.zeros_like(arr)
-    gy[1:-1, :] = -arr[:-2, :] + arr[2:, :]
-    return np.sqrt(gx**2 + gy**2)
-
-
-def analyse_sharpness(arr: np.ndarray) -> dict:
-    grad = sobel_magnitude(arr)
-    return {
-        "mean_gradient": grad.mean(),
-        "p90_gradient": np.percentile(grad, 90),
-        "p99_gradient": np.percentile(grad, 99),
-    }
-
-
-def analyse_spectrum(arr: np.ndarray) -> dict:
-    rows, cols = arr.shape
-    fft = np.fft.fft2(arr - arr.mean())
-    power = np.abs(fft) ** 2
-    total = power.sum()
-
-    freq_r = np.fft.fftfreq(rows)
-    freq_c = np.fft.fftfreq(cols)
-    FR, FC = np.meshgrid(freq_r, freq_c, indexing="ij")
-    freq_mag = np.sqrt(FR**2 + FC**2)
-
-    lf = power[freq_mag <= 0.1].sum()
-    mf = power[(freq_mag > 0.1) & (freq_mag <= 0.35)].sum()
-    hf = power[freq_mag > 0.35].sum()
-
-    nr, nc = rows // 2, cols // 2
-    m = 3
-    nyquist = power[nr - m : nr + m + 1, nc - m : nc + m + 1].sum()
-
-    return {
-        "lf_pct": lf / total * 100,
-        "mf_pct": mf / total * 100,
-        "hf_pct": hf / total * 100,
-        "nyquist_pct": nyquist / total * 100,
-    }
-
-
-def analyse_edges(arr: np.ndarray, edge_mask: np.ndarray) -> dict:
-    inner = arr[1:-1, 1:-1]
-    neighbours = (
-        arr[:-2, 1:-1] + arr[2:, 1:-1] + arr[1:-1, :-2] + arr[1:-1, 2:]
-    ) / 4.0
-    local_diff = inner - neighbours
-    edge_inner = edge_mask[1:-1, 1:-1]
-
-    r2, c2 = local_diff.shape
-    cb2 = checkerboard_mask(r2, c2)
-
-    return {
-        "hf_rms_edges": np.sqrt(np.mean(local_diff[edge_inner] ** 2)),
-        "hf_rms_flat": np.sqrt(np.mean(local_diff[~edge_inner] ** 2)),
-        "cb_at_edges": np.mean((local_diff * cb2)[edge_inner]),
-    }
 
 
 def print_table(headers: list, rows: list):
@@ -230,16 +116,26 @@ def _analyse_worker(img_desc, edge_desc):
 
     timings = {}
     m = {}
+
+    # Compute gradient once, reuse for sharpness and zipper
+    t0 = _time.monotonic()
+    grad = sobel_magnitude(arr)
+    grad_time = _time.monotonic() - t0
+
     for name, fn in [
         ("checkerboard", lambda: analyse_checkerboard(arr)),
         ("noise", lambda: analyse_noise(arr)),
-        ("sharpness", lambda: analyse_sharpness(arr)),
+        ("sharpness", lambda: analyse_sharpness(arr, grad=grad)),
         ("spectrum", lambda: analyse_spectrum(arr)),
         ("edges", lambda: analyse_edges(arr, edge_mask)),
+        ("zipper", lambda: analyse_zipper(arr, grad)),
     ]:
         t0 = _time.monotonic()
         m.update(fn())
         timings[name] = _time.monotonic() - t0
+
+    # Include grad computation time in sharpness timing
+    timings["sharpness"] += grad_time
 
     shm_img.close()
     shm_edge.close()
@@ -327,13 +223,13 @@ def main():
 
     # Print per-function timings
     print("=== Per-image analysis timings (seconds) ===\n")
-    timing_headers = ["image", "checkerboard", "noise", "sharpness", "spectrum", "edges", "total"]
+    timing_keys = ["checkerboard", "noise", "sharpness", "spectrum", "edges", "zipper"]
+    timing_headers = ["image"] + timing_keys + ["total"]
     timing_rows = []
     for name in names:
         t = all_metrics[name].pop("_timings")
         total = sum(t.values())
-        timing_rows.append([name] + [f"{t[k]:.2f}" for k in
-            ["checkerboard", "noise", "sharpness", "spectrum", "edges"]] + [f"{total:.2f}"])
+        timing_rows.append([name] + [f"{t[k]:.2f}" for k in timing_keys] + [f"{total:.2f}"])
     print_table(timing_headers, timing_rows)
     print()
 
@@ -417,6 +313,19 @@ def main():
             f"{r['hf_rms_edges']:.3f}",
             f"{r['hf_rms_flat']:.3f}",
             f"{r['cb_at_edges']:.4f}",
+        ])
+    print_table(headers, rows)
+
+    # --- Zipper artifact detection ---
+    print(f"\n=== Zipper artifact detection ===\n")
+    headers = ["image", "zipper_frac", "zipper_rms"]
+    rows = []
+    for name in names:
+        r = all_metrics[name]
+        rows.append([
+            name,
+            f"{r['zipper_frac']:.4f}",
+            f"{r['zipper_rms']:.2f}",
         ])
     print_table(headers, rows)
 
