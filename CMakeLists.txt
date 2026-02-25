@@ -493,6 +493,9 @@ target_include_directories(test_native_demosaic PRIVATE
 target_link_libraries(test_native_demosaic PRIVATE
     PkgConfig::LIBRAW
 )
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_native_demosaic PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 if(TEST_RAW_FILE)
     target_compile_definitions(test_native_demosaic PRIVATE

@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace raw_mono {
 namespace detail {
 
@@ -23,6 +27,7 @@ void notch_filter_3tap(const float* src, float* dst, float* tmp,
                        int width, int height)
 {
     // Horizontal pass: src → tmp
+    #pragma omp parallel for schedule(static)
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             int xl = (x > 0) ? x - 1 : 1;                // mirror at border
@@ -33,6 +38,7 @@ void notch_filter_3tap(const float* src, float* dst, float* tmp,
         }
     }
     // Vertical pass: tmp → dst
+    #pragma omp parallel for schedule(static)
     for (int y = 0; y < height; ++y) {
         int ya = (y > 0) ? y - 1 : 1;
         int yb = (y < height - 1) ? y + 1 : height - 2;
@@ -98,6 +104,7 @@ void compute_alpha_map(const ProcessingBuffer& buf,
     const int height = buf.height;
 
     // Process in 2×2 cells
+    #pragma omp parallel for schedule(static)
     for (int r0 = 0; r0 < height - 1; r0 += 2) {
         for (int c0 = 0; c0 < width - 1; c0 += 2) {
             // Read the 4 pixels in this 2×2 cell

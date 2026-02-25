@@ -6,6 +6,10 @@
 #include <cmath>
 #include <vector>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace raw_mono {
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -259,6 +263,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         std::vector<float> H_osc(N, 0.0f);
         std::vector<float> V_osc(N, 0.0f);
 
+        #pragma omp parallel for schedule(static)
         for (int r = 3; r < H - 3; ++r) {
             for (int c = 3; c < W - 3; ++c) {
                 float h = cfa[idx(r, c-3, W)] - cfa[idx(r, c-1, W)]
@@ -276,6 +281,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         }
 
         // Aggregate and normalise → VH_Dir_raw (stored in VH_Dir)
+        #pragma omp parallel for schedule(static)
         for (int r = BORDER; r < H - BORDER; ++r) {
             for (int c = BORDER; c < W - BORDER; ++c) {
                 float h_stat = std::max(sqr(eps),
@@ -290,6 +296,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         std::fill(H_osc.begin(), H_osc.end(), 0.0f);
         std::fill(V_osc.begin(), V_osc.end(), 0.0f);
 
+        #pragma omp parallel for schedule(static)
         for (int r = 3; r < H - 3; ++r) {
             for (int c = 3; c < W - 3; ++c) {
                 float p = px(cfa, r-3, c-3, W, H) - px(cfa, r-1, c-1, W, H)
@@ -307,6 +314,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         }
 
         // Aggregate: P along Q diagonal, Q along P diagonal
+        #pragma omp parallel for schedule(static)
         for (int r = BORDER; r < H - BORDER; ++r) {
             for (int c = BORDER; c < W - BORDER; ++c) {
                 float p_stat = std::max(sqr(eps),
@@ -321,6 +329,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // Neighbourhood refinement for VH_Dir
     {
         std::vector<float> raw(VH_Dir);
+        #pragma omp parallel for schedule(static)
         for (int r = BORDER; r < H - BORDER; ++r) {
             for (int c = BORDER; c < W - BORDER; ++c) {
                 float central = raw[idx(r, c, W)];
@@ -335,6 +344,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // Neighbourhood refinement for PQ_Dir
     {
         std::vector<float> raw(PQ_Dir);
+        #pragma omp parallel for schedule(static)
         for (int r = BORDER; r < H - BORDER; ++r) {
             for (int c = BORDER; c < W - BORDER; ++c) {
                 float central = raw[idx(r, c, W)];
@@ -354,6 +364,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     const float lpf_card = 0.5f * params.lpf_spread;
     const float lpf_diag = 0.25f * params.lpf_spread;
     std::vector<float> LPF(N);
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             float v = cfa[idx(r, c, W)];
@@ -371,12 +382,14 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     std::vector<float> hcd(N, 0.0f);
 
     // Fill green sites directly
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r)
         for (int c = 0; c < W; ++c)
             if (is_green(buf.cfa_color(r, c)))
                 G_est[idx(r, c, W)] = cfa[idx(r, c, W)];
 
     // Pass 1: Compute V_est and H_est at all R/B sites → store as vcd/hcd
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             if (is_green(buf.cfa_color(r, c))) continue;
@@ -442,6 +455,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // Also build dir_map: 0=V chosen, 1=H chosen at R/B sites (for median pre-filter)
     std::vector<uint8_t> dir_map(N, 0);
 
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             if (is_green(buf.cfa_color(r, c))) continue;
@@ -518,6 +532,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     std::vector<float> dGB(N, 0.0f);
 
     // 3a: Compute known colour differences at R and B sites
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             int ch = buf.cfa_color(r, c);
@@ -535,6 +550,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     // 3b-3c: Interpolate dGR to non-R sites and dGB to non-B sites.
     // All reads are from original grid sites (R for dGR, B for dGB),
     // so there are no ordering dependencies — single pass is correct.
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             int ch = buf.cfa_color(r, c);
@@ -744,6 +760,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     for (int refine_iter = 0; refine_iter < params.refine_iters; ++refine_iter) {
 
     // Step 1: Refine G_est at R/B sites
+    #pragma omp parallel for schedule(static)
     for (int r = BORDER; r < H - BORDER; ++r) {
         for (int c = BORDER; c < W - BORDER; ++c) {
             int ch = buf.cfa_color(r, c);
@@ -757,6 +774,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     }
 
     // Step 2: Recompute known colour differences with refined G_est
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             int ch = buf.cfa_color(r, c);
@@ -769,6 +787,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     }
 
     // Step 3: Re-interpolate dGR/dGB to non-source sites
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             int ch = buf.cfa_color(r, c);
@@ -981,6 +1000,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
 
     std::vector<float> diff(N);
 
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             size_t i = idx(r, c, W);
@@ -997,12 +1017,14 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
         if (params.notch_strength < 1.0f) {
             float s = params.notch_strength;
+            #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < N; ++i)
                 diff[i] = s * diff[i] + (1.0f - s) * diff_raw[i];
         }
     }
 
     // 4c: Blend — apply Nyquist refinement to alpha, then combine
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             size_t i = idx(r, c, W);
@@ -1038,6 +1060,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         for (int it = 0; it < iters; ++it) {
             const std::vector<float> L_src(out.data);  // fresh read-only copy each iteration
 
+            #pragma omp parallel for schedule(static)
             for (int r = 2; r < H - 2; ++r) {
                 for (int c = 2; c < W - 2; ++c) {
                     size_t i = idx(r, c, W);

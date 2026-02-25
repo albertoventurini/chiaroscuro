@@ -77,7 +77,10 @@ static void test_neutral_close_to_direct()
     // All channels equal → alpha=0 → output = direct readout (cfa[r,c])
     auto buf = make_uniform_buf(32, 500.0f, 500.0f, 500.0f, 500.0f);
 
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    // Disable xtalk: synthetic uniform data has no spectral crosstalk to correct
+    raw_mono::NativeDemosaicParams params;
+    params.xtalk_correct = false;
+    auto result = raw_mono::bayer_to_mono_native(buf, params);
 
     for (size_t i = 0; i < result.data.size(); ++i)
         ASSERT(std::fabs(result.data[i] - 500.0f) < 2.0f);
@@ -126,7 +129,9 @@ static void test_small_image()
     // 12x12: everything is within BORDER=5 → all border fallback
     auto buf = make_uniform_buf(12, 500.0f, 500.0f, 500.0f, 500.0f);
 
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    raw_mono::NativeDemosaicParams params;
+    params.xtalk_correct = false;
+    auto result = raw_mono::bayer_to_mono_native(buf, params);
 
     ASSERT(result.width == 12);
     ASSERT(result.height == 12);
@@ -179,7 +184,9 @@ static void test_green_channel_passthrough()
     // All channels equal → truly neutral → alpha=0.
     auto buf = make_uniform_buf(32, 700.0f, 700.0f, 700.0f, 700.0f);
 
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    raw_mono::NativeDemosaicParams params;
+    params.xtalk_correct = false;
+    auto result = raw_mono::bayer_to_mono_native(buf, params);
 
     // Check green sites in the interior
     for (int r = 6; r < 26; ++r)
@@ -206,8 +213,11 @@ static void test_luminance_formula()
     // For R=1200, G=600, B=300: expected ≈ (1200+600+300)/3 = 700
     auto buf = make_uniform_buf(64, 1200.0f, 600.0f, 300.0f, 600.0f);
 
-    // Force high alpha thresholds to ensure full correction
+    // Force equal luminance weights and high alpha for full correction
     raw_mono::NativeDemosaicParams params;
+    params.xtalk_correct = false;
+    params.lum_weight_r = 1.0f / 3.0f;  // equal weighting: L = (R+G+B)/3
+    params.lum_weight_b = 1.0f / 3.0f;
     params.lo_threshold = 0.001f;  // very low → nearly everything is "coloured"
     params.hi_threshold = 0.002f;
 
