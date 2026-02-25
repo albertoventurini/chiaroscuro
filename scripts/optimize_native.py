@@ -258,6 +258,12 @@ def main():
                         help="Directory containing test RAW files")
     parser.add_argument("--study-name", type=str, default="native_demosaic",
                         help="Optuna study name")
+    parser.add_argument("--sampler", type=str, default="tpe",
+                        choices=["tpe", "cmaes"],
+                        help="Sampler: tpe (default) or cmaes")
+    parser.add_argument("--n-startup-trials", type=int, default=None,
+                        help="Random trials before sampler kicks in "
+                             "(default: 10 for tpe, 5*n_params for cmaes)")
     args = parser.parse_args()
 
     # Find raw-mono binary
@@ -292,6 +298,22 @@ def main():
     work_dir = tempfile.mkdtemp(prefix="optuna_native_")
     print(f"Work directory: {work_dir}")
 
+    # Set up sampler
+    n_params = 18  # number of suggested parameters in __call__
+    if args.sampler == "cmaes":
+        n_startup = args.n_startup_trials if args.n_startup_trials is not None else 5 * n_params
+        sampler = optuna.samplers.CmaEsSampler(
+            n_startup_trials=n_startup,
+            warn_independent_sampling=False,  # categorical/int params fall back to random
+        )
+        pruner = optuna.pruners.NopPruner()  # CMA-ES doesn't support pruning
+        print(f"Sampler: CMA-ES (n_startup_trials={n_startup})")
+    else:
+        n_startup = args.n_startup_trials if args.n_startup_trials is not None else 10
+        sampler = optuna.samplers.TPESampler(n_startup_trials=n_startup)
+        pruner = optuna.pruners.MedianPruner(n_warmup_steps=1)
+        print(f"Sampler: TPE (n_startup_trials={n_startup})")
+
     # Set up Optuna study with SQLite storage for resume
     db_path = Path(__file__).resolve().parent / "optuna_study.db"
     storage = f"sqlite:///{db_path}"
@@ -300,7 +322,8 @@ def main():
         storage=storage,
         direction="maximize",
         load_if_exists=True,
-        pruner=optuna.pruners.MedianPruner(n_warmup_steps=1),
+        sampler=sampler,
+        pruner=pruner,
     )
 
     optimizer = NativeOptimizer(binary, raw_files, work_dir)
