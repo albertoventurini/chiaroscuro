@@ -52,6 +52,9 @@ struct NativeDemosaicParams {
     float lum_weight_r      = 0.1095f; // luminance R weight (green implicit: 1-R-B)
     float lum_weight_b      = 0.0310f; // luminance B weight
     float notch_strength    = 1.0f;    // notch filter blend: 0=off, 1=full filter
+    float zipper_strength   = 1.0f;    // zipper correction: 0=off, 1=full correction
+    float zipper_threshold  = 0.01f;   // edge gradient threshold (fraction of white_level)
+    int   zipper_iters      = 1;       // zipper correction iterations (1-5, each halves residual)
     const NoiseAwareParams* noise_aware = nullptr;  // noise-adaptive alpha + weights
 
     // Phase 5: Nyquist refinement (optional)

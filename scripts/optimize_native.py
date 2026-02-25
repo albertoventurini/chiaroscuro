@@ -83,6 +83,60 @@ def analyse(arr: np.ndarray) -> dict:
     cb_at_edges = float(np.mean((local_diff * cb2)[edge_inner])) if edge_inner.any() else 0.0
     hf_rms_edges = float(np.sqrt(np.mean(local_diff[edge_inner] ** 2))) if edge_inner.any() else 0.0
 
+    # Zipper metric: perpendicular extremum fraction & amplitude at edges
+    # At a zipper edge, pixels alternate min/max perpendicular to the edge.
+    # At a clean edge, the perpendicular profile is monotonic (few extrema).
+    zipper_frac = 0.0
+    zipper_rms = 0.0
+    # Work on interior (2:-2) so we have ±1 neighbours for extremum check
+    interior = arr[2:-2, 2:-2]
+    gx_full = np.zeros_like(arr)
+    gy_full = np.zeros_like(arr)
+    gx_full[:, 1:-1] = -arr[:, :-2] + arr[:, 2:]
+    gy_full[1:-1, :] = -arr[:-2, :] + arr[2:, :]
+    gx_int = gx_full[2:-2, 2:-2]
+    gy_int = gy_full[2:-2, 2:-2]
+    grad_int = grad[2:-2, 2:-2]
+    edge_int = grad_int > np.percentile(grad, 90)
+
+    if edge_int.any():
+        agx = np.abs(gx_int)
+        agy = np.abs(gy_int)
+
+        # Vertical edges (|gx| > |gy|): check vertical extremum
+        v_edge = edge_int & (agx > agy)
+        # Horizontal edges (|gy| > |gx|): check horizontal extremum
+        h_edge = edge_int & (agy > agx)
+
+        # Perpendicular deviations
+        N = arr[1:-3, 2:-2]  # north of interior
+        S = arr[3:-1, 2:-2]  # south of interior
+        W = arr[2:-2, 1:-3]  # west of interior
+        E = arr[2:-2, 3:-1]  # east of interior
+
+        # Vertical extremum: (c-n)*(c-s) > 0
+        v_ext = v_edge & ((interior - N) * (interior - S) > 0)
+        # Horizontal extremum: (c-w)*(c-e) > 0
+        h_ext = h_edge & ((interior - W) * (interior - E) > 0)
+
+        all_edge_count = int(v_edge.sum() + h_edge.sum())
+        ext_count = int(v_ext.sum() + h_ext.sum())
+
+        if all_edge_count > 0:
+            zipper_frac = ext_count / all_edge_count
+
+            # RMS amplitude of the extremum deviations
+            devs = []
+            if v_ext.any():
+                v_dev = interior[v_ext] - 0.5 * (N[v_ext] + S[v_ext])
+                devs.append(v_dev)
+            if h_ext.any():
+                h_dev = interior[h_ext] - 0.5 * (W[h_ext] + E[h_ext])
+                devs.append(h_dev)
+            if devs:
+                all_devs = np.concatenate(devs)
+                zipper_rms = float(np.sqrt(np.mean(all_devs ** 2)))
+
     # Noise (flattest blocks)
     block_size = 8
     variances = []
@@ -112,6 +166,8 @@ def analyse(arr: np.ndarray) -> dict:
         "cb_at_edges": cb_at_edges,
         "flat_noise_std": flat_noise_std,
         "nyquist_pct": nyquist_pct,
+        "zipper_frac": zipper_frac,
+        "zipper_rms": zipper_rms,
     }
 
 
@@ -124,6 +180,7 @@ def composite_score(metrics: dict) -> float:
         - 2.5 * abs(metrics["cb_at_edges"])
         - 2.0 * metrics["flat_noise_std"]
         - 100.0 * metrics["nyquist_pct"]
+        - 5.0 * metrics["zipper_rms"]
     )
 
 
@@ -210,7 +267,8 @@ class NativeOptimizer:
             print(f"  {name}: score={score:.2f}  "
                   f"(p90={metrics['p90_gradient']:.2f}, "
                   f"cb={metrics['cb_fraction_of_hf']:.4f}, "
-                  f"nyq={metrics['nyquist_pct']:.6f})")
+                  f"nyq={metrics['nyquist_pct']:.6f}, "
+                  f"zip={metrics['zipper_frac']:.3f}/{metrics['zipper_rms']:.2f})")
 
         if not self.baseline_scores:
             print("Error: no baselines generated", file=sys.stderr)
@@ -235,6 +293,9 @@ class NativeOptimizer:
         edge_gamma = trial.suggest_float("edge_gamma", 0.3, 2.5)
         nyquist_thresh = trial.suggest_float("nyquist_thresh", 0.1, 1.5)
         lpf_spread = trial.suggest_float("lpf_spread", 0.2, 2.0)
+        zipper_strength = trial.suggest_float("zipper_strength", 0.0, 1.0)
+        zipper_threshold = trial.suggest_float("zipper_threshold", 0.001, 0.05)
+        zipper_iters = trial.suggest_int("zipper_iters", 1, 3)
 
         # Ensure R+B < 1.0
         if lum_weight_r + lum_weight_b >= 0.99:
@@ -255,6 +316,9 @@ class NativeOptimizer:
             "--edge-gamma", f"{edge_gamma:.4f}",
             "--nyquist-thresh", f"{nyquist_thresh:.4f}",
             "--lpf-spread", f"{lpf_spread:.4f}",
+            "--zipper-strength", f"{zipper_strength:.4f}",
+            "--zipper-threshold", f"{zipper_threshold:.4f}",
+            "--zipper-iters", str(zipper_iters),
         ]
         if xtalk_correct:
             extra.append("--xtalk-correct")
@@ -407,6 +471,9 @@ def main():
         f"--edge-gamma {p['edge_gamma']:.4f}",
         f"--nyquist-thresh {p['nyquist_thresh']:.4f}",
         f"--lpf-spread {p['lpf_spread']:.4f}",
+        f"--zipper-strength {p['zipper_strength']:.4f}",
+        f"--zipper-threshold {p['zipper_threshold']:.4f}",
+        f"--zipper-iters {p['zipper_iters']}",
     ]
     if p["xtalk_correct"]:
         flags.append("--xtalk-correct")

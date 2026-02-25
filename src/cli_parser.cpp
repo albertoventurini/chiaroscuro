@@ -126,6 +126,9 @@ static void print_help(const char* prog)
 "                               >1=sharper, <1=smoother)\n"
 "  --nyquist-thresh <f>         Nyquist detection threshold 0-2 (default: 0.5)\n"
 "  --lpf-spread <f>             LPF kernel spread 0-3 (default: 1.0)\n"
+"  --zipper-strength <f>        Zipper correction 0-1 (default: 1.0, native mode)\n"
+"  --zipper-threshold <f>       Zipper edge threshold 0-0.1 (default: 0.01)\n"
+"  --zipper-iters <N>           Zipper correction iterations 1-5 (default: 1)\n"
 "  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
 "  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
 "  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
@@ -671,6 +674,40 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.native_params.lpf_spread < 0.0f
                            || opts.native_params.lpf_spread > 3.0f) {
                 std::fprintf(stderr, "Error: --lpf-spread must be 0.0-3.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--zipper-strength") {
+            const char* val = next_arg(argc, argv, i, "--zipper-strength");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.zipper_strength = std::strtof(val, &end);
+            if (end == val || opts.native_params.zipper_strength < 0.0f
+                           || opts.native_params.zipper_strength > 1.0f) {
+                std::fprintf(stderr, "Error: --zipper-strength must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--zipper-threshold") {
+            const char* val = next_arg(argc, argv, i, "--zipper-threshold");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.zipper_threshold = std::strtof(val, &end);
+            if (end == val || opts.native_params.zipper_threshold < 0.0f
+                           || opts.native_params.zipper_threshold > 0.1f) {
+                std::fprintf(stderr, "Error: --zipper-threshold must be 0.0-0.1.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--zipper-iters") {
+            const char* val = next_arg(argc, argv, i, "--zipper-iters");
+            if (!val) return false;
+            opts.native_params.zipper_iters = std::atoi(val);
+            if (opts.native_params.zipper_iters < 1 || opts.native_params.zipper_iters > 5) {
+                std::fprintf(stderr, "Error: --zipper-iters must be 1-5.\n");
                 return false;
             }
             continue;

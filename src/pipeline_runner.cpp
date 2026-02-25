@@ -543,11 +543,15 @@ int run_pipeline(const Options& opts)
                         np.nyquist_refine ? ", nyquist" : "",
                         np.xtalk_correct ? ", xtalk-correct" : "");
             std::printf("              cd_sharp=%.2f, edge_gamma=%.2f,"
-                        " lpf_spread=%.2f, nyq_thresh=%.2f\n",
+                        " lpf_spread=%.2f, nyq_thresh=%.2f,"
+                        " zipper=%.2f/%.4f/%d\n",
                         np.cd_sharpness,
                         np.edge_gamma,
                         np.lpf_spread,
-                        np.nyquist_thresh);
+                        np.nyquist_thresh,
+                        np.zipper_strength,
+                        np.zipper_threshold,
+                        np.zipper_iters);
         }
     } else if (opts.fusion == Options::FusionMode::adaptive) {
         auto ap = opts.adaptive_params;

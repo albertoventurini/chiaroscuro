@@ -1022,6 +1022,60 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         }
     }
 
+    // ═══════════════════════════════════════════════════════════════════
+    // Phase 4d: Zipper correction (post-blend)
+    // ═══════════════════════════════════════════════════════════════════
+    // Suppress sawtooth/zipper along high-contrast edges caused by
+    // inconsistent H/V direction selection in Phase 2.  Operates on the
+    // final blended image so the correction isn't diluted by the alpha
+    // blend.  Uses a 1-2-1 lowpass along the minor axis of detected
+    // edges — this dampens alternation while preserving monotonic
+    // gradients and step edges.
+    if (params.zipper_strength > 0.0f && params.zipper_iters > 0) {
+        const float z_thr = params.zipper_threshold * buf.white_level;
+        const int iters = std::clamp(params.zipper_iters, 1, 5);
+
+        for (int it = 0; it < iters; ++it) {
+            const std::vector<float> L_src(out.data);  // fresh read-only copy each iteration
+
+            for (int r = 2; r < H - 2; ++r) {
+                for (int c = 2; c < W - 2; ++c) {
+                    size_t i = idx(r, c, W);
+                    float Lc = L_src[i];
+                    float Ln = L_src[idx(r-1, c, W)];
+                    float Ls = L_src[idx(r+1, c, W)];
+                    float Lw = L_src[idx(r, c-1, W)];
+                    float Le = L_src[idx(r, c+1, W)];
+
+                    float gx = std::abs(Le - Lw);
+                    float gy = std::abs(Ls - Ln);
+
+                    float smoothed = Lc;
+                    bool do_correct = false;
+
+                    if (gx > z_thr && gx > gy) {
+                        // Vertical edge: check vertical extremum (sawtooth along rows)
+                        if ((Lc - Ln) * (Lc - Ls) > 0.0f) {
+                            smoothed = 0.25f * Ln + 0.5f * Lc + 0.25f * Ls;
+                            do_correct = true;
+                        }
+                    } else if (gy > z_thr && gy > gx) {
+                        // Horizontal edge: check horizontal extremum
+                        if ((Lc - Lw) * (Lc - Le) > 0.0f) {
+                            smoothed = 0.25f * Lw + 0.5f * Lc + 0.25f * Le;
+                            do_correct = true;
+                        }
+                    }
+
+                    if (do_correct) {
+                        float L_new = Lc + params.zipper_strength * (smoothed - Lc);
+                        out.data[i] = std::clamp(L_new, 0.0f, buf.white_level);
+                    }
+                }
+            }
+        }
+    }
+
     return out;
 }
 
