@@ -180,7 +180,7 @@ def composite_score(metrics: dict) -> float:
         - 2.5 * abs(metrics["cb_at_edges"])
         - 2.0 * metrics["flat_noise_std"]
         - 100.0 * metrics["nyquist_pct"]
-        - 5.0 * metrics["zipper_rms"]
+        - 1.0 * metrics["zipper_rms"]
     )
 
 
