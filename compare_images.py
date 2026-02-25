@@ -24,8 +24,18 @@ Usage:
 
 import argparse
 import json
+import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import shared_memory
 from pathlib import Path
+
+# Restrict NumPy/BLAS internal threading — must be set before numpy import
+# so that worker subprocesses (forked from this process) inherit single-threaded
+# BLAS.  This lets our inter-image parallelism use the cores instead.
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -80,17 +90,19 @@ def analyse_checkerboard(arr: np.ndarray) -> dict:
 def analyse_noise(arr: np.ndarray, block_size: int = 8, n_blocks: int = 20) -> dict:
     bh = bw = block_size
     rows, cols = arr.shape
-    variances = []
-    for r in range(0, rows - bh, bh):
-        for c in range(0, cols - bw, bw):
-            block = arr[r : r + bh, c : c + bw]
-            variances.append((np.var(block), r, c, np.mean(block)))
-    variances.sort()
-    flat_blocks = variances[:n_blocks]
-    noise_values = [np.std(arr[r : r + bh, c : c + bw]) for _, r, c, _ in flat_blocks]
+    # Trim to exact multiples of block_size, reshape into (N, bh, bw) blocks
+    nr, nc = rows // bh, cols // bw
+    blocks = (arr[:nr * bh, :nc * bw]
+              .reshape(nr, bh, nc, bw)
+              .transpose(0, 2, 1, 3)
+              .reshape(-1, bh, bw))
+    block_vars = blocks.var(axis=(1, 2))
+    block_means = blocks.mean(axis=(1, 2))
+    # Select the n_blocks flattest (lowest variance)
+    idx = np.argpartition(block_vars, n_blocks)[:n_blocks]
     return {
-        "flat_noise_std": np.mean(noise_values),
-        "flat_mean_lum": np.mean([fb[3] for fb in flat_blocks]),
+        "flat_noise_std": np.sqrt(block_vars[idx]).mean(),
+        "flat_mean_lum": block_means[idx].mean(),
     }
 
 
@@ -191,6 +203,50 @@ def collect_images(inputs: list, extensions=IMAGE_EXTENSIONS):
     return results
 
 
+# ── Shared-memory helpers ────────────────────────────────────────────
+
+def _shm_put(arr: np.ndarray) -> tuple:
+    """Copy array into a new shared-memory block.  Returns (name, shape, dtype)."""
+    shm = shared_memory.SharedMemory(create=True, size=arr.nbytes)
+    buf = np.ndarray(arr.shape, dtype=arr.dtype, buffer=shm.buf)
+    buf[:] = arr
+    return (shm.name, arr.shape, arr.dtype.str)
+
+
+def _shm_get(desc: tuple) -> tuple:
+    """Attach to shared memory described by (name, shape, dtype).
+    Returns (numpy_array, shm_handle) — caller must NOT close/unlink."""
+    name, shape, dtype = desc
+    shm = shared_memory.SharedMemory(name=name, create=False)
+    arr = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
+    return arr, shm
+
+
+def _analyse_worker(img_desc, edge_desc):
+    """Worker: attach to shared arrays, analyse, return metrics dict."""
+    import time as _time
+    arr, shm_img = _shm_get(img_desc)
+    edge_mask, shm_edge = _shm_get(edge_desc)
+
+    timings = {}
+    m = {}
+    for name, fn in [
+        ("checkerboard", lambda: analyse_checkerboard(arr)),
+        ("noise", lambda: analyse_noise(arr)),
+        ("sharpness", lambda: analyse_sharpness(arr)),
+        ("spectrum", lambda: analyse_spectrum(arr)),
+        ("edges", lambda: analyse_edges(arr, edge_mask)),
+    ]:
+        t0 = _time.monotonic()
+        m.update(fn())
+        timings[name] = _time.monotonic() - t0
+
+    shm_img.close()
+    shm_edge.close()
+    m["_timings"] = timings
+    return m
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -241,20 +297,45 @@ def main():
 
     names = list(imgs.keys())
 
-    # Collect all metrics per image
+    # Compute edge mask from reference image
     ref = imgs[names[0]]
     ref_edges = sobel_magnitude(ref)
     edge_mask = ref_edges > np.percentile(ref_edges, 90)
 
-    all_metrics = {}
+    # Place arrays in shared memory (zero-copy for workers)
+    shm_blocks = []
+    img_descs = {}
     for name in names:
-        m = {}
-        m.update(analyse_checkerboard(imgs[name]))
-        m.update(analyse_noise(imgs[name]))
-        m.update(analyse_sharpness(imgs[name]))
-        m.update(analyse_spectrum(imgs[name]))
-        m.update(analyse_edges(imgs[name], edge_mask))
-        all_metrics[name] = m
+        desc = _shm_put(imgs[name])
+        img_descs[name] = desc
+        shm_blocks.append(desc[0])
+    edge_desc = _shm_put(edge_mask)
+    shm_blocks.append(edge_desc[0])
+
+    try:
+        workers = min(len(names), os.cpu_count() or 1)
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futures = {name: pool.submit(_analyse_worker, img_descs[name], edge_desc)
+                       for name in names}
+            all_metrics = {name: fut.result() for name, fut in futures.items()}
+    finally:
+        # Clean up shared memory
+        for shm_name in shm_blocks:
+            shm = shared_memory.SharedMemory(name=shm_name, create=False)
+            shm.close()
+            shm.unlink()
+
+    # Print per-function timings
+    print("=== Per-image analysis timings (seconds) ===\n")
+    timing_headers = ["image", "checkerboard", "noise", "sharpness", "spectrum", "edges", "total"]
+    timing_rows = []
+    for name in names:
+        t = all_metrics[name].pop("_timings")
+        total = sum(t.values())
+        timing_rows.append([name] + [f"{t[k]:.2f}" for k in
+            ["checkerboard", "noise", "sharpness", "spectrum", "edges"]] + [f"{total:.2f}"])
+    print_table(timing_headers, timing_rows)
+    print()
 
     if args.json:
         # Convert numpy types to plain Python for JSON serialisation
