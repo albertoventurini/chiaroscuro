@@ -144,15 +144,16 @@ static void test_flat_preset_endpoints()
 
 static void test_standard_higher_midtone_contrast_than_flat()
 {
-    auto img_flat = make_ramp(256, 1, 1.0f);
-    auto img_std  = make_ramp(256, 1, 1.0f);
+    auto img_flat = make_ramp(1024, 1, 1.0f);
+    auto img_std  = make_ramp(1024, 1, 1.0f);
 
     raw_mono::apply_tone_curve(img_flat, raw_mono::preset_flat.curve);
     raw_mono::apply_tone_curve(img_std,  raw_mono::preset_standard.curve);
 
-    // Midtone slope: difference around the middle of the ramp
-    float slope_flat = img_flat.data[160] - img_flat.data[96];
-    float slope_std  = img_std.data[160]  - img_std.data[96];
+    // Midtone slope around zone V (0.18): sample at ~0.10 and ~0.30
+    // indices 102 and 307 in a 1024-ramp
+    float slope_flat = img_flat.data[307] - img_flat.data[102];
+    float slope_std  = img_std.data[307]  - img_std.data[102];
     ASSERT(slope_std > slope_flat);
 }
 
@@ -162,8 +163,7 @@ static void test_high_contrast_crushed_shadows()
     auto img = make_ramp(256, 1, 1.0f);
     raw_mono::apply_tone_curve(img, raw_mono::preset_high_contrast.curve);
     // At 10% input (~index 25), output should be very low
-    // 5-point curve is smoother than 11-point, so threshold is slightly relaxed
-    ASSERT(img.data[25] < 0.20f);
+    ASSERT(img.data[25] < 0.15f);
 }
 
 // =========================================================================
