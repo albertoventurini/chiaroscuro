@@ -15,6 +15,12 @@ namespace raw_mono {
 //   curve:       ToneCurve with N control points (input, output)
 //   black_point: output black (0.0 = true black, >0 = lifted/faded)
 //   white_point: output white (1.0 = full white, <1 = subdued highlights)
+// Build a tone LUT from a ToneCurve using Fritsch-Carlson monotone cubic
+// Hermite interpolation. Populates lut[0..size-1].
+void build_tone_lut(float* lut, int size, const ToneCurve& curve,
+                    float black_point = 0.0f,
+                    float white_point = 1.0f);
+
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f);

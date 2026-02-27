@@ -16,9 +16,9 @@ namespace raw_mono {
 // Builds a 65536-entry LUT from N (input, output) control points.
 // Guarantees monotonicity using the Fritsch-Carlson method (1980).
 
-static void build_tone_lut(float* lut, int size,
-                            const float* xi, const float* yi, int n,
-                            float black_point, float white_point)
+void build_tone_lut(float* lut, int size,
+                    const float* xi, const float* yi, int n,
+                    float black_point, float white_point)
 {
     // Compute secants (delta_k = (y_{k+1} - y_k) / (x_{k+1} - x_k))
     float delta[ToneCurve::MAX_POINTS];  // n-1 intervals (MAX_POINTS > max n-1)
@@ -85,22 +85,25 @@ static void build_tone_lut(float* lut, int size,
     }
 }
 
+void build_tone_lut(float* lut, int size, const ToneCurve& curve,
+                    float black_point, float white_point)
+{
+    float xi[ToneCurve::MAX_POINTS], yi[ToneCurve::MAX_POINTS];
+    for (int i = 0; i < curve.num_points; ++i) {
+        xi[i] = curve.points[i].input;
+        yi[i] = curve.points[i].output;
+    }
+    build_tone_lut(lut, size, xi, yi, curve.num_points,
+                   black_point, white_point);
+}
+
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point, float white_point)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
 
-    // Unpack ToneCurve points into xi[], yi[] arrays
-    float xi[ToneCurve::MAX_POINTS], yi[ToneCurve::MAX_POINTS];
-    for (int i = 0; i < curve.num_points; ++i) {
-        xi[i] = curve.points[i].input;
-        yi[i] = curve.points[i].output;
-    }
-
-    build_tone_lut(lut.data(), LUT_SIZE,
-                   xi, yi, curve.num_points,
-                   black_point, white_point);
+    build_tone_lut(lut.data(), LUT_SIZE, curve, black_point, white_point);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 
@@ -194,15 +197,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
 
-    float xi[ToneCurve::MAX_POINTS], yi[ToneCurve::MAX_POINTS];
-    for (int i = 0; i < curve.num_points; ++i) {
-        xi[i] = curve.points[i].input;
-        yi[i] = curve.points[i].output;
-    }
-
-    build_tone_lut(lut.data(), LUT_SIZE,
-                   xi, yi, curve.num_points,
-                   black_point, white_point);
+    build_tone_lut(lut.data(), LUT_SIZE, curve, black_point, white_point);
 
     apply_region_offsets_to_lut(lut.data(), LUT_SIZE, pa);
     apply_contrast_to_lut(lut.data(), LUT_SIZE, contrast);
