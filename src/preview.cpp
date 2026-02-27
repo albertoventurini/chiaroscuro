@@ -943,8 +943,8 @@ float show_preview_interactive(const MonoImage& scene,
                             float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
                             float exposed = scene_val * total_gain / scene.white_level;
                             int region = value_to_region(exposed);
-                            dp.parametric[region] += 0.01f * ev.wheel.y;
-                            dp.parametric[region] = std::clamp(dp.parametric[region], -0.3f, 0.3f);
+                            dp.parametric[region] += 0.005f * ev.wheel.y;
+                            dp.parametric[region] = std::clamp(dp.parametric[region], -0.15f, 0.15f);
                             dirty = true;
                             curve_lut_dirty = true;
                         }
@@ -1003,7 +1003,7 @@ float show_preview_interactive(const MonoImage& scene,
             for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
                 ImGui::SetNextItemWidth(slider_w);
                 if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                        &dp.parametric[r], -0.3f, 0.3f, "%+.2f")) {
+                        &dp.parametric[r], -0.15f, 0.15f, "%+.3f")) {
                     dirty = true;
                     curve_lut_dirty = true;
                 }
