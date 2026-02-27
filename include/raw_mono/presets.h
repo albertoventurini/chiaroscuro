@@ -95,11 +95,12 @@ inline constexpr FilmPreset preset_standard = {
 
 inline constexpr FilmPreset preset_l_mono_d = {
     "l-mono-d", "Deep blacks, dimensional",
-    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.03f}, {0.045f, 0.08f},
-      {0.090f, 0.17f}, {0.180f, 0.40f}, {0.360f, 0.65f}, {0.720f, 0.84f},
-      {0.850f, 0.93f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
+    {{{0.000f, 0.000f}, {0.010f, 0.003f}, {0.025f, 0.012f}, {0.050f, 0.045f},
+      {0.090f, 0.130f}, {0.130f, 0.260f}, {0.180f, 0.390f}, {0.250f, 0.540f},
+      {0.350f, 0.670f}, {0.480f, 0.785f}, {0.630f, 0.870f}, {0.780f, 0.930f},
+      {0.900f, 0.965f}, {0.960f, 0.985f}, {1.000f, 1.000f}}, 15},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.10f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tri_x = {
