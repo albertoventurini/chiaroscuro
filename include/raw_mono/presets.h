@@ -66,6 +66,7 @@ struct FilmPreset {
     std::string_view description;
     ToneCurve curve;              // arbitrary control points
     ParametricAdjust parametric;  // parametric offsets (part of preset character)
+    float contrast;               // -1.0 to +1.0
     float clarity;                // -1.0 to +1.0
     float clarity_radius;         // pixels
     float black_point;            // output black (0 = true black, >0 = faded)
@@ -80,7 +81,7 @@ inline constexpr FilmPreset preset_flat = {
       {0.090f, 0.22f}, {0.180f, 0.40f}, {0.360f, 0.58f}, {0.720f, 0.76f},
       {0.850f, 0.88f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_standard = {
@@ -89,7 +90,7 @@ inline constexpr FilmPreset preset_standard = {
       {0.090f, 0.20f}, {0.180f, 0.42f}, {0.360f, 0.64f}, {0.720f, 0.82f},
       {0.850f, 0.92f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_l_mono_d = {
@@ -98,7 +99,7 @@ inline constexpr FilmPreset preset_l_mono_d = {
       {0.090f, 0.17f}, {0.180f, 0.40f}, {0.360f, 0.65f}, {0.720f, 0.84f},
       {0.850f, 0.93f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tri_x = {
@@ -107,7 +108,7 @@ inline constexpr FilmPreset preset_tri_x = {
       {0.090f, 0.21f}, {0.180f, 0.44f}, {0.360f, 0.66f}, {0.720f, 0.83f},
       {0.850f, 0.91f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_acros = {
@@ -116,7 +117,7 @@ inline constexpr FilmPreset preset_acros = {
       {0.090f, 0.27f}, {0.180f, 0.46f}, {0.360f, 0.64f}, {0.720f, 0.80f},
       {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_hp5 = {
@@ -125,7 +126,7 @@ inline constexpr FilmPreset preset_hp5 = {
       {0.090f, 0.25f}, {0.180f, 0.43f}, {0.360f, 0.60f}, {0.720f, 0.77f},
       {0.850f, 0.88f}, {0.950f, 0.95f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_tmax100 = {
@@ -134,7 +135,7 @@ inline constexpr FilmPreset preset_tmax100 = {
       {0.090f, 0.24f}, {0.180f, 0.42f}, {0.360f, 0.61f}, {0.720f, 0.79f},
       {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_high_contrast = {
@@ -143,7 +144,7 @@ inline constexpr FilmPreset preset_high_contrast = {
       {0.090f, 0.10f}, {0.180f, 0.45f}, {0.360f, 0.75f}, {0.720f, 0.92f},
       {0.850f, 0.97f}, {0.950f, 0.99f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 // All presets, for iteration / lookup by name.

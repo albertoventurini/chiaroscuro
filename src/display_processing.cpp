@@ -29,10 +29,15 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
 
     dp.base_curve  = preset->curve;
     dp.parametric  = preset->parametric;
+    dp.contrast    = preset->contrast;
     dp.black_point = preset->black_point;
     dp.white_point = preset->white_point;
     dp.clarity     = preset->clarity;
     dp.clarity_radius = preset->clarity_radius;
+
+    // Manual contrast overrides preset
+    if (opts.has_manual_contrast)
+        dp.contrast = opts.contrast;
 
     // Manual clarity overrides preset
     if (opts.has_manual_clarity) {
@@ -72,7 +77,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
     float total_gain = dp.base_gain * std::pow(2.0f, ev_offset);
     apply_exposure(working, total_gain);
 
-    apply_tone_curve(working, dp.base_curve, dp.parametric,
+    apply_tone_curve(working, dp.base_curve, dp.parametric, dp.contrast,
                      dp.black_point, dp.white_point);
 
     if (dp.clarity != 0.0f)

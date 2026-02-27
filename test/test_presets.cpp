@@ -262,7 +262,7 @@ static void test_region_adjust_via_tone_curve()
     raw_mono::ParametricAdjust pa = {};
     pa.shadows = 0.1f;
 
-    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve, pa);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve, pa, 0.0f);
     raw_mono::apply_tone_curve(img_base, raw_mono::preset_standard.curve);
 
     // Shadow region should be lifted relative to base

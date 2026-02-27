@@ -855,12 +855,18 @@ float show_preview_interactive(const MonoImage& scene,
     // Save original state for reset
     ToneCurve original_curve = dp.base_curve;
     ParametricAdjust original_parametric = dp.parametric;
+    float original_contrast = dp.contrast;
 
     // Curve display LUTs
     constexpr int CURVE_LUT_SIZE = 256;
-    float curve_lut[CURVE_LUT_SIZE];   // effective curve (base + parametric)
+    float curve_lut[CURVE_LUT_SIZE];   // effective curve (base + parametric + contrast)
     float base_lut[CURVE_LUT_SIZE];    // base curve only
     bool curve_lut_dirty = true;
+
+    // Histogram state
+    constexpr int HIST_BINS = 200;
+    float hist[HIST_BINS] = {};
+    bool hist_dirty = true;
 
     // Drag dampening state
     float drag_start_y = 0.0f;
@@ -901,6 +907,33 @@ float show_preview_interactive(const MonoImage& scene,
             SDL_SubmitGPUCommandBuffer(copy_cmd);
 
             dirty = false;
+        }
+
+        // 1b. Recompute histogram if needed
+        if (hist_dirty) {
+            std::memset(hist, 0, sizeof(hist));
+
+            float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
+            float inv_wl = total_gain / scene.white_level;
+
+            for (int i = 0; i < scene.width * scene.height; ++i) {
+                float val = std::clamp(scene.data[i] * inv_wl, 0.0f, 1.0f);
+                float sx = log_to_screen(val, 1.0f);  // normalised [0,1]
+                int bin = std::clamp(static_cast<int>(sx * HIST_BINS), 0, HIST_BINS - 1);
+                hist[bin] += 1.0f;
+            }
+
+            // Log-scale and normalise to [0, 1]
+            float max_val = 0.0f;
+            for (int i = 0; i < HIST_BINS; ++i) {
+                hist[i] = std::log1p(hist[i]);
+                max_val = std::max(max_val, hist[i]);
+            }
+            if (max_val > 0.0f)
+                for (int i = 0; i < HIST_BINS; ++i)
+                    hist[i] /= max_val;
+
+            hist_dirty = false;
         }
 
         // 2. Poll events
@@ -947,6 +980,7 @@ float show_preview_interactive(const MonoImage& scene,
                             dp.parametric[region] = std::clamp(dp.parametric[region], -0.15f, 0.15f);
                             dirty = true;
                             curve_lut_dirty = true;
+                            hist_dirty = true;
                         }
                     } else {
                         float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
@@ -993,8 +1027,17 @@ float show_preview_interactive(const MonoImage& scene,
 
             // EV slider
             ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("EV", &ev_slider, -2.5f, 2.5f, "%+.2f"))
+            if (ImGui::SliderFloat("EV", &ev_slider, -2.5f, 2.5f, "%+.2f")) {
                 dirty = true;
+                hist_dirty = true;
+            }
+
+            // Contrast slider
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Contrast", &dp.contrast, -1.0f, 1.0f, "%+.2f")) {
+                dirty = true;
+                curve_lut_dirty = true;
+            }
 
             ImGui::Separator();
 
@@ -1012,9 +1055,11 @@ float show_preview_interactive(const MonoImage& scene,
             if (ImGui::Button("Reset")) {
                 dp.base_curve = original_curve;
                 dp.parametric = original_parametric;
+                dp.contrast = original_contrast;
                 ev_slider = 0.0f;
                 dirty = true;
                 curve_lut_dirty = true;
+                hist_dirty = true;
             }
 
             ImGui::Separator();
@@ -1027,9 +1072,10 @@ float show_preview_interactive(const MonoImage& scene,
                 // Base curve LUT (bright white line)
                 build_display_lut(base_lut, CURVE_LUT_SIZE, dp.base_curve,
                                   dp.black_point, dp.white_point);
-                // Effective curve = base + region offsets (faint overlay)
+                // Effective curve = base + region offsets + contrast
                 std::memcpy(curve_lut, base_lut, sizeof(curve_lut));
                 apply_region_offsets_to_lut(curve_lut, CURVE_LUT_SIZE, dp.parametric);
+                apply_contrast_to_lut(curve_lut, CURVE_LUT_SIZE, dp.contrast);
                 curve_lut_dirty = false;
             }
 
@@ -1046,6 +1092,45 @@ float show_preview_interactive(const MonoImage& scene,
                 canvas_pos,
                 ImVec2(canvas_pos.x + curve_w, canvas_pos.y + curve_h),
                 IM_COL32(30, 30, 30, 220));
+
+            // Histogram bars (behind everything)
+            {
+                float hist_height = curve_h * 0.65f;
+                float bin_w = curve_w / HIST_BINS;
+                for (int b = 0; b < HIST_BINS; ++b) {
+                    if (hist[b] < 0.001f) continue;
+                    float x0 = canvas_pos.x + b * bin_w;
+                    float x1 = x0 + bin_w;
+                    float bar_h = hist[b] * hist_height;
+                    float y0 = canvas_pos.y + curve_h - bar_h;
+                    float y1 = canvas_pos.y + curve_h;
+                    draw_list->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                                             IM_COL32(80, 100, 120, 100));
+                }
+            }
+
+            // Zone boundary lines + labels (skip VIII, IX — too cramped)
+            for (int z = 0; z <= 10; ++z) {
+                if (z == 8 || z == 9) continue;
+                float zx = canvas_pos.x + log_to_screen(zone_inputs[z], curve_w);
+                if (zx < canvas_pos.x || zx > canvas_pos.x + curve_w) continue;
+
+                ImU32 line_col = (z == 5)
+                    ? IM_COL32(180, 160, 100, 160)   // Zone V: brighter
+                    : IM_COL32(100, 100, 100, 100);
+                float thickness = (z == 5) ? 1.5f : 1.0f;
+
+                draw_list->AddLine(ImVec2(zx, canvas_pos.y),
+                                   ImVec2(zx, canvas_pos.y + curve_h),
+                                   line_col, thickness);
+
+                // Label at bottom
+                ImVec2 text_size = ImGui::CalcTextSize(zone_labels[z]);
+                draw_list->AddText(ImVec2(zx - text_size.x * 0.5f,
+                                          canvas_pos.y + curve_h - text_size.y - 2),
+                                   IM_COL32(140, 140, 140, 180),
+                                   zone_labels[z]);
+            }
 
             // 4×4 reference grid
             for (int g = 1; g < 4; ++g) {

@@ -169,8 +169,26 @@ void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& p
             lut[i] = lut[i - 1];
 }
 
+void apply_contrast_to_lut(float* lut, int size, float contrast)
+{
+    if (contrast == 0.0f) return;
+
+    // Find pivot: LUT value at Zone V (18% of input range)
+    int pivot_idx = static_cast<int>(0.18f * (size - 1));
+    float pivot = lut[pivot_idx];
+    float scale = 1.0f + contrast;
+
+    for (int i = 0; i < size; ++i)
+        lut[i] = std::clamp(pivot + (lut[i] - pivot) * scale, 0.0f, 1.0f);
+
+    // Re-enforce monotonicity
+    for (int i = 1; i < size; ++i)
+        if (lut[i] < lut[i - 1])
+            lut[i] = lut[i - 1];
+}
+
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
-                      const ParametricAdjust& pa,
+                      const ParametricAdjust& pa, float contrast,
                       float black_point, float white_point)
 {
     constexpr int LUT_SIZE = 65536;
@@ -187,6 +205,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                    black_point, white_point);
 
     apply_region_offsets_to_lut(lut.data(), LUT_SIZE, pa);
+    apply_contrast_to_lut(lut.data(), LUT_SIZE, contrast);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 

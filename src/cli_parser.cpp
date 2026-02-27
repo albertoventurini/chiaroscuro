@@ -84,6 +84,9 @@ static void print_help(const char* prog)
 "                               JPEG/preview, flat otherwise).\n"
 "                               Use --list-presets to see available presets.\n"
 "\n"
+"CONTRAST:\n"
+"  --contrast <amount>          Global contrast (-1.0 to +1.0, default: from preset)\n"
+"\n"
 "LOCAL CONTRAST:\n"
 "  --clarity <amount>           Local contrast (-1.0 to +1.0, default: from preset)\n"
 "  --clarity-radius <px>        Clarity blur radius (20-100, default: 60)\n"
@@ -791,6 +794,18 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.preset_name = val;
+            continue;
+        }
+        if (arg == "--contrast") {
+            const char* val = next_arg(argc, argv, i, "--contrast");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.contrast = std::strtof(val, &end);
+            if (end == val || opts.contrast < -1.0f || opts.contrast > 1.0f) {
+                std::fprintf(stderr, "Error: --contrast must be -1.0 to +1.0.\n");
+                return false;
+            }
+            opts.has_manual_contrast = true;
             continue;
         }
         if (arg == "--clarity") {

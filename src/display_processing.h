@@ -13,6 +13,7 @@ struct DisplayParams {
     float white_point    = 1.0f;  // preset output white
     ToneCurve base_curve = preset_flat.curve;  // mutable copy of preset curve
     ParametricAdjust parametric;               // offsets relative to base_curve
+    float contrast       = 0.0f;
     float clarity        = 0.0f;
     float clarity_radius = 60.0f;
 };

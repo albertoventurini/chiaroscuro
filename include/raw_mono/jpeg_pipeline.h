@@ -19,11 +19,16 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f);
 
-// Overload: build LUT from curve, apply region offsets, then apply per-pixel.
+// Overload: build LUT from curve, apply region offsets + contrast, then apply per-pixel.
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
-                      const ParametricAdjust& pa,
+                      const ParametricAdjust& pa, float contrast,
                       float black_point = 0.0f,
                       float white_point = 1.0f);
+
+// Apply global contrast to a pre-built tone LUT.
+// Scales output around the Zone V (18% mid-gray) pivot.
+// contrast in [-1.0, +1.0]: positive steepens, negative flattens.
+void apply_contrast_to_lut(float* lut, int size, float contrast);
 
 // Apply parametric region offsets to a pre-built tone LUT.
 // Uses raised-cosine blending in log domain, enforces monotonicity.
