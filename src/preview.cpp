@@ -479,6 +479,222 @@ static int value_to_region(float x)
     return best;
 }
 
+// --- Shared state for dockable controls ---
+
+static constexpr int CURVE_LUT_SIZE = 256;
+static constexpr int HIST_BINS = 200;
+
+struct SharedState {
+    DisplayParams& dp;
+    float ev_slider = 0.0f;
+    bool dirty = true;
+    bool curve_lut_dirty = true;
+    bool hist_dirty = true;
+    bool zone_highlight_enabled = false;
+    int hovered_zone = -1;
+    bool interacting = false;
+    CurveDragState curve_drag;
+
+    float curve_lut[CURVE_LUT_SIZE];
+    float base_lut[CURVE_LUT_SIZE];
+    float hist[HIST_BINS];
+
+    ToneCurve original_curve;
+    ParametricAdjust original_parametric;
+    float original_contrast;
+
+    // Undocking
+    bool undocked = false;
+    bool request_undock = false;
+    bool request_dock = false;
+};
+
+// Draw the Develop panel contents (sliders, curve canvas, histogram).
+// Works in whichever ImGui context is current.
+static void draw_controls(SharedState& s, const MonoImage& scene)
+{
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(280, 380), ImVec2(800, 2000));
+    ImGui::SetNextWindowBgAlpha(0.85f);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar;
+    if (s.undocked) {
+        // Fill the entire OS window when undocked
+        ImVec2 vp = ImGui::GetMainViewport()->Size;
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(vp);
+        flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+              |  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
+    } else {
+        ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
+    }
+
+    ImGui::Begin("Develop", nullptr, flags);
+    bool any_active = false;
+
+    // Dock/Undock button — top-right
+    {
+        const char* btn = s.undocked ? "Dock" : "Undock";
+        float btn_w = ImGui::CalcTextSize(btn).x
+                    + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - btn_w);
+        if (ImGui::SmallButton(btn)) {
+            if (s.undocked) s.request_dock = true;
+            else            s.request_undock = true;
+        }
+    }
+
+    // Compute slider width: leave room for the longest label
+    float label_w = ImGui::CalcTextSize("Highlights").x
+                  + ImGui::GetStyle().ItemInnerSpacing.x;
+    float slider_w = ImGui::GetContentRegionAvail().x - label_w;
+
+    // EV slider
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("EV", &s.ev_slider, -2.5f, 2.5f, "%+.2f")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    any_active |= ImGui::IsItemActive();
+
+    // Contrast slider
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("Contrast", &s.dp.contrast, -1.0f, 1.0f, "%+.2f")) {
+        s.dirty = true;
+        s.curve_lut_dirty = true;
+    }
+    any_active |= ImGui::IsItemActive();
+
+    ImGui::Separator();
+
+    // Parametric region sliders
+    ImGui::Text("Parametric");
+    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+        ImGui::SetNextItemWidth(slider_w);
+        if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                &s.dp.parametric[r], -0.15f, 0.15f, "%+.3f")) {
+            s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
+        any_active |= ImGui::IsItemActive();
+    }
+
+    if (ImGui::Button("Reset")) {
+        s.dp.base_curve = s.original_curve;
+        s.dp.parametric = s.original_parametric;
+        s.dp.contrast = s.original_contrast;
+        s.ev_slider = 0.0f;
+        s.dirty = true;
+        s.curve_lut_dirty = true;
+        s.hist_dirty = true;
+    }
+
+    ImGui::Separator();
+    ImGui::Checkbox("Highlight zones", &s.zone_highlight_enabled);
+
+    // Rebuild curve LUTs if needed
+    if (s.curve_lut_dirty) {
+        build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.base_curve,
+                       s.dp.black_point, s.dp.white_point);
+        std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
+        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.parametric);
+        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.contrast);
+        s.curve_lut_dirty = false;
+    }
+
+    // Dynamic curve canvas — fills remaining space
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float curve_w = std::max(avail.x, 150.0f);
+    float curve_h = std::max(avail.y - 4.0f, 150.0f);
+
+    CurveCanvasResult ccr = draw_curve_canvas(
+        s.dp.base_curve, s.curve_lut, CURVE_LUT_SIZE, s.base_lut,
+        s.hist, HIST_BINS, s.zone_highlight_enabled,
+        s.curve_drag, curve_w, curve_h);
+    if (ccr.dirty) s.dirty = true;
+    if (ccr.curve_lut_dirty) s.curve_lut_dirty = true;
+    s.hovered_zone = ccr.hovered_zone;
+
+    // Track interaction state for preview downscaling
+    bool was_interacting = s.interacting;
+    s.interacting = any_active || s.curve_drag.dragging_point >= 0;
+    if (was_interacting && !s.interacting) { s.dirty = true; s.hist_dirty = true; }
+
+    ImGui::End();
+}
+
+// --- Controls window lifecycle ---
+
+struct ControlsWindow {
+    SDL_Window* window = nullptr;
+    ImGuiContext* ctx = nullptr;
+};
+
+static bool create_controls_window(ControlsWindow& cw, SDL_GPUDevice* device,
+                                   SDL_Window* main_window)
+{
+    cw.window = SDL_CreateWindow("Develop", 380, 700, SDL_WINDOW_RESIZABLE);
+    if (!cw.window) {
+        std::fprintf(stderr, "Controls: SDL_CreateWindow failed: %s\n",
+                     SDL_GetError());
+        return false;
+    }
+
+    if (!SDL_ClaimWindowForGPUDevice(device, cw.window)) {
+        std::fprintf(stderr, "Controls: SDL_ClaimWindowForGPUDevice failed: %s\n",
+                     SDL_GetError());
+        SDL_DestroyWindow(cw.window);
+        cw.window = nullptr;
+        return false;
+    }
+
+    SDL_SetGPUSwapchainParameters(device, cw.window,
+        SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+
+    // Save main context, create controls context
+    ImGuiContext* main_ctx = ImGui::GetCurrentContext();
+
+    cw.ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(cw.ctx);
+    ImGuiIO& cio = ImGui::GetIO();
+    cio.IniFilename = nullptr;
+    ImGui::StyleColorsDark();
+
+    // Copy style from main context
+    ImGui::SetCurrentContext(main_ctx);
+    ImGuiStyle main_style = ImGui::GetStyle();
+    ImGui::SetCurrentContext(cw.ctx);
+    ImGui::GetStyle() = main_style;
+
+    ImGui_ImplSDL3_InitForSDLGPU(cw.window);
+    ImGui_ImplSDLGPU3_InitInfo gpu_init = {};
+    gpu_init.Device = device;
+    gpu_init.ColorTargetFormat = SDL_GetGPUSwapchainTextureFormat(device, cw.window);
+    ImGui_ImplSDLGPU3_Init(&gpu_init);
+
+    // Restore main context
+    ImGui::SetCurrentContext(main_ctx);
+    return true;
+}
+
+static void destroy_controls_window(ControlsWindow& cw, SDL_GPUDevice* device)
+{
+    if (!cw.ctx) return;
+
+    ImGuiContext* saved = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(cw.ctx);
+    ImGui_ImplSDLGPU3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext(cw.ctx);
+    cw.ctx = nullptr;
+
+    ImGui::SetCurrentContext(saved);
+
+    SDL_ReleaseWindowFromGPUDevice(device, cw.window);
+    SDL_DestroyWindow(cw.window);
+    cw.window = nullptr;
+}
+
 float show_preview_interactive(const MonoImage& scene,
                                DisplayParams& dp,
                                const char* title,
@@ -746,33 +962,19 @@ float show_preview_interactive(const MonoImage& scene,
     view.reset();
 
     // --- Interactive state ---
-    float ev_slider  = 0.0f;
-    bool  dirty      = true;
-    bool  zone_highlight_enabled = false;
-    int   hovered_zone = -1;
+    SharedState state{dp};
+    state.original_curve = dp.base_curve;
+    state.original_parametric = dp.parametric;
+    state.original_contrast = dp.contrast;
+    std::memset(state.hist, 0, sizeof(state.hist));
+
     MonoImage working;
     SDL_GPUTexture* active_texture = texture;
-    bool interacting = false;
     uint64_t last_process_time = 0;
     constexpr uint64_t PROCESS_INTERVAL_MS = 50;
 
-    // Save original state for reset
-    ToneCurve original_curve = dp.base_curve;
-    ParametricAdjust original_parametric = dp.parametric;
-    float original_contrast = dp.contrast;
-
-    // Curve display LUTs
-    constexpr int CURVE_LUT_SIZE = 256;
-    float curve_lut[CURVE_LUT_SIZE];   // effective curve (base + parametric + contrast)
-    float base_lut[CURVE_LUT_SIZE];    // base curve only
-    bool curve_lut_dirty = true;
-
-    // Histogram state
-    constexpr int HIST_BINS = 200;
-    float hist[HIST_BINS] = {};
-    bool hist_dirty = true;
-
-    CurveDragState curve_drag;
+    ImGuiContext* main_ctx = ImGui::GetCurrentContext();
+    ControlsWindow cw;
 
     bool running = true;
     bool panning = false;
@@ -781,11 +983,11 @@ float show_preview_interactive(const MonoImage& scene,
         // 1. Reprocess if dirty (debounced: max ~20 fps)
         {
             uint64_t now = SDL_GetTicks();
-            if (dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
-                if (interacting) {
+            if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
+                if (state.interacting) {
                     // ¼-res preview while dragging
                     MonoImage small_working = preview_scene;
-                    apply_display_chain(small_working, dp, ev_slider);
+                    apply_display_chain(small_working, dp, state.ev_slider);
 
                     void* mapped = SDL_MapGPUTransferBuffer(device, small_tbuf, false);
                     std::memcpy(mapped, small_working.data.data(), small_tex_bytes);
@@ -812,7 +1014,7 @@ float show_preview_interactive(const MonoImage& scene,
                 } else {
                     // Full-res processing
                     working = scene;
-                    apply_display_chain(working, dp, ev_slider);
+                    apply_display_chain(working, dp, state.ev_slider);
 
                     void* mapped = SDL_MapGPUTransferBuffer(device, reup_tbuf, false);
                     std::memcpy(mapped, working.data.data(), tex_bytes);
@@ -838,16 +1040,16 @@ float show_preview_interactive(const MonoImage& scene,
                     active_texture = texture;
                 }
                 last_process_time = now;
-                dirty = false;
+                state.dirty = false;
             }
         }
 
         // 1b. Recompute histogram if needed (use ¼-res while interacting)
-        if (hist_dirty) {
-            std::memset(hist, 0, sizeof(hist));
+        if (state.hist_dirty) {
+            std::memset(state.hist, 0, sizeof(state.hist));
 
-            float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
-            const MonoImage& hist_src = interacting ? preview_scene : scene;
+            float total_gain = dp.base_gain * std::pow(2.0f, state.ev_slider);
+            const MonoImage& hist_src = state.interacting ? preview_scene : scene;
             float inv_wl = total_gain / hist_src.white_level;
             int hist_npx = hist_src.width * hist_src.height;
 
@@ -855,51 +1057,112 @@ float show_preview_interactive(const MonoImage& scene,
                 float val = std::clamp(hist_src.data[i] * inv_wl, 0.0f, 1.0f);
                 float sx = log_to_screen(val, 1.0f);  // normalised [0,1]
                 int bin = std::clamp(static_cast<int>(sx * HIST_BINS), 0, HIST_BINS - 1);
-                hist[bin] += 1.0f;
+                state.hist[bin] += 1.0f;
             }
 
             // Log-scale and normalise to [0, 1]
             float max_val = 0.0f;
             for (int i = 0; i < HIST_BINS; ++i) {
-                hist[i] = std::log1p(hist[i]);
-                max_val = std::max(max_val, hist[i]);
+                state.hist[i] = std::log1p(state.hist[i]);
+                max_val = std::max(max_val, state.hist[i]);
             }
             if (max_val > 0.0f)
                 for (int i = 0; i < HIST_BINS; ++i)
-                    hist[i] /= max_val;
+                    state.hist[i] /= max_val;
 
-            hist_dirty = false;
+            state.hist_dirty = false;
         }
 
-        // 2. Poll events
+        // 2. Handle dock/undock requests (outside ImGui frame)
+        if (state.request_undock) {
+            state.request_undock = false;
+            if (!state.undocked && create_controls_window(cw, device, window)) {
+                state.undocked = true;
+            }
+        }
+        if (state.request_dock) {
+            state.request_dock = false;
+            if (state.undocked) {
+                destroy_controls_window(cw, device);
+                state.undocked = false;
+            }
+        }
+
+        // 2b. Poll events
         SDL_Event ev;
+        SDL_WindowID main_wid = SDL_GetWindowID(window);
+        SDL_WindowID ctrl_wid = cw.window ? SDL_GetWindowID(cw.window) : 0;
+
         while (SDL_PollEvent(&ev)) {
-            ImGui_ImplSDL3_ProcessEvent(&ev);
+            // Route event to the correct ImGui context
+            SDL_WindowID ev_wid = 0;
+            switch (ev.type) {
+            case SDL_EVENT_WINDOW_RESIZED:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                ev_wid = ev.window.windowID; break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+                ev_wid = ev.key.windowID; break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                ev_wid = ev.button.windowID; break;
+            case SDL_EVENT_MOUSE_MOTION:
+                ev_wid = ev.motion.windowID; break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                ev_wid = ev.wheel.windowID; break;
+            default: break;
+            }
+
+            bool is_ctrl_event = (ev_wid == ctrl_wid && ctrl_wid != 0);
+
+            // Process event in the appropriate ImGui context
+            if (is_ctrl_event && cw.ctx) {
+                ImGui::SetCurrentContext(cw.ctx);
+                ImGui_ImplSDL3_ProcessEvent(&ev);
+                ImGui::SetCurrentContext(main_ctx);
+            } else {
+                ImGui_ImplSDL3_ProcessEvent(&ev);
+            }
 
             switch (ev.type) {
             case SDL_EVENT_QUIT:
                 running = false;
                 break;
 
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                if (ev_wid == ctrl_wid && state.undocked) {
+                    // Closing controls window → dock back
+                    state.request_dock = true;
+                } else if (ev_wid == main_wid) {
+                    running = false;
+                }
+                break;
+
             case SDL_EVENT_KEY_DOWN:
-                if (!io.WantCaptureKeyboard) {
+                if (!io.WantCaptureKeyboard && ev_wid == main_wid) {
                     if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q)
                         running = false;
                     else if (ev.key.key == SDLK_0 || ev.key.key == SDLK_HOME)
                         view.reset();
+                    else if (ev.key.key == SDLK_D) {
+                        if (state.undocked) state.request_dock = true;
+                        else                state.request_undock = true;
+                    }
                 }
                 break;
 
             case SDL_EVENT_WINDOW_RESIZED:
-                view.win_w = ev.window.data1;
-                view.win_h = ev.window.data2;
-                view.compute_fit();
-                view.zoom = std::max(view.zoom, view.fit_zoom);
-                view.clamp_pan();
+                if (ev_wid == main_wid) {
+                    view.win_w = ev.window.data1;
+                    view.win_h = ev.window.data2;
+                    view.compute_fit();
+                    view.zoom = std::max(view.zoom, view.fit_zoom);
+                    view.clamp_pan();
+                }
                 break;
 
             case SDL_EVENT_MOUSE_WHEEL:
-                if (!io.WantCaptureMouse) {
+                if (!io.WantCaptureMouse && ev_wid == main_wid) {
                     float mx, my;
                     SDL_GetMouseState(&mx, &my);
                     bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
@@ -908,14 +1171,14 @@ float show_preview_interactive(const MonoImage& scene,
                         int col, row;
                         if (screen_to_image_pixel(view, mx, my, col, row)) {
                             float scene_val = scene.data[row * scene.width + col];
-                            float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
+                            float total_gain = dp.base_gain * std::pow(2.0f, state.ev_slider);
                             float exposed = scene_val * total_gain / scene.white_level;
                             int region = value_to_region(exposed);
                             dp.parametric[region] += 0.005f * ev.wheel.y;
                             dp.parametric[region] = std::clamp(dp.parametric[region], -0.15f, 0.15f);
-                            dirty = true;
-                            curve_lut_dirty = true;
-                            hist_dirty = true;
+                            state.dirty = true;
+                            state.curve_lut_dirty = true;
+                            state.hist_dirty = true;
                         }
                     } else {
                         float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
@@ -925,7 +1188,8 @@ float show_preview_interactive(const MonoImage& scene,
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT)
+                if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
+                    && ev_wid == main_wid)
                     panning = true;
                 break;
 
@@ -935,113 +1199,29 @@ float show_preview_interactive(const MonoImage& scene,
                 break;
 
             case SDL_EVENT_MOUSE_MOTION:
-                if (panning && !io.WantCaptureMouse)
+                if (panning && !io.WantCaptureMouse && ev_wid == main_wid)
                     view.pan(ev.motion.xrel, ev.motion.yrel);
                 break;
             }
         }
 
-        // 3. Build ImGui frame
+        // 3. Build main window ImGui frame
+        ImGui::SetCurrentContext(main_ctx);
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
 
-        // Unified Develop panel
-        {
-            ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSizeConstraints(ImVec2(280, 380), ImVec2(800, 2000));
-            ImGui::SetNextWindowBgAlpha(0.85f);
-
-            ImGui::Begin("Develop", nullptr, ImGuiWindowFlags_NoScrollbar);
-            bool any_active = false;
-
-            // Compute slider width: leave room for the longest label
-            float label_w = ImGui::CalcTextSize("Highlights").x
-                          + ImGui::GetStyle().ItemInnerSpacing.x;
-            float slider_w = ImGui::GetContentRegionAvail().x - label_w;
-
-            // EV slider
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("EV", &ev_slider, -2.5f, 2.5f, "%+.2f")) {
-                dirty = true;
-                hist_dirty = true;
-            }
-            any_active |= ImGui::IsItemActive();
-
-            // Contrast slider
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Contrast", &dp.contrast, -1.0f, 1.0f, "%+.2f")) {
-                dirty = true;
-                curve_lut_dirty = true;
-            }
-            any_active |= ImGui::IsItemActive();
-
-            ImGui::Separator();
-
-            // Parametric region sliders
-            ImGui::Text("Parametric");
-            for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                        &dp.parametric[r], -0.15f, 0.15f, "%+.3f")) {
-                    dirty = true;
-                    curve_lut_dirty = true;
-                }
-                any_active |= ImGui::IsItemActive();
-            }
-
-            if (ImGui::Button("Reset")) {
-                dp.base_curve = original_curve;
-                dp.parametric = original_parametric;
-                dp.contrast = original_contrast;
-                ev_slider = 0.0f;
-                dirty = true;
-                curve_lut_dirty = true;
-                hist_dirty = true;
-            }
-
-            ImGui::Separator();
-            ImGui::Checkbox("Highlight zones", &zone_highlight_enabled);
-
-            // Rebuild curve LUTs if needed
-            if (curve_lut_dirty) {
-                build_tone_lut(base_lut, CURVE_LUT_SIZE, dp.base_curve,
-                               dp.black_point, dp.white_point);
-                std::memcpy(curve_lut, base_lut, sizeof(curve_lut));
-                apply_region_offsets_to_lut(curve_lut, CURVE_LUT_SIZE, dp.parametric);
-                apply_contrast_to_lut(curve_lut, CURVE_LUT_SIZE, dp.contrast);
-                curve_lut_dirty = false;
-            }
-
-            // Dynamic curve canvas — fills remaining space
-            ImVec2 avail = ImGui::GetContentRegionAvail();
-            float curve_w = std::max(avail.x, 150.0f);
-            float curve_h = std::max(avail.y - 4.0f, 150.0f);
-
-            CurveCanvasResult ccr = draw_curve_canvas(
-                dp.base_curve, curve_lut, CURVE_LUT_SIZE, base_lut,
-                hist, HIST_BINS, zone_highlight_enabled,
-                curve_drag, curve_w, curve_h);
-            if (ccr.dirty) dirty = true;
-            if (ccr.curve_lut_dirty) curve_lut_dirty = true;
-            hovered_zone = ccr.hovered_zone;
-
-            // Track interaction state for preview downscaling
-            bool was_interacting = interacting;
-            interacting = any_active || curve_drag.dragging_point >= 0;
-            if (was_interacting && !interacting) { dirty = true; hist_dirty = true; }
-
-            ImGui::End();
+        if (!state.undocked) {
+            draw_controls(state, scene);
         }
 
-        // Cursor readout tooltip (when hovering over image, not ImGui)
+        // Cursor readout tooltip (always in main window)
         if (!io.WantCaptureMouse) {
             float mx = io.MousePos.x, my = io.MousePos.y;
             int col, row;
             if (screen_to_image_pixel(view, mx, my, col, row)) {
                 float scene_val = scene.data[row * scene.width + col];
-                float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
+                float total_gain = dp.base_gain * std::pow(2.0f, state.ev_slider);
                 float exposed = std::clamp(scene_val * total_gain / scene.white_level,
                                            0.0f, 1.0f);
                 int region = value_to_region(exposed);
@@ -1057,7 +1237,20 @@ float show_preview_interactive(const MonoImage& scene,
         ImGui::Render();
         ImDrawData* draw_data = ImGui::GetDrawData();
 
-        // 4. Acquire swapchain
+        // 3b. Build controls window ImGui frame (if undocked)
+        ImDrawData* ctrl_draw_data = nullptr;
+        if (state.undocked && cw.ctx) {
+            ImGui::SetCurrentContext(cw.ctx);
+            ImGui_ImplSDLGPU3_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            draw_controls(state, scene);
+            ImGui::Render();
+            ctrl_draw_data = ImGui::GetDrawData();
+            ImGui::SetCurrentContext(main_ctx);
+        }
+
+        // 4. Acquire swapchain for main window
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
         if (!cmd) continue;
 
@@ -1080,7 +1273,7 @@ float show_preview_interactive(const MonoImage& scene,
         UVParams uv = compute_uv(view);
         SDL_PushGPUVertexUniformData(cmd, 0, &uv, sizeof(uv));
 
-        // 7. Render pass
+        // 7. Render pass (main window)
         SDL_GPUColorTargetInfo ct = {};
         ct.texture = swapchain;
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -1102,18 +1295,17 @@ float show_preview_interactive(const MonoImage& scene,
         SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
 
         ZoneHighlightParams zh = {};
-        if (zone_highlight_enabled && hovered_zone >= 0) {
-            if (hovered_zone < dp.base_curve.num_points) {
-                // Look up effective output from curve_lut at control point input
-                float in_lo = dp.base_curve.points[hovered_zone].input;
+        if (state.zone_highlight_enabled && state.hovered_zone >= 0) {
+            if (state.hovered_zone < dp.base_curve.num_points) {
+                float in_lo = dp.base_curve.points[state.hovered_zone].input;
                 int idx_lo = std::clamp(static_cast<int>(in_lo * (CURVE_LUT_SIZE - 1)),
                                         0, CURVE_LUT_SIZE - 1);
-                zh.zone_lo = curve_lut[idx_lo];
-                if (hovered_zone < dp.base_curve.num_points - 1) {
-                    float in_hi = dp.base_curve.points[hovered_zone + 1].input;
+                zh.zone_lo = state.curve_lut[idx_lo];
+                if (state.hovered_zone < dp.base_curve.num_points - 1) {
+                    float in_hi = dp.base_curve.points[state.hovered_zone + 1].input;
                     int idx_hi = std::clamp(static_cast<int>(in_hi * (CURVE_LUT_SIZE - 1)),
                                             0, CURVE_LUT_SIZE - 1);
-                    zh.zone_hi = curve_lut[idx_hi];
+                    zh.zone_hi = state.curve_lut[idx_hi];
                 } else {
                     zh.zone_hi = 1.001f;
                 }
@@ -1124,14 +1316,46 @@ float show_preview_interactive(const MonoImage& scene,
 
         SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
 
-        // Draw ImGui overlay
+        // Draw ImGui overlay (main window)
         ImGui_ImplSDLGPU3_RenderDrawData(draw_data, cmd, pass, nullptr);
 
         SDL_EndGPURenderPass(pass);
         SDL_SubmitGPUCommandBuffer(cmd);
+
+        // 8. Render controls window (if undocked)
+        if (state.undocked && cw.ctx && ctrl_draw_data) {
+            ImGui::SetCurrentContext(cw.ctx);
+
+            SDL_GPUCommandBuffer* cmd2 = SDL_AcquireGPUCommandBuffer(device);
+            if (cmd2) {
+                SDL_GPUTexture* sc2 = nullptr;
+                Uint32 sc2_w, sc2_h;
+                if (SDL_WaitAndAcquireGPUSwapchainTexture(cmd2, cw.window,
+                                                          &sc2, &sc2_w, &sc2_h)
+                    && sc2) {
+                    ImGui_ImplSDLGPU3_PrepareDrawData(ctrl_draw_data, cmd2);
+
+                    SDL_GPUColorTargetInfo ct2 = {};
+                    ct2.texture = sc2;
+                    ct2.load_op = SDL_GPU_LOADOP_CLEAR;
+                    ct2.store_op = SDL_GPU_STOREOP_STORE;
+                    ct2.clear_color = {0.12f, 0.12f, 0.12f, 1.0f};
+
+                    SDL_GPURenderPass* pass2 = SDL_BeginGPURenderPass(cmd2, &ct2, 1, nullptr);
+                    ImGui_ImplSDLGPU3_RenderDrawData(ctrl_draw_data, cmd2, pass2, nullptr);
+                    SDL_EndGPURenderPass(pass2);
+                }
+                SDL_SubmitGPUCommandBuffer(cmd2);
+            }
+
+            ImGui::SetCurrentContext(main_ctx);
+        }
     }
 
     // --- Cleanup ---
+    if (state.undocked)
+        destroy_controls_window(cw, device);
+
     ImGui_ImplSDLGPU3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -1147,7 +1371,7 @@ float show_preview_interactive(const MonoImage& scene,
     SDL_DestroyWindow(window);
     SDL_DestroyGPUDevice(device);
     SDL_Quit();
-    return ev_slider;
+    return state.ev_slider;
 }
 
 } // namespace raw_mono
