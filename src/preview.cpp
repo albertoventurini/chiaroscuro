@@ -978,24 +978,10 @@ float show_preview_interactive(const MonoImage& scene,
 
     bool running = true;
     bool panning = false;
-    bool idle = false;
+    bool needs_render = true;   // first frame always renders
 
     while (running) {
-        // Block when idle — no pending work, no events to process.
-        // This drops CPU usage to ~0% when the user isn't interacting.
-        if (idle) {
-            SDL_Event wait_ev;
-            while (SDL_WaitEvent(&wait_ev)) {
-                // Wayland compositors continuously send WINDOW_MOVED events
-                // (position is meaningless on Wayland). Filter them out so
-                // we stay asleep when truly idle.
-                if (wait_ev.type == SDL_EVENT_WINDOW_MOVED)
-                    continue;
-                SDL_PushEvent(&wait_ev);  // re-queue for PollEvent below
-                idle = false;
-                break;
-            }
-        }
+        uint64_t frame_start = SDL_GetTicks();
 
         // 1. Reprocess if dirty (debounced: max ~20 fps)
         {
@@ -1058,6 +1044,7 @@ float show_preview_interactive(const MonoImage& scene,
                 }
                 last_process_time = now;
                 state.dirty = false;
+                needs_render = true;
             }
         }
 
@@ -1088,6 +1075,7 @@ float show_preview_interactive(const MonoImage& scene,
                     state.hist[i] /= max_val;
 
             state.hist_dirty = false;
+            needs_render = true;
         }
 
         // 2. Handle dock/undock requests (outside ImGui frame)
@@ -1095,6 +1083,7 @@ float show_preview_interactive(const MonoImage& scene,
             state.request_undock = false;
             if (!state.undocked && create_controls_window(cw, device, window)) {
                 state.undocked = true;
+                needs_render = true;
             }
         }
         if (state.request_dock) {
@@ -1102,6 +1091,7 @@ float show_preview_interactive(const MonoImage& scene,
             if (state.undocked) {
                 destroy_controls_window(cw, device);
                 state.undocked = false;
+                needs_render = true;
             }
         }
 
@@ -1148,7 +1138,6 @@ float show_preview_interactive(const MonoImage& scene,
 
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 if (ev_wid == ctrl_wid && state.undocked) {
-                    // Closing controls window → dock back
                     state.request_dock = true;
                 } else if (ev_wid == main_wid) {
                     running = false;
@@ -1156,6 +1145,7 @@ float show_preview_interactive(const MonoImage& scene,
                 break;
 
             case SDL_EVENT_KEY_DOWN:
+                needs_render = true;
                 if (!io.WantCaptureKeyboard && ev_wid == main_wid) {
                     if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q)
                         running = false;
@@ -1169,6 +1159,7 @@ float show_preview_interactive(const MonoImage& scene,
                 break;
 
             case SDL_EVENT_WINDOW_RESIZED:
+                needs_render = true;
                 if (ev_wid == main_wid) {
                     view.win_w = ev.window.data1;
                     view.win_h = ev.window.data2;
@@ -1179,12 +1170,12 @@ float show_preview_interactive(const MonoImage& scene,
                 break;
 
             case SDL_EVENT_MOUSE_WHEEL:
+                needs_render = true;
                 if (!io.WantCaptureMouse && ev_wid == main_wid) {
                     float mx, my;
                     SDL_GetMouseState(&mx, &my);
                     bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
                     if (shift) {
-                        // Region adjustment: read pixel under cursor
                         int col, row;
                         if (screen_to_image_pixel(view, mx, my, col, row)) {
                             float scene_val = scene.data[row * scene.width + col];
@@ -1205,23 +1196,40 @@ float show_preview_interactive(const MonoImage& scene,
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                needs_render = true;
                 if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
                     && ev_wid == main_wid)
                     panning = true;
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_UP:
+                needs_render = true;
                 if (ev.button.button == SDL_BUTTON_LEFT)
                     panning = false;
                 break;
 
-            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_MOTION: {
+                // Render when the cursor actually moves (integer pixel).
+                // Filters out sub-pixel jitter / phantom Wayland events.
+                int mx = (int)ev.motion.x, my = (int)ev.motion.y;
+                static int prev_mx = -1, prev_my = -1;
+                if (mx != prev_mx || my != prev_my) {
+                    needs_render = true;
+                    prev_mx = mx;
+                    prev_my = my;
+                }
                 if (panning && !io.WantCaptureMouse && ev_wid == main_wid)
                     view.pan(ev.motion.xrel, ev.motion.yrel);
                 break;
             }
+            }
         }
 
+        // Skip everything + sleep if nothing needs drawing
+        if (!needs_render) {
+            SDL_Delay(16);  // ~60 Hz idle poll
+            continue;
+        }
         // 3. Build main window ImGui frame
         ImGui::SetCurrentContext(main_ctx);
         ImGui_ImplSDLGPU3_NewFrame();
@@ -1368,9 +1376,14 @@ float show_preview_interactive(const MonoImage& scene,
             ImGui::SetCurrentContext(main_ctx);
         }
 
-        // Go idle if no pending work — next iteration will block on SDL_WaitEvent
-        idle = !state.dirty && !state.hist_dirty
-               && !state.request_dock && !state.request_undock;
+        // Clear render flag; dirty state from draw_controls will
+        // trigger reprocessing (step 1) which sets it again.
+        needs_render = false;
+
+        // Frame rate cap (~60 fps)
+        uint64_t elapsed = SDL_GetTicks() - frame_start;
+        if (elapsed < 16)
+            SDL_Delay((Uint32)(16 - elapsed));
     }
 
     // --- Cleanup ---
