@@ -49,13 +49,14 @@ rather than band-aids.
 
 ## Code Style
 - C++17. Prefer clarity over cleverness.
-- Headers in `include/raw_mono/`, sources in `src/`.
+- Headers and sources in `src/`. (Legacy headers still exist in `include/raw_mono/` — migrate to `src/` when touching them.)
 - 32-bit float for all internal pixel processing. 16-bit unsigned integer for DNG output. 8-bit unsigned integer for JPEG output.
 
 ## Code Conventions
 - Namespace: `raw_mono`.
 - Free functions preferred over classes where state isn't needed (e.g. `load_raw()`).
-- `RawImage` struct is the central data type — output of stage 1, input to all later stages.
+- `RawImage` struct — output of stage 1 (RAW import), holds raw Bayer data + camera metadata.
+- `ProcessingBuffer` struct — working copy used by pipeline stages 3–7. Holds float pixel data, dimensions, CFA pattern, and white level.
 
 ## Build
 - CMake with pkg-config for dependency discovery.
@@ -72,5 +73,7 @@ rather than band-aids.
 
 ## Dependencies
 - LibRaw (RAW reading), libtiff (DNG writing), exiv2 (EXIF metadata), libjpeg-turbo (JPEG output).
+- OpenMP (CPU parallelism — used in sharpening, blur, RL loops).
+- SDL3 + Dear ImGui (real-time preview window, optional — build auto-detects SDL3). ImGui is bundled in `third_party/imgui`.
 - On Arch Linux: `libtiff` pkg-config module is `libtiff-4`, not `libtiff`.
 - On Arch Linux: `libjpeg-turbo` pkg-config module is `libjpeg`.
