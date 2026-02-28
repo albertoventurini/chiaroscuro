@@ -103,6 +103,7 @@ struct SharedState {
     bool dirty = true;
     bool curve_lut_dirty = true;
     bool hist_dirty = true;
+    bool render_dirty = false;  // request re-render without reprocessing
     bool zone_highlight_enabled = false;
     int hovered_zone = -1;
     bool interacting = false;

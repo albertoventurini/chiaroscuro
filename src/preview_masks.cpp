@@ -68,6 +68,7 @@ void draw_mask_panel(SharedState& s)
         if (mask.shapes.empty()) {
             if (ImGui::Button("Add Shape")) {
                 ImGui::OpenPopup("ShapeType");
+                s.render_dirty = true;
             }
             if (ImGui::BeginPopup("ShapeType")) {
                 if (ImGui::MenuItem("Linear Gradient")) {
@@ -86,7 +87,8 @@ void draw_mask_panel(SharedState& s)
             s.dirty = true;
         }
         ImGui::SameLine();
-        ImGui::Checkbox("Show Overlay", &mask.show_overlay);
+        if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
+            s.render_dirty = true;
 
         // Gradient geometry controls
         if (!mask.shapes.empty() && mask.shapes[0].type == ShapeType::LinearGradient) {
@@ -115,7 +117,7 @@ void draw_mask_panel(SharedState& s)
                 mask.alpha_dirty = true; s.dirty = true;
             }
             ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 1.0f, "%.2f")) {
+            if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
         }

@@ -385,6 +385,12 @@ float show_preview_interactive(const MonoImage& scene,
             }
         }
 
+        // Flush render requests from UI code
+        if (state.render_dirty) {
+            needs_render = true;
+            state.render_dirty = false;
+        }
+
         // Skip everything + sleep if nothing needs drawing
         if (!needs_render) {
             SDL_Delay(16);  // ~60 Hz idle poll
