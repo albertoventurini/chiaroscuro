@@ -1,6 +1,7 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "display_processing.h"
+#include "pyramid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -536,6 +537,9 @@ float show_preview_interactive(const MonoImage& scene,
         return 0.0f;
     }
 
+    SDL_SetGPUSwapchainParameters(device, window,
+        SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+
     // --- ImGui init ---
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -655,6 +659,41 @@ float show_preview_interactive(const MonoImage& scene,
     tbuf_info.size = static_cast<Uint32>(tex_bytes);
     SDL_GPUTransferBuffer* reup_tbuf = SDL_CreateGPUTransferBuffer(device, &tbuf_info);
 
+    // --- Pre-compute ¼-res scene for interactive preview ---
+    int half_w = (scene.width + 1) / 2;
+    int half_h = (scene.height + 1) / 2;
+    int quarter_w = (half_w + 1) / 2;
+    int quarter_h = (half_h + 1) / 2;
+
+    MonoImage preview_scene;
+    preview_scene.width = quarter_w;
+    preview_scene.height = quarter_h;
+    preview_scene.white_level = scene.white_level;
+    preview_scene.data.resize(quarter_w * quarter_h);
+    {
+        std::vector<float> half_buf(half_w * half_h);
+        downsample_2x(scene.data.data(), half_buf.data(),
+                      scene.width, scene.height, half_w, half_h);
+        downsample_2x(half_buf.data(), preview_scene.data.data(),
+                      half_w, half_h, quarter_w, quarter_h);
+    }
+
+    SDL_GPUTextureCreateInfo small_tex_info = {};
+    small_tex_info.type = SDL_GPU_TEXTURETYPE_2D;
+    small_tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    small_tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    small_tex_info.width = quarter_w;
+    small_tex_info.height = quarter_h;
+    small_tex_info.layer_count_or_depth = 1;
+    small_tex_info.num_levels = 1;
+    SDL_GPUTexture* small_texture = SDL_CreateGPUTexture(device, &small_tex_info);
+
+    size_t small_tex_bytes = static_cast<size_t>(quarter_w) * quarter_h * sizeof(float);
+    SDL_GPUTransferBufferCreateInfo small_tbuf_info = {};
+    small_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    small_tbuf_info.size = static_cast<Uint32>(small_tex_bytes);
+    SDL_GPUTransferBuffer* small_tbuf = SDL_CreateGPUTransferBuffer(device, &small_tbuf_info);
+
     // --- Upload vertex buffer ---
     static constexpr float quad_verts[] = {
         -1.0f, -1.0f,
@@ -712,6 +751,10 @@ float show_preview_interactive(const MonoImage& scene,
     bool  zone_highlight_enabled = false;
     int   hovered_zone = -1;
     MonoImage working;
+    SDL_GPUTexture* active_texture = texture;
+    bool interacting = false;
+    uint64_t last_process_time = 0;
+    constexpr uint64_t PROCESS_INTERVAL_MS = 50;
 
     // Save original state for reset
     ToneCurve original_curve = dp.base_curve;
@@ -735,45 +778,81 @@ float show_preview_interactive(const MonoImage& scene,
     bool panning = false;
 
     while (running) {
-        // 1. Reprocess if dirty
-        if (dirty) {
-            working = scene;  // reset to scene-referred
-            apply_display_chain(working, dp, ev_slider);
+        // 1. Reprocess if dirty (debounced: max ~20 fps)
+        {
+            uint64_t now = SDL_GetTicks();
+            if (dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
+                if (interacting) {
+                    // ¼-res preview while dragging
+                    MonoImage small_working = preview_scene;
+                    apply_display_chain(small_working, dp, ev_slider);
 
-            void* mapped = SDL_MapGPUTransferBuffer(device, reup_tbuf, false);
-            std::memcpy(mapped, working.data.data(), tex_bytes);
-            SDL_UnmapGPUTransferBuffer(device, reup_tbuf);
+                    void* mapped = SDL_MapGPUTransferBuffer(device, small_tbuf, false);
+                    std::memcpy(mapped, small_working.data.data(), small_tex_bytes);
+                    SDL_UnmapGPUTransferBuffer(device, small_tbuf);
 
-            SDL_GPUCommandBuffer* copy_cmd = SDL_AcquireGPUCommandBuffer(device);
-            SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(copy_cmd);
+                    SDL_GPUCommandBuffer* copy_cmd = SDL_AcquireGPUCommandBuffer(device);
+                    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(copy_cmd);
 
-            SDL_GPUTextureTransferInfo tsrc = {};
-            tsrc.transfer_buffer = reup_tbuf;
-            tsrc.pixels_per_row = scene.width;
-            tsrc.rows_per_layer = scene.height;
+                    SDL_GPUTextureTransferInfo tsrc = {};
+                    tsrc.transfer_buffer = small_tbuf;
+                    tsrc.pixels_per_row = quarter_w;
+                    tsrc.rows_per_layer = quarter_h;
 
-            SDL_GPUTextureRegion tdst = {};
-            tdst.texture = texture;
-            tdst.w = scene.width;
-            tdst.h = scene.height;
-            tdst.d = 1;
+                    SDL_GPUTextureRegion tdst = {};
+                    tdst.texture = small_texture;
+                    tdst.w = quarter_w;
+                    tdst.h = quarter_h;
+                    tdst.d = 1;
 
-            SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
-            SDL_EndGPUCopyPass(cp);
-            SDL_SubmitGPUCommandBuffer(copy_cmd);
+                    SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
+                    SDL_EndGPUCopyPass(cp);
+                    SDL_SubmitGPUCommandBuffer(copy_cmd);
+                    active_texture = small_texture;
+                } else {
+                    // Full-res processing
+                    working = scene;
+                    apply_display_chain(working, dp, ev_slider);
 
-            dirty = false;
+                    void* mapped = SDL_MapGPUTransferBuffer(device, reup_tbuf, false);
+                    std::memcpy(mapped, working.data.data(), tex_bytes);
+                    SDL_UnmapGPUTransferBuffer(device, reup_tbuf);
+
+                    SDL_GPUCommandBuffer* copy_cmd = SDL_AcquireGPUCommandBuffer(device);
+                    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(copy_cmd);
+
+                    SDL_GPUTextureTransferInfo tsrc = {};
+                    tsrc.transfer_buffer = reup_tbuf;
+                    tsrc.pixels_per_row = scene.width;
+                    tsrc.rows_per_layer = scene.height;
+
+                    SDL_GPUTextureRegion tdst = {};
+                    tdst.texture = texture;
+                    tdst.w = scene.width;
+                    tdst.h = scene.height;
+                    tdst.d = 1;
+
+                    SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
+                    SDL_EndGPUCopyPass(cp);
+                    SDL_SubmitGPUCommandBuffer(copy_cmd);
+                    active_texture = texture;
+                }
+                last_process_time = now;
+                dirty = false;
+            }
         }
 
-        // 1b. Recompute histogram if needed
+        // 1b. Recompute histogram if needed (use ¼-res while interacting)
         if (hist_dirty) {
             std::memset(hist, 0, sizeof(hist));
 
             float total_gain = dp.base_gain * std::pow(2.0f, ev_slider);
-            float inv_wl = total_gain / scene.white_level;
+            const MonoImage& hist_src = interacting ? preview_scene : scene;
+            float inv_wl = total_gain / hist_src.white_level;
+            int hist_npx = hist_src.width * hist_src.height;
 
-            for (int i = 0; i < scene.width * scene.height; ++i) {
-                float val = std::clamp(scene.data[i] * inv_wl, 0.0f, 1.0f);
+            for (int i = 0; i < hist_npx; ++i) {
+                float val = std::clamp(hist_src.data[i] * inv_wl, 0.0f, 1.0f);
                 float sx = log_to_screen(val, 1.0f);  // normalised [0,1]
                 int bin = std::clamp(static_cast<int>(sx * HIST_BINS), 0, HIST_BINS - 1);
                 hist[bin] += 1.0f;
@@ -875,6 +954,7 @@ float show_preview_interactive(const MonoImage& scene,
             ImGui::SetNextWindowBgAlpha(0.85f);
 
             ImGui::Begin("Develop", nullptr, ImGuiWindowFlags_NoScrollbar);
+            bool any_active = false;
 
             // Compute slider width: leave room for the longest label
             float label_w = ImGui::CalcTextSize("Highlights").x
@@ -887,6 +967,7 @@ float show_preview_interactive(const MonoImage& scene,
                 dirty = true;
                 hist_dirty = true;
             }
+            any_active |= ImGui::IsItemActive();
 
             // Contrast slider
             ImGui::SetNextItemWidth(slider_w);
@@ -894,6 +975,7 @@ float show_preview_interactive(const MonoImage& scene,
                 dirty = true;
                 curve_lut_dirty = true;
             }
+            any_active |= ImGui::IsItemActive();
 
             ImGui::Separator();
 
@@ -906,6 +988,7 @@ float show_preview_interactive(const MonoImage& scene,
                     dirty = true;
                     curve_lut_dirty = true;
                 }
+                any_active |= ImGui::IsItemActive();
             }
 
             if (ImGui::Button("Reset")) {
@@ -943,6 +1026,11 @@ float show_preview_interactive(const MonoImage& scene,
             if (ccr.dirty) dirty = true;
             if (ccr.curve_lut_dirty) curve_lut_dirty = true;
             hovered_zone = ccr.hovered_zone;
+
+            // Track interaction state for preview downscaling
+            bool was_interacting = interacting;
+            interacting = any_active || curve_drag.dragging_point >= 0;
+            if (was_interacting && !interacting) { dirty = true; hist_dirty = true; }
 
             ImGui::End();
         }
@@ -1009,7 +1097,7 @@ float show_preview_interactive(const MonoImage& scene,
         SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
 
         SDL_GPUTextureSamplerBinding ts_bind = {};
-        ts_bind.texture = texture;
+        ts_bind.texture = active_texture;
         ts_bind.sampler = sampler;
         SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
 
@@ -1048,6 +1136,8 @@ float show_preview_interactive(const MonoImage& scene,
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 
+    SDL_ReleaseGPUTransferBuffer(device, small_tbuf);
+    SDL_ReleaseGPUTexture(device, small_texture);
     SDL_ReleaseGPUTransferBuffer(device, reup_tbuf);
     SDL_ReleaseGPUSampler(device, sampler);
     SDL_ReleaseGPUBuffer(device, vertex_buffer);
