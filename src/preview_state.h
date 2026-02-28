@@ -1,0 +1,202 @@
+#pragma once
+
+#include "raw_mono/jpeg_pipeline.h"
+#include "display_processing.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+// Forward declarations for types used as pointers only
+struct SDL_Window;
+struct SDL_GPUDevice;
+struct ImGuiContext;
+
+namespace raw_mono {
+
+// --- Constants ---
+
+static constexpr int CURVE_LUT_SIZE = 256;
+static constexpr int HIST_BINS = 200;
+
+static constexpr float LOG_RANGE_LO = -5.0f;
+static constexpr float LOG_RANGE_HI =  2.5f;
+static constexpr float LOG_RANGE = LOG_RANGE_HI - LOG_RANGE_LO;
+
+static constexpr uint64_t PROCESS_INTERVAL_MS = 50;
+
+// --- Structs ---
+
+// Zoom/pan view state
+struct ViewState {
+    float zoom;       // image pixels per screen pixel
+    float pan_x;      // display-space x coord of viewport centre
+    float pan_y;      // display-space y coord of viewport centre
+    float fit_zoom;   // zoom that fits entire image in window
+    int   win_w;
+    int   win_h;
+    int   img_w;      // raw texture width (unrotated)
+    int   img_h;      // raw texture height (unrotated)
+    int   orientation = 1;
+
+    // Display dimensions (after EXIF rotation)
+    int display_w() const { return (orientation == 6 || orientation == 8) ? img_h : img_w; }
+    int display_h() const { return (orientation == 6 || orientation == 8) ? img_w : img_h; }
+
+    void compute_fit() {
+        fit_zoom = std::min(static_cast<float>(win_w) / display_w(),
+                            static_cast<float>(win_h) / display_h());
+    }
+
+    void reset() {
+        compute_fit();
+        zoom = fit_zoom;
+        pan_x = display_w() * 0.5f;
+        pan_y = display_h() * 0.5f;
+    }
+
+    void zoom_at(float mx, float my, float factor) {
+        float disp_x = pan_x + (mx - win_w * 0.5f) / zoom;
+        float disp_y = pan_y + (my - win_h * 0.5f) / zoom;
+        zoom *= factor;
+        zoom = std::clamp(zoom, fit_zoom, fit_zoom * 8.0f);
+        pan_x = disp_x - (mx - win_w * 0.5f) / zoom;
+        pan_y = disp_y - (my - win_h * 0.5f) / zoom;
+        clamp_pan();
+    }
+
+    void pan(float dx, float dy) {
+        pan_x -= dx / zoom;
+        pan_y -= dy / zoom;
+        clamp_pan();
+    }
+
+    void clamp_pan() {
+        float half_vw = win_w * 0.5f / zoom;
+        float half_vh = win_h * 0.5f / zoom;
+        float lo_x = half_vw, hi_x = display_w() - half_vw;
+        float lo_y = half_vh, hi_y = display_h() - half_vh;
+        pan_x = (lo_x <= hi_x) ? std::clamp(pan_x, lo_x, hi_x) : display_w() * 0.5f;
+        pan_y = (lo_y <= hi_y) ? std::clamp(pan_y, lo_y, hi_y) : display_h() * 0.5f;
+    }
+};
+
+// Persistent drag state for curve canvas interaction.
+struct CurveDragState {
+    int dragging_point = -1;
+    float start_y = 0.0f, start_out = 0.0f;
+    float start_x = 0.0f, start_in = 0.0f;
+};
+
+// Result flags from draw_curve_canvas().
+struct CurveCanvasResult {
+    bool dirty;
+    bool curve_lut_dirty;
+    int hovered_zone;
+};
+
+// Shared state for dockable controls.
+struct SharedState {
+    DisplayParams& dp;
+    float ev_slider = 0.0f;
+    bool dirty = true;
+    bool curve_lut_dirty = true;
+    bool hist_dirty = true;
+    bool zone_highlight_enabled = false;
+    int hovered_zone = -1;
+    bool interacting = false;
+    CurveDragState curve_drag;
+
+    float curve_lut[CURVE_LUT_SIZE];
+    float base_lut[CURVE_LUT_SIZE];
+    float hist[HIST_BINS];
+
+    ToneCurve original_curve;
+    ParametricAdjust original_parametric;
+    float original_contrast;
+
+    // Undocking
+    bool undocked = false;
+    bool request_undock = false;
+    bool request_dock = false;
+};
+
+// Controls window state.
+struct ControlsWindow {
+    SDL_Window* window = nullptr;
+    ImGuiContext* ctx = nullptr;
+};
+
+// --- Inline helper functions ---
+
+// Log-scaled input axis for curve display.
+// Maps linear [0,1] to screen X using log2(x / 0.18).
+// Range: [-5, +2.5] stops -> Zone V (0.18) at ~67% from left.
+inline float log_to_screen(float x, float curve_w) {
+    if (x <= 0.0f) return 0.0f;
+    float stops = std::log2(x / 0.18f);
+    float t = (stops - LOG_RANGE_LO) / LOG_RANGE;
+    return std::clamp(t, 0.0f, 1.0f) * curve_w;
+}
+
+inline float screen_to_linear(float sx, float curve_w) {
+    if (sx <= 0.0f) return 0.0f;
+    float t = sx / curve_w;
+    float stops = LOG_RANGE_LO + t * LOG_RANGE;
+    return std::clamp(0.18f * std::exp2(stops), 0.0f, 1.0f);
+}
+
+// Convert screen mouse position to image pixel coordinates.
+// Returns false if outside the image bounds.
+inline bool screen_to_image_pixel(const ViewState& v, float mx, float my,
+                                  int& col, int& row)
+{
+    // Screen -> display-space
+    float disp_x = v.pan_x + (mx - v.win_w * 0.5f) / v.zoom;
+    float disp_y = v.pan_y + (my - v.win_h * 0.5f) / v.zoom;
+
+    // Display-space -> texture-space (reverse of orientation transform)
+    float tex_x, tex_y;
+
+    switch (v.orientation) {
+    default:
+    case 1: // Normal
+        tex_x = disp_x; tex_y = disp_y; break;
+    case 3: // 180
+        tex_x = v.img_w - disp_x; tex_y = v.img_h - disp_y; break;
+    case 6: // 90 CW: display (x,y) -> tex (y, img_h - x)
+        tex_x = disp_y; tex_y = v.img_h - disp_x; break;
+    case 8: // 90 CCW: display (x,y) -> tex (img_w - y, x)
+        tex_x = v.img_w - disp_y; tex_y = disp_x; break;
+    }
+
+    col = static_cast<int>(tex_x);
+    row = static_cast<int>(tex_y);
+    return col >= 0 && col < v.img_w && row >= 0 && row < v.img_h;
+}
+
+// Map a linear [0,1] tone value to the nearest parametric region index (0-3).
+inline int value_to_region(float x)
+{
+    float log_x = std::log2(std::max(x, 1e-6f) / 0.18f);
+    int best = 0;
+    float best_dist = 1e9f;
+    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+        float log_c = std::log2(std::max(raw_mono::region_centres[r], 1e-6f) / 0.18f);
+        float d = std::fabs(log_x - log_c);
+        if (d < best_dist) { best_dist = d; best = r; }
+    }
+    return best;
+}
+
+// --- Function declarations (implemented in separate .cpp files) ---
+
+// Draw the Develop panel contents (sliders, curve canvas, histogram).
+void draw_controls(SharedState& s, const MonoImage& scene);
+
+// Controls window lifecycle.
+bool create_controls_window(ControlsWindow& cw, SDL_GPUDevice* device,
+                            SDL_Window* main_window);
+void destroy_controls_window(ControlsWindow& cw, SDL_GPUDevice* device);
+
+} // namespace raw_mono

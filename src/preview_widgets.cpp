@@ -1,0 +1,369 @@
+#include "preview_state.h"
+
+#if HAS_PREVIEW
+
+#include "imgui.h"
+
+#include <cstring>
+
+namespace raw_mono {
+
+// Draw the curve canvas (histogram, zone lines, curves, control points)
+// and handle mouse interaction (add/drag/delete points).
+static CurveCanvasResult draw_curve_canvas(
+    ToneCurve& curve,
+    const float* curve_lut, int curve_lut_size,
+    const float* base_lut,
+    const float* hist, int hist_bins,
+    bool zone_highlight_enabled,
+    CurveDragState& drag,
+    float canvas_w, float canvas_h)
+{
+    CurveCanvasResult result = {false, false, -1};
+
+    ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    ImGuiIO& io = ImGui::GetIO();
+
+    // Background
+    draw_list->AddRectFilled(
+        canvas_pos,
+        ImVec2(canvas_pos.x + canvas_w, canvas_pos.y + canvas_h),
+        IM_COL32(30, 30, 30, 220));
+
+    // Histogram bars (behind everything)
+    {
+        float hist_height = canvas_h * 0.65f;
+        float bin_w = canvas_w / hist_bins;
+        for (int b = 0; b < hist_bins; ++b) {
+            if (hist[b] < 0.001f) continue;
+            float x0 = canvas_pos.x + b * bin_w;
+            float x1 = x0 + bin_w;
+            float bar_h = hist[b] * hist_height;
+            float y0 = canvas_pos.y + canvas_h - bar_h;
+            float y1 = canvas_pos.y + canvas_h;
+            draw_list->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                                     IM_COL32(80, 100, 120, 100));
+        }
+    }
+
+    // Zone boundary lines + labels (skip VIII, IX -- too cramped)
+    for (int z = 0; z <= 10; ++z) {
+        if (z == 8 || z == 9) continue;
+        float zx = canvas_pos.x + log_to_screen(zone_inputs[z], canvas_w);
+        if (zx < canvas_pos.x || zx > canvas_pos.x + canvas_w) continue;
+
+        ImU32 line_col = (z == 5)
+            ? IM_COL32(180, 160, 100, 160)   // Zone V: brighter
+            : IM_COL32(100, 100, 100, 100);
+        float thickness = (z == 5) ? 1.5f : 1.0f;
+
+        draw_list->AddLine(ImVec2(zx, canvas_pos.y),
+                           ImVec2(zx, canvas_pos.y + canvas_h),
+                           line_col, thickness);
+
+        // Label at bottom
+        ImVec2 text_size = ImGui::CalcTextSize(zone_labels[z]);
+        draw_list->AddText(ImVec2(zx - text_size.x * 0.5f,
+                                  canvas_pos.y + canvas_h - text_size.y - 2),
+                           IM_COL32(140, 140, 140, 180),
+                           zone_labels[z]);
+    }
+
+    // 4x4 reference grid
+    for (int g = 1; g < 4; ++g) {
+        float gx = canvas_pos.x + canvas_w * g / 4.0f;
+        float gy = canvas_pos.y + canvas_h * g / 4.0f;
+        draw_list->AddLine({gx, canvas_pos.y}, {gx, canvas_pos.y + canvas_h},
+                           IM_COL32(60, 60, 60, 100));
+        draw_list->AddLine({canvas_pos.x, gy}, {canvas_pos.x + canvas_w, gy},
+                           IM_COL32(60, 60, 60, 100));
+    }
+
+    // Log-scaled identity reference curve
+    for (int i = 1; i <= 64; ++i) {
+        float lin0 = static_cast<float>(i - 1) / 64.0f;
+        float lin1 = static_cast<float>(i) / 64.0f;
+        float sx0 = canvas_pos.x + log_to_screen(lin0, canvas_w);
+        float sy0 = canvas_pos.y + canvas_h - lin0 * canvas_h;
+        float sx1 = canvas_pos.x + log_to_screen(lin1, canvas_w);
+        float sy1 = canvas_pos.y + canvas_h - lin1 * canvas_h;
+        draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                           IM_COL32(80, 80, 80, 128));
+    }
+
+    // Effective curve (faint overlay)
+    for (int i = 1; i < curve_lut_size; ++i) {
+        float lin0 = static_cast<float>(i - 1) / (curve_lut_size - 1);
+        float lin1 = static_cast<float>(i) / (curve_lut_size - 1);
+        float x0 = canvas_pos.x + log_to_screen(lin0, canvas_w);
+        float y0 = canvas_pos.y + canvas_h - curve_lut[i - 1] * canvas_h;
+        float x1 = canvas_pos.x + log_to_screen(lin1, canvas_w);
+        float y1 = canvas_pos.y + canvas_h - curve_lut[i] * canvas_h;
+        draw_list->AddLine(ImVec2(x0, y0), ImVec2(x1, y1),
+                           IM_COL32(150, 150, 150, 80));
+    }
+
+    // Base curve (bright -- what the user is editing)
+    for (int i = 1; i < curve_lut_size; ++i) {
+        float lin0 = static_cast<float>(i - 1) / (curve_lut_size - 1);
+        float lin1 = static_cast<float>(i) / (curve_lut_size - 1);
+        float x0 = canvas_pos.x + log_to_screen(lin0, canvas_w);
+        float y0 = canvas_pos.y + canvas_h - base_lut[i - 1] * canvas_h;
+        float x1 = canvas_pos.x + log_to_screen(lin1, canvas_w);
+        float y1 = canvas_pos.y + canvas_h - base_lut[i] * canvas_h;
+        draw_list->AddLine(ImVec2(x0, y0), ImVec2(x1, y1),
+                           IM_COL32(220, 220, 220, 255), 1.5f);
+    }
+
+    // Control points (from base curve)
+    for (int i = 0; i < curve.num_points; ++i) {
+        float px = canvas_pos.x + log_to_screen(curve.points[i].input, canvas_w);
+        float py = canvas_pos.y + canvas_h - curve.points[i].output * canvas_h;
+        float radius = (i == drag.dragging_point) ? 5.0f : 3.0f;
+        ImU32 pt_color = (i == drag.dragging_point)
+            ? IM_COL32(255, 230, 120, 255) : IM_COL32(255, 200, 80, 220);
+        draw_list->AddCircleFilled(ImVec2(px, py), radius, pt_color);
+
+        // Zone highlight on hover
+        if (zone_highlight_enabled) {
+            float hmx = io.MousePos.x, hmy = io.MousePos.y;
+            float dx = hmx - px, dy = hmy - py;
+            if (dx * dx + dy * dy < 64.0f) {
+                result.hovered_zone = i;
+            }
+        }
+    }
+
+    // Reserve space and capture mouse input
+    ImGui::InvisibleButton("##curve", ImVec2(canvas_w, canvas_h));
+    bool curve_hovered = ImGui::IsItemHovered();
+
+    // Interactive curve point editing
+    {
+        float cmx = io.MousePos.x - canvas_pos.x;
+        float cmy = io.MousePos.y - canvas_pos.y;
+
+        // Double-click: add new point (not near existing)
+        if (curve_hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            bool near_existing = false;
+            for (int i = 0; i < curve.num_points; ++i) {
+                float cpx = log_to_screen(curve.points[i].input, canvas_w);
+                float cpy = canvas_h - curve.points[i].output * canvas_h;
+                float dx = cmx - cpx, dy = cmy - cpy;
+                if (dx * dx + dy * dy < 64.0f) { near_existing = true; break; }
+            }
+            if (!near_existing && curve.num_points < ToneCurve::MAX_POINTS) {
+                float new_input = screen_to_linear(cmx, canvas_w);
+                float new_output = 1.0f - std::clamp(cmy / canvas_h, 0.0f, 1.0f);
+                int pos = 0;
+                while (pos < curve.num_points &&
+                       curve.points[pos].input < new_input)
+                    ++pos;
+                for (int j = curve.num_points; j > pos; --j)
+                    curve.points[j] = curve.points[j - 1];
+                curve.points[pos] = {new_input, new_output};
+                curve.num_points++;
+                result.dirty = true;
+                result.curve_lut_dirty = true;
+            }
+        }
+        // Single click: start drag if near a control point
+        else if (curve_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            float best_dist = 64.0f;
+            int best_idx = -1;
+            for (int i = 0; i < curve.num_points; ++i) {
+                float cpx = log_to_screen(curve.points[i].input, canvas_w);
+                float cpy = canvas_h - curve.points[i].output * canvas_h;
+                float dx = cmx - cpx, dy = cmy - cpy;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < best_dist) { best_dist = d2; best_idx = i; }
+            }
+            if (best_idx >= 0) {
+                drag.dragging_point = best_idx;
+                drag.start_y = cmy;
+                drag.start_out = curve.points[best_idx].output;
+                drag.start_x = cmx;
+                drag.start_in = curve.points[best_idx].input;
+            }
+        }
+
+        // Drag: dampened delta-based update
+        constexpr float DAMPEN = 0.4f;
+        if (drag.dragging_point >= 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            float delta_y = -(cmy - drag.start_y) / canvas_h * DAMPEN;
+            float new_output = std::clamp(drag.start_out + delta_y, 0.0f, 1.0f);
+            curve.points[drag.dragging_point].output = new_output;
+
+            // Horizontal drag for non-endpoints
+            if (drag.dragging_point > 0 &&
+                drag.dragging_point < curve.num_points - 1) {
+                float delta_x = (cmx - drag.start_x);
+                float new_input = screen_to_linear(
+                    log_to_screen(drag.start_in, canvas_w) + delta_x * DAMPEN,
+                    canvas_w);
+                float min_in = curve.points[drag.dragging_point - 1].input + 0.001f;
+                float max_in = curve.points[drag.dragging_point + 1].input - 0.001f;
+                curve.points[drag.dragging_point].input =
+                    std::clamp(new_input, min_in, max_in);
+            }
+
+            // Enforce monotonicity with neighbours
+            if (drag.dragging_point > 0)
+                curve.points[drag.dragging_point].output = std::max(
+                    curve.points[drag.dragging_point].output,
+                    curve.points[drag.dragging_point - 1].output);
+            if (drag.dragging_point < curve.num_points - 1)
+                curve.points[drag.dragging_point].output = std::min(
+                    curve.points[drag.dragging_point].output,
+                    curve.points[drag.dragging_point + 1].output);
+
+            result.dirty = true;
+            result.curve_lut_dirty = true;
+        }
+
+        // Mouse up: end drag
+        if (drag.dragging_point >= 0 && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+            drag.dragging_point = -1;
+
+        // Right-click: remove non-endpoint point
+        if (curve_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            float best_dist = 64.0f;
+            int best_idx = -1;
+            for (int i = 1; i < curve.num_points - 1; ++i) {
+                float cpx = log_to_screen(curve.points[i].input, canvas_w);
+                float cpy = canvas_h - curve.points[i].output * canvas_h;
+                float dx = cmx - cpx, dy = cmy - cpy;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < best_dist) { best_dist = d2; best_idx = i; }
+            }
+            if (best_idx > 0 && best_idx < curve.num_points - 1) {
+                for (int j = best_idx; j < curve.num_points - 1; ++j)
+                    curve.points[j] = curve.points[j + 1];
+                curve.num_points--;
+                result.dirty = true;
+                result.curve_lut_dirty = true;
+            }
+        }
+    }
+
+    return result;
+}
+
+// Draw the Develop panel contents (sliders, curve canvas, histogram).
+// Works in whichever ImGui context is current.
+void draw_controls(SharedState& s, const MonoImage& scene)
+{
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(280, 380), ImVec2(800, 2000));
+    ImGui::SetNextWindowBgAlpha(0.85f);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar;
+    if (s.undocked) {
+        // Fill the entire OS window when undocked
+        ImVec2 vp = ImGui::GetMainViewport()->Size;
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(vp);
+        flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+              |  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
+    } else {
+        ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
+    }
+
+    ImGui::Begin("Develop", nullptr, flags);
+    bool any_active = false;
+
+    // Dock/Undock button -- top-right
+    {
+        const char* btn = s.undocked ? "Dock" : "Undock";
+        float btn_w = ImGui::CalcTextSize(btn).x
+                    + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - btn_w);
+        if (ImGui::SmallButton(btn)) {
+            if (s.undocked) s.request_dock = true;
+            else            s.request_undock = true;
+        }
+    }
+
+    // Compute slider width: leave room for the longest label
+    float label_w = ImGui::CalcTextSize("Highlights").x
+                  + ImGui::GetStyle().ItemInnerSpacing.x;
+    float slider_w = ImGui::GetContentRegionAvail().x - label_w;
+
+    // EV slider
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("EV", &s.ev_slider, -2.5f, 2.5f, "%+.2f")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    any_active |= ImGui::IsItemActive();
+
+    // Contrast slider
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("Contrast", &s.dp.contrast, -1.0f, 1.0f, "%+.2f")) {
+        s.dirty = true;
+        s.curve_lut_dirty = true;
+    }
+    any_active |= ImGui::IsItemActive();
+
+    ImGui::Separator();
+
+    // Parametric region sliders
+    ImGui::Text("Parametric");
+    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+        ImGui::SetNextItemWidth(slider_w);
+        if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                &s.dp.parametric[r], -0.15f, 0.15f, "%+.3f")) {
+            s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
+        any_active |= ImGui::IsItemActive();
+    }
+
+    if (ImGui::Button("Reset")) {
+        s.dp.base_curve = s.original_curve;
+        s.dp.parametric = s.original_parametric;
+        s.dp.contrast = s.original_contrast;
+        s.ev_slider = 0.0f;
+        s.dirty = true;
+        s.curve_lut_dirty = true;
+        s.hist_dirty = true;
+    }
+
+    ImGui::Separator();
+    ImGui::Checkbox("Highlight zones", &s.zone_highlight_enabled);
+
+    // Rebuild curve LUTs if needed
+    if (s.curve_lut_dirty) {
+        build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.base_curve,
+                       s.dp.black_point, s.dp.white_point);
+        std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
+        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.parametric);
+        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.contrast);
+        s.curve_lut_dirty = false;
+    }
+
+    // Dynamic curve canvas -- fills remaining space
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float curve_w = std::max(avail.x, 150.0f);
+    float curve_h = std::max(avail.y - 4.0f, 150.0f);
+
+    CurveCanvasResult ccr = draw_curve_canvas(
+        s.dp.base_curve, s.curve_lut, CURVE_LUT_SIZE, s.base_lut,
+        s.hist, HIST_BINS, s.zone_highlight_enabled,
+        s.curve_drag, curve_w, curve_h);
+    if (ccr.dirty) s.dirty = true;
+    if (ccr.curve_lut_dirty) s.curve_lut_dirty = true;
+    s.hovered_zone = ccr.hovered_zone;
+
+    // Track interaction state for preview downscaling
+    bool was_interacting = s.interacting;
+    s.interacting = any_active || s.curve_drag.dragging_point >= 0;
+    if (was_interacting && !s.interacting) { s.dirty = true; s.hist_dirty = true; }
+
+    ImGui::End();
+}
+
+} // namespace raw_mono
+
+#endif // HAS_PREVIEW
