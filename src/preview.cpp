@@ -978,8 +978,25 @@ float show_preview_interactive(const MonoImage& scene,
 
     bool running = true;
     bool panning = false;
+    bool idle = false;
 
     while (running) {
+        // Block when idle — no pending work, no events to process.
+        // This drops CPU usage to ~0% when the user isn't interacting.
+        if (idle) {
+            SDL_Event wait_ev;
+            while (SDL_WaitEvent(&wait_ev)) {
+                // Wayland compositors continuously send WINDOW_MOVED events
+                // (position is meaningless on Wayland). Filter them out so
+                // we stay asleep when truly idle.
+                if (wait_ev.type == SDL_EVENT_WINDOW_MOVED)
+                    continue;
+                SDL_PushEvent(&wait_ev);  // re-queue for PollEvent below
+                idle = false;
+                break;
+            }
+        }
+
         // 1. Reprocess if dirty (debounced: max ~20 fps)
         {
             uint64_t now = SDL_GetTicks();
@@ -1350,6 +1367,10 @@ float show_preview_interactive(const MonoImage& scene,
 
             ImGui::SetCurrentContext(main_ctx);
         }
+
+        // Go idle if no pending work — next iteration will block on SDL_WaitEvent
+        idle = !state.dirty && !state.hist_dirty
+               && !state.request_dock && !state.request_undock;
     }
 
     // --- Cleanup ---
