@@ -23,7 +23,7 @@ static constexpr float LOG_RANGE_LO = -5.0f;
 static constexpr float LOG_RANGE_HI =  2.5f;
 static constexpr float LOG_RANGE = LOG_RANGE_HI - LOG_RANGE_LO;
 
-static constexpr uint64_t PROCESS_INTERVAL_MS = 50;
+static constexpr uint64_t PROCESS_INTERVAL_MS = 16;
 
 // --- Structs ---
 

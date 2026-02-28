@@ -313,7 +313,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
         ImGui::SetNextItemWidth(slider_w);
         if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                &s.dp.parametric[r], -0.15f, 0.15f, "%+.3f")) {
+                &s.dp.parametric[r], -0.05f, 0.05f, "%+.4f")) {
             s.dirty = true;
             s.curve_lut_dirty = true;
         }

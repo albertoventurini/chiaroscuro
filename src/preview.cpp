@@ -119,6 +119,8 @@ float show_preview_interactive(const MonoImage& scene,
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ControlsWindow cw;
 
+    SDL_Cursor* wait_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
+
     bool running = true;
     bool panning = false;
     bool needs_render = true;   // first frame always renders
@@ -136,10 +138,13 @@ float show_preview_interactive(const MonoImage& scene,
                     upload_texture(gpu, small_working.data.data(), true);
                     active_texture = gpu.small_texture;
                 } else {
+                    SDL_SetCursor(wait_cursor);
+                    SDL_PumpEvents();  // flush cursor change to compositor
                     working = scene;
                     apply_display_chain(working, dp, state.ev_slider);
                     upload_texture(gpu, working.data.data(), false);
                     active_texture = gpu.texture;
+                    SDL_SetCursor(SDL_GetDefaultCursor());
                 }
                 last_process_time = now;
                 state.dirty = false;
@@ -282,7 +287,7 @@ float show_preview_interactive(const MonoImage& scene,
                             float exposed = scene_val * total_gain / scene.white_level;
                             int region = value_to_region(exposed);
                             dp.parametric[region] += 0.005f * ev.wheel.y;
-                            dp.parametric[region] = std::clamp(dp.parametric[region], -0.15f, 0.15f);
+                            dp.parametric[region] = std::clamp(dp.parametric[region], -0.05f, 0.05f);
                             state.dirty = true;
                             state.curve_lut_dirty = true;
                             state.hist_dirty = true;
@@ -487,6 +492,8 @@ float show_preview_interactive(const MonoImage& scene,
     }
 
     // --- Cleanup ---
+    SDL_DestroyCursor(wait_cursor);
+
     if (state.undocked)
         destroy_controls_window(cw, gpu.device);
 
