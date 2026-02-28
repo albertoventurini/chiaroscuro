@@ -55,9 +55,12 @@ add_executable(raw-mono
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/mask.cpp
+    src/mask_composite.cpp
     src/preview.cpp
     src/preview_gpu.cpp
     src/preview_widgets.cpp
+    src/preview_masks.cpp
     src/preview_controls_window.cpp
     src/display_processing.cpp
 )

@@ -285,6 +285,20 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         }
     }
 
+    // Mask panel (above sliders)
+    draw_mask_panel(s);
+
+    // Determine if sliders target a mask or global adjustments
+    bool mask_mode = s.masks.selected >= 0
+                  && s.masks.selected < static_cast<int>(s.masks.masks.size());
+    MaskAdjustments* ma = mask_mode
+        ? &s.masks.masks[s.masks.selected].adjustments : nullptr;
+
+    if (mask_mode) {
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
+                           "Editing: %s", s.masks.masks[s.masks.selected].name.c_str());
+    }
+
     // Compute slider width: leave room for the longest label
     float label_w = ImGui::CalcTextSize("Highlights").x
                   + ImGui::GetStyle().ItemInnerSpacing.x;
@@ -292,17 +306,27 @@ void draw_controls(SharedState& s, const MonoImage& scene)
 
     // EV slider
     ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::SliderFloat("EV", &s.ev_slider, -2.5f, 2.5f, "%+.2f")) {
-        s.dirty = true;
-        s.hist_dirty = true;
+    if (mask_mode) {
+        if (ImGui::SliderFloat("EV", &ma->ev_offset, -2.5f, 2.5f, "%+.2f"))
+            s.dirty = true;
+    } else {
+        if (ImGui::SliderFloat("EV", &s.ev_slider, -2.5f, 2.5f, "%+.2f")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
     }
     any_active |= ImGui::IsItemActive();
 
     // Contrast slider
     ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::SliderFloat("Contrast", &s.dp.contrast, -1.0f, 1.0f, "%+.2f")) {
-        s.dirty = true;
-        s.curve_lut_dirty = true;
+    if (mask_mode) {
+        if (ImGui::SliderFloat("Contrast", &ma->contrast, -1.0f, 1.0f, "%+.2f"))
+            s.dirty = true;
+    } else {
+        if (ImGui::SliderFloat("Contrast", &s.dp.contrast, -1.0f, 1.0f, "%+.2f")) {
+            s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
     }
     any_active |= ImGui::IsItemActive();
 
@@ -312,19 +336,29 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     ImGui::Text("Parametric");
     for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
         ImGui::SetNextItemWidth(slider_w);
-        if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                &s.dp.parametric[r], -0.05f, 0.05f, "%+.4f")) {
-            s.dirty = true;
-            s.curve_lut_dirty = true;
+        if (mask_mode) {
+            if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                    &ma->parametric[r], -0.05f, 0.05f, "%+.4f"))
+                s.dirty = true;
+        } else {
+            if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                    &s.dp.parametric[r], -0.05f, 0.05f, "%+.4f")) {
+                s.dirty = true;
+                s.curve_lut_dirty = true;
+            }
         }
         any_active |= ImGui::IsItemActive();
     }
 
     if (ImGui::Button("Reset")) {
-        s.dp.base_curve = s.original_curve;
-        s.dp.parametric = s.original_parametric;
-        s.dp.contrast = s.original_contrast;
-        s.ev_slider = 0.0f;
+        if (mask_mode) {
+            *ma = MaskAdjustments{};
+        } else {
+            s.dp.base_curve = s.original_curve;
+            s.dp.parametric = s.original_parametric;
+            s.dp.contrast = s.original_contrast;
+            s.ev_slider = 0.0f;
+        }
         s.dirty = true;
         s.curve_lut_dirty = true;
         s.hist_dirty = true;
@@ -358,7 +392,8 @@ void draw_controls(SharedState& s, const MonoImage& scene)
 
     // Track interaction state for preview downscaling
     bool was_interacting = s.interacting;
-    s.interacting = any_active || s.curve_drag.dragging_point >= 0;
+    s.interacting = any_active || s.curve_drag.dragging_point >= 0
+                 || s.gradient_dragging;
     if (was_interacting && !s.interacting) { s.dirty = true; s.hist_dirty = true; }
 
     ImGui::End();

@@ -2,6 +2,7 @@
 
 #include "raw_mono/jpeg_pipeline.h"
 #include "display_processing.h"
+#include "mask.h"
 
 #include <algorithm>
 #include <cmath>
@@ -115,6 +116,11 @@ struct SharedState {
     ParametricAdjust original_parametric;
     float original_contrast;
 
+    // Masks
+    MaskList masks;
+    bool gradient_dragging = false;  // true while click-dragging to define gradient
+    int gradient_drag_shape = -1;    // shape index being defined
+
     // Undocking
     bool undocked = false;
     bool request_undock = false;
@@ -175,6 +181,38 @@ inline bool screen_to_image_pixel(const ViewState& v, float mx, float my,
     return col >= 0 && col < v.img_w && row >= 0 && row < v.img_h;
 }
 
+// Convert screen mouse position to normalised image coordinates (0..1).
+inline bool screen_to_image_norm(const ViewState& v, float mx, float my,
+                                 float& nx, float& ny)
+{
+    int col, row;
+    if (!screen_to_image_pixel(v, mx, my, col, row))
+        return false;
+    nx = static_cast<float>(col) / v.img_w;
+    ny = static_cast<float>(row) / v.img_h;
+    return true;
+}
+
+// Convert normalised image coordinates to screen position.
+inline void image_norm_to_screen(const ViewState& v, float nx, float ny,
+                                 float& sx, float& sy)
+{
+    float tex_x = nx * v.img_w;
+    float tex_y = ny * v.img_h;
+
+    float disp_x, disp_y;
+    switch (v.orientation) {
+    default:
+    case 1: disp_x = tex_x; disp_y = tex_y; break;
+    case 3: disp_x = v.img_w - tex_x; disp_y = v.img_h - tex_y; break;
+    case 6: disp_x = v.img_h - tex_y; disp_y = tex_x; break;
+    case 8: disp_x = tex_y; disp_y = v.img_w - tex_x; break;
+    }
+
+    sx = v.win_w * 0.5f + (disp_x - v.pan_x) * v.zoom;
+    sy = v.win_h * 0.5f + (disp_y - v.pan_y) * v.zoom;
+}
+
 // Map a linear [0,1] tone value to the nearest parametric region index (0-3).
 inline int value_to_region(float x)
 {
@@ -193,6 +231,12 @@ inline int value_to_region(float x)
 
 // Draw the Develop panel contents (sliders, curve canvas, histogram).
 void draw_controls(SharedState& s, const MonoImage& scene);
+
+// Draw the mask panel (mask list, shape controls, create/delete).
+void draw_mask_panel(SharedState& s);
+
+// Draw mask overlay and gradient guide lines on the image viewport.
+void draw_mask_overlays(SharedState& s, const ViewState& view);
 
 // Controls window lifecycle.
 bool create_controls_window(ControlsWindow& cw, SDL_GPUDevice* device,

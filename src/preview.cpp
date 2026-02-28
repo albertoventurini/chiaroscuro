@@ -1,6 +1,7 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "display_processing.h"
+#include "mask_composite.h"
 #include "pyramid.h"
 
 #include <algorithm>
@@ -133,15 +134,34 @@ float show_preview_interactive(const MonoImage& scene,
             uint64_t now = SDL_GetTicks();
             if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
                 if (state.interacting) {
-                    MonoImage small_working = preview_scene;
-                    apply_display_chain(small_working, dp, state.ev_slider);
+                    MonoImage small_working;
+                    if (state.masks.has_active_masks()) {
+                        small_working.width = preview_scene.width;
+                        small_working.height = preview_scene.height;
+                        small_working.white_level = preview_scene.white_level;
+                        small_working.data.resize(preview_scene.data.size());
+                        apply_display_chain_masked(preview_scene, small_working,
+                                                   dp, state.ev_slider, state.masks);
+                    } else {
+                        small_working = preview_scene;
+                        apply_display_chain(small_working, dp, state.ev_slider);
+                    }
                     upload_texture(gpu, small_working.data.data(), true);
                     active_texture = gpu.small_texture;
                 } else {
                     SDL_SetCursor(wait_cursor);
                     SDL_PumpEvents();  // flush cursor change to compositor
-                    working = scene;
-                    apply_display_chain(working, dp, state.ev_slider);
+                    if (state.masks.has_active_masks()) {
+                        working.width = scene.width;
+                        working.height = scene.height;
+                        working.white_level = scene.white_level;
+                        working.data.resize(scene.data.size());
+                        apply_display_chain_masked(scene, working,
+                                                   dp, state.ev_slider, state.masks);
+                    } else {
+                        working = scene;
+                        apply_display_chain(working, dp, state.ev_slider);
+                    }
                     upload_texture(gpu, working.data.data(), false);
                     active_texture = gpu.texture;
                     SDL_SetCursor(SDL_GetDefaultCursor());
@@ -302,14 +322,39 @@ float show_preview_interactive(const MonoImage& scene,
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 needs_render = true;
                 if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
-                    && ev_wid == main_wid)
-                    panning = true;
+                    && ev_wid == main_wid) {
+                    // Gradient drag: right-click or Alt+click to define gradient
+                    bool alt_held = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
+                    if (alt_held && state.masks.selected >= 0) {
+                        auto& mask = state.masks.masks[state.masks.selected];
+                        if (!mask.shapes.empty()) {
+                            float nx, ny;
+                            if (screen_to_image_norm(view, ev.button.x, ev.button.y, nx, ny)) {
+                                auto& geo = mask.shapes[0].linear_geo;
+                                geo.x0 = nx; geo.y0 = ny;
+                                geo.x1 = nx; geo.y1 = ny;
+                                state.gradient_dragging = true;
+                                state.gradient_drag_shape = 0;
+                                mask.alpha_dirty = true;
+                                state.dirty = true;
+                            }
+                        }
+                    } else {
+                        panning = true;
+                    }
+                }
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 needs_render = true;
-                if (ev.button.button == SDL_BUTTON_LEFT)
+                if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (state.gradient_dragging) {
+                        state.gradient_dragging = false;
+                        state.gradient_drag_shape = -1;
+                        state.dirty = true;  // full-res reprocess
+                    }
                     panning = false;
+                }
                 break;
 
             case SDL_EVENT_MOUSE_MOTION: {
@@ -322,8 +367,19 @@ float show_preview_interactive(const MonoImage& scene,
                     prev_mx = imx;
                     prev_my = imy;
                 }
-                if (panning && !io.WantCaptureMouse && ev_wid == main_wid)
+                if (state.gradient_dragging && state.masks.selected >= 0
+                    && !io.WantCaptureMouse && ev_wid == main_wid) {
+                    auto& mask = state.masks.masks[state.masks.selected];
+                    float nx, ny;
+                    if (screen_to_image_norm(view, ev.motion.x, ev.motion.y, nx, ny)) {
+                        mask.shapes[0].linear_geo.x1 = nx;
+                        mask.shapes[0].linear_geo.y1 = ny;
+                        mask.alpha_dirty = true;
+                        state.dirty = true;
+                    }
+                } else if (panning && !io.WantCaptureMouse && ev_wid == main_wid) {
                     view.pan(ev.motion.xrel, ev.motion.yrel);
+                }
                 break;
             }
             }
@@ -344,6 +400,9 @@ float show_preview_interactive(const MonoImage& scene,
         if (!state.undocked) {
             draw_controls(state, scene);
         }
+
+        // Draw mask overlays (guide lines, alpha tint)
+        draw_mask_overlays(state, view);
 
         // Cursor readout tooltip (always in main window)
         if (!io.WantCaptureMouse) {

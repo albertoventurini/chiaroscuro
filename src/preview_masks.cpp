@@ -1,0 +1,216 @@
+#include "preview_state.h"
+
+#if HAS_PREVIEW
+
+#include "imgui.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace raw_mono {
+
+void draw_mask_panel(SharedState& s)
+{
+    ImGui::Separator();
+    ImGui::Text("Masks");
+
+    // Create Mask button
+    if (ImGui::Button("Create Mask")) {
+        Mask m;
+        int idx = static_cast<int>(s.masks.masks.size()) + 1;
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "Mask %02d", idx);
+        m.name = buf;
+        s.masks.masks.push_back(std::move(m));
+        s.masks.selected = static_cast<int>(s.masks.masks.size()) - 1;
+    }
+
+    // Mask list
+    for (int i = 0; i < static_cast<int>(s.masks.masks.size()); ++i) {
+        auto& mask = s.masks.masks[i];
+        ImGui::PushID(i);
+
+        // Enable checkbox
+        if (ImGui::Checkbox("##en", &mask.enabled)) {
+            s.dirty = true;
+        }
+        ImGui::SameLine();
+
+        // Selectable name — click to select, click again to deselect
+        bool selected = (s.masks.selected == i);
+        if (ImGui::Selectable(mask.name.c_str(), selected,
+                              ImGuiSelectableFlags_None,
+                              ImVec2(ImGui::GetContentRegionAvail().x - 25, 0))) {
+            s.masks.selected = selected ? -1 : i;
+        }
+
+        // Delete button
+        ImGui::SameLine();
+        if (ImGui::SmallButton("X")) {
+            if (s.masks.selected == i) s.masks.selected = -1;
+            else if (s.masks.selected > i) s.masks.selected--;
+            s.masks.masks.erase(s.masks.masks.begin() + i);
+            s.dirty = true;
+            ImGui::PopID();
+            break;  // list changed, stop iterating
+        }
+
+        ImGui::PopID();
+    }
+
+    // Selected mask controls
+    if (s.masks.selected >= 0 && s.masks.selected < static_cast<int>(s.masks.masks.size())) {
+        auto& mask = s.masks.masks[s.masks.selected];
+
+        ImGui::Separator();
+
+        // Add Shape button
+        if (mask.shapes.empty()) {
+            if (ImGui::Button("Add Shape")) {
+                ImGui::OpenPopup("ShapeType");
+            }
+            if (ImGui::BeginPopup("ShapeType")) {
+                if (ImGui::MenuItem("Linear Gradient")) {
+                    Shape shape;
+                    shape.type = ShapeType::LinearGradient;
+                    mask.shapes.push_back(shape);
+                    mask.alpha_dirty = true;
+                    s.dirty = true;
+                }
+                ImGui::EndPopup();
+            }
+        }
+
+        // Invert / Show Overlay
+        if (ImGui::Checkbox("Invert", &mask.inverted)) {
+            s.dirty = true;
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Show Overlay", &mask.show_overlay);
+
+        // Gradient geometry controls
+        if (!mask.shapes.empty() && mask.shapes[0].type == ShapeType::LinearGradient) {
+            auto& geo = mask.shapes[0].linear_geo;
+
+            ImGui::Text("Gradient (Alt+drag on image to set)");
+
+            float slider_w = ImGui::GetContentRegionAvail().x
+                           - ImGui::CalcTextSize("Feather").x
+                           - ImGui::GetStyle().ItemInnerSpacing.x;
+
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Start X", &geo.x0, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Start Y", &geo.y0, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("End X", &geo.x1, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("End Y", &geo.y1, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 1.0f, "%.2f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Mask adjustments (deltas)");
+    }
+}
+
+void draw_mask_overlays(SharedState& s, const ViewState& view)
+{
+    ImDrawList* draw_list = ImGui::GetForegroundDrawList();
+
+    for (int i = 0; i < static_cast<int>(s.masks.masks.size()); ++i) {
+        auto& mask = s.masks.masks[i];
+        bool is_selected = (s.masks.selected == i);
+
+        // Draw gradient guide lines for selected mask
+        if (is_selected && !mask.shapes.empty()
+            && mask.shapes[0].type == ShapeType::LinearGradient) {
+            auto& geo = mask.shapes[0].linear_geo;
+
+            float sx0, sy0, sx1, sy1;
+            image_norm_to_screen(view, geo.x0, geo.y0, sx0, sy0);
+            image_norm_to_screen(view, geo.x1, geo.y1, sx1, sy1);
+
+            // Gradient direction line
+            draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                               IM_COL32(255, 200, 50, 200), 2.0f);
+
+            // Start/end markers
+            draw_list->AddCircleFilled(ImVec2(sx0, sy0), 5.0f,
+                                       IM_COL32(255, 200, 50, 220));
+            draw_list->AddCircleFilled(ImVec2(sx1, sy1), 5.0f,
+                                       IM_COL32(255, 100, 50, 220));
+
+            // Perpendicular lines at start/end (feather boundary indicators)
+            float dx = sx1 - sx0, dy = sy1 - sy0;
+            float len = std::sqrt(dx * dx + dy * dy);
+            if (len > 1.0f) {
+                float nx = -dy / len * 40.0f;
+                float ny =  dx / len * 40.0f;
+
+                // Start line
+                draw_list->AddLine(ImVec2(sx0 - nx, sy0 - ny),
+                                   ImVec2(sx0 + nx, sy0 + ny),
+                                   IM_COL32(255, 200, 50, 120), 1.0f);
+                // End line
+                draw_list->AddLine(ImVec2(sx1 - nx, sy1 - ny),
+                                   ImVec2(sx1 + nx, sy1 + ny),
+                                   IM_COL32(255, 100, 50, 120), 1.0f);
+            }
+        }
+
+        // Alpha overlay tint — render at a small fixed grid to keep
+        // ImGui draw list lightweight (max ~10K rects regardless of image size).
+        if (mask.show_overlay && !mask.shapes.empty()) {
+            constexpr int OVERLAY_MAX = 100;  // max grid cells per axis
+            int grid_w = std::min(OVERLAY_MAX, view.img_w);
+            int grid_h = std::min(OVERLAY_MAX, view.img_h);
+
+            // Generate alpha at the overlay grid resolution (not full-res)
+            // Use a temporary small-res alpha to avoid clobbering the cached one
+            std::vector<float> overlay_alpha(grid_w * grid_h);
+            if (!mask.shapes.empty() && mask.shapes[0].type == ShapeType::LinearGradient)
+                generate_linear_gradient(overlay_alpha.data(), grid_w, grid_h,
+                                         mask.shapes[0].linear_geo);
+
+            float cell_nx = 1.0f / grid_w;
+            float cell_ny = 1.0f / grid_h;
+
+            for (int gy = 0; gy < grid_h; ++gy) {
+                for (int gx = 0; gx < grid_w; ++gx) {
+                    float a = overlay_alpha[gy * grid_w + gx];
+                    if (mask.inverted) a = 1.0f - a;
+                    if (a < 0.01f) continue;
+
+                    float nx0 = gx * cell_nx;
+                    float ny0 = gy * cell_ny;
+                    float nx1 = (gx + 1) * cell_nx;
+                    float ny1 = (gy + 1) * cell_ny;
+
+                    float sx0, sy0, sx1, sy1;
+                    image_norm_to_screen(view, nx0, ny0, sx0, sy0);
+                    image_norm_to_screen(view, nx1, ny1, sx1, sy1);
+
+                    uint8_t alpha_byte = static_cast<uint8_t>(a * 80);
+                    draw_list->AddRectFilled(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                                             IM_COL32(255, 50, 50, alpha_byte));
+                }
+            }
+        }
+    }
+}
+
+} // namespace raw_mono
+
+#endif // HAS_PREVIEW
