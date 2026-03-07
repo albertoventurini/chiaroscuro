@@ -254,6 +254,9 @@ static CurveCanvasResult draw_curve_canvas(
 // Works in whichever ImGui context is current.
 void draw_controls(SharedState& s, const MonoImage& scene)
 {
+    // Reset interaction tracking; draw_mask_panel and sliders below will |= it
+    bool was_interacting = s.interacting;
+    s.interacting = false;
     ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(280, 380), ImVec2(800, 2000));
     ImGui::SetNextWindowBgAlpha(0.85f);
@@ -391,9 +394,10 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     s.hovered_zone = ccr.hovered_zone;
 
     // Track interaction state for preview downscaling
-    bool was_interacting = s.interacting;
-    s.interacting = any_active || s.curve_drag.dragging_point >= 0
-                 || s.gradient_dragging;
+    // (was_interacting saved and s.interacting reset at top of draw_controls;
+    //  draw_mask_panel may have already |='d it for mask slider activity)
+    s.interacting |= any_active || s.curve_drag.dragging_point >= 0
+                  || s.gradient_dragging;
     if (was_interacting && !s.interacting) { s.dirty = true; s.hist_dirty = true; }
 
     ImGui::End();

@@ -146,22 +146,27 @@ void draw_mask_panel(SharedState& s)
             if (ImGui::SliderFloat("Start X", &geo.x0, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Start Y", &geo.y0, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("End X", &geo.x1, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("End Y", &geo.y1, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            s.interacting |= ImGui::IsItemActive();
         }
 
         ImGui::Separator();
