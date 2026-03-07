@@ -331,9 +331,14 @@ float show_preview_interactive(const MonoImage& scene,
                         if (si >= 0 && si < static_cast<int>(mask.shapes.size())) {
                             float nx, ny;
                             if (screen_to_image_norm(view, ev.button.x, ev.button.y, nx, ny)) {
-                                auto& geo = mask.shapes[si].linear_geo;
-                                geo.x0 = nx; geo.y0 = ny;
-                                geo.x1 = nx; geo.y1 = ny;
+                                if (mask.shapes[si].type == ShapeType::RadialGradient) {
+                                    auto& geo = mask.shapes[si].radial_geo;
+                                    geo.cx = nx; geo.cy = ny;
+                                } else {
+                                    auto& geo = mask.shapes[si].linear_geo;
+                                    geo.x0 = nx; geo.y0 = ny;
+                                    geo.x1 = nx; geo.y1 = ny;
+                                }
                                 state.gradient_dragging = true;
                                 state.gradient_drag_shape = si;
                                 mask.alpha_dirty = true;
@@ -375,8 +380,20 @@ float show_preview_interactive(const MonoImage& scene,
                     float nx, ny;
                     if (si >= 0 && si < static_cast<int>(mask.shapes.size())
                         && screen_to_image_norm(view, ev.motion.x, ev.motion.y, nx, ny)) {
-                        mask.shapes[si].linear_geo.x1 = nx;
-                        mask.shapes[si].linear_geo.y1 = ny;
+                        if (mask.shapes[si].type == ShapeType::RadialGradient) {
+                            auto& geo = mask.shapes[si].radial_geo;
+                            float dx = nx - geo.cx;
+                            float dy = ny - geo.cy;
+                            // Normalise to diagonal (same as generate_radial_gradient)
+                            float aspect_dx = dx * view.img_w;
+                            float aspect_dy = dy * view.img_h;
+                            float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
+                                                 + static_cast<float>(view.img_h) * view.img_h);
+                            geo.radius = std::sqrt(aspect_dx * aspect_dx + aspect_dy * aspect_dy) / diag;
+                        } else {
+                            mask.shapes[si].linear_geo.x1 = nx;
+                            mask.shapes[si].linear_geo.y1 = ny;
+                        }
                         mask.alpha_dirty = true;
                         state.dirty = true;
                     }
@@ -414,7 +431,7 @@ float show_preview_interactive(const MonoImage& scene,
         draw_mask_overlays(state, view);
 
         // Cursor readout tooltip (always in main window)
-        if (!io.WantCaptureMouse) {
+        if (state.show_tone_tooltip && !io.WantCaptureMouse) {
             float mx = io.MousePos.x, my = io.MousePos.y;
             int col, row;
             if (screen_to_image_pixel(view, mx, my, col, row)) {

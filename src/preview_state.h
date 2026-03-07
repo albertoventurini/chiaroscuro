@@ -105,6 +105,7 @@ struct SharedState {
     bool hist_dirty = true;
     bool render_dirty = false;  // request re-render without reprocessing
     bool zone_highlight_enabled = false;
+    bool show_tone_tooltip = false;
     int hovered_zone = -1;
     bool interacting = false;
     CurveDragState curve_drag;

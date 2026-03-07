@@ -337,6 +337,8 @@ void draw_controls(SharedState& s, const MonoImage& scene)
 
     // Parametric region sliders
     ImGui::Text("Parametric");
+    ImGui::SameLine();
+    ImGui::Checkbox("Tone tooltip", &s.show_tone_tooltip);
     for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
         ImGui::SetNextItemWidth(slider_w);
         if (mask_mode) {

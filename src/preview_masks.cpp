@@ -78,6 +78,14 @@ void draw_mask_panel(SharedState& s)
                 mask.alpha_dirty = true;
                 s.dirty = true;
             }
+            if (ImGui::MenuItem("Radial Gradient")) {
+                Shape shape;
+                shape.type = ShapeType::RadialGradient;
+                mask.shapes.push_back(shape);
+                mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
+                mask.alpha_dirty = true;
+                s.dirty = true;
+            }
             ImGui::EndPopup();
         }
 
@@ -99,7 +107,10 @@ void draw_mask_panel(SharedState& s)
             bool shape_selected = (mask.selected_shape == si);
 
             char label[32];
-            std::snprintf(label, sizeof(label), "Gradient %d", si + 1);
+            if (mask.shapes[si].type == ShapeType::RadialGradient)
+                std::snprintf(label, sizeof(label), "Radial %d", si + 1);
+            else
+                std::snprintf(label, sizeof(label), "Gradient %d", si + 1);
 
             if (ImGui::Selectable(label, shape_selected,
                                   ImGuiSelectableFlags_None,
@@ -124,6 +135,7 @@ void draw_mask_panel(SharedState& s)
 
         // Invert / Show Overlay
         if (ImGui::Checkbox("Invert", &mask.inverted)) {
+            mask.alpha_dirty = true;
             s.dirty = true;
         }
         ImGui::SameLine();
@@ -159,6 +171,40 @@ void draw_mask_panel(SharedState& s)
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("End Y", &geo.y1, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            s.interacting |= ImGui::IsItemActive();
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            s.interacting |= ImGui::IsItemActive();
+        }
+
+        // Radial gradient geometry controls for selected shape
+        if (mask.selected_shape >= 0
+            && mask.selected_shape < static_cast<int>(mask.shapes.size())
+            && mask.shapes[mask.selected_shape].type == ShapeType::RadialGradient) {
+            auto& geo = mask.shapes[mask.selected_shape].radial_geo;
+
+            ImGui::Text("Radial (Alt+drag on image to set)");
+
+            float slider_w = ImGui::GetContentRegionAvail().x
+                           - ImGui::CalcTextSize("Feather").x
+                           - ImGui::GetStyle().ItemInnerSpacing.x;
+
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Center X", &geo.cx, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            s.interacting |= ImGui::IsItemActive();
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Center Y", &geo.cy, 0.0f, 1.0f, "%.3f")) {
+                mask.alpha_dirty = true; s.dirty = true;
+            }
+            s.interacting |= ImGui::IsItemActive();
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Radius", &geo.radius, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
             s.interacting |= ImGui::IsItemActive();
@@ -218,6 +264,34 @@ void draw_mask_overlays(SharedState& s, const ViewState& view)
                                    ImVec2(sx1 + nx, sy1 + ny),
                                    IM_COL32(255, 100, 50, 120), 1.0f);
             }
+        }
+
+        // Draw radial gradient guide for selected shape of selected mask
+        if (is_selected && mask.selected_shape >= 0
+            && mask.selected_shape < static_cast<int>(mask.shapes.size())
+            && mask.shapes[mask.selected_shape].type == ShapeType::RadialGradient) {
+            auto& geo = mask.shapes[mask.selected_shape].radial_geo;
+
+            float scx, scy;
+            image_norm_to_screen(view, geo.cx, geo.cy, scx, scy);
+
+            // Compute pixel radius on screen
+            float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
+                                 + static_cast<float>(view.img_h) * view.img_h);
+            float pixel_radius = geo.radius * diag * view.zoom;
+
+            // Center marker
+            draw_list->AddCircleFilled(ImVec2(scx, scy), 5.0f,
+                                       IM_COL32(255, 200, 50, 220));
+
+            // Radius circle
+            draw_list->AddCircle(ImVec2(scx, scy), pixel_radius,
+                                 IM_COL32(255, 200, 50, 200), 0, 2.0f);
+
+            // Feather boundary circle (outer edge of transition)
+            float feather_radius = pixel_radius * (1.0f + geo.feather * 0.5f);
+            draw_list->AddCircle(ImVec2(scx, scy), feather_radius,
+                                 IM_COL32(255, 200, 50, 80), 0, 1.0f);
         }
 
         // Alpha overlay tint — render at a small fixed grid to keep

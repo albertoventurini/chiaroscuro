@@ -7,7 +7,7 @@
 
 namespace raw_mono {
 
-enum class ShapeType { LinearGradient };
+enum class ShapeType { LinearGradient, RadialGradient };
 
 enum class CombineMode { Union, Subtract, Intersect };
 
@@ -17,9 +17,16 @@ struct LinearGradientGeo {
     float feather = 0.5f;         // transition width as fraction of gradient length
 };
 
+struct RadialGradientGeo {
+    float cx = 0.5f, cy = 0.5f;  // center (normalised 0..1)
+    float radius = 0.25f;         // normalised to image diagonal
+    float feather = 0.5f;         // transition width as fraction of radius
+};
+
 struct Shape {
     ShapeType type = ShapeType::LinearGradient;
     LinearGradientGeo linear_geo;
+    RadialGradientGeo radial_geo;
 };
 
 struct MaskAdjustments {
@@ -68,6 +75,8 @@ struct MaskList {
 // Alpha generation
 void generate_linear_gradient(float* alpha, int w, int h,
                               const LinearGradientGeo& geo);
+void generate_radial_gradient(float* alpha, int w, int h,
+                              const RadialGradientGeo& geo);
 void generate_mask_alpha(Mask& mask, int w, int h);
 
 } // namespace raw_mono

@@ -43,6 +43,48 @@ void generate_linear_gradient(float* alpha, int w, int h,
     }
 }
 
+static void generate_shape(float* alpha, int w, int h, const Shape& shape)
+{
+    if (shape.type == ShapeType::LinearGradient)
+        generate_linear_gradient(alpha, w, h, shape.linear_geo);
+    else if (shape.type == ShapeType::RadialGradient)
+        generate_radial_gradient(alpha, w, h, shape.radial_geo);
+}
+
+void generate_radial_gradient(float* alpha, int w, int h,
+                              const RadialGradientGeo& geo)
+{
+    float pcx = geo.cx * w;
+    float pcy = geo.cy * h;
+    float diag = std::sqrt(static_cast<float>(w) * w + static_cast<float>(h) * h);
+    float pixel_radius = geo.radius * diag;
+
+    if (pixel_radius < 1e-6f) {
+        std::fill(alpha, alpha + w * h, 0.0f);
+        return;
+    }
+
+    float inv_radius = 1.0f / pixel_radius;
+    float feather_half = geo.feather * 0.5f;
+    float t_inner = 1.0f - feather_half;
+    float t_outer = 1.0f + feather_half;
+    float t_range = t_outer - t_inner;
+    if (t_range < 1e-6f) t_range = 1e-6f;
+
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            float dx = x - pcx, dy = y - pcy;
+            float dist = std::sqrt(dx * dx + dy * dy);
+            float t = dist * inv_radius;
+
+            // Inside = 1, outside = 0, smoothstep in feather zone
+            float s = std::clamp((t - t_inner) / t_range, 0.0f, 1.0f);
+            alpha[y * w + x] = 1.0f - s * s * (3.0f - 2.0f * s);
+        }
+    }
+}
+
 void generate_mask_alpha(Mask& mask, int w, int h)
 {
     if (!mask.alpha_dirty && mask.alpha_w == w && mask.alpha_h == h)
@@ -59,10 +101,7 @@ void generate_mask_alpha(Mask& mask, int w, int h)
     }
 
     // Generate first shape (invert per-shape before combining)
-    auto& s0 = mask.shapes[0];
-    if (s0.type == ShapeType::LinearGradient) {
-        generate_linear_gradient(mask.alpha.data(), w, h, s0.linear_geo);
-    }
+    generate_shape(mask.alpha.data(), w, h, mask.shapes[0]);
     if (mask.inverted) {
         for (int j = 0; j < w * h; ++j)
             mask.alpha[j] = 1.0f - mask.alpha[j];
@@ -71,10 +110,7 @@ void generate_mask_alpha(Mask& mask, int w, int h)
     // Combine additional shapes
     for (size_t i = 1; i < mask.shapes.size(); ++i) {
         std::vector<float> tmp(w * h);
-        auto& si = mask.shapes[i];
-        if (si.type == ShapeType::LinearGradient) {
-            generate_linear_gradient(tmp.data(), w, h, si.linear_geo);
-        }
+        generate_shape(tmp.data(), w, h, mask.shapes[i]);
         if (mask.inverted) {
             for (int j = 0; j < w * h; ++j)
                 tmp[j] = 1.0f - tmp[j];
