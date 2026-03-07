@@ -124,7 +124,7 @@ struct SharedState {
 
     // Undocking
     bool undocked = false;
-    bool request_undock = false;
+    bool request_undock = true;
     bool request_dock = false;
 };
 
