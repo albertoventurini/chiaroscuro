@@ -64,22 +64,62 @@ void draw_mask_panel(SharedState& s)
 
         ImGui::Separator();
 
-        // Add Shape button
-        if (mask.shapes.empty()) {
-            if (ImGui::Button("Add Shape")) {
-                ImGui::OpenPopup("ShapeType");
+        // Add Shape button (always available)
+        if (ImGui::Button("Add Shape")) {
+            ImGui::OpenPopup("ShapeType");
+            s.render_dirty = true;
+        }
+        if (ImGui::BeginPopup("ShapeType")) {
+            if (ImGui::MenuItem("Linear Gradient")) {
+                Shape shape;
+                shape.type = ShapeType::LinearGradient;
+                mask.shapes.push_back(shape);
+                mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
+                mask.alpha_dirty = true;
+                s.dirty = true;
+            }
+            ImGui::EndPopup();
+        }
+
+        // Combine mode (when 2+ shapes)
+        if (mask.shapes.size() >= 2) {
+            const char* combine_labels[] = { "Union", "Subtract", "Intersect" };
+            int combine_idx = static_cast<int>(mask.combine);
+            ImGui::SetNextItemWidth(100);
+            if (ImGui::Combo("Combine", &combine_idx, combine_labels, 3)) {
+                mask.combine = static_cast<CombineMode>(combine_idx);
+                mask.alpha_dirty = true;
+                s.dirty = true;
+            }
+        }
+
+        // Per-shape list
+        for (int si = 0; si < static_cast<int>(mask.shapes.size()); ++si) {
+            ImGui::PushID(si + 1000);  // offset to avoid ID collision with mask list
+            bool shape_selected = (mask.selected_shape == si);
+
+            char label[32];
+            std::snprintf(label, sizeof(label), "Gradient %d", si + 1);
+
+            if (ImGui::Selectable(label, shape_selected,
+                                  ImGuiSelectableFlags_None,
+                                  ImVec2(ImGui::GetContentRegionAvail().x - 25, 0))) {
+                mask.selected_shape = shape_selected ? -1 : si;
                 s.render_dirty = true;
             }
-            if (ImGui::BeginPopup("ShapeType")) {
-                if (ImGui::MenuItem("Linear Gradient")) {
-                    Shape shape;
-                    shape.type = ShapeType::LinearGradient;
-                    mask.shapes.push_back(shape);
-                    mask.alpha_dirty = true;
-                    s.dirty = true;
-                }
-                ImGui::EndPopup();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("X")) {
+                mask.shapes.erase(mask.shapes.begin() + si);
+                if (mask.selected_shape == si)
+                    mask.selected_shape = -1;
+                else if (mask.selected_shape > si)
+                    mask.selected_shape--;
+                mask.alpha_dirty = true;
+                s.dirty = true;
+                ImGui::PopID();
+                break;
             }
+            ImGui::PopID();
         }
 
         // Invert / Show Overlay
@@ -90,9 +130,11 @@ void draw_mask_panel(SharedState& s)
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
             s.render_dirty = true;
 
-        // Gradient geometry controls
-        if (!mask.shapes.empty() && mask.shapes[0].type == ShapeType::LinearGradient) {
-            auto& geo = mask.shapes[0].linear_geo;
+        // Gradient geometry controls for selected shape
+        if (mask.selected_shape >= 0
+            && mask.selected_shape < static_cast<int>(mask.shapes.size())
+            && mask.shapes[mask.selected_shape].type == ShapeType::LinearGradient) {
+            auto& geo = mask.shapes[mask.selected_shape].linear_geo;
 
             ImGui::Text("Gradient (Alt+drag on image to set)");
 
@@ -135,10 +177,11 @@ void draw_mask_overlays(SharedState& s, const ViewState& view)
         auto& mask = s.masks.masks[i];
         bool is_selected = (s.masks.selected == i);
 
-        // Draw gradient guide lines for selected mask
-        if (is_selected && !mask.shapes.empty()
-            && mask.shapes[0].type == ShapeType::LinearGradient) {
-            auto& geo = mask.shapes[0].linear_geo;
+        // Draw gradient guide lines for selected shape of selected mask
+        if (is_selected && mask.selected_shape >= 0
+            && mask.selected_shape < static_cast<int>(mask.shapes.size())
+            && mask.shapes[mask.selected_shape].type == ShapeType::LinearGradient) {
+            auto& geo = mask.shapes[mask.selected_shape].linear_geo;
 
             float sx0, sy0, sx1, sy1;
             image_norm_to_screen(view, geo.x0, geo.y0, sx0, sy0);
@@ -179,12 +222,13 @@ void draw_mask_overlays(SharedState& s, const ViewState& view)
             int grid_w = std::min(OVERLAY_MAX, view.img_w);
             int grid_h = std::min(OVERLAY_MAX, view.img_h);
 
-            // Generate alpha at the overlay grid resolution (not full-res)
-            // Use a temporary small-res alpha to avoid clobbering the cached one
-            std::vector<float> overlay_alpha(grid_w * grid_h);
-            if (!mask.shapes.empty() && mask.shapes[0].type == ShapeType::LinearGradient)
-                generate_linear_gradient(overlay_alpha.data(), grid_w, grid_h,
-                                         mask.shapes[0].linear_geo);
+            // Generate combined alpha at the overlay grid resolution
+            // Use a temporary Mask copy to avoid clobbering the cached alpha
+            Mask overlay_mask = mask;
+            overlay_mask.alpha.clear();
+            overlay_mask.alpha_dirty = true;
+            generate_mask_alpha(overlay_mask, grid_w, grid_h);
+            const float* overlay_alpha = overlay_mask.alpha.data();
 
             float cell_nx = 1.0f / grid_w;
             float cell_ny = 1.0f / grid_h;
@@ -192,7 +236,6 @@ void draw_mask_overlays(SharedState& s, const ViewState& view)
             for (int gy = 0; gy < grid_h; ++gy) {
                 for (int gx = 0; gx < grid_w; ++gx) {
                     float a = overlay_alpha[gy * grid_w + gx];
-                    if (mask.inverted) a = 1.0f - a;
                     if (a < 0.01f) continue;
 
                     float nx0 = gx * cell_nx;

@@ -44,6 +44,7 @@ struct Mask {
     bool show_overlay = false;
     CombineMode combine = CombineMode::Union;
     std::vector<Shape> shapes;
+    int selected_shape = -1;  // -1 = no shape selected
     MaskAdjustments adjustments;
 
     // Cached combined alpha map

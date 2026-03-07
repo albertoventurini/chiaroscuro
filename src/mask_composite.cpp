@@ -57,7 +57,7 @@ void apply_display_chain_masked(const MonoImage& scene,
         const float* alpha = mask.alpha.data();
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < npx; ++i) {
-            float a = mask.inverted ? (1.0f - alpha[i]) : alpha[i];
+            float a = alpha[i];
             output.data[i] = (1.0f - a) * output.data[i] + a * mask_result.data[i];
         }
     }

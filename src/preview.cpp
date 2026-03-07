@@ -327,14 +327,15 @@ float show_preview_interactive(const MonoImage& scene,
                     bool alt_held = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
                     if (alt_held && state.masks.selected >= 0) {
                         auto& mask = state.masks.masks[state.masks.selected];
-                        if (!mask.shapes.empty()) {
+                        int si = mask.selected_shape;
+                        if (si >= 0 && si < static_cast<int>(mask.shapes.size())) {
                             float nx, ny;
                             if (screen_to_image_norm(view, ev.button.x, ev.button.y, nx, ny)) {
-                                auto& geo = mask.shapes[0].linear_geo;
+                                auto& geo = mask.shapes[si].linear_geo;
                                 geo.x0 = nx; geo.y0 = ny;
                                 geo.x1 = nx; geo.y1 = ny;
                                 state.gradient_dragging = true;
-                                state.gradient_drag_shape = 0;
+                                state.gradient_drag_shape = si;
                                 mask.alpha_dirty = true;
                                 state.dirty = true;
                             }
@@ -370,10 +371,12 @@ float show_preview_interactive(const MonoImage& scene,
                 if (state.gradient_dragging && state.masks.selected >= 0
                     && !io.WantCaptureMouse && ev_wid == main_wid) {
                     auto& mask = state.masks.masks[state.masks.selected];
+                    int si = state.gradient_drag_shape;
                     float nx, ny;
-                    if (screen_to_image_norm(view, ev.motion.x, ev.motion.y, nx, ny)) {
-                        mask.shapes[0].linear_geo.x1 = nx;
-                        mask.shapes[0].linear_geo.y1 = ny;
+                    if (si >= 0 && si < static_cast<int>(mask.shapes.size())
+                        && screen_to_image_norm(view, ev.motion.x, ev.motion.y, nx, ny)) {
+                        mask.shapes[si].linear_geo.x1 = nx;
+                        mask.shapes[si].linear_geo.y1 = ny;
                         mask.alpha_dirty = true;
                         state.dirty = true;
                     }

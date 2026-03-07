@@ -58,18 +58,26 @@ void generate_mask_alpha(Mask& mask, int w, int h)
         return;
     }
 
-    // Generate first shape
+    // Generate first shape (invert per-shape before combining)
     auto& s0 = mask.shapes[0];
     if (s0.type == ShapeType::LinearGradient) {
         generate_linear_gradient(mask.alpha.data(), w, h, s0.linear_geo);
     }
+    if (mask.inverted) {
+        for (int j = 0; j < w * h; ++j)
+            mask.alpha[j] = 1.0f - mask.alpha[j];
+    }
 
-    // Combine additional shapes (future)
+    // Combine additional shapes
     for (size_t i = 1; i < mask.shapes.size(); ++i) {
         std::vector<float> tmp(w * h);
         auto& si = mask.shapes[i];
         if (si.type == ShapeType::LinearGradient) {
             generate_linear_gradient(tmp.data(), w, h, si.linear_geo);
+        }
+        if (mask.inverted) {
+            for (int j = 0; j < w * h; ++j)
+                tmp[j] = 1.0f - tmp[j];
         }
 
         #pragma omp parallel for schedule(static)
