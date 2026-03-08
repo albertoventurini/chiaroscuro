@@ -25,6 +25,7 @@ void draw_mask_panel(SharedState& s)
         s.masks.selected = static_cast<int>(s.masks.masks.size()) - 1;
         s.history.push(capture_snapshot(s),
                        s.masks.masks.back().name);
+        s.sidecar_save_pending = true;
     }
 
     // Mask list
@@ -37,6 +38,7 @@ void draw_mask_panel(SharedState& s)
             s.dirty = true;
             s.history.push(capture_snapshot(s),
                            mask.name);
+            s.sidecar_save_pending = true;
         }
         ImGui::SameLine();
 
@@ -57,6 +59,7 @@ void draw_mask_panel(SharedState& s)
             s.masks.masks.erase(s.masks.masks.begin() + i);
             s.dirty = true;
             s.history.push(capture_snapshot(s), deleted_name);
+            s.sidecar_save_pending = true;
             ImGui::PopID();
             break;  // list changed, stop iterating
         }
@@ -84,6 +87,7 @@ void draw_mask_panel(SharedState& s)
                 mask.alpha_dirty = true;
                 s.dirty = true;
                 s.history.push(capture_snapshot(s), mask.name);
+                s.sidecar_save_pending = true;
             }
             if (ImGui::MenuItem("Radial Gradient")) {
                 Shape shape;
@@ -93,6 +97,7 @@ void draw_mask_panel(SharedState& s)
                 mask.alpha_dirty = true;
                 s.dirty = true;
                 s.history.push(capture_snapshot(s), mask.name);
+                s.sidecar_save_pending = true;
             }
             ImGui::EndPopup();
         }
@@ -107,6 +112,7 @@ void draw_mask_panel(SharedState& s)
                 mask.alpha_dirty = true;
                 s.dirty = true;
                 s.history.push(capture_snapshot(s), mask.name);
+                s.sidecar_save_pending = true;
             }
         }
 
@@ -137,6 +143,7 @@ void draw_mask_panel(SharedState& s)
                 mask.alpha_dirty = true;
                 s.dirty = true;
                 s.history.push(capture_snapshot(s), mask.name);
+                s.sidecar_save_pending = true;
                 ImGui::PopID();
                 break;
             }
@@ -148,6 +155,7 @@ void draw_mask_panel(SharedState& s)
             mask.alpha_dirty = true;
             s.dirty = true;
             s.history.push(capture_snapshot(s), mask.name);
+            s.sidecar_save_pending = true;
         }
         ImGui::SameLine();
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))

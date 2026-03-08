@@ -10,6 +10,9 @@
 #include "raw_mono/native_demosaic.h"
 #include "raw_mono/denoise.h"
 
+#include <set>
+#include <string>
+
 static constexpr const char* VERSION = "0.1.0";
 
 struct Options {
@@ -108,6 +111,10 @@ struct Options {
     bool  list_filters        = false;
     bool  list_presets        = false;
     bool  preview             = false;
+
+    // Sidecar
+    bool  no_sidecar          = false;
+    std::set<std::string> cli_set;  // tracks which options were set on CLI
 
     // Verbosity
     bool  verbose             = false;

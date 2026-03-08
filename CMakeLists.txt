@@ -56,6 +56,7 @@ add_executable(raw-mono
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
     src/edit_history.cpp
+    src/sidecar.cpp
     src/mask.cpp
     src/mask_composite.cpp
     src/preview.cpp

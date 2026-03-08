@@ -180,6 +180,9 @@ static void print_help(const char* prog)
 "  --list-filters               List available filter presets and exit\n"
 "  --list-presets               List available film simulation presets and exit\n"
 "\n"
+"SIDECAR:\n"
+"  --no-sidecar                 Do not load or save sidecar file\n"
+"\n"
 "GENERAL:\n"
 "  -v, --verbose                Verbose output\n"
 "  -q, --quiet                  Suppress all output except errors\n"
@@ -279,10 +282,15 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--jpeg") {
             opts.output_jpeg = true;
+            opts.cli_set.insert("output_jpeg");
             continue;
         }
         if (arg == "--preview") {
             opts.preview = true;
+            continue;
+        }
+        if (arg == "--no-sidecar") {
+            opts.no_sidecar = true;
             continue;
         }
 
@@ -311,6 +319,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              " (use: camera, daylight, none).\n", val);
                 return false;
             }
+            opts.cli_set.insert("wb_mode");
             continue;
         }
         if (arg == "--wb-multipliers") {
@@ -336,6 +345,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              " (use: min, green).\n", val);
                 return false;
             }
+            opts.cli_set.insert("norm_method");
             continue;
         }
         if (arg == "--filter") {
@@ -348,6 +358,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              val);
                 return false;
             }
+            opts.cli_set.insert("filter");
             continue;
         }
         if (arg == "--weights") {
@@ -396,6 +407,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              " amaze-native, ahd-native, native).\n", val);
                 return false;
             }
+            opts.cli_set.insert("fusion");
             continue;
         }
         if (arg == "--fusion-lo") {
@@ -762,6 +774,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              " (use: clamp, scale).\n", val);
                 return false;
             }
+            opts.cli_set.insert("clip");
             continue;
         }
         if (arg == "--output-bits") {
@@ -772,6 +785,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --output-bits must be 16 or 8.\n");
                 return false;
             }
+            opts.cli_set.insert("output_bits");
             continue;
         }
         if (arg == "--quality") {
@@ -782,6 +796,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --quality must be 1-100.\n");
                 return false;
             }
+            opts.cli_set.insert("jpeg_quality");
             continue;
         }
         if (arg == "--preset") {
@@ -794,6 +809,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.preset_name = val;
+            opts.cli_set.insert("preset");
             continue;
         }
         if (arg == "--contrast") {
@@ -856,6 +872,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --baseline-exposure requires a number.\n");
                 return false;
             }
+            opts.cli_set.insert("baseline_exposure");
             continue;
         }
         if (arg == "--noise-profile") {
@@ -864,6 +881,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 opts.noise_profile_path = argv[++i];
             }
+            opts.cli_set.insert("noise_profile");
             continue;
         }
         if (arg == "--noise-sigma") {
@@ -875,6 +893,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --noise-sigma must be 1.0-6.0.\n");
                 return false;
             }
+            opts.cli_set.insert("noise_sigma");
             continue;
         }
         if (arg == "--noise-eq") {
@@ -886,6 +905,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --noise-eq must be 0.0-1.0.\n");
                 return false;
             }
+            opts.cli_set.insert("noise_eq");
             continue;
         }
         if (arg == "--denoise") {
@@ -899,6 +919,8 @@ bool parse_args(int argc, char* argv[], Options& opts)
                     i++;
                 }
             }
+            opts.cli_set.insert("denoise");
+            opts.cli_set.insert("denoise_strength");
             continue;
         }
         if (arg == "--denoise-sigma") {
@@ -911,6 +933,8 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.denoise = true;  // implies --denoise
+            opts.cli_set.insert("denoise");
+            opts.cli_set.insert("denoise_sigma");
             continue;
         }
         if (arg == "--denoise-mode") {
@@ -928,6 +952,8 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.denoise = true;  // implies --denoise
+            opts.cli_set.insert("denoise");
+            opts.cli_set.insert("denoise_mode");
             continue;
         }
         if (arg == "--nlm-patch") {
@@ -965,10 +991,13 @@ bool parse_args(int argc, char* argv[], Options& opts)
                     return false;
                 }
             }
+            opts.cli_set.insert("sharpen");
+            opts.cli_set.insert("sharpen_sigma");
             continue;
         }
         if (arg == "--no-sharpen-mask") {
             opts.no_sharpen_mask = true;
+            opts.cli_set.insert("no_sharpen_mask");
             continue;
         }
         if (arg == "--sharpen-bilateral") {
@@ -980,10 +1009,12 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --sharpen-bilateral must be 0.0-1.0.\n");
                 return false;
             }
+            opts.cli_set.insert("sharpen_range_sigma");
             continue;
         }
         if (arg == "--no-sharpen-bilateral") {
             opts.sharpen_range_sigma = 0.0f;
+            opts.cli_set.insert("sharpen_range_sigma");
             continue;
         }
         if (arg == "--sharpen-iterations") {
@@ -994,6 +1025,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --sharpen-iterations must be 1-100.\n");
                 return false;
             }
+            opts.cli_set.insert("sharpen_iterations");
             continue;
         }
         if (arg == "--sharpen-damping") {
@@ -1005,6 +1037,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --sharpen-damping must be 0.0-1.0.\n");
                 return false;
             }
+            opts.cli_set.insert("sharpen_damping");
             continue;
         }
         // ── Positional argument (input file) ──

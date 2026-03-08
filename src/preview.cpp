@@ -3,6 +3,7 @@
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pyramid.h"
+#include "sidecar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,10 @@ namespace raw_mono {
 float show_preview_interactive(const MonoImage& scene,
                                DisplayParams& dp,
                                const char* title,
-                               int orientation)
+                               int orientation,
+                               const char* input_path,
+                               EditHistory* initial_history,
+                               const Options* opts)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
@@ -113,8 +117,19 @@ float show_preview_interactive(const MonoImage& scene,
     state.original_contrast = dp.user.contrast;
     std::memset(state.hist, 0, sizeof(state.hist));
 
-    // Seed history with initial state
-    state.history.push(capture_snapshot(state), "Initial");
+    // Sidecar state
+    if (input_path)
+        state.sidecar_input_path = input_path;
+    state.sidecar_opts = opts;
+
+    // Initialize edit history from sidecar or fresh
+    if (initial_history && !initial_history->entries.empty()) {
+        state.history = std::move(*initial_history);
+        if (state.history.current >= 0)
+            restore_snapshot(state, state.history.entries[state.history.current].snapshot);
+    } else {
+        state.history.push(capture_snapshot(state), "Initial");
+    }
 
     MonoImage working;
     SDL_GPUTexture* active_texture = gpu.texture;
@@ -422,6 +437,14 @@ float show_preview_interactive(const MonoImage& scene,
             }
         }
 
+        // Auto-save sidecar
+        if (state.sidecar_save_pending && !state.sidecar_input_path.empty()
+            && state.sidecar_opts) {
+            save_sidecar(state.sidecar_input_path.c_str(),
+                         *state.sidecar_opts, state.history);
+            state.sidecar_save_pending = false;
+        }
+
         // Flush render requests from UI code
         if (state.render_dirty) {
             needs_render = true;
@@ -593,6 +616,11 @@ float show_preview_interactive(const MonoImage& scene,
             SDL_Delay((Uint32)(16 - elapsed));
     }
 
+    // Final sidecar save on exit
+    if (!state.sidecar_input_path.empty() && state.sidecar_opts)
+        save_sidecar(state.sidecar_input_path.c_str(),
+                     *state.sidecar_opts, state.history);
+
     // --- Cleanup ---
     SDL_DestroyCursor(wait_cursor);
 
@@ -618,7 +646,8 @@ float show_preview_interactive(const MonoImage& scene,
 
 namespace raw_mono {
 
-float show_preview_interactive(const MonoImage&, DisplayParams&, const char*, int)
+float show_preview_interactive(const MonoImage&, DisplayParams&, const char*, int,
+                               const char*, EditHistory*, const Options*)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return 0.0f;

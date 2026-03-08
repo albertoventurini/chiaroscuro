@@ -306,6 +306,7 @@ static void draw_history_panel(SharedState& s)
     if (ImGui::SmallButton("Save") && snap_name[0] != '\0') {
         s.history.save_snapshot(snap_name);
         snap_name[0] = '\0';
+        s.sidecar_save_pending = true;
     }
 
     for (int i = 0; i < static_cast<int>(s.history.snapshots.size()); ++i) {
@@ -318,10 +319,12 @@ static void draw_history_panel(SharedState& s)
             s.history.current = ns.history_current;
             if (s.history.current >= 0)
                 restore_snapshot(s, s.history.entries[s.history.current].snapshot);
+            s.sidecar_save_pending = true;
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("X")) {
             s.history.delete_snapshot(i);
+            s.sidecar_save_pending = true;
             ImGui::PopID();
             break;
         }
@@ -460,6 +463,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         s.curve_lut_dirty = true;
         s.hist_dirty = true;
         s.history.push(capture_snapshot(s), "Reset");
+        s.sidecar_save_pending = true;
     }
 
     ImGui::Separator();
@@ -489,8 +493,10 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     s.hovered_zone = ccr.hovered_zone;
 
     // Push history for instantaneous curve point changes
-    if (ccr.point_added || ccr.point_removed)
+    if (ccr.point_added || ccr.point_removed) {
         s.history.push(capture_snapshot(s), "Tone Curve");
+        s.sidecar_save_pending = true;
+    }
 
     // Track curve drag as active control
     if (s.curve_drag.dragging_point >= 0)
@@ -508,6 +514,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         s.hist_dirty = true;
         if (!s.last_active_control.empty())
             s.history.push(capture_snapshot(s), s.last_active_control);
+        s.sidecar_save_pending = true;
     }
 
     ImGui::End();

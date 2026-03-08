@@ -1,0 +1,557 @@
+#include "sidecar.h"
+
+#include "raw_mono/filters.h"
+#include "raw_mono/presets.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdio>
+#include <fstream>
+
+using json = nlohmann::json;
+
+// ── Enum string helpers ─────────────────────────────────────────────────
+
+static const char* wb_mode_str(Options::WbMode m) {
+    switch (m) {
+    case Options::WbMode::camera:   return "camera";
+    case Options::WbMode::daylight: return "daylight";
+    case Options::WbMode::none:     return "none";
+    }
+    return "camera";
+}
+
+static Options::WbMode parse_wb_mode(const std::string& s) {
+    if (s == "daylight") return Options::WbMode::daylight;
+    if (s == "none")     return Options::WbMode::none;
+    return Options::WbMode::camera;
+}
+
+static const char* norm_method_str(raw_mono::NormMethod m) {
+    switch (m) {
+    case raw_mono::NormMethod::min_gain: return "min_gain";
+    case raw_mono::NormMethod::green:    return "green";
+    }
+    return "min_gain";
+}
+
+static raw_mono::NormMethod parse_norm_method(const std::string& s) {
+    if (s == "green") return raw_mono::NormMethod::green;
+    return raw_mono::NormMethod::min_gain;
+}
+
+static const char* fusion_mode_str(Options::FusionMode m) {
+    switch (m) {
+    case Options::FusionMode::direct:                return "direct";
+    case Options::FusionMode::adaptive:              return "adaptive";
+    case Options::FusionMode::frequency:             return "frequency";
+    case Options::FusionMode::residual:              return "residual";
+    case Options::FusionMode::direct_notch:          return "direct-notch";
+    case Options::FusionMode::libraw:                return "libraw";
+    case Options::FusionMode::libraw_hybrid_wavelet: return "libraw-hybrid-wavelet";
+    case Options::FusionMode::amaze_native:          return "amaze-native";
+    case Options::FusionMode::ahd_native:            return "ahd-native";
+    case Options::FusionMode::native:                return "native";
+    }
+    return "libraw-hybrid-wavelet";
+}
+
+static Options::FusionMode parse_fusion_mode(const std::string& s) {
+    if (s == "direct")                return Options::FusionMode::direct;
+    if (s == "adaptive")              return Options::FusionMode::adaptive;
+    if (s == "frequency")             return Options::FusionMode::frequency;
+    if (s == "residual")              return Options::FusionMode::residual;
+    if (s == "direct-notch")          return Options::FusionMode::direct_notch;
+    if (s == "libraw")                return Options::FusionMode::libraw;
+    if (s == "libraw-hybrid-wavelet") return Options::FusionMode::libraw_hybrid_wavelet;
+    if (s == "amaze-native")          return Options::FusionMode::amaze_native;
+    if (s == "ahd-native")            return Options::FusionMode::ahd_native;
+    if (s == "native")                return Options::FusionMode::native;
+    return Options::FusionMode::libraw_hybrid_wavelet;
+}
+
+static const char* denoise_mode_str(raw_mono::DenoiseMode m) {
+    switch (m) {
+    case raw_mono::DenoiseMode::wavelet: return "wavelet";
+    case raw_mono::DenoiseMode::nlm:     return "nlm";
+    case raw_mono::DenoiseMode::bm3d:    return "bm3d";
+    }
+    return "wavelet";
+}
+
+static raw_mono::DenoiseMode parse_denoise_mode(const std::string& s) {
+    if (s == "nlm")  return raw_mono::DenoiseMode::nlm;
+    if (s == "bm3d") return raw_mono::DenoiseMode::bm3d;
+    return raw_mono::DenoiseMode::wavelet;
+}
+
+static const char* clip_mode_str(raw_mono::ClipMode m) {
+    switch (m) {
+    case raw_mono::ClipMode::clamp: return "clamp";
+    case raw_mono::ClipMode::scale: return "scale";
+    }
+    return "clamp";
+}
+
+static raw_mono::ClipMode parse_clip_mode(const std::string& s) {
+    if (s == "scale") return raw_mono::ClipMode::scale;
+    return raw_mono::ClipMode::clamp;
+}
+
+static const char* shape_type_str(raw_mono::ShapeType t) {
+    switch (t) {
+    case raw_mono::ShapeType::LinearGradient: return "linear";
+    case raw_mono::ShapeType::RadialGradient: return "radial";
+    }
+    return "linear";
+}
+
+static raw_mono::ShapeType parse_shape_type(const std::string& s) {
+    if (s == "radial") return raw_mono::ShapeType::RadialGradient;
+    return raw_mono::ShapeType::LinearGradient;
+}
+
+static const char* combine_mode_str(raw_mono::CombineMode m) {
+    switch (m) {
+    case raw_mono::CombineMode::Union:     return "union";
+    case raw_mono::CombineMode::Subtract:  return "subtract";
+    case raw_mono::CombineMode::Intersect: return "intersect";
+    }
+    return "union";
+}
+
+static raw_mono::CombineMode parse_combine_mode(const std::string& s) {
+    if (s == "subtract")  return raw_mono::CombineMode::Subtract;
+    if (s == "intersect") return raw_mono::CombineMode::Intersect;
+    return raw_mono::CombineMode::Union;
+}
+
+// ── JSON serialization helpers ──────────────────────────────────────────
+
+static json tone_curve_to_json(const raw_mono::ToneCurve& tc) {
+    json arr = json::array();
+    for (int i = 0; i < tc.num_points; ++i)
+        arr.push_back({tc.points[i].input, tc.points[i].output});
+    return arr;
+}
+
+static raw_mono::ToneCurve tone_curve_from_json(const json& j) {
+    raw_mono::ToneCurve tc;
+    tc.num_points = 0;
+    if (!j.is_array()) return tc;
+    for (auto& pt : j) {
+        if (tc.num_points >= raw_mono::ToneCurve::MAX_POINTS) break;
+        if (pt.is_array() && pt.size() >= 2) {
+            tc.points[tc.num_points].input  = pt[0].get<float>();
+            tc.points[tc.num_points].output = pt[1].get<float>();
+            tc.num_points++;
+        }
+    }
+    return tc;
+}
+
+static json parametric_to_json(const raw_mono::ParametricAdjust& p) {
+    return {p[0], p[1], p[2], p[3]};
+}
+
+static raw_mono::ParametricAdjust parametric_from_json(const json& j) {
+    raw_mono::ParametricAdjust p;
+    if (j.is_array() && j.size() >= 4) {
+        p[0] = j[0].get<float>();
+        p[1] = j[1].get<float>();
+        p[2] = j[2].get<float>();
+        p[3] = j[3].get<float>();
+    }
+    return p;
+}
+
+static json user_params_to_json(const raw_mono::UserParams& up) {
+    return {
+        {"ev",             up.ev},
+        {"curve",          tone_curve_to_json(up.base_curve)},
+        {"parametric",     parametric_to_json(up.parametric)},
+        {"contrast",       up.contrast},
+        {"clarity",        up.clarity},
+        {"clarity_radius", up.clarity_radius}
+    };
+}
+
+static raw_mono::UserParams user_params_from_json(const json& j) {
+    raw_mono::UserParams up;
+    if (j.contains("ev"))             up.ev             = j["ev"].get<float>();
+    if (j.contains("curve"))          up.base_curve     = tone_curve_from_json(j["curve"]);
+    if (j.contains("parametric"))     up.parametric     = parametric_from_json(j["parametric"]);
+    if (j.contains("contrast"))       up.contrast       = j["contrast"].get<float>();
+    if (j.contains("clarity"))        up.clarity        = j["clarity"].get<float>();
+    if (j.contains("clarity_radius")) up.clarity_radius = j["clarity_radius"].get<float>();
+    return up;
+}
+
+static json shape_to_json(const raw_mono::Shape& s) {
+    json j;
+    j["type"] = shape_type_str(s.type);
+    if (s.type == raw_mono::ShapeType::LinearGradient) {
+        j["x0"]      = s.linear_geo.x0;
+        j["y0"]      = s.linear_geo.y0;
+        j["x1"]      = s.linear_geo.x1;
+        j["y1"]      = s.linear_geo.y1;
+        j["feather"] = s.linear_geo.feather;
+    } else {
+        j["cx"]      = s.radial_geo.cx;
+        j["cy"]      = s.radial_geo.cy;
+        j["radius"]  = s.radial_geo.radius;
+        j["feather"] = s.radial_geo.feather;
+    }
+    return j;
+}
+
+static raw_mono::Shape shape_from_json(const json& j) {
+    raw_mono::Shape s;
+    if (j.contains("type"))
+        s.type = parse_shape_type(j["type"].get<std::string>());
+    if (s.type == raw_mono::ShapeType::LinearGradient) {
+        if (j.contains("x0"))      s.linear_geo.x0      = j["x0"].get<float>();
+        if (j.contains("y0"))      s.linear_geo.y0      = j["y0"].get<float>();
+        if (j.contains("x1"))      s.linear_geo.x1      = j["x1"].get<float>();
+        if (j.contains("y1"))      s.linear_geo.y1      = j["y1"].get<float>();
+        if (j.contains("feather")) s.linear_geo.feather = j["feather"].get<float>();
+    } else {
+        if (j.contains("cx"))      s.radial_geo.cx      = j["cx"].get<float>();
+        if (j.contains("cy"))      s.radial_geo.cy      = j["cy"].get<float>();
+        if (j.contains("radius"))  s.radial_geo.radius  = j["radius"].get<float>();
+        if (j.contains("feather")) s.radial_geo.feather = j["feather"].get<float>();
+    }
+    return s;
+}
+
+static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
+    return {
+        {"ev_offset",      ma.ev_offset},
+        {"parametric",     parametric_to_json(ma.parametric)},
+        {"contrast",       ma.contrast},
+        {"clarity",        ma.clarity},
+        {"clarity_radius", ma.clarity_radius}
+    };
+}
+
+static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
+    raw_mono::MaskAdjustments ma;
+    if (j.contains("ev_offset"))      ma.ev_offset      = j["ev_offset"].get<float>();
+    if (j.contains("parametric"))     ma.parametric      = parametric_from_json(j["parametric"]);
+    if (j.contains("contrast"))       ma.contrast        = j["contrast"].get<float>();
+    if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();
+    if (j.contains("clarity_radius")) ma.clarity_radius  = j["clarity_radius"].get<float>();
+    return ma;
+}
+
+static json mask_snapshot_to_json(const raw_mono::MaskSnapshot& ms) {
+    json shapes = json::array();
+    for (auto& s : ms.shapes)
+        shapes.push_back(shape_to_json(s));
+
+    return {
+        {"name",        ms.name},
+        {"enabled",     ms.enabled},
+        {"inverted",    ms.inverted},
+        {"combine",     combine_mode_str(ms.combine)},
+        {"shapes",      shapes},
+        {"adjustments", mask_adjustments_to_json(ms.adjustments)}
+    };
+}
+
+static raw_mono::MaskSnapshot mask_snapshot_from_json(const json& j) {
+    raw_mono::MaskSnapshot ms;
+    if (j.contains("name"))     ms.name     = j["name"].get<std::string>();
+    if (j.contains("enabled"))  ms.enabled  = j["enabled"].get<bool>();
+    if (j.contains("inverted")) ms.inverted = j["inverted"].get<bool>();
+    if (j.contains("combine"))
+        ms.combine = parse_combine_mode(j["combine"].get<std::string>());
+    if (j.contains("shapes") && j["shapes"].is_array()) {
+        for (auto& sj : j["shapes"])
+            ms.shapes.push_back(shape_from_json(sj));
+    }
+    if (j.contains("adjustments"))
+        ms.adjustments = mask_adjustments_from_json(j["adjustments"]);
+    return ms;
+}
+
+static json history_entry_to_json(const raw_mono::HistoryEntry& he) {
+    json masks = json::array();
+    for (auto& m : he.snapshot.masks)
+        masks.push_back(mask_snapshot_to_json(m));
+
+    return {
+        {"control", he.control_name},
+        {"params",  user_params_to_json(he.snapshot.params)},
+        {"masks",   masks}
+    };
+}
+
+static raw_mono::HistoryEntry history_entry_from_json(const json& j) {
+    raw_mono::HistoryEntry he;
+    if (j.contains("control"))
+        he.control_name = j["control"].get<std::string>();
+    if (j.contains("params"))
+        he.snapshot.params = user_params_from_json(j["params"]);
+    if (j.contains("masks") && j["masks"].is_array()) {
+        for (auto& mj : j["masks"])
+            he.snapshot.masks.push_back(mask_snapshot_from_json(mj));
+    }
+    return he;
+}
+
+// ── Public API ──────────────────────────────────────────────────────────
+
+std::string sidecar_path(const char* input_path) {
+    return std::string(input_path) + ".json";
+}
+
+SidecarData load_sidecar(const char* input_path, Options& opts) {
+    SidecarData sd;
+    std::string path = sidecar_path(input_path);
+
+    std::ifstream f(path);
+    if (!f.is_open())
+        return sd;
+
+    json root;
+    try {
+        root = json::parse(f);
+    } catch (const json::parse_error& e) {
+        std::fprintf(stderr, "Warning: sidecar '%s' parse error: %s\n",
+                     path.c_str(), e.what());
+        return sd;
+    }
+
+    if (!root.is_object()) {
+        std::fprintf(stderr, "Warning: sidecar '%s' is not a JSON object.\n",
+                     path.c_str());
+        return sd;
+    }
+
+    // ── Pipeline section ──
+    if (root.contains("pipeline") && root["pipeline"].is_object()) {
+        auto& p = root["pipeline"];
+
+        auto apply = [&](const char* key, auto setter) {
+            if (p.contains(key) && opts.cli_set.find(key) == opts.cli_set.end())
+                setter(p[key]);
+        };
+
+        apply("wb_mode", [&](const json& v) {
+            opts.wb_mode = parse_wb_mode(v.get<std::string>());
+        });
+        apply("norm_method", [&](const json& v) {
+            opts.norm_method = parse_norm_method(v.get<std::string>());
+        });
+        apply("filter", [&](const json& v) {
+            auto* f = raw_mono::find_filter(v.get<std::string>());
+            if (f) opts.filter = f;
+        });
+        apply("fusion", [&](const json& v) {
+            opts.fusion = parse_fusion_mode(v.get<std::string>());
+        });
+        apply("denoise", [&](const json& v) {
+            opts.denoise = v.get<bool>();
+        });
+        apply("denoise_mode", [&](const json& v) {
+            opts.denoise_mode = parse_denoise_mode(v.get<std::string>());
+        });
+        apply("denoise_strength", [&](const json& v) {
+            opts.denoise_strength = v.get<float>();
+        });
+        apply("denoise_sigma", [&](const json& v) {
+            opts.denoise_sigma = v.get<float>();
+        });
+        apply("sharpen", [&](const json& v) {
+            opts.sharpen = v.get<bool>();
+        });
+        apply("sharpen_sigma", [&](const json& v) {
+            opts.sharpen_sigma = v.get<float>();
+        });
+        apply("sharpen_iterations", [&](const json& v) {
+            opts.sharpen_iterations = v.get<int>();
+        });
+        apply("sharpen_damping", [&](const json& v) {
+            opts.sharpen_damping = v.get<float>();
+        });
+        apply("sharpen_range_sigma", [&](const json& v) {
+            opts.sharpen_range_sigma = v.get<float>();
+        });
+        apply("no_sharpen_mask", [&](const json& v) {
+            opts.no_sharpen_mask = v.get<bool>();
+        });
+        apply("noise_profile", [&](const json& v) {
+            opts.noise_profile = v.get<bool>();
+        });
+        apply("noise_sigma", [&](const json& v) {
+            opts.noise_sigma = v.get<float>();
+        });
+        apply("noise_eq", [&](const json& v) {
+            opts.noise_eq = v.get<float>();
+        });
+        apply("clip", [&](const json& v) {
+            opts.clip = parse_clip_mode(v.get<std::string>());
+        });
+        apply("output_bits", [&](const json& v) {
+            opts.output_bits = v.get<int>();
+        });
+        apply("baseline_exposure", [&](const json& v) {
+            opts.baseline_exposure = v.get<float>();
+        });
+        apply("output_jpeg", [&](const json& v) {
+            opts.output_jpeg = v.get<bool>();
+        });
+        apply("jpeg_quality", [&](const json& v) {
+            opts.jpeg_quality = v.get<int>();
+        });
+        apply("preset", [&](const json& v) {
+            std::string name = v.get<std::string>();
+            if (raw_mono::find_preset(name))
+                sd.preset_name_storage = std::move(name);
+            // Don't set opts.preset_name here — sd is local and the
+            // pointer would dangle after return-by-value.  The caller
+            // re-points opts.preset_name to sidecar.preset_name_storage.
+        });
+    }
+
+    // ── History section ──
+    if (root.contains("history") && root["history"].is_object()) {
+        auto& h = root["history"];
+        if (h.contains("entries") && h["entries"].is_array()) {
+            for (auto& ej : h["entries"])
+                sd.history.entries.push_back(history_entry_from_json(ej));
+        }
+        if (h.contains("current"))
+            sd.history.current = h["current"].get<int>();
+
+        // Clamp current to valid range
+        if (!sd.history.entries.empty()) {
+            if (sd.history.current < 0)
+                sd.history.current = 0;
+            if (sd.history.current >= static_cast<int>(sd.history.entries.size()))
+                sd.history.current = static_cast<int>(sd.history.entries.size()) - 1;
+        } else {
+            sd.history.current = -1;
+        }
+    }
+
+    // ── Snapshots section ──
+    if (root.contains("snapshots") && root["snapshots"].is_array()) {
+        for (auto& sj : root["snapshots"]) {
+            raw_mono::NamedSnapshot ns;
+            if (sj.contains("name"))
+                ns.name = sj["name"].get<std::string>();
+            if (sj.contains("current"))
+                ns.history_current = sj["current"].get<int>();
+            if (sj.contains("entries") && sj["entries"].is_array()) {
+                for (auto& ej : sj["entries"])
+                    ns.history_entries.push_back(history_entry_from_json(ej));
+            }
+            // Clamp
+            if (!ns.history_entries.empty()) {
+                if (ns.history_current < 0)
+                    ns.history_current = 0;
+                if (ns.history_current >= static_cast<int>(ns.history_entries.size()))
+                    ns.history_current = static_cast<int>(ns.history_entries.size()) - 1;
+            } else {
+                ns.history_current = -1;
+            }
+            sd.history.snapshots.push_back(std::move(ns));
+        }
+    }
+
+    sd.loaded = !sd.history.entries.empty();
+    return sd;
+}
+
+void save_sidecar(const char* input_path,
+                  const Options& opts,
+                  const raw_mono::EditHistory& history) {
+    std::string path = sidecar_path(input_path);
+    std::string tmp_path = path + ".tmp";
+
+    json root;
+    root["version"] = 1;
+
+    // ── Pipeline ──
+    {
+        json p;
+        p["wb_mode"]             = wb_mode_str(opts.wb_mode);
+        p["norm_method"]         = norm_method_str(opts.norm_method);
+        p["filter"]              = std::string(opts.filter->name);
+        p["fusion"]              = fusion_mode_str(opts.fusion);
+        p["denoise"]             = opts.denoise;
+        p["denoise_mode"]        = denoise_mode_str(opts.denoise_mode);
+        p["denoise_strength"]    = opts.denoise_strength;
+        p["denoise_sigma"]       = opts.denoise_sigma;
+        p["sharpen"]             = opts.sharpen;
+        p["sharpen_sigma"]       = opts.sharpen_sigma;
+        p["sharpen_iterations"]  = opts.sharpen_iterations;
+        p["sharpen_damping"]     = opts.sharpen_damping;
+        p["sharpen_range_sigma"] = opts.sharpen_range_sigma;
+        p["no_sharpen_mask"]     = opts.no_sharpen_mask;
+        p["noise_profile"]       = opts.noise_profile;
+        p["noise_sigma"]         = opts.noise_sigma;
+        p["noise_eq"]            = opts.noise_eq;
+        p["clip"]                = clip_mode_str(opts.clip);
+        p["output_bits"]         = opts.output_bits;
+        p["baseline_exposure"]   = opts.baseline_exposure;
+        p["output_jpeg"]         = opts.output_jpeg;
+        p["jpeg_quality"]        = opts.jpeg_quality;
+        if (opts.preset_name)
+            p["preset"] = opts.preset_name;
+        else
+            p["preset"] = "standard";
+        root["pipeline"] = p;
+    }
+
+    // ── History ──
+    {
+        json h;
+        h["current"] = history.current;
+        json entries = json::array();
+        for (auto& e : history.entries)
+            entries.push_back(history_entry_to_json(e));
+        h["entries"] = entries;
+        root["history"] = h;
+    }
+
+    // ── Snapshots ──
+    {
+        json snaps = json::array();
+        for (auto& ns : history.snapshots) {
+            json sj;
+            sj["name"]    = ns.name;
+            sj["current"] = ns.history_current;
+            json entries = json::array();
+            for (auto& e : ns.history_entries)
+                entries.push_back(history_entry_to_json(e));
+            sj["entries"] = entries;
+            snaps.push_back(sj);
+        }
+        root["snapshots"] = snaps;
+    }
+
+    // Atomic write: tmp + rename
+    {
+        std::ofstream out(tmp_path);
+        if (!out.is_open()) {
+            std::fprintf(stderr, "Warning: cannot write sidecar '%s'\n",
+                         tmp_path.c_str());
+            return;
+        }
+        out << root.dump(2) << '\n';
+        out.close();
+        if (out.fail()) {
+            std::fprintf(stderr, "Warning: failed writing sidecar '%s'\n",
+                         tmp_path.c_str());
+            return;
+        }
+    }
+
+    if (std::rename(tmp_path.c_str(), path.c_str()) != 0) {
+        std::fprintf(stderr, "Warning: cannot rename sidecar '%s' -> '%s'\n",
+                     tmp_path.c_str(), path.c_str());
+    }
+}

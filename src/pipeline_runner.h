@@ -2,4 +2,4 @@
 
 #include "cli_options.h"
 
-int run_pipeline(const Options& opts);
+int run_pipeline(Options opts);

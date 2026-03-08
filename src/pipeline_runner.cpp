@@ -1,5 +1,6 @@
 #include "pipeline_runner.h"
 #include "cli_parser.h"
+#include "sidecar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,7 @@
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/preview.h"
 #include "display_processing.h"
+#include "edit_history.h"
 
 // Build auto output path: replace extension with suffix + ext
 static std::string make_output_path(const char* input, const char* suffix,
@@ -42,19 +44,44 @@ static std::string make_output_path(const char* input, const char* suffix,
 }
 
 // JPEG pipeline: display processing → JPEG
+// If sidecar is loaded, apply the current snapshot's UserParams + masks.
 static void write_jpeg_output(raw_mono::MonoImage& mono,
                               const Options& opts,
                               const char* out_path,
-                              const char* src_path)
+                              const char* src_path,
+                              const SidecarData* sidecar = nullptr)
 {
     auto dp = raw_mono::compute_display_params(mono, opts);
+    if (sidecar && sidecar->loaded && sidecar->history.current >= 0) {
+        auto& snap = sidecar->history.entries[sidecar->history.current].snapshot;
+        // Apply sidecar UserParams, respecting CLI overrides
+        if (!opts.has_manual_exposure)
+            dp.user.ev = snap.params.ev;
+        if (!opts.has_manual_contrast)
+            dp.user.contrast = snap.params.contrast;
+        if (!opts.has_manual_clarity) {
+            dp.user.clarity = snap.params.clarity;
+            dp.user.clarity_radius = snap.params.clarity_radius;
+        }
+        dp.user.base_curve = snap.params.base_curve;
+        dp.user.parametric = snap.params.parametric;
+    }
     raw_mono::apply_display_chain(mono, dp);
     raw_mono::write_jpeg(out_path, mono, opts.jpeg_quality);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
 
-int run_pipeline(const Options& opts)
+int run_pipeline(Options opts)
 {
+    // ── Load sidecar ──
+    SidecarData sidecar;
+    if (!opts.no_sidecar && opts.input_path)
+        sidecar = load_sidecar(opts.input_path, opts);
+    // Re-point preset_name to the stable storage (load_sidecar's local
+    // was destroyed by return-by-value, so the pointer set inside would dangle).
+    if (!sidecar.preset_name_storage.empty())
+        opts.preset_name = sidecar.preset_name_storage.c_str();
+
     // ── Load RAW ──
     raw_mono::RawImage img;
     try {
@@ -162,8 +189,10 @@ int run_pipeline(const Options& opts)
 
         if (opts.preview) {
             auto dp = raw_mono::compute_display_params(mono, opts);
+            raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
             float ev_offset = raw_mono::show_preview_interactive(
-                mono, dp, "raw-mono preview");
+                mono, dp, "raw-mono preview", 1,
+                opts.input_path, init_hist, &opts);
             try {
                 if (opts.output_jpeg) {
                     raw_mono::apply_display_chain(mono, dp);
@@ -183,7 +212,7 @@ int run_pipeline(const Options& opts)
             try {
                 if (opts.output_jpeg) {
                     write_jpeg_output(mono, opts, out_path.c_str(),
-                                      opts.input_path);
+                                      opts.input_path, &sidecar);
                 } else {
                     raw_mono::write_dng(out_path.c_str(), mono, img,
                                         opts.clip, opts.output_bits, baseline_exp);
@@ -697,8 +726,10 @@ int run_pipeline(const Options& opts)
     // ── Output ──
     if (opts.preview) {
         auto disp_params = raw_mono::compute_display_params(mono, opts);
+        raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
         float ev_offset = raw_mono::show_preview_interactive(
-            mono, disp_params, "raw-mono preview", img.orientation);
+            mono, disp_params, "raw-mono preview", img.orientation,
+            opts.input_path, init_hist, &opts);
         try {
             if (opts.output_jpeg) {
                 raw_mono::apply_display_chain(mono, disp_params);
@@ -718,7 +749,7 @@ int run_pipeline(const Options& opts)
         try {
             if (opts.output_jpeg) {
                 write_jpeg_output(mono, opts, out_path.c_str(),
-                                  opts.input_path);
+                                  opts.input_path, &sidecar);
             } else {
                 raw_mono::write_dng(out_path.c_str(), mono, img,
                                     opts.clip, opts.output_bits, baseline_exp);

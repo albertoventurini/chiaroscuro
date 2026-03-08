@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
+
+struct Options;  // forward
 
 // Forward declarations for types used as pointers only
 struct SDL_Window;
@@ -129,6 +132,11 @@ struct SharedState {
     EditHistory history;
     std::string last_active_control;
     uint64_t scroll_edit_time = 0;
+
+    // Sidecar auto-save
+    std::string sidecar_input_path;        // input file path for sidecar
+    const Options* sidecar_opts = nullptr;  // pipeline options for saving
+    bool sidecar_save_pending = false;
 
     // Undocking
     bool undocked = false;
