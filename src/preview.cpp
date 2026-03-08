@@ -108,9 +108,9 @@ float show_preview_interactive(const MonoImage& scene,
 
     // --- Interactive state ---
     SharedState state{dp};
-    state.original_curve = dp.base_curve;
-    state.original_parametric = dp.parametric;
-    state.original_contrast = dp.contrast;
+    state.original_curve = dp.user.base_curve;
+    state.original_parametric = dp.user.parametric;
+    state.original_contrast = dp.user.contrast;
     std::memset(state.hist, 0, sizeof(state.hist));
 
     // Seed history with initial state
@@ -144,10 +144,10 @@ float show_preview_interactive(const MonoImage& scene,
                         small_working.white_level = preview_scene.white_level;
                         small_working.data.resize(preview_scene.data.size());
                         apply_display_chain_masked(preview_scene, small_working,
-                                                   dp, state.ev_slider, state.masks);
+                                                   dp, state.masks);
                     } else {
                         small_working = preview_scene;
-                        apply_display_chain(small_working, dp, state.ev_slider);
+                        apply_display_chain(small_working, dp);
                     }
                     upload_texture(gpu, small_working.data.data(), true);
                     active_texture = gpu.small_texture;
@@ -160,10 +160,10 @@ float show_preview_interactive(const MonoImage& scene,
                         working.white_level = scene.white_level;
                         working.data.resize(scene.data.size());
                         apply_display_chain_masked(scene, working,
-                                                   dp, state.ev_slider, state.masks);
+                                                   dp, state.masks);
                     } else {
                         working = scene;
-                        apply_display_chain(working, dp, state.ev_slider);
+                        apply_display_chain(working, dp);
                     }
                     upload_texture(gpu, working.data.data(), false);
                     active_texture = gpu.texture;
@@ -179,7 +179,7 @@ float show_preview_interactive(const MonoImage& scene,
         if (state.hist_dirty) {
             std::memset(state.hist, 0, sizeof(state.hist));
 
-            float total_gain = dp.base_gain * std::pow(2.0f, state.ev_slider);
+            float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
             const MonoImage& hist_src = state.interacting ? preview_scene : scene;
             float inv_wl = total_gain / hist_src.white_level;
             int hist_npx = hist_src.width * hist_src.height;
@@ -310,11 +310,11 @@ float show_preview_interactive(const MonoImage& scene,
                         int col, row;
                         if (screen_to_image_pixel(view, mx, my, col, row)) {
                             float scene_val = scene.data[row * scene.width + col];
-                            float total_gain = dp.base_gain * std::pow(2.0f, state.ev_slider);
+                            float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
                             float exposed = scene_val * total_gain / scene.white_level;
                             int region = value_to_region(exposed);
-                            dp.parametric[region] += 0.005f * ev.wheel.y;
-                            dp.parametric[region] = std::clamp(dp.parametric[region], -0.05f, 0.05f);
+                            dp.user.parametric[region] += 0.005f * ev.wheel.y;
+                            dp.user.parametric[region] = std::clamp(dp.user.parametric[region], -0.05f, 0.05f);
                             state.dirty = true;
                             state.curve_lut_dirty = true;
                             state.hist_dirty = true;
@@ -453,7 +453,7 @@ float show_preview_interactive(const MonoImage& scene,
             int col, row;
             if (screen_to_image_pixel(view, mx, my, col, row)) {
                 float scene_val = scene.data[row * scene.width + col];
-                float total_gain = dp.base_gain * std::pow(2.0f, state.ev_slider);
+                float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
                 float exposed = std::clamp(scene_val * total_gain / scene.white_level,
                                            0.0f, 1.0f);
                 int region = value_to_region(exposed);
@@ -528,13 +528,13 @@ float show_preview_interactive(const MonoImage& scene,
 
         ZoneHighlightParams zh = {};
         if (state.zone_highlight_enabled && state.hovered_zone >= 0) {
-            if (state.hovered_zone < dp.base_curve.num_points) {
-                float in_lo = dp.base_curve.points[state.hovered_zone].input;
+            if (state.hovered_zone < dp.user.base_curve.num_points) {
+                float in_lo = dp.user.base_curve.points[state.hovered_zone].input;
                 int idx_lo = std::clamp(static_cast<int>(in_lo * (CURVE_LUT_SIZE - 1)),
                                         0, CURVE_LUT_SIZE - 1);
                 zh.zone_lo = state.curve_lut[idx_lo];
-                if (state.hovered_zone < dp.base_curve.num_points - 1) {
-                    float in_hi = dp.base_curve.points[state.hovered_zone + 1].input;
+                if (state.hovered_zone < dp.user.base_curve.num_points - 1) {
+                    float in_hi = dp.user.base_curve.points[state.hovered_zone + 1].input;
                     int idx_hi = std::clamp(static_cast<int>(in_hi * (CURVE_LUT_SIZE - 1)),
                                             0, CURVE_LUT_SIZE - 1);
                     zh.zone_hi = state.curve_lut[idx_hi];
@@ -606,7 +606,8 @@ float show_preview_interactive(const MonoImage& scene,
     cleanup_gpu(gpu, window);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    return state.ev_slider;
+    return dp.user.ev;
+
 }
 
 } // namespace raw_mono

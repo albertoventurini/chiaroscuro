@@ -7,15 +7,20 @@ struct Options;  // forward-declare
 
 namespace raw_mono {
 
+struct UserParams {
+    float ev              = 0.0f;
+    ToneCurve base_curve  = preset_flat.curve;
+    ParametricAdjust parametric;
+    float contrast        = 0.0f;
+    float clarity         = 0.0f;
+    float clarity_radius  = 60.0f;
+};
+
 struct DisplayParams {
     float base_gain      = 1.0f;  // from auto-exposure or manual --exposure
     float black_point    = 0.0f;  // preset output black
     float white_point    = 1.0f;  // preset output white
-    ToneCurve base_curve = preset_flat.curve;  // mutable copy of preset curve
-    ParametricAdjust parametric;               // offsets relative to base_curve
-    float contrast       = 0.0f;
-    float clarity        = 0.0f;
-    float clarity_radius = 60.0f;
+    UserParams user;
 };
 
 // Compute display params from scene-referred image + Options.
@@ -23,9 +28,7 @@ struct DisplayParams {
 DisplayParams compute_display_params(const MonoImage& scene, const Options& opts);
 
 // Apply full display chain to a working copy.
-// ev_offset is an additional slider adjustment on top of base_gain.
-// Total gain = base_gain * 2^ev_offset.
-void apply_display_chain(MonoImage& working, const DisplayParams& dp,
-                         float ev_offset);
+// Total gain = base_gain * 2^user.ev.
+void apply_display_chain(MonoImage& working, const DisplayParams& dp);
 
 } // namespace raw_mono

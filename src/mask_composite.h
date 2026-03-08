@@ -11,7 +11,6 @@ namespace raw_mono {
 void apply_display_chain_masked(const MonoImage& scene,
                                 MonoImage& output,
                                 const DisplayParams& dp,
-                                float ev_offset,
                                 MaskList& masks);
 
 } // namespace raw_mono

@@ -102,7 +102,6 @@ struct CurveCanvasResult {
 // Shared state for dockable controls.
 struct SharedState {
     DisplayParams& dp;
-    float ev_slider = 0.0f;
     bool dirty = true;
     bool curve_lut_dirty = true;
     bool hist_dirty = true;

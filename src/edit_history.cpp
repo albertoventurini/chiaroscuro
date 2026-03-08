@@ -58,13 +58,17 @@ static bool operator==(const ParametricAdjust& a, const ParametricAdjust& b) {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
 }
 
+static bool operator==(const UserParams& a, const UserParams& b) {
+    return a.ev == b.ev
+        && a.base_curve == b.base_curve
+        && a.parametric == b.parametric
+        && a.contrast == b.contrast
+        && a.clarity == b.clarity
+        && a.clarity_radius == b.clarity_radius;
+}
+
 bool EditSnapshot::operator==(const EditSnapshot& o) const {
-    return ev_slider == o.ev_slider
-        && base_curve == o.base_curve
-        && parametric == o.parametric
-        && contrast == o.contrast
-        && clarity == o.clarity
-        && clarity_radius == o.clarity_radius
+    return params == o.params
         && masks == o.masks;
 }
 
@@ -119,12 +123,7 @@ void EditHistory::delete_snapshot(int index) {
 
 EditSnapshot capture_snapshot(const SharedState& s) {
     EditSnapshot snap;
-    snap.ev_slider = s.ev_slider;
-    snap.base_curve = s.dp.base_curve;
-    snap.parametric = s.dp.parametric;
-    snap.contrast = s.dp.contrast;
-    snap.clarity = s.dp.clarity;
-    snap.clarity_radius = s.dp.clarity_radius;
+    snap.params = s.dp.user;
 
     for (auto& m : s.masks.masks) {
         MaskSnapshot ms;
@@ -140,12 +139,7 @@ EditSnapshot capture_snapshot(const SharedState& s) {
 }
 
 void restore_snapshot(SharedState& s, const EditSnapshot& snap) {
-    s.ev_slider = snap.ev_slider;
-    s.dp.base_curve = snap.base_curve;
-    s.dp.parametric = snap.parametric;
-    s.dp.contrast = snap.contrast;
-    s.dp.clarity = snap.clarity;
-    s.dp.clarity_radius = snap.clarity_radius;
+    s.dp.user = snap.params;
 
     // Rebuild mask list from snapshot
     // Preserve selected/selected_shape where possible

@@ -400,7 +400,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": EV";
     } else {
-        if (ImGui::SliderFloat("EV", &s.ev_slider, -2.5f, 2.5f, "%+.2f")) {
+        if (ImGui::SliderFloat("EV", &s.dp.user.ev, -2.5f, 2.5f, "%+.2f")) {
             s.dirty = true;
             s.hist_dirty = true;
         }
@@ -415,7 +415,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Contrast";
     } else {
-        if (ImGui::SliderFloat("Contrast", &s.dp.contrast, -1.0f, 1.0f, "%+.2f")) {
+        if (ImGui::SliderFloat("Contrast", &s.dp.user.contrast, -1.0f, 1.0f, "%+.2f")) {
             s.dirty = true;
             s.curve_lut_dirty = true;
         }
@@ -438,7 +438,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
             if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
         } else {
             if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &s.dp.parametric[r], -0.05f, 0.05f, "%+.4f")) {
+                    &s.dp.user.parametric[r], -0.05f, 0.05f, "%+.4f")) {
                 s.dirty = true;
                 s.curve_lut_dirty = true;
             }
@@ -451,10 +451,10 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         if (mask_mode) {
             *ma = MaskAdjustments{};
         } else {
-            s.dp.base_curve = s.original_curve;
-            s.dp.parametric = s.original_parametric;
-            s.dp.contrast = s.original_contrast;
-            s.ev_slider = 0.0f;
+            s.dp.user.base_curve = s.original_curve;
+            s.dp.user.parametric = s.original_parametric;
+            s.dp.user.contrast = s.original_contrast;
+            s.dp.user.ev = 0.0f;
         }
         s.dirty = true;
         s.curve_lut_dirty = true;
@@ -467,11 +467,11 @@ void draw_controls(SharedState& s, const MonoImage& scene)
 
     // Rebuild curve LUTs if needed
     if (s.curve_lut_dirty) {
-        build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.base_curve,
+        build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.user.base_curve,
                        s.dp.black_point, s.dp.white_point);
         std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
-        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.parametric);
-        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.contrast);
+        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.parametric);
+        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
         s.curve_lut_dirty = false;
     }
 
@@ -481,7 +481,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     float curve_h = std::max(avail.y - 4.0f, 150.0f);
 
     CurveCanvasResult ccr = draw_curve_canvas(
-        s.dp.base_curve, s.curve_lut, CURVE_LUT_SIZE, s.base_lut,
+        s.dp.user.base_curve, s.curve_lut, CURVE_LUT_SIZE, s.base_lut,
         s.hist, HIST_BINS, s.zone_highlight_enabled,
         s.curve_drag, curve_w, curve_h);
     if (ccr.dirty) s.dirty = true;

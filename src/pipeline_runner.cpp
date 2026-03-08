@@ -48,7 +48,7 @@ static void write_jpeg_output(raw_mono::MonoImage& mono,
                               const char* src_path)
 {
     auto dp = raw_mono::compute_display_params(mono, opts);
-    raw_mono::apply_display_chain(mono, dp, 0.0f);
+    raw_mono::apply_display_chain(mono, dp);
     raw_mono::write_jpeg(out_path, mono, opts.jpeg_quality);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
@@ -166,7 +166,7 @@ int run_pipeline(const Options& opts)
                 mono, dp, "raw-mono preview");
             try {
                 if (opts.output_jpeg) {
-                    raw_mono::apply_display_chain(mono, dp, ev_offset);
+                    raw_mono::apply_display_chain(mono, dp);
                     raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
                     raw_mono::copy_exif_jpeg(opts.input_path, out_path.c_str());
                 } else {
@@ -701,7 +701,7 @@ int run_pipeline(const Options& opts)
             mono, disp_params, "raw-mono preview", img.orientation);
         try {
             if (opts.output_jpeg) {
-                raw_mono::apply_display_chain(mono, disp_params, ev_offset);
+                raw_mono::apply_display_chain(mono, disp_params);
                 raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
                 raw_mono::copy_exif_jpeg(opts.input_path, out_path.c_str());
             } else {

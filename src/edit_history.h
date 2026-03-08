@@ -1,7 +1,7 @@
 #pragma once
 
 #include "mask.h"
-#include "raw_mono/presets.h"
+#include "display_processing.h"
 
 #include <string>
 #include <vector>
@@ -23,12 +23,7 @@ struct MaskSnapshot {
 
 // Snapshot of all user-editable state.
 struct EditSnapshot {
-    float ev_slider;
-    ToneCurve base_curve;
-    ParametricAdjust parametric;
-    float contrast;
-    float clarity;
-    float clarity_radius;
+    UserParams params;
     std::vector<MaskSnapshot> masks;
 
     bool operator==(const EditSnapshot& o) const;
