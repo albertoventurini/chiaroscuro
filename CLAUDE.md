@@ -49,14 +49,21 @@ rather than band-aids.
 
 ## Code Style
 - C++17. Prefer clarity over cleverness.
-- Headers and sources in `src/`. (Legacy headers still exist in `include/raw_mono/` — migrate to `src/` when touching them.)
+- Public headers in `include/raw_mono/`. Internal-only headers in `src/`.
 - 32-bit float for all internal pixel processing. 16-bit unsigned integer for DNG output. 8-bit unsigned integer for JPEG output.
 
 ## Code Conventions
 - Namespace: `raw_mono`.
 - Free functions preferred over classes where state isn't needed (e.g. `load_raw()`).
-- `RawImage` struct — output of stage 1 (RAW import), holds raw Bayer data + camera metadata.
-- `ProcessingBuffer` struct — working copy used by pipeline stages 3–7. Holds float pixel data, dimensions, CFA pattern, and white level.
+- Key data types:
+  - `RawImage` — output of stage 1 (RAW import), holds raw Bayer data + camera metadata.
+  - `ProcessingBuffer` — working copy used by pipeline stages 3–7. Holds float pixel data, dimensions, CFA pattern, and white level.
+  - `UserParams` — user-editable processing parameters (filter, exposure, tone, etc.). Serialised to sidecar files for edit persistence.
+  - `DisplayParams` — full display pipeline state (includes `UserParams` plus non-serialised display options).
+- Preview window (`src/preview*.cpp`, `src/display_processing.cpp`): SDL3 + ImGui real-time preview with GPU-accelerated rendering, parameter controls, mask editing, and edit history.
+- Edit history (`src/edit_history.cpp`) + sidecar files (`src/sidecar.cpp`): named snapshots of `UserParams`, persisted as JSON `.rawmono` files alongside the source RAW.
+- Masks (`src/mask.cpp`, `src/mask_composite.cpp`): gradient and radial mask shapes for local adjustments.
+- CLI parsing split into `src/cli_parser.cpp`, `src/cli_options.h`; pipeline orchestration in `src/pipeline_runner.cpp`.
 
 ## Build
 - CMake with pkg-config for dependency discovery.
@@ -73,6 +80,7 @@ rather than band-aids.
 
 ## Dependencies
 - LibRaw (RAW reading), libtiff (DNG writing), exiv2 (EXIF metadata), libjpeg-turbo (JPEG output).
+- nlohmann/json (bundled in `include/nlohmann/json.hpp` — noise profiles, sidecar files, presets).
 - OpenMP (CPU parallelism — used in sharpening, blur, RL loops).
 - SDL3 + Dear ImGui (real-time preview window, optional — build auto-detects SDL3). ImGui is bundled in `third_party/imgui`.
 - On Arch Linux: `libtiff` pkg-config module is `libtiff-4`, not `libtiff`.
