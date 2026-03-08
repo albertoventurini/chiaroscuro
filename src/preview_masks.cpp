@@ -168,6 +168,34 @@ void draw_mask_panel(SharedState& s)
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
             s.render_dirty = true;
 
+        // Feathering (guided filter — snaps mask edges to scene edges)
+        {
+            float slider_w = ImGui::GetContentRegionAvail().x
+                           - ImGui::CalcTextSize("Feathering").x
+                           - ImGui::GetStyle().ItemInnerSpacing.x;
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Feathering", &mask.feathering, 0.0f, 100.0f, "%.1f px")) {
+                mask.alpha_dirty = true;
+                s.dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = mask.name;
+            s.interacting |= ImGui::IsItemActive();
+        }
+
+        // Spatial blur (Gaussian — gentle smoothing)
+        {
+            float slider_w = ImGui::GetContentRegionAvail().x
+                           - ImGui::CalcTextSize("Blur").x
+                           - ImGui::GetStyle().ItemInnerSpacing.x;
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Blur", &mask.blur, 0.0f, 30.0f, "%.1f px")) {
+                mask.alpha_dirty = true;
+                s.dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = mask.name;
+            s.interacting |= ImGui::IsItemActive();
+        }
+
         // Shape-specific controls for selected shape
         if (mask.selected_shape >= 0
             && mask.selected_shape < static_cast<int>(mask.shapes.size())) {
@@ -178,7 +206,7 @@ void draw_mask_panel(SharedState& s)
                 ImGui::Text("Gradient (Alt+drag on image to set)");
 
                 float slider_w = ImGui::GetContentRegionAvail().x
-                               - ImGui::CalcTextSize("Feather").x
+                               - ImGui::CalcTextSize("Falloff").x
                                - ImGui::GetStyle().ItemInnerSpacing.x;
 
                 ImGui::SetNextItemWidth(slider_w);
@@ -206,7 +234,7 @@ void draw_mask_panel(SharedState& s)
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
                 ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Feather", &geo->feather, 0.0f, 3.0f, "%.2f")) {
+                if (ImGui::SliderFloat("Falloff", &geo->feather, 0.0f, 3.0f, "%.2f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
@@ -217,7 +245,7 @@ void draw_mask_panel(SharedState& s)
                 ImGui::Text("Radial (Alt+drag on image to set)");
 
                 float slider_w = ImGui::GetContentRegionAvail().x
-                               - ImGui::CalcTextSize("Feather").x
+                               - ImGui::CalcTextSize("Falloff").x
                                - ImGui::GetStyle().ItemInnerSpacing.x;
 
                 ImGui::SetNextItemWidth(slider_w);
@@ -239,7 +267,7 @@ void draw_mask_panel(SharedState& s)
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
                 ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Feather", &geo->feather, 0.0f, 3.0f, "%.2f")) {
+                if (ImGui::SliderFloat("Falloff", &geo->feather, 0.0f, 3.0f, "%.2f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
@@ -251,7 +279,7 @@ void draw_mask_panel(SharedState& s)
                 ImGui::TextDisabled("Target: %.4f", lum->target);
 
                 float slider_w = ImGui::GetContentRegionAvail().x
-                               - ImGui::CalcTextSize("Feather EV").x
+                               - ImGui::CalcTextSize("Falloff EV").x
                                - ImGui::GetStyle().ItemInnerSpacing.x;
 
                 ImGui::SetNextItemWidth(slider_w);
@@ -261,7 +289,7 @@ void draw_mask_panel(SharedState& s)
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
                 ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Feather EV", &lum->feather_ev, 0.0f, 3.0f, "%.2f")) {
+                if (ImGui::SliderFloat("Falloff EV", &lum->feather_ev, 0.0f, 3.0f, "%.2f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;

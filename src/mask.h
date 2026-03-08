@@ -93,6 +93,8 @@ struct Mask {
     std::vector<Shape> shapes;
     int selected_shape = -1;  // -1 = no shape selected
     MaskAdjustments adjustments;
+    float blur = 0.0f;       // Gaussian blur sigma in pixels (0 = off)
+    float feathering = 0.0f; // Guided filter radius in pixels (0 = off)
 
     // Cached combined alpha map
     std::vector<float> alpha;

@@ -588,6 +588,8 @@ set_tests_properties(ahd_demosaic PROPERTIES LABELS "slow")
 add_executable(test_mask
     test/test_mask.cpp
     src/mask.cpp
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
 )
 
 target_include_directories(test_mask PRIVATE

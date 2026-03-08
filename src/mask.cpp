@@ -1,4 +1,6 @@
 #include "mask.h"
+#include "raw_mono/gaussian_blur.h"
+#include "raw_mono/guided_filter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -212,6 +214,35 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene)
                 break;
             }
         }
+    }
+
+    // Feathering: guided filter snaps mask edges to scene edges.
+    // Applied before blur (matches darktable's default order).
+    if (mask.feathering > 0.0f && scene && scene->data && scene->width > 0 && scene->height > 0) {
+        int radius = std::max(1, static_cast<int>(mask.feathering));
+
+        // Resample scene luminance to alpha grid resolution
+        std::vector<float> guide(w * h);
+        float inv_wl = (scene->white_level > 0.0f) ? 1.0f / scene->white_level : 1.0f;
+        for (int y = 0; y < h; ++y) {
+            int sy = std::clamp(y * scene->height / h, 0, scene->height - 1);
+            for (int x = 0; x < w; ++x) {
+                int sx = std::clamp(x * scene->width / w, 0, scene->width - 1);
+                guide[y * w + x] = scene->data[sy * scene->width + sx] * inv_wl;
+            }
+        }
+
+        std::vector<float> tmp(w * h);
+        guided_filter(guide.data(), mask.alpha.data(), tmp.data(),
+                      w, h, radius, 0.001f);
+        mask.alpha.swap(tmp);
+    }
+
+    // Blur: gentle Gaussian smoothing of mask edges.
+    if (mask.blur > 0.0f) {
+        std::vector<float> tmp(w * h);
+        gaussian_blur(mask.alpha.data(), tmp.data(), w, h, mask.blur);
+        mask.alpha.swap(tmp);
     }
 
     mask.alpha_dirty = false;

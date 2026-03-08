@@ -19,6 +19,8 @@ struct MaskSnapshot {
     CombineMode combine;
     std::vector<Shape> shapes;
     MaskAdjustments adjustments;
+    float blur = 0.0f;
+    float feathering = 0.0f;
 };
 
 // Snapshot of all user-editable state.

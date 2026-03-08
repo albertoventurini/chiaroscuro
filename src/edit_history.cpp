@@ -26,7 +26,9 @@ static bool operator==(const MaskSnapshot& a, const MaskSnapshot& b) {
         && a.inverted == b.inverted
         && a.combine == b.combine
         && a.shapes == b.shapes
-        && a.adjustments == b.adjustments;
+        && a.adjustments == b.adjustments
+        && a.blur == b.blur
+        && a.feathering == b.feathering;
 }
 
 static bool operator==(const ToneCurve& a, const ToneCurve& b) {
@@ -118,6 +120,8 @@ EditSnapshot capture_snapshot(const SharedState& s) {
         ms.combine = m.combine;
         ms.shapes = m.shapes;
         ms.adjustments = m.adjustments;
+        ms.blur = m.blur;
+        ms.feathering = m.feathering;
         snap.masks.push_back(std::move(ms));
     }
     return snap;
@@ -138,6 +142,8 @@ void restore_snapshot(SharedState& s, const EditSnapshot& snap) {
         m.combine = ms.combine;
         m.shapes = ms.shapes;
         m.adjustments = ms.adjustments;
+        m.blur = ms.blur;
+        m.feathering = ms.feathering;
         m.alpha_dirty = true;
         s.masks.masks.push_back(std::move(m));
     }

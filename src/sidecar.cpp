@@ -269,7 +269,9 @@ static json mask_snapshot_to_json(const raw_mono::MaskSnapshot& ms) {
         {"inverted",    ms.inverted},
         {"combine",     combine_mode_str(ms.combine)},
         {"shapes",      shapes},
-        {"adjustments", mask_adjustments_to_json(ms.adjustments)}
+        {"adjustments", mask_adjustments_to_json(ms.adjustments)},
+        {"blur",        ms.blur},
+        {"feathering",  ms.feathering}
     };
 }
 
@@ -286,6 +288,10 @@ static raw_mono::MaskSnapshot mask_snapshot_from_json(const json& j) {
     }
     if (j.contains("adjustments"))
         ms.adjustments = mask_adjustments_from_json(j["adjustments"]);
+    if (j.contains("blur"))
+        ms.blur = j["blur"].get<float>();
+    if (j.contains("feathering"))
+        ms.feathering = j["feathering"].get<float>();
     return ms;
 }
 
