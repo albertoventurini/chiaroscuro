@@ -187,7 +187,7 @@ int run_pipeline(Options opts)
             std::printf("  Baseline:   user=%.2f EV\n", baseline_exp);
         }
 
-        if (opts.preview) {
+        if (!opts.no_gui) {
             auto dp = raw_mono::compute_display_params(mono, opts);
             raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
             float ev_offset = raw_mono::show_preview_interactive(
@@ -733,7 +733,7 @@ int run_pipeline(Options opts)
     }
 
     // ── Output ──
-    if (opts.preview) {
+    if (!opts.no_gui) {
         auto disp_params = raw_mono::compute_display_params(mono, opts);
         raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
         float ev_offset = raw_mono::show_preview_interactive(

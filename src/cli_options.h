@@ -110,7 +110,7 @@ struct Options {
     bool  info_only           = false;
     bool  list_filters        = false;
     bool  list_presets        = false;
-    bool  preview             = false;
+    bool  no_gui              = false;
 
     // Sidecar
     bool  no_sidecar          = false;

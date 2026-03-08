@@ -21,7 +21,7 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     if (opts.preset_name) {
         preset = find_preset(opts.preset_name);
         // Already validated by CLI parser, so preset is non-null
-    } else if (opts.output_jpeg || opts.preview) {
+    } else if (opts.output_jpeg || !opts.no_gui) {
         preset = &preset_standard;
     } else {
         preset = &preset_flat;

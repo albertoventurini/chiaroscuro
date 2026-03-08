@@ -171,9 +171,8 @@ static void print_help(const char* prog)
 "  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
 "PREVIEW:\n"
-"  --preview                    Show GPU-accelerated preview window before\n"
-"                               writing output. Zoom: scroll, Pan: drag,\n"
-"                               Close: ESC/Q. Requires SDL3.\n"
+"  --no-gui                     Skip the preview window and write output\n"
+"                               directly (headless mode).\n"
 "\n"
 "INFORMATION:\n"
 "  --info                       Print RAW metadata and exit (no conversion)\n"
@@ -285,8 +284,8 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.cli_set.insert("output_jpeg");
             continue;
         }
-        if (arg == "--preview") {
-            opts.preview = true;
+        if (arg == "--no-gui") {
+            opts.no_gui = true;
             continue;
         }
         if (arg == "--no-sidecar") {
