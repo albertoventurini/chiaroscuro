@@ -78,6 +78,12 @@ rather than band-aids.
 - Sample RAW: `test/samples/olympus_em10.ORF` (Olympus E-M10, 4640x3472, 12-bit).
 - **Fast vs slow tests:** 10 slow tests (>5s each) are labelled `slow` in CTest. Use `ctest --test-dir build -LE slow` to run only fast tests (~5s). Use `ctest --test-dir build` for the full suite.
 
+## Scripts
+- `scripts/compare_images.py` — pixel-level comparison of two images (PSNR, SSIM, grid metrics).
+- `scripts/compare_fusion_modes.sh` — batch-run all fusion modes on a test image.
+- `scripts/optimize_native.py` — Optuna Bayesian parameter search for native demosaic.
+- `scripts/image_metrics.py` — shared image quality metric functions.
+
 ## Dependencies
 - LibRaw (RAW reading), libtiff (DNG writing), exiv2 (EXIF metadata), libjpeg-turbo (JPEG output).
 - nlohmann/json (bundled in `include/nlohmann/json.hpp` — noise profiles, sidecar files, presets).
