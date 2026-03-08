@@ -24,7 +24,9 @@ void apply_display_chain_masked(const MonoImage& scene,
             continue;
 
         // Ensure alpha is generated at scene resolution
-        generate_mask_alpha(mask, scene.width, scene.height);
+        SceneRef ref{scene.data.data(), scene.width, scene.height,
+                     scene.white_level};
+        generate_mask_alpha(mask, scene.width, scene.height, &ref);
 
         // Build per-mask display params by adding deltas
         DisplayParams mask_dp = dp;

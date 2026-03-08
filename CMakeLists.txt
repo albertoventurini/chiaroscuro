@@ -585,3 +585,19 @@ endif()
 add_test(NAME ahd_demosaic COMMAND test_ahd_demosaic)
 set_tests_properties(ahd_demosaic PROPERTIES LABELS "slow")
 
+add_executable(test_mask
+    test/test_mask.cpp
+    src/mask.cpp
+)
+
+target_include_directories(test_mask PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_mask PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME mask COMMAND test_mask)
+

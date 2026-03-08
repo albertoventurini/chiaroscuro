@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <variant>
 
 #if HAS_PREVIEW
 
@@ -354,18 +355,31 @@ float show_preview_interactive(const MonoImage& scene,
                         if (si >= 0 && si < static_cast<int>(mask.shapes.size())) {
                             float nx, ny;
                             if (screen_to_image_norm(view, ev.button.x, ev.button.y, nx, ny)) {
-                                if (mask.shapes[si].type == ShapeType::RadialGradient) {
-                                    auto& geo = mask.shapes[si].radial_geo;
-                                    geo.cx = nx; geo.cy = ny;
-                                } else {
-                                    auto& geo = mask.shapes[si].linear_geo;
-                                    geo.x0 = nx; geo.y0 = ny;
-                                    geo.x1 = nx; geo.y1 = ny;
+                                if (auto* lum = std::get_if<LuminanceSelectionParams>(&mask.shapes[si].params)) {
+                                    int col, row;
+                                    if (screen_to_image_pixel(view, ev.button.x, ev.button.y, col, row)) {
+                                        lum->sample_x = nx;
+                                        lum->sample_y = ny;
+                                        lum->target = scene.data[row * scene.width + col];
+                                        mask.alpha_dirty = true;
+                                        state.dirty = true;
+                                        state.history.push(capture_snapshot(state), mask.name);
+                                        state.sidecar_save_pending = true;
+                                    }
+                                } else if (auto* geo = std::get_if<RadialGradientParams>(&mask.shapes[si].params)) {
+                                    geo->cx = nx; geo->cy = ny;
+                                    state.gradient_dragging = true;
+                                    state.gradient_drag_shape = si;
+                                    mask.alpha_dirty = true;
+                                    state.dirty = true;
+                                } else if (auto* geo = std::get_if<LinearGradientParams>(&mask.shapes[si].params)) {
+                                    geo->x0 = nx; geo->y0 = ny;
+                                    geo->x1 = nx; geo->y1 = ny;
+                                    state.gradient_dragging = true;
+                                    state.gradient_drag_shape = si;
+                                    mask.alpha_dirty = true;
+                                    state.dirty = true;
                                 }
-                                state.gradient_dragging = true;
-                                state.gradient_drag_shape = si;
-                                mask.alpha_dirty = true;
-                                state.dirty = true;
                             }
                         }
                     } else {
@@ -403,19 +417,18 @@ float show_preview_interactive(const MonoImage& scene,
                     float nx, ny;
                     if (si >= 0 && si < static_cast<int>(mask.shapes.size())
                         && screen_to_image_norm(view, ev.motion.x, ev.motion.y, nx, ny)) {
-                        if (mask.shapes[si].type == ShapeType::RadialGradient) {
-                            auto& geo = mask.shapes[si].radial_geo;
-                            float dx = nx - geo.cx;
-                            float dy = ny - geo.cy;
+                        if (auto* geo = std::get_if<RadialGradientParams>(&mask.shapes[si].params)) {
+                            float dx = nx - geo->cx;
+                            float dy = ny - geo->cy;
                             // Normalise to diagonal (same as generate_radial_gradient)
                             float aspect_dx = dx * view.img_w;
                             float aspect_dy = dy * view.img_h;
                             float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
                                                  + static_cast<float>(view.img_h) * view.img_h);
-                            geo.radius = std::sqrt(aspect_dx * aspect_dx + aspect_dy * aspect_dy) / diag;
-                        } else {
-                            mask.shapes[si].linear_geo.x1 = nx;
-                            mask.shapes[si].linear_geo.y1 = ny;
+                            geo->radius = std::sqrt(aspect_dx * aspect_dx + aspect_dy * aspect_dy) / diag;
+                        } else if (auto* geo = std::get_if<LinearGradientParams>(&mask.shapes[si].params)) {
+                            geo->x1 = nx;
+                            geo->y1 = ny;
                         }
                         mask.alpha_dirty = true;
                         state.dirty = true;
@@ -468,7 +481,7 @@ float show_preview_interactive(const MonoImage& scene,
         }
 
         // Draw mask overlays (guide lines, alpha tint)
-        draw_mask_overlays(state, view);
+        draw_mask_overlays(state, view, &scene);
 
         // Cursor readout tooltip (always in main window)
         if (state.show_tone_tooltip && !io.WantCaptureMouse) {

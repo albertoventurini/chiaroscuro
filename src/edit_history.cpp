@@ -6,23 +6,8 @@
 namespace raw_mono {
 
 // --- EditSnapshot comparison ---
-
-static bool operator==(const LinearGradientGeo& a, const LinearGradientGeo& b) {
-    return a.x0 == b.x0 && a.y0 == b.y0
-        && a.x1 == b.x1 && a.y1 == b.y1
-        && a.feather == b.feather;
-}
-
-static bool operator==(const RadialGradientGeo& a, const RadialGradientGeo& b) {
-    return a.cx == b.cx && a.cy == b.cy
-        && a.radius == b.radius && a.feather == b.feather;
-}
-
-static bool operator==(const Shape& a, const Shape& b) {
-    return a.type == b.type
-        && a.linear_geo == b.linear_geo
-        && a.radial_geo == b.radial_geo;
-}
+// LinearGradientParams, RadialGradientParams, LuminanceSelectionParams, Shape
+// have operator== defined in mask.h (friend functions).
 
 static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
     return a.ev_offset == b.ev_offset

@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <variant>
 
 using json = nlohmann::json;
 
@@ -98,17 +99,10 @@ static raw_mono::ClipMode parse_clip_mode(const std::string& s) {
     return raw_mono::ClipMode::clamp;
 }
 
-static const char* shape_type_str(raw_mono::ShapeType t) {
-    switch (t) {
-    case raw_mono::ShapeType::LinearGradient: return "linear";
-    case raw_mono::ShapeType::RadialGradient: return "radial";
-    }
+static const char* shape_type_str(const raw_mono::ShapeParams& p) {
+    if (std::holds_alternative<raw_mono::RadialGradientParams>(p))    return "radial";
+    if (std::holds_alternative<raw_mono::LuminanceSelectionParams>(p)) return "luminance_selection";
     return "linear";
-}
-
-static raw_mono::ShapeType parse_shape_type(const std::string& s) {
-    if (s == "radial") return raw_mono::ShapeType::RadialGradient;
-    return raw_mono::ShapeType::LinearGradient;
 }
 
 static const char* combine_mode_str(raw_mono::CombineMode m) {
@@ -189,37 +183,57 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
 
 static json shape_to_json(const raw_mono::Shape& s) {
     json j;
-    j["type"] = shape_type_str(s.type);
-    if (s.type == raw_mono::ShapeType::LinearGradient) {
-        j["x0"]      = s.linear_geo.x0;
-        j["y0"]      = s.linear_geo.y0;
-        j["x1"]      = s.linear_geo.x1;
-        j["y1"]      = s.linear_geo.y1;
-        j["feather"] = s.linear_geo.feather;
-    } else {
-        j["cx"]      = s.radial_geo.cx;
-        j["cy"]      = s.radial_geo.cy;
-        j["radius"]  = s.radial_geo.radius;
-        j["feather"] = s.radial_geo.feather;
+    j["type"] = shape_type_str(s.params);
+    if (auto* p = std::get_if<raw_mono::LinearGradientParams>(&s.params)) {
+        j["x0"]      = p->x0;
+        j["y0"]      = p->y0;
+        j["x1"]      = p->x1;
+        j["y1"]      = p->y1;
+        j["feather"] = p->feather;
+    } else if (auto* p = std::get_if<raw_mono::RadialGradientParams>(&s.params)) {
+        j["cx"]      = p->cx;
+        j["cy"]      = p->cy;
+        j["radius"]  = p->radius;
+        j["feather"] = p->feather;
+    } else if (auto* p = std::get_if<raw_mono::LuminanceSelectionParams>(&s.params)) {
+        j["sample_x"]   = p->sample_x;
+        j["sample_y"]   = p->sample_y;
+        j["target"]     = p->target;
+        j["range_ev"]   = p->range_ev;
+        j["feather_ev"] = p->feather_ev;
     }
     return j;
 }
 
 static raw_mono::Shape shape_from_json(const json& j) {
     raw_mono::Shape s;
+    std::string type_str = "linear";
     if (j.contains("type"))
-        s.type = parse_shape_type(j["type"].get<std::string>());
-    if (s.type == raw_mono::ShapeType::LinearGradient) {
-        if (j.contains("x0"))      s.linear_geo.x0      = j["x0"].get<float>();
-        if (j.contains("y0"))      s.linear_geo.y0      = j["y0"].get<float>();
-        if (j.contains("x1"))      s.linear_geo.x1      = j["x1"].get<float>();
-        if (j.contains("y1"))      s.linear_geo.y1      = j["y1"].get<float>();
-        if (j.contains("feather")) s.linear_geo.feather = j["feather"].get<float>();
+        type_str = j["type"].get<std::string>();
+
+    if (type_str == "radial") {
+        raw_mono::RadialGradientParams p;
+        if (j.contains("cx"))      p.cx      = j["cx"].get<float>();
+        if (j.contains("cy"))      p.cy      = j["cy"].get<float>();
+        if (j.contains("radius"))  p.radius  = j["radius"].get<float>();
+        if (j.contains("feather")) p.feather = j["feather"].get<float>();
+        s.params = p;
+    } else if (type_str == "luminance_selection") {
+        raw_mono::LuminanceSelectionParams p;
+        if (j.contains("sample_x"))   p.sample_x   = j["sample_x"].get<float>();
+        if (j.contains("sample_y"))   p.sample_y   = j["sample_y"].get<float>();
+        if (j.contains("target"))     p.target     = j["target"].get<float>();
+        if (j.contains("range_ev"))   p.range_ev   = j["range_ev"].get<float>();
+        if (j.contains("feather_ev")) p.feather_ev = j["feather_ev"].get<float>();
+        s.params = p;
     } else {
-        if (j.contains("cx"))      s.radial_geo.cx      = j["cx"].get<float>();
-        if (j.contains("cy"))      s.radial_geo.cy      = j["cy"].get<float>();
-        if (j.contains("radius"))  s.radial_geo.radius  = j["radius"].get<float>();
-        if (j.contains("feather")) s.radial_geo.feather = j["feather"].get<float>();
+        raw_mono::LinearGradientParams p;
+        if (j.contains("x0"))      p.x0      = j["x0"].get<float>();
+        if (j.contains("y0"))      p.y0      = j["y0"].get<float>();
+        if (j.contains("x1"))      p.x1      = j["x1"].get<float>();
+        if (j.contains("y1"))      p.y1      = j["y1"].get<float>();
+        if (j.contains("feather")) p.feather = j["feather"].get<float>();
+        s.params = p;
     }
     return s;
 }

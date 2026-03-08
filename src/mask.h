@@ -3,30 +3,70 @@
 #include "raw_mono/presets.h"
 
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace raw_mono {
 
-enum class ShapeType { LinearGradient, RadialGradient };
-
 enum class CombineMode { Union, Subtract, Intersect };
 
-struct LinearGradientGeo {
+struct LinearGradientParams {
     float x0 = 0.5f, y0 = 0.3f;  // normalised 0..1 of image dims
     float x1 = 0.5f, y1 = 0.7f;
     float feather = 0.5f;         // transition width as fraction of gradient length
+    friend bool operator==(const LinearGradientParams& a, const LinearGradientParams& b) {
+        return a.x0 == b.x0 && a.y0 == b.y0
+            && a.x1 == b.x1 && a.y1 == b.y1
+            && a.feather == b.feather;
+    }
+    friend bool operator!=(const LinearGradientParams& a, const LinearGradientParams& b) {
+        return !(a == b);
+    }
 };
 
-struct RadialGradientGeo {
+struct RadialGradientParams {
     float cx = 0.5f, cy = 0.5f;  // center (normalised 0..1)
     float radius = 0.25f;         // normalised to image diagonal
     float feather = 0.5f;         // transition width as fraction of radius
+    friend bool operator==(const RadialGradientParams& a, const RadialGradientParams& b) {
+        return a.cx == b.cx && a.cy == b.cy
+            && a.radius == b.radius && a.feather == b.feather;
+    }
+    friend bool operator!=(const RadialGradientParams& a, const RadialGradientParams& b) {
+        return !(a == b);
+    }
 };
 
+struct LuminanceSelectionParams {
+    float sample_x = 0.5f, sample_y = 0.5f;  // click position (normalised 0..1)
+    float target = 0.0f;                       // sampled scene-linear luminance
+    float range_ev = 1.0f;                     // half-width of full-selection zone (EV stops)
+    float feather_ev = 0.5f;                   // soft falloff width beyond range (EV stops)
+    friend bool operator==(const LuminanceSelectionParams& a, const LuminanceSelectionParams& b) {
+        return a.sample_x == b.sample_x && a.sample_y == b.sample_y
+            && a.target == b.target
+            && a.range_ev == b.range_ev && a.feather_ev == b.feather_ev;
+    }
+    friend bool operator!=(const LuminanceSelectionParams& a, const LuminanceSelectionParams& b) {
+        return !(a == b);
+    }
+};
+
+using ShapeParams = std::variant<LinearGradientParams,
+                                 RadialGradientParams,
+                                 LuminanceSelectionParams>;
+
 struct Shape {
-    ShapeType type = ShapeType::LinearGradient;
-    LinearGradientGeo linear_geo;
-    RadialGradientGeo radial_geo;
+    ShapeParams params;
+    friend bool operator==(const Shape& a, const Shape& b) { return a.params == b.params; }
+    friend bool operator!=(const Shape& a, const Shape& b) { return !(a == b); }
+};
+
+// Optional reference to scene data (needed by luminance-dependent shapes).
+struct SceneRef {
+    const float* data;
+    int width, height;
+    float white_level;
 };
 
 struct MaskAdjustments {
@@ -74,9 +114,13 @@ struct MaskList {
 
 // Alpha generation
 void generate_linear_gradient(float* alpha, int w, int h,
-                              const LinearGradientGeo& geo);
+                              const LinearGradientParams& params);
 void generate_radial_gradient(float* alpha, int w, int h,
-                              const RadialGradientGeo& geo);
-void generate_mask_alpha(Mask& mask, int w, int h);
+                              const RadialGradientParams& params);
+void generate_luminance_selection(float* alpha, int w, int h,
+                                  const LuminanceSelectionParams& params,
+                                  const SceneRef* scene);
+void generate_mask_alpha(Mask& mask, int w, int h,
+                         const SceneRef* scene = nullptr);
 
 } // namespace raw_mono

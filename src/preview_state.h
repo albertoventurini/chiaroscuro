@@ -253,7 +253,8 @@ void draw_controls(SharedState& s, const MonoImage& scene);
 void draw_mask_panel(SharedState& s);
 
 // Draw mask overlay and gradient guide lines on the image viewport.
-void draw_mask_overlays(SharedState& s, const ViewState& view);
+void draw_mask_overlays(SharedState& s, const ViewState& view,
+                        const MonoImage* scene = nullptr);
 
 // Controls window lifecycle.
 bool create_controls_window(ControlsWindow& cw, SDL_GPUDevice* device,

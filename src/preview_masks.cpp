@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <variant>
 
 namespace raw_mono {
 
@@ -80,9 +81,7 @@ void draw_mask_panel(SharedState& s)
         }
         if (ImGui::BeginPopup("ShapeType")) {
             if (ImGui::MenuItem("Linear Gradient")) {
-                Shape shape;
-                shape.type = ShapeType::LinearGradient;
-                mask.shapes.push_back(shape);
+                mask.shapes.push_back(Shape{LinearGradientParams{}});
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
                 mask.alpha_dirty = true;
                 s.dirty = true;
@@ -90,9 +89,15 @@ void draw_mask_panel(SharedState& s)
                 s.sidecar_save_pending = true;
             }
             if (ImGui::MenuItem("Radial Gradient")) {
-                Shape shape;
-                shape.type = ShapeType::RadialGradient;
-                mask.shapes.push_back(shape);
+                mask.shapes.push_back(Shape{RadialGradientParams{}});
+                mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
+                mask.alpha_dirty = true;
+                s.dirty = true;
+                s.history.push(capture_snapshot(s), mask.name);
+                s.sidecar_save_pending = true;
+            }
+            if (ImGui::MenuItem("Luminance Selection")) {
+                mask.shapes.push_back(Shape{LuminanceSelectionParams{}});
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
                 mask.alpha_dirty = true;
                 s.dirty = true;
@@ -122,8 +127,10 @@ void draw_mask_panel(SharedState& s)
             bool shape_selected = (mask.selected_shape == si);
 
             char label[32];
-            if (mask.shapes[si].type == ShapeType::RadialGradient)
+            if (std::holds_alternative<RadialGradientParams>(mask.shapes[si].params))
                 std::snprintf(label, sizeof(label), "Radial %d", si + 1);
+            else if (std::holds_alternative<LuminanceSelectionParams>(mask.shapes[si].params))
+                std::snprintf(label, sizeof(label), "Luminance %d", si + 1);
             else
                 std::snprintf(label, sizeof(label), "Gradient %d", si + 1);
 
@@ -161,90 +168,105 @@ void draw_mask_panel(SharedState& s)
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
             s.render_dirty = true;
 
-        // Gradient geometry controls for selected shape
+        // Shape-specific controls for selected shape
         if (mask.selected_shape >= 0
-            && mask.selected_shape < static_cast<int>(mask.shapes.size())
-            && mask.shapes[mask.selected_shape].type == ShapeType::LinearGradient) {
-            auto& geo = mask.shapes[mask.selected_shape].linear_geo;
+            && mask.selected_shape < static_cast<int>(mask.shapes.size())) {
+            auto& shape = mask.shapes[mask.selected_shape];
+            std::string shape_ctrl = mask.name;
 
-            ImGui::Text("Gradient (Alt+drag on image to set)");
+            if (auto* geo = std::get_if<LinearGradientParams>(&shape.params)) {
+                ImGui::Text("Gradient (Alt+drag on image to set)");
 
-            float slider_w = ImGui::GetContentRegionAvail().x
-                           - ImGui::CalcTextSize("Feather").x
-                           - ImGui::GetStyle().ItemInnerSpacing.x;
+                float slider_w = ImGui::GetContentRegionAvail().x
+                               - ImGui::CalcTextSize("Feather").x
+                               - ImGui::GetStyle().ItemInnerSpacing.x;
 
-            std::string geo_ctrl = mask.name;
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Start X", &geo->x0, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Start Y", &geo->y0, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("End X", &geo->x1, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("End Y", &geo->y1, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Feather", &geo->feather, 0.0f, 3.0f, "%.2f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+            }
 
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Start X", &geo.x0, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Start Y", &geo.y0, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("End X", &geo.x1, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("End Y", &geo.y1, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-        }
+            if (auto* geo = std::get_if<RadialGradientParams>(&shape.params)) {
+                ImGui::Text("Radial (Alt+drag on image to set)");
 
-        // Radial gradient geometry controls for selected shape
-        if (mask.selected_shape >= 0
-            && mask.selected_shape < static_cast<int>(mask.shapes.size())
-            && mask.shapes[mask.selected_shape].type == ShapeType::RadialGradient) {
-            auto& geo = mask.shapes[mask.selected_shape].radial_geo;
+                float slider_w = ImGui::GetContentRegionAvail().x
+                               - ImGui::CalcTextSize("Feather").x
+                               - ImGui::GetStyle().ItemInnerSpacing.x;
 
-            ImGui::Text("Radial (Alt+drag on image to set)");
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Center X", &geo->cx, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Center Y", &geo->cy, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Radius", &geo->radius, 0.0f, 1.0f, "%.3f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Feather", &geo->feather, 0.0f, 3.0f, "%.2f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+            }
 
-            float slider_w = ImGui::GetContentRegionAvail().x
-                           - ImGui::CalcTextSize("Feather").x
-                           - ImGui::GetStyle().ItemInnerSpacing.x;
+            if (auto* lum = std::get_if<LuminanceSelectionParams>(&shape.params)) {
+                ImGui::Text("Luminance (Alt+click to sample)");
+                ImGui::TextDisabled("Target: %.4f", lum->target);
 
-            std::string geo_ctrl = mask.name;
+                float slider_w = ImGui::GetContentRegionAvail().x
+                               - ImGui::CalcTextSize("Feather EV").x
+                               - ImGui::GetStyle().ItemInnerSpacing.x;
 
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Center X", &geo.cx, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Range EV", &lum->range_ev, 0.0f, 5.0f, "%.2f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Feather EV", &lum->feather_ev, 0.0f, 3.0f, "%.2f")) {
+                    mask.alpha_dirty = true; s.dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
+                s.interacting |= ImGui::IsItemActive();
             }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Center Y", &geo.cy, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Radius", &geo.radius, 0.0f, 1.0f, "%.3f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
-                mask.alpha_dirty = true; s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
-            s.interacting |= ImGui::IsItemActive();
         }
 
         ImGui::Separator();
@@ -252,7 +274,8 @@ void draw_mask_panel(SharedState& s)
     }
 }
 
-void draw_mask_overlays(SharedState& s, const ViewState& view)
+void draw_mask_overlays(SharedState& s, const ViewState& view,
+                        const MonoImage* scene)
 {
     ImDrawList* draw_list = ImGui::GetForegroundDrawList();
 
@@ -260,70 +283,70 @@ void draw_mask_overlays(SharedState& s, const ViewState& view)
         auto& mask = s.masks.masks[i];
         bool is_selected = (s.masks.selected == i);
 
-        // Draw gradient guide lines for selected shape of selected mask
+        // Draw guide lines/markers for selected shape of selected mask
         if (is_selected && mask.selected_shape >= 0
-            && mask.selected_shape < static_cast<int>(mask.shapes.size())
-            && mask.shapes[mask.selected_shape].type == ShapeType::LinearGradient) {
-            auto& geo = mask.shapes[mask.selected_shape].linear_geo;
+            && mask.selected_shape < static_cast<int>(mask.shapes.size())) {
+            auto& shape = mask.shapes[mask.selected_shape];
 
-            float sx0, sy0, sx1, sy1;
-            image_norm_to_screen(view, geo.x0, geo.y0, sx0, sy0);
-            image_norm_to_screen(view, geo.x1, geo.y1, sx1, sy1);
+            if (auto* geo = std::get_if<LinearGradientParams>(&shape.params)) {
+                float sx0, sy0, sx1, sy1;
+                image_norm_to_screen(view, geo->x0, geo->y0, sx0, sy0);
+                image_norm_to_screen(view, geo->x1, geo->y1, sx1, sy1);
 
-            // Gradient direction line
-            draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
-                               IM_COL32(255, 200, 50, 200), 2.0f);
+                // Gradient direction line
+                draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                                   IM_COL32(255, 200, 50, 200), 2.0f);
 
-            // Start/end markers
-            draw_list->AddCircleFilled(ImVec2(sx0, sy0), 5.0f,
-                                       IM_COL32(255, 200, 50, 220));
-            draw_list->AddCircleFilled(ImVec2(sx1, sy1), 5.0f,
-                                       IM_COL32(255, 100, 50, 220));
+                // Start/end markers
+                draw_list->AddCircleFilled(ImVec2(sx0, sy0), 5.0f,
+                                           IM_COL32(255, 200, 50, 220));
+                draw_list->AddCircleFilled(ImVec2(sx1, sy1), 5.0f,
+                                           IM_COL32(255, 100, 50, 220));
 
-            // Perpendicular lines at start/end (feather boundary indicators)
-            float dx = sx1 - sx0, dy = sy1 - sy0;
-            float len = std::sqrt(dx * dx + dy * dy);
-            if (len > 1.0f) {
-                float nx = -dy / len * 40.0f;
-                float ny =  dx / len * 40.0f;
+                // Perpendicular lines at start/end (feather boundary indicators)
+                float dx = sx1 - sx0, dy = sy1 - sy0;
+                float len = std::sqrt(dx * dx + dy * dy);
+                if (len > 1.0f) {
+                    float nx = -dy / len * 40.0f;
+                    float ny =  dx / len * 40.0f;
 
-                // Start line
-                draw_list->AddLine(ImVec2(sx0 - nx, sy0 - ny),
-                                   ImVec2(sx0 + nx, sy0 + ny),
-                                   IM_COL32(255, 200, 50, 120), 1.0f);
-                // End line
-                draw_list->AddLine(ImVec2(sx1 - nx, sy1 - ny),
-                                   ImVec2(sx1 + nx, sy1 + ny),
-                                   IM_COL32(255, 100, 50, 120), 1.0f);
+                    draw_list->AddLine(ImVec2(sx0 - nx, sy0 - ny),
+                                       ImVec2(sx0 + nx, sy0 + ny),
+                                       IM_COL32(255, 200, 50, 120), 1.0f);
+                    draw_list->AddLine(ImVec2(sx1 - nx, sy1 - ny),
+                                       ImVec2(sx1 + nx, sy1 + ny),
+                                       IM_COL32(255, 100, 50, 120), 1.0f);
+                }
             }
-        }
 
-        // Draw radial gradient guide for selected shape of selected mask
-        if (is_selected && mask.selected_shape >= 0
-            && mask.selected_shape < static_cast<int>(mask.shapes.size())
-            && mask.shapes[mask.selected_shape].type == ShapeType::RadialGradient) {
-            auto& geo = mask.shapes[mask.selected_shape].radial_geo;
+            if (auto* geo = std::get_if<RadialGradientParams>(&shape.params)) {
+                float scx, scy;
+                image_norm_to_screen(view, geo->cx, geo->cy, scx, scy);
 
-            float scx, scy;
-            image_norm_to_screen(view, geo.cx, geo.cy, scx, scy);
+                float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
+                                     + static_cast<float>(view.img_h) * view.img_h);
+                float pixel_radius = geo->radius * diag * view.zoom;
 
-            // Compute pixel radius on screen
-            float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
-                                 + static_cast<float>(view.img_h) * view.img_h);
-            float pixel_radius = geo.radius * diag * view.zoom;
+                draw_list->AddCircleFilled(ImVec2(scx, scy), 5.0f,
+                                           IM_COL32(255, 200, 50, 220));
+                draw_list->AddCircle(ImVec2(scx, scy), pixel_radius,
+                                     IM_COL32(255, 200, 50, 200), 0, 2.0f);
 
-            // Center marker
-            draw_list->AddCircleFilled(ImVec2(scx, scy), 5.0f,
-                                       IM_COL32(255, 200, 50, 220));
+                float feather_radius = pixel_radius * (1.0f + geo->feather * 0.5f);
+                draw_list->AddCircle(ImVec2(scx, scy), feather_radius,
+                                     IM_COL32(255, 200, 50, 80), 0, 1.0f);
+            }
 
-            // Radius circle
-            draw_list->AddCircle(ImVec2(scx, scy), pixel_radius,
-                                 IM_COL32(255, 200, 50, 200), 0, 2.0f);
+            if (auto* lum = std::get_if<LuminanceSelectionParams>(&shape.params)) {
+                float scx, scy;
+                image_norm_to_screen(view, lum->sample_x, lum->sample_y, scx, scy);
 
-            // Feather boundary circle (outer edge of transition)
-            float feather_radius = pixel_radius * (1.0f + geo.feather * 0.5f);
-            draw_list->AddCircle(ImVec2(scx, scy), feather_radius,
-                                 IM_COL32(255, 200, 50, 80), 0, 1.0f);
+                float arm = 8.0f;
+                draw_list->AddLine(ImVec2(scx - arm, scy), ImVec2(scx + arm, scy),
+                                   IM_COL32(255, 200, 50, 220), 2.0f);
+                draw_list->AddLine(ImVec2(scx, scy - arm), ImVec2(scx, scy + arm),
+                                   IM_COL32(255, 200, 50, 220), 2.0f);
+            }
         }
 
         // Alpha overlay tint — render at a small fixed grid to keep
@@ -338,7 +361,13 @@ void draw_mask_overlays(SharedState& s, const ViewState& view)
             Mask overlay_mask = mask;
             overlay_mask.alpha.clear();
             overlay_mask.alpha_dirty = true;
-            generate_mask_alpha(overlay_mask, grid_w, grid_h);
+            if (scene) {
+                SceneRef ref{scene->data.data(), scene->width, scene->height,
+                             scene->white_level};
+                generate_mask_alpha(overlay_mask, grid_w, grid_h, &ref);
+            } else {
+                generate_mask_alpha(overlay_mask, grid_w, grid_h);
+            }
             const float* overlay_alpha = overlay_mask.alpha.data();
 
             float cell_nx = 1.0f / grid_w;
