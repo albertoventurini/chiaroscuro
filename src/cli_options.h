@@ -43,7 +43,7 @@ struct Options {
         ahd_native,
         native
     };
-    FusionMode fusion         = FusionMode::libraw_hybrid_wavelet;
+    FusionMode fusion         = FusionMode::native;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
     raw_mono::ResidualFusionParams residual_params;
@@ -86,7 +86,7 @@ struct Options {
     float sharpen_sigma       = 0.0f;    // 0 = auto, >0 = explicit sigma
     int   sharpen_iterations  = 5;
     float sharpen_damping     = 0.0f;
-    bool  no_sharpen_mask     = false;   // disable noise-aware blend mask
+    bool  no_sharpen_mask     = true;    // noise-aware blend mask disabled by default
     float sharpen_range_sigma = 0.02f;  // bilateral range sigma (0 = off)
 
     // Exposure (JPEG pipeline)
