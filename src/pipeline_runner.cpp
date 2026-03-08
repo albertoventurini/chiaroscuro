@@ -347,7 +347,8 @@ int run_pipeline(Options opts)
     // mono image. This avoids CFA-frequency spatial modulation artefacts.
     bool uses_gain_map = (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
                        || opts.fusion == Options::FusionMode::amaze_native
-                       || opts.fusion == Options::FusionMode::ahd_native);
+                       || opts.fusion == Options::FusionMode::ahd_native
+                       || opts.fusion == Options::FusionMode::native);
     if (!uses_gain_map)
         raw_mono::apply_colour_filter(buf, filter_weights);
 
@@ -558,6 +559,14 @@ int run_pipeline(Options opts)
             np.noise_aware = &noise_aware;
 
         mono = raw_mono::bayer_to_mono_native(buf, np);
+
+        // Apply colour filter as post-fusion gain map (buf is unfiltered)
+        if (!(filter_weights[0] == filter_weights[1]
+           && filter_weights[1] == filter_weights[2])) {
+            auto rgb = raw_mono::bilinear_demosaic(buf);
+            raw_mono::apply_guided_gain_map(mono, rgb, filter_weights);
+        }
+
         if (opts.verbose) {
             std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f,"
                         " notch=%.2f, lum=%.3f/%.3f, refine=%d%s%s%s)\n",

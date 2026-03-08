@@ -38,6 +38,11 @@ std::vector<float> compute_colour_gain_map(
     const float filter_weights[3],
     float epsilon = 1e-6f);
 
+// Quick bilinear demosaic of a ProcessingBuffer to approximate RGB.
+// Intended for computing colour gain maps — not for final output.
+// Each pixel's missing channels are interpolated from the 3×3 neighbourhood.
+DemosaicRgbImage bilinear_demosaic(const ProcessingBuffer& buf);
+
 // AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses clean-room AMaZE operating on the in-memory buffer, so virtual
 // colour filters applied in the Bayer domain are visible to the demosaicer.

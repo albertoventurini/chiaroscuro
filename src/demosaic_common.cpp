@@ -149,4 +149,66 @@ DemosaicRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
     return rgb;
 }
 
+DemosaicRgbImage bilinear_demosaic(const ProcessingBuffer& buf)
+{
+    const int W = buf.width;
+    const int H = buf.height;
+    const float* data = buf.data.data();
+    const float scale = 65535.0f / buf.white_level;
+
+    DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(static_cast<size_t>(W) * H * 3);
+
+    for (int row = 0; row < H; ++row) {
+        for (int col = 0; col < W; ++col) {
+            int ch = buf.cfa_color(row, col);
+            float centre = data[row * W + col];
+
+            // Accumulate R, G, B from 3×3 neighbourhood (excluding centre)
+            float r_sum = 0, g_sum = 0, b_sum = 0;
+            int r_cnt = 0, g_cnt = 0, b_cnt = 0;
+
+            for (int dr = -1; dr <= 1; ++dr) {
+                for (int dc = -1; dc <= 1; ++dc) {
+                    if (dr == 0 && dc == 0) continue;
+                    int nr = std::clamp(row + dr, 0, H - 1);
+                    int nc = std::clamp(col + dc, 0, W - 1);
+                    int nch = buf.cfa_color(nr, nc);
+                    float val = data[nr * W + nc];
+                    if (nch == 0)                    { r_sum += val; r_cnt++; }
+                    else if (nch == 2)               { b_sum += val; b_cnt++; }
+                    else /* 1 or 3 = green */        { g_sum += val; g_cnt++; }
+                }
+            }
+
+            float r, g, b;
+            if (ch == 0) {          // R pixel
+                r = centre;
+                g = g_cnt > 0 ? g_sum / g_cnt : centre;
+                b = b_cnt > 0 ? b_sum / b_cnt : centre;
+            } else if (ch == 2) {   // B pixel
+                r = r_cnt > 0 ? r_sum / r_cnt : centre;
+                g = g_cnt > 0 ? g_sum / g_cnt : centre;
+                b = centre;
+            } else {                // G or G2 pixel
+                r = r_cnt > 0 ? r_sum / r_cnt : centre;
+                g = centre;
+                b = b_cnt > 0 ? b_sum / b_cnt : centre;
+            }
+
+            size_t idx = (static_cast<size_t>(row) * W + col) * 3;
+            rgb.data[idx + 0] = static_cast<uint16_t>(
+                std::clamp(r * scale, 0.0f, 65535.0f));
+            rgb.data[idx + 1] = static_cast<uint16_t>(
+                std::clamp(g * scale, 0.0f, 65535.0f));
+            rgb.data[idx + 2] = static_cast<uint16_t>(
+                std::clamp(b * scale, 0.0f, 65535.0f));
+        }
+    }
+
+    return rgb;
+}
+
 } // namespace raw_mono
