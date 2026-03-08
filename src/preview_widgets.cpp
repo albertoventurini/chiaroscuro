@@ -19,7 +19,7 @@ static CurveCanvasResult draw_curve_canvas(
     CurveDragState& drag,
     float canvas_w, float canvas_h)
 {
-    CurveCanvasResult result = {false, false, -1};
+    CurveCanvasResult result = {};
 
     ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
@@ -166,6 +166,7 @@ static CurveCanvasResult draw_curve_canvas(
                 curve.num_points++;
                 result.dirty = true;
                 result.curve_lut_dirty = true;
+                result.point_added = true;
             }
         }
         // Single click: start drag if near a control point
@@ -243,11 +244,89 @@ static CurveCanvasResult draw_curve_canvas(
                 curve.num_points--;
                 result.dirty = true;
                 result.curve_lut_dirty = true;
+                result.point_removed = true;
             }
         }
     }
 
     return result;
+}
+
+// Draw the visual history panel.
+static void draw_history_panel(SharedState& s)
+{
+    if (!ImGui::CollapsingHeader("History"))
+        return;
+
+    // Scrollable numbered list
+    float line_h = ImGui::GetTextLineHeightWithSpacing();
+    float max_h = std::min(line_h * 12.0f, 200.0f);
+    float list_h = std::min(line_h * static_cast<float>(s.history.entries.size()),
+                            max_h);
+    ImGui::BeginChild("##hist_list", ImVec2(0, list_h), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_None);
+
+    for (int i = 0; i < static_cast<int>(s.history.entries.size()); ++i) {
+        char label[64];
+        std::snprintf(label, sizeof(label), "%d  %s",
+                      i + 1, s.history.entries[i].control_name.c_str());
+
+        bool is_current = (i == s.history.current);
+        bool is_future = (i > s.history.current);
+
+        if (is_future) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
+
+        if (ImGui::Selectable(label, is_current)) {
+            auto& snap = s.history.jump_to(i);
+            restore_snapshot(s, snap);
+        }
+
+        if (is_future) ImGui::PopStyleColor();
+    }
+
+    // Auto-scroll to current
+    if (s.history.current >= 0) {
+        float scroll_target = s.history.current * line_h;
+        float scroll_y = ImGui::GetScrollY();
+        float visible_h = ImGui::GetWindowHeight();
+        if (scroll_target < scroll_y || scroll_target > scroll_y + visible_h - line_h)
+            ImGui::SetScrollY(std::max(0.0f, scroll_target - visible_h * 0.5f));
+    }
+
+    ImGui::EndChild();
+
+    // Snapshots section
+    ImGui::Separator();
+    ImGui::Text("Snapshots");
+
+    static char snap_name[64] = "";
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 50);
+    ImGui::InputText("##snap_name", snap_name, sizeof(snap_name));
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Save") && snap_name[0] != '\0') {
+        s.history.save_snapshot(snap_name);
+        snap_name[0] = '\0';
+    }
+
+    for (int i = 0; i < static_cast<int>(s.history.snapshots.size()); ++i) {
+        ImGui::PushID(i + 2000);
+        if (ImGui::Selectable(s.history.snapshots[i].name.c_str(), false,
+                              ImGuiSelectableFlags_None,
+                              ImVec2(ImGui::GetContentRegionAvail().x - 25, 0))) {
+            auto& ns = s.history.snapshots[i];
+            s.history.entries = ns.history_entries;
+            s.history.current = ns.history_current;
+            if (s.history.current >= 0)
+                restore_snapshot(s, s.history.entries[s.history.current].snapshot);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("X")) {
+            s.history.delete_snapshot(i);
+            ImGui::PopID();
+            break;
+        }
+        ImGui::PopID();
+    }
 }
 
 // Draw the Develop panel contents (sliders, curve canvas, histogram).
@@ -288,6 +367,9 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         }
     }
 
+    // History panel (before mask panel and sliders)
+    draw_history_panel(s);
+
     // Mask panel (above sliders)
     draw_mask_panel(s);
 
@@ -296,6 +378,10 @@ void draw_controls(SharedState& s, const MonoImage& scene)
                   && s.masks.selected < static_cast<int>(s.masks.masks.size());
     MaskAdjustments* ma = mask_mode
         ? &s.masks.masks[s.masks.selected].adjustments : nullptr;
+
+    std::string mask_name;
+    if (mask_mode)
+        mask_name = s.masks.masks[s.masks.selected].name;
 
     if (mask_mode) {
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
@@ -312,11 +398,13 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     if (mask_mode) {
         if (ImGui::SliderFloat("EV", &ma->ev_offset, -2.5f, 2.5f, "%+.2f"))
             s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": EV";
     } else {
         if (ImGui::SliderFloat("EV", &s.ev_slider, -2.5f, 2.5f, "%+.2f")) {
             s.dirty = true;
             s.hist_dirty = true;
         }
+        if (ImGui::IsItemActive()) s.last_active_control = "EV";
     }
     any_active |= ImGui::IsItemActive();
 
@@ -325,11 +413,13 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     if (mask_mode) {
         if (ImGui::SliderFloat("Contrast", &ma->contrast, -1.0f, 1.0f, "%+.2f"))
             s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Contrast";
     } else {
         if (ImGui::SliderFloat("Contrast", &s.dp.contrast, -1.0f, 1.0f, "%+.2f")) {
             s.dirty = true;
             s.curve_lut_dirty = true;
         }
+        if (ImGui::IsItemActive()) s.last_active_control = "Contrast";
     }
     any_active |= ImGui::IsItemActive();
 
@@ -345,12 +435,14 @@ void draw_controls(SharedState& s, const MonoImage& scene)
             if (ImGui::SliderFloat(raw_mono::region_labels[r],
                     &ma->parametric[r], -0.05f, 0.05f, "%+.4f"))
                 s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
         } else {
             if (ImGui::SliderFloat(raw_mono::region_labels[r],
                     &s.dp.parametric[r], -0.05f, 0.05f, "%+.4f")) {
                 s.dirty = true;
                 s.curve_lut_dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = "Parametric";
         }
         any_active |= ImGui::IsItemActive();
     }
@@ -367,6 +459,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         s.dirty = true;
         s.curve_lut_dirty = true;
         s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Reset");
     }
 
     ImGui::Separator();
@@ -395,12 +488,27 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     if (ccr.curve_lut_dirty) s.curve_lut_dirty = true;
     s.hovered_zone = ccr.hovered_zone;
 
+    // Push history for instantaneous curve point changes
+    if (ccr.point_added || ccr.point_removed)
+        s.history.push(capture_snapshot(s), "Tone Curve");
+
+    // Track curve drag as active control
+    if (s.curve_drag.dragging_point >= 0)
+        s.last_active_control = "Tone Curve";
+
     // Track interaction state for preview downscaling
     // (was_interacting saved and s.interacting reset at top of draw_controls;
     //  draw_mask_panel may have already |='d it for mask slider activity)
     s.interacting |= any_active || s.curve_drag.dragging_point >= 0
                   || s.gradient_dragging;
-    if (was_interacting && !s.interacting) { s.dirty = true; s.hist_dirty = true; }
+
+    // Push history on interaction end (slider release, curve drag end)
+    if (was_interacting && !s.interacting) {
+        s.dirty = true;
+        s.hist_dirty = true;
+        if (!s.last_active_control.empty())
+            s.history.push(capture_snapshot(s), s.last_active_control);
+    }
 
     ImGui::End();
 }

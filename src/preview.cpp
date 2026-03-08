@@ -113,6 +113,9 @@ float show_preview_interactive(const MonoImage& scene,
     state.original_contrast = dp.contrast;
     std::memset(state.hist, 0, sizeof(state.hist));
 
+    // Seed history with initial state
+    state.history.push(capture_snapshot(state), "Initial");
+
     MonoImage working;
     SDL_GPUTexture* active_texture = gpu.texture;
     uint64_t last_process_time = 0;
@@ -241,6 +244,10 @@ float show_preview_interactive(const MonoImage& scene,
                 ev_wid = ev.motion.windowID; break;
             case SDL_EVENT_MOUSE_WHEEL:
                 ev_wid = ev.wheel.windowID; break;
+            case SDL_EVENT_TEXT_INPUT:
+                ev_wid = ev.text.windowID; break;
+            case SDL_EVENT_TEXT_EDITING:
+                ev_wid = ev.edit.windowID; break;
             default: break;
             }
 
@@ -311,6 +318,7 @@ float show_preview_interactive(const MonoImage& scene,
                             state.dirty = true;
                             state.curve_lut_dirty = true;
                             state.hist_dirty = true;
+                            state.scroll_edit_time = SDL_GetTicks();
                         }
                     } else {
                         float factor = (ev.wheel.y > 0) ? 1.15f : (1.0f / 1.15f);
@@ -402,6 +410,15 @@ float show_preview_interactive(const MonoImage& scene,
                 }
                 break;
             }
+            }
+        }
+
+        // Coalesce shift+scroll parametric edits (500ms idle → push)
+        if (state.scroll_edit_time > 0) {
+            uint64_t now = SDL_GetTicks();
+            if (now - state.scroll_edit_time >= 500) {
+                state.history.push(capture_snapshot(state), "Parametric");
+                state.scroll_edit_time = 0;
             }
         }
 

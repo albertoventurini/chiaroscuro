@@ -2,6 +2,7 @@
 
 #include "raw_mono/jpeg_pipeline.h"
 #include "display_processing.h"
+#include "edit_history.h"
 #include "mask.h"
 
 #include <algorithm>
@@ -94,6 +95,8 @@ struct CurveCanvasResult {
     bool dirty;
     bool curve_lut_dirty;
     int hovered_zone;
+    bool point_added = false;
+    bool point_removed = false;
 };
 
 // Shared state for dockable controls.
@@ -122,6 +125,11 @@ struct SharedState {
     MaskList masks;
     bool gradient_dragging = false;  // true while click-dragging to define gradient
     int gradient_drag_shape = -1;    // shape index being defined
+
+    // Edit history
+    EditHistory history;
+    std::string last_active_control;
+    uint64_t scroll_edit_time = 0;
 
     // Undocking
     bool undocked = false;

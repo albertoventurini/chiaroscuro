@@ -23,6 +23,8 @@ void draw_mask_panel(SharedState& s)
         m.name = buf;
         s.masks.masks.push_back(std::move(m));
         s.masks.selected = static_cast<int>(s.masks.masks.size()) - 1;
+        s.history.push(capture_snapshot(s),
+                       s.masks.masks.back().name);
     }
 
     // Mask list
@@ -33,6 +35,8 @@ void draw_mask_panel(SharedState& s)
         // Enable checkbox
         if (ImGui::Checkbox("##en", &mask.enabled)) {
             s.dirty = true;
+            s.history.push(capture_snapshot(s),
+                           mask.name);
         }
         ImGui::SameLine();
 
@@ -49,8 +53,10 @@ void draw_mask_panel(SharedState& s)
         if (ImGui::SmallButton("X")) {
             if (s.masks.selected == i) s.masks.selected = -1;
             else if (s.masks.selected > i) s.masks.selected--;
+            std::string deleted_name = s.masks.masks[i].name;
             s.masks.masks.erase(s.masks.masks.begin() + i);
             s.dirty = true;
+            s.history.push(capture_snapshot(s), deleted_name);
             ImGui::PopID();
             break;  // list changed, stop iterating
         }
@@ -77,6 +83,7 @@ void draw_mask_panel(SharedState& s)
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
                 mask.alpha_dirty = true;
                 s.dirty = true;
+                s.history.push(capture_snapshot(s), mask.name);
             }
             if (ImGui::MenuItem("Radial Gradient")) {
                 Shape shape;
@@ -85,6 +92,7 @@ void draw_mask_panel(SharedState& s)
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
                 mask.alpha_dirty = true;
                 s.dirty = true;
+                s.history.push(capture_snapshot(s), mask.name);
             }
             ImGui::EndPopup();
         }
@@ -98,6 +106,7 @@ void draw_mask_panel(SharedState& s)
                 mask.combine = static_cast<CombineMode>(combine_idx);
                 mask.alpha_dirty = true;
                 s.dirty = true;
+                s.history.push(capture_snapshot(s), mask.name);
             }
         }
 
@@ -127,6 +136,7 @@ void draw_mask_panel(SharedState& s)
                     mask.selected_shape--;
                 mask.alpha_dirty = true;
                 s.dirty = true;
+                s.history.push(capture_snapshot(s), mask.name);
                 ImGui::PopID();
                 break;
             }
@@ -137,6 +147,7 @@ void draw_mask_panel(SharedState& s)
         if (ImGui::Checkbox("Invert", &mask.inverted)) {
             mask.alpha_dirty = true;
             s.dirty = true;
+            s.history.push(capture_snapshot(s), mask.name);
         }
         ImGui::SameLine();
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
@@ -154,30 +165,37 @@ void draw_mask_panel(SharedState& s)
                            - ImGui::CalcTextSize("Feather").x
                            - ImGui::GetStyle().ItemInnerSpacing.x;
 
+            std::string geo_ctrl = mask.name;
+
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Start X", &geo.x0, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Start Y", &geo.y0, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("End X", &geo.x1, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("End Y", &geo.y1, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
         }
 
@@ -193,25 +211,31 @@ void draw_mask_panel(SharedState& s)
                            - ImGui::CalcTextSize("Feather").x
                            - ImGui::GetStyle().ItemInnerSpacing.x;
 
+            std::string geo_ctrl = mask.name;
+
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Center X", &geo.cx, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Center Y", &geo.cy, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Radius", &geo.radius, 0.0f, 1.0f, "%.3f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
             ImGui::SetNextItemWidth(slider_w);
             if (ImGui::SliderFloat("Feather", &geo.feather, 0.0f, 3.0f, "%.2f")) {
                 mask.alpha_dirty = true; s.dirty = true;
             }
+            if (ImGui::IsItemActive()) s.last_active_control = geo_ctrl;
             s.interacting |= ImGui::IsItemActive();
         }
 
