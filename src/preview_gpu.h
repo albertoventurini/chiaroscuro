@@ -26,6 +26,14 @@ struct ZoneHighlightParams {
 };
 static_assert(sizeof(ZoneHighlightParams) == 16, "ZoneHighlightParams must be 16 bytes");
 
+// Display chain uniform data for GPU-side tone mapping.
+struct DisplayChainParams {
+    float gain;        // 2^(base_ev + user_ev) / white_level
+    float bypass;      // >0.5 = skip GPU chain (CPU-processed texture)
+    float _pad[2];
+};
+static_assert(sizeof(DisplayChainParams) == 16, "DisplayChainParams must be 16 bytes");
+
 // GPU resource bundle for the preview window.
 struct PreviewGPU {
     SDL_GPUDevice* device = nullptr;
@@ -36,6 +44,9 @@ struct PreviewGPU {
     SDL_GPUTransferBuffer* small_tbuf = nullptr;
     SDL_GPUBuffer* vertex_buffer = nullptr;
     SDL_GPUSampler* sampler = nullptr;
+    SDL_GPUTexture* lut_texture = nullptr;       // 1024x1 R32F tone curve LUT
+    SDL_GPUTransferBuffer* lut_tbuf = nullptr;
+    SDL_GPUSampler* lut_sampler = nullptr;       // linear filtering, clamp-to-edge
     SDL_GPUTextureFormat swapchain_format = {};
 
     int full_w = 0, full_h = 0;
@@ -58,6 +69,9 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene);
 
 // Upload pixel data to the full-res or quarter-res texture.
 void upload_texture(PreviewGPU& gpu, const float* data, bool small);
+
+// Upload a 1D tone-curve LUT (1024x1 R32F) to the GPU.
+void upload_lut_texture(PreviewGPU& gpu, const float* lut, int size);
 
 // Release all GPU resources and destroy the device.
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window);

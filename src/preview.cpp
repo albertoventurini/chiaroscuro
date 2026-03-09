@@ -136,6 +136,12 @@ float show_preview_interactive(const MonoImage& scene,
     SDL_GPUTexture* active_texture = gpu.texture;
     uint64_t last_process_time = 0;
 
+    // GPU display chain state
+    static constexpr int GPU_LUT_SIZE = 1024;
+    float gpu_lut[GPU_LUT_SIZE];
+    bool gpu_chain_active = false;
+    DisplayChainParams dc = {};
+
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ControlsWindow cw;
 
@@ -152,38 +158,65 @@ float show_preview_interactive(const MonoImage& scene,
         {
             uint64_t now = SDL_GetTicks();
             if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
-                if (state.interacting) {
-                    MonoImage small_working;
-                    if (state.masks.has_active_masks()) {
+                bool need_cpu = state.masks.has_active_masks()
+                             || dp.user.clarity != 0.0f;
+
+                if (!need_cpu) {
+                    // GPU path: full-res scene uploaded once, only LUT + uniforms update
+                    if (!gpu_chain_active) {
+                        upload_texture(gpu, scene.data.data(), false);
+                        active_texture = gpu.texture;
+                        gpu_chain_active = true;
+                    }
+                    // Rebuild tone LUT (<1ms)
+                    build_tone_lut(gpu_lut, GPU_LUT_SIZE,
+                                   dp.user.base_curve,
+                                   dp.black_point, dp.white_point);
+                    apply_region_offsets_to_lut(gpu_lut, GPU_LUT_SIZE,
+                                               dp.user.parametric);
+                    apply_contrast_to_lut(gpu_lut, GPU_LUT_SIZE,
+                                          dp.user.contrast);
+                    upload_lut_texture(gpu, gpu_lut, GPU_LUT_SIZE);
+                    dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
+                            / scene.white_level;
+                    dc.bypass = 0.0f;
+                } else {
+                    // CPU fallback path
+                    if (state.interacting) {
+                        MonoImage small_working;
                         small_working.width = preview_scene.width;
                         small_working.height = preview_scene.height;
                         small_working.white_level = preview_scene.white_level;
                         small_working.data.resize(preview_scene.data.size());
-                        apply_display_chain_masked(preview_scene, small_working,
-                                                   dp, state.masks);
+                        if (state.masks.has_active_masks()) {
+                            apply_display_chain_masked(preview_scene, small_working,
+                                                       dp, state.masks);
+                        } else {
+                            small_working = preview_scene;
+                            apply_display_chain(small_working, dp);
+                        }
+                        upload_texture(gpu, small_working.data.data(), true);
+                        active_texture = gpu.small_texture;
                     } else {
-                        small_working = preview_scene;
-                        apply_display_chain(small_working, dp);
+                        SDL_SetCursor(wait_cursor);
+                        SDL_PumpEvents();
+                        if (state.masks.has_active_masks()) {
+                            working.width = scene.width;
+                            working.height = scene.height;
+                            working.white_level = scene.white_level;
+                            working.data.resize(scene.data.size());
+                            apply_display_chain_masked(scene, working,
+                                                       dp, state.masks);
+                        } else {
+                            working = scene;
+                            apply_display_chain(working, dp);
+                        }
+                        upload_texture(gpu, working.data.data(), false);
+                        active_texture = gpu.texture;
+                        SDL_SetCursor(SDL_GetDefaultCursor());
                     }
-                    upload_texture(gpu, small_working.data.data(), true);
-                    active_texture = gpu.small_texture;
-                } else {
-                    SDL_SetCursor(wait_cursor);
-                    SDL_PumpEvents();  // flush cursor change to compositor
-                    if (state.masks.has_active_masks()) {
-                        working.width = scene.width;
-                        working.height = scene.height;
-                        working.white_level = scene.white_level;
-                        working.data.resize(scene.data.size());
-                        apply_display_chain_masked(scene, working,
-                                                   dp, state.masks);
-                    } else {
-                        working = scene;
-                        apply_display_chain(working, dp);
-                    }
-                    upload_texture(gpu, working.data.data(), false);
-                    active_texture = gpu.texture;
-                    SDL_SetCursor(SDL_GetDefaultCursor());
+                    dc.bypass = 1.0f;
+                    gpu_chain_active = false;
                 }
                 last_process_time = now;
                 state.dirty = false;
@@ -557,10 +590,12 @@ float show_preview_interactive(const MonoImage& scene,
         vb_bind.buffer = gpu.vertex_buffer;
         SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
 
-        SDL_GPUTextureSamplerBinding ts_bind = {};
-        ts_bind.texture = active_texture;
-        ts_bind.sampler = gpu.sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, &ts_bind, 1);
+        SDL_GPUTextureSamplerBinding ts_binds[2] = {};
+        ts_binds[0].texture = active_texture;
+        ts_binds[0].sampler = gpu.sampler;
+        ts_binds[1].texture = gpu.lut_texture;
+        ts_binds[1].sampler = gpu.lut_sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 2);
 
         ZoneHighlightParams zh = {};
         if (state.zone_highlight_enabled && state.hovered_zone >= 0) {
@@ -577,10 +612,22 @@ float show_preview_interactive(const MonoImage& scene,
                 } else {
                     zh.zone_hi = 1.001f;
                 }
+                // In GPU path, zone highlight operates on post-gamma values
+                if (gpu_chain_active) {
+                    auto srgb_tf = [](float x) -> float {
+                        if (x <= 0.0031308f)
+                            return 12.92f * x;
+                        return 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
+                    };
+                    zh.zone_lo = srgb_tf(zh.zone_lo);
+                    zh.zone_hi = (zh.zone_hi <= 1.0f)
+                               ? srgb_tf(zh.zone_hi) : zh.zone_hi;
+                }
                 zh.enabled = 1.0f;
             }
         }
         SDL_PushGPUFragmentUniformData(cmd, 0, &zh, sizeof(zh));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &dc, sizeof(dc));
 
         SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
 

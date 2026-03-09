@@ -1,5 +1,19 @@
 # Development Log
 
+## 2026-03-09 — GPU display chain for instant slider response
+
+Moved the display processing chain (exposure, tone curve, parametric, contrast,
+sRGB gamma) from CPU to GPU fragment shader. Scene-referred image is uploaded
+once; slider changes only update a 1024-entry tone LUT (~4KB) and gain uniform.
+CPU fallback when masks are active or clarity is non-zero.
+
+Key details:
+- Fragment shader: exposure gain → 1D LUT lookup → sRGB gamma, all per-pixel
+- LUT: 1024x1 R32F texture with linear filtering for smooth interpolation
+- Zone highlight boundaries converted through sRGB transfer when GPU path active
+- Tracks `gpu_chain_active` to detect transitions requiring texture re-upload
+- JPEG/DNG export path completely unchanged (CPU only)
+
 ## 2026-02-24 — Expose 4 new native demosaic tunables
 
 Added parameters for hardcoded constants in the native fusion algorithm:

@@ -100,7 +100,7 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
     SDL_GPUShader* frag_shader = create_shader(
         gpu.device, SDL_GPU_SHADERSTAGE_FRAGMENT,
         preview_frag_spv, preview_frag_spv_len,
-        1, 1);  // 1 sampler, 1 uniform buffer (ZoneHighlight)
+        2, 2);  // 2 samplers (scene + LUT), 2 uniform buffers (ZoneHighlight + DisplayChain)
     if (!vert_shader || !frag_shader) {
         std::fprintf(stderr, "Preview: shader creation failed: %s\n",
                      SDL_GetError());
@@ -245,6 +245,26 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
     samp_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     gpu.sampler = SDL_CreateGPUSampler(gpu.device, &samp_info);
 
+    // --- LUT texture (1024x1 R32F) + transfer buffer + sampler ---
+    static constexpr int LUT_WIDTH = 1024;
+    SDL_GPUTextureCreateInfo lut_tex_info = {};
+    lut_tex_info.type = SDL_GPU_TEXTURETYPE_2D;
+    lut_tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    lut_tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    lut_tex_info.width = LUT_WIDTH;
+    lut_tex_info.height = 1;
+    lut_tex_info.layer_count_or_depth = 1;
+    lut_tex_info.num_levels = 1;
+    gpu.lut_texture = SDL_CreateGPUTexture(gpu.device, &lut_tex_info);
+
+    SDL_GPUTransferBufferCreateInfo lut_tbuf_info = {};
+    lut_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    lut_tbuf_info.size = LUT_WIDTH * sizeof(float);
+    gpu.lut_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &lut_tbuf_info);
+
+    // LUT sampler: linear filtering for smooth interpolation
+    gpu.lut_sampler = SDL_CreateGPUSampler(gpu.device, &samp_info);
+
     return true;
 }
 
@@ -278,8 +298,36 @@ void upload_texture(PreviewGPU& gpu, const float* data, bool small) {
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
+void upload_lut_texture(PreviewGPU& gpu, const float* lut, int size) {
+    size_t bytes = static_cast<size_t>(size) * sizeof(float);
+    void* mapped = SDL_MapGPUTransferBuffer(gpu.device, gpu.lut_tbuf, false);
+    std::memcpy(mapped, lut, bytes);
+    SDL_UnmapGPUTransferBuffer(gpu.device, gpu.lut_tbuf);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+
+    SDL_GPUTextureTransferInfo tsrc = {};
+    tsrc.transfer_buffer = gpu.lut_tbuf;
+    tsrc.pixels_per_row = size;
+    tsrc.rows_per_layer = 1;
+
+    SDL_GPUTextureRegion tdst = {};
+    tdst.texture = gpu.lut_texture;
+    tdst.w = size;
+    tdst.h = 1;
+    tdst.d = 1;
+
+    SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
+    SDL_EndGPUCopyPass(cp);
+    SDL_SubmitGPUCommandBuffer(cmd);
+}
+
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (!gpu.device) return;
+    if (gpu.lut_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.lut_tbuf);
+    if (gpu.lut_sampler) SDL_ReleaseGPUSampler(gpu.device, gpu.lut_sampler);
+    if (gpu.lut_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.lut_texture);
     if (gpu.small_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.small_tbuf);
     if (gpu.small_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.small_texture);
     if (gpu.reup_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.reup_tbuf);
