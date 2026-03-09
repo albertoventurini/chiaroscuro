@@ -710,7 +710,7 @@ JPEG presets & batch:
 
 - [ ] Comprehensive EXIF copying (GPS, XMP, IPTC, lens data)
 - [ ] Embedded thumbnail in DNG
-- [ ] GPU compute shaders (Vulkan)
+- [x] GPU compute shaders for clarity (SDL3 compute, SPIRV)
 - [ ] GUI (optional)
 
 

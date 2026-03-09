@@ -28,12 +28,14 @@ static_assert(sizeof(ZoneHighlightParams) == 16, "ZoneHighlightParams must be 16
 
 // Display chain uniform data for GPU-side tone mapping.
 struct DisplayChainParams {
-    float gain;        // 2^(base_ev + user_ev) / white_level
-    float bypass;      // >0.5 = skip GPU chain (CPU-processed texture)
-    float viewport_w;  // for screen-space UV in multi-pass
+    float gain;              // 2^(base_ev + user_ev) / white_level
+    float bypass;            // >0.5 = skip GPU chain (CPU-processed texture)
+    float viewport_w;        // for screen-space UV in multi-pass
     float viewport_h;
+    float clarity_amount;    // 0.0 = off, positive = boost local contrast
+    float _pad[3];
 };
-static_assert(sizeof(DisplayChainParams) == 16, "DisplayChainParams must be 16 bytes");
+static_assert(sizeof(DisplayChainParams) == 32, "DisplayChainParams must be 32 bytes");
 
 // Per-mask gain entry (std140: array elements aligned to vec4).
 struct MaskGainEntry {
@@ -71,6 +73,13 @@ struct PreviewGPU {
     SDL_GPUTransferBuffer* alpha_tbuf = nullptr; // sized for 1 full-res layer
     SDL_GPUSampler* alpha_sampler = nullptr;     // nearest filtering, clamp-to-edge
 
+    // Compute pipelines for GPU clarity
+    SDL_GPUComputePipeline* tone_pipeline = nullptr;
+    SDL_GPUComputePipeline* blur_pipeline = nullptr;
+    SDL_GPUTexture* toned_texture = nullptr;     // R32F, full-res (pre-gamma toned)
+    SDL_GPUTexture* blur_a = nullptr;            // R32F, full-res (ping-pong A)
+    SDL_GPUTexture* blur_b = nullptr;            // R32F, full-res (ping-pong B)
+
     // Ping-pong intermediate textures for multi-pass (>4 masks)
     SDL_GPUTexture* intermediate[2] = {};        // swapchain format, SAMPLER | COLOR_TARGET
     int intermediate_w = 0, intermediate_h = 0;  // current size (recreated on resize)
@@ -80,6 +89,10 @@ struct PreviewGPU {
     size_t tex_bytes = 0;
     size_t small_tex_bytes = 0;
 };
+
+// Compute shader uniform structs (std140 layout).
+struct ToneComputeParams { float gain; int width, height; float _pad; };
+struct BlurComputeParams { int box_radius, direction, width, height; };
 
 // Compute UV transform uniforms from view state.
 UVParams compute_uv(const ViewState& v);
@@ -104,6 +117,14 @@ void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer);
 
 // Ensure ping-pong intermediate textures match the given dimensions.
 void ensure_intermediates(PreviewGPU& gpu, int w, int h);
+
+// Ensure clarity compute textures are allocated (lazy — only on first use).
+void ensure_clarity_textures(PreviewGPU& gpu);
+
+// Dispatch clarity compute passes: tone mapping + 3-pass box blur.
+// Writes toned_texture (pre-gamma toned) and blur_b (blurred).
+void dispatch_clarity(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                      float gain, float sigma);
 
 // Release all GPU resources and destroy the device.
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window);

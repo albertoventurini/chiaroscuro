@@ -6,6 +6,8 @@ layout(set = 2, binding = 0) uniform sampler2D scene_tex;
 layout(set = 2, binding = 1) uniform sampler2D lut_atlas;
 layout(set = 2, binding = 2) uniform sampler2DArray alpha_array;
 layout(set = 2, binding = 3) uniform sampler2D prev_result;
+layout(set = 2, binding = 4) uniform sampler2D toned_tex;
+layout(set = 2, binding = 5) uniform sampler2D blurred_tex;
 
 layout(set = 3, binding = 0) uniform ZoneHighlight {
     float zone_lo, zone_hi, enabled, _pad0;
@@ -13,6 +15,8 @@ layout(set = 3, binding = 0) uniform ZoneHighlight {
 
 layout(set = 3, binding = 1) uniform DisplayChain {
     float gain, bypass, viewport_w, viewport_h;
+    float clarity_amount;
+    float _dc_pad1, _dc_pad2, _dc_pad3;
 };
 
 layout(set = 3, binding = 2) uniform MaskChain {
@@ -50,6 +54,10 @@ void main() {
         if (use_prev > 0) {
             vec2 screen_uv = gl_FragCoord.xy / vec2(viewport_w, viewport_h);
             v = texture(prev_result, screen_uv).r;
+        } else if (clarity_amount != 0.0) {
+            float toned = texture(toned_tex, texcoord).r;
+            float blurred = texture(blurred_tex, texcoord).r;
+            v = clamp(srgb_gamma(clamp(toned + clarity_amount * (toned - blurred), 0.0, 1.0)), 0.0, 1.0);
         } else {
             v = apply_chain(scene_v, gain, 0.0);
         }

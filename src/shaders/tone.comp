@@ -1,0 +1,30 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// set 0: samplers
+layout(set = 0, binding = 0) uniform sampler2D scene_tex;
+layout(set = 0, binding = 1) uniform sampler2D lut_atlas;
+
+// set 1: read-write storage textures
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D toned_img;
+
+// set 2: uniform buffers
+layout(set = 2, binding = 0) uniform ToneParams {
+    float gain;
+    int width;
+    int height;
+    float _pad;
+};
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+    float v = texture(scene_tex, uv).r;
+    v = min(v * gain, 1.0);
+    float u = v * (1023.0 / 1024.0) + 0.5 / 1024.0;
+    float t = 0.5 / 5.0;  // row 0 of LUT atlas
+    v = texture(lut_atlas, vec2(u, t)).r;
+    imageStore(toned_img, gid, vec4(v, 0.0, 0.0, 0.0));
+}

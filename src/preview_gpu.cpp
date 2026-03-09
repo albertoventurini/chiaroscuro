@@ -4,6 +4,7 @@
 
 #include "preview_shaders.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -100,7 +101,7 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
     SDL_GPUShader* frag_shader = create_shader(
         gpu.device, SDL_GPU_SHADERSTAGE_FRAGMENT,
         preview_frag_spv, preview_frag_spv_len,
-        4, 3);  // 4 samplers (scene + LUT + alpha_array + prev_result), 3 UBOs
+        6, 3);  // 6 samplers (scene + LUT + alpha_array + prev_result + toned + blurred), 3 UBOs
     if (!vert_shader || !frag_shader) {
         std::fprintf(stderr, "Preview: shader creation failed: %s\n",
                      SDL_GetError());
@@ -290,6 +291,43 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
     alpha_samp_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     gpu.alpha_sampler = SDL_CreateGPUSampler(gpu.device, &alpha_samp_info);
 
+    // --- Compute pipelines for clarity ---
+    {
+        SDL_GPUComputePipelineCreateInfo tone_info = {};
+        tone_info.code = tone_comp_spv;
+        tone_info.code_size = tone_comp_spv_len;
+        tone_info.entrypoint = "main";
+        tone_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        tone_info.num_samplers = 2;
+        tone_info.num_readwrite_storage_textures = 1;
+        tone_info.num_uniform_buffers = 1;
+        tone_info.threadcount_x = 16;
+        tone_info.threadcount_y = 16;
+        tone_info.threadcount_z = 1;
+        gpu.tone_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &tone_info);
+        if (!gpu.tone_pipeline) {
+            std::fprintf(stderr, "Preview: tone compute pipeline failed: %s\n",
+                         SDL_GetError());
+        }
+
+        SDL_GPUComputePipelineCreateInfo blur_info = {};
+        blur_info.code = box_blur_comp_spv;
+        blur_info.code_size = box_blur_comp_spv_len;
+        blur_info.entrypoint = "main";
+        blur_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        blur_info.num_samplers = 1;
+        blur_info.num_readwrite_storage_textures = 1;
+        blur_info.num_uniform_buffers = 1;
+        blur_info.threadcount_x = 256;
+        blur_info.threadcount_y = 1;
+        blur_info.threadcount_z = 1;
+        gpu.blur_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &blur_info);
+        if (!gpu.blur_pipeline) {
+            std::fprintf(stderr, "Preview: blur compute pipeline failed: %s\n",
+                         SDL_GetError());
+        }
+    }
+
     return true;
 }
 
@@ -397,8 +435,142 @@ void ensure_intermediates(PreviewGPU& gpu, int w, int h) {
     gpu.intermediate_h = h;
 }
 
+void ensure_clarity_textures(PreviewGPU& gpu) {
+    if (gpu.toned_texture) return;  // already allocated
+
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+               | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ
+               | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = gpu.full_w;
+    info.height = gpu.full_h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+
+    gpu.toned_texture = SDL_CreateGPUTexture(gpu.device, &info);
+    gpu.blur_a = SDL_CreateGPUTexture(gpu.device, &info);
+    gpu.blur_b = SDL_CreateGPUTexture(gpu.device, &info);
+
+    if (!gpu.toned_texture || !gpu.blur_a || !gpu.blur_b) {
+        std::fprintf(stderr, "Preview: clarity texture creation failed: %s\n",
+                     SDL_GetError());
+    }
+}
+
+void dispatch_clarity(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                      float gain, float sigma) {
+    ensure_clarity_textures(gpu);
+    if (!gpu.tone_pipeline || !gpu.blur_pipeline ||
+        !gpu.toned_texture || !gpu.blur_a || !gpu.blur_b) return;
+
+    int w = gpu.full_w, h = gpu.full_h;
+
+    // --- Tone compute pass: scene + LUT -> toned_texture ---
+    {
+        SDL_GPUStorageTextureReadWriteBinding rw_bind = {};
+        rw_bind.texture = gpu.toned_texture;
+        rw_bind.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw_bind, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.tone_pipeline);
+
+        SDL_GPUTextureSamplerBinding samplers[2] = {};
+        samplers[0].texture = gpu.texture;
+        samplers[0].sampler = gpu.sampler;
+        samplers[1].texture = gpu.lut_texture;
+        samplers[1].sampler = gpu.lut_sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, samplers, 2);
+
+        ToneComputeParams tp = {};
+        tp.gain = gain;
+        tp.width = w;
+        tp.height = h;
+        SDL_PushGPUComputeUniformData(cmd, 0, &tp, sizeof(tp));
+
+        SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+
+    // --- Compute box radii from sigma (same algorithm as gaussian_blur.cpp) ---
+    float sigma2 = sigma * sigma;
+    float w_ideal = std::sqrt(12.0f * sigma2 / 3.0f + 1.0f);
+    int wl = static_cast<int>(std::floor(w_ideal));
+    if (wl % 2 == 0) wl--;
+    if (wl < 1) wl = 1;
+    int wu = wl + 2;
+
+    float m_ideal = (12.0f * sigma2
+                     - 3.0f * static_cast<float>(wl * wl)
+                     - 12.0f * static_cast<float>(wl) - 9.0f)
+                    / (-4.0f * static_cast<float>(wl) - 4.0f);
+    int m = static_cast<int>(std::round(m_ideal));
+    if (m < 0) m = 0;
+    if (m > 3) m = 3;
+
+    int box_sizes[3];
+    for (int i = 0; i < 3; ++i)
+        box_sizes[i] = (i < m) ? wl : wu;
+
+    // Clamp box radii to max shared memory size (64)
+    int box_radii[3];
+    for (int i = 0; i < 3; ++i) {
+        box_radii[i] = box_sizes[i] / 2;
+        if (box_radii[i] > 64) box_radii[i] = 64;
+        if (box_radii[i] < 1) box_radii[i] = 1;
+    }
+
+    // --- 6 blur passes: 3 box passes × (H + V) ---
+    // Pass pattern: toned→blur_a, blur_a→blur_b, blur_b→blur_a, blur_a→blur_b, blur_b→blur_a, blur_a→blur_b
+    struct BlurPass { int dir; SDL_GPUTexture* src; SDL_GPUTexture* dst; int radius; };
+    BlurPass passes[6] = {
+        {0, gpu.toned_texture, gpu.blur_a, box_radii[0]},
+        {1, gpu.blur_a,        gpu.blur_b, box_radii[0]},
+        {0, gpu.blur_b,        gpu.blur_a, box_radii[1]},
+        {1, gpu.blur_a,        gpu.blur_b, box_radii[1]},
+        {0, gpu.blur_b,        gpu.blur_a, box_radii[2]},
+        {1, gpu.blur_a,        gpu.blur_b, box_radii[2]},
+    };
+
+    for (int i = 0; i < 6; ++i) {
+        SDL_GPUStorageTextureReadWriteBinding rw_bind = {};
+        rw_bind.texture = passes[i].dst;
+        rw_bind.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw_bind, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.blur_pipeline);
+
+        SDL_GPUTextureSamplerBinding samp = {};
+        samp.texture = passes[i].src;
+        samp.sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+        BlurComputeParams bp = {};
+        bp.box_radius = passes[i].radius;
+        bp.direction = passes[i].dir;
+        bp.width = w;
+        bp.height = h;
+        SDL_PushGPUComputeUniformData(cmd, 0, &bp, sizeof(bp));
+
+        if (passes[i].dir == 0) {
+            // Horizontal: (ceil(w/256), h, 1)
+            SDL_DispatchGPUCompute(cp, (w + 255) / 256, h, 1);
+        } else {
+            // Vertical: (ceil(h/256), w, 1)
+            SDL_DispatchGPUCompute(cp, (h + 255) / 256, w, 1);
+        }
+        SDL_EndGPUComputePass(cp);
+    }
+}
+
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (!gpu.device) return;
+    if (gpu.blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b);
+    if (gpu.blur_a) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_a);
+    if (gpu.toned_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.toned_texture);
+    if (gpu.blur_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.blur_pipeline);
+    if (gpu.tone_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.tone_pipeline);
     for (int i = 0; i < 2; ++i)
         if (gpu.intermediate[i]) SDL_ReleaseGPUTexture(gpu.device, gpu.intermediate[i]);
     if (gpu.alpha_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.alpha_tbuf);

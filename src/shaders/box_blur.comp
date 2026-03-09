@@ -1,0 +1,55 @@
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// set 0: samplers
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+
+// set 1: read-write storage textures
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D dst_img;
+
+// set 2: uniform buffers
+layout(set = 2, binding = 0) uniform BlurParams {
+    int box_radius;
+    int direction;  // 0 = horizontal, 1 = vertical
+    int width;
+    int height;
+};
+
+shared float tile[256 + 2 * 64];  // max box_radius = 64
+
+void main() {
+    int tid = int(gl_LocalInvocationID.x);
+    int tile_size = 256 + 2 * box_radius;
+
+    if (direction == 0) {
+        // Horizontal pass
+        int y = int(gl_WorkGroupID.y);
+        int tile_start = int(gl_WorkGroupID.x) * 256;
+        for (int i = tid; i < tile_size; i += 256)
+            tile[i] = texture(src_tex,
+                (vec2(clamp(tile_start - box_radius + i, 0, width - 1), y) + 0.5)
+                / vec2(width, height)).r;
+        barrier();
+        int x = tile_start + tid;
+        if (x >= width) return;
+        float sum = 0.0;
+        for (int k = 0; k <= 2 * box_radius; ++k)
+            sum += tile[tid + k];
+        imageStore(dst_img, ivec2(x, y), vec4(sum / float(2 * box_radius + 1), 0, 0, 0));
+    } else {
+        // Vertical pass
+        int x = int(gl_WorkGroupID.y);
+        int tile_start = int(gl_WorkGroupID.x) * 256;
+        for (int i = tid; i < tile_size; i += 256)
+            tile[i] = texture(src_tex,
+                (vec2(x, clamp(tile_start - box_radius + i, 0, height - 1)) + 0.5)
+                / vec2(width, height)).r;
+        barrier();
+        int y = tile_start + tid;
+        if (y >= height) return;
+        float sum = 0.0;
+        for (int k = 0; k <= 2 * box_radius; ++k)
+            sum += tile[tid + k];
+        imageStore(dst_img, ivec2(x, y), vec4(sum / float(2 * box_radius + 1), 0, 0, 0));
+    }
+}

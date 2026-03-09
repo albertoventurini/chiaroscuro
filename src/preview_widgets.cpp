@@ -426,6 +426,12 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     }
     any_active |= ImGui::IsItemActive();
 
+    // Clarity toggle (global only, shown when clarity is configured)
+    if (!mask_mode && s.dp.user.clarity != 0.0f) {
+        if (ImGui::Checkbox("Clarity", &s.clarity_enabled))
+            s.dirty = true;
+    }
+
     ImGui::Separator();
 
     // Parametric region sliders

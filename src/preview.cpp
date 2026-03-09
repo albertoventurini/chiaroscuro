@@ -160,21 +160,19 @@ float show_preview_interactive(const MonoImage& scene,
         {
             uint64_t now = SDL_GetTicks();
             if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
-                // Determine CPU fallback: only when clarity is used
-                bool need_cpu = dp.user.clarity != 0.0f;
+                // Determine CPU fallback: only per-mask clarity forces CPU
+                bool need_cpu = false;
                 int gpu_mask_count = 0;
                 struct ActiveMask { int idx; };
                 std::vector<ActiveMask> active_masks;
 
-                if (!need_cpu) {
-                    for (int mi = 0; mi < static_cast<int>(state.masks.masks.size()); ++mi) {
-                        auto& m = state.masks.masks[mi];
-                        if (!m.enabled || m.shapes.empty() || m.adjustments.is_zero()) continue;
-                        if (m.adjustments.clarity != 0.0f) { need_cpu = true; break; }
-                        active_masks.push_back({mi});
-                    }
-                    if (!need_cpu) gpu_mask_count = static_cast<int>(active_masks.size());
+                for (int mi = 0; mi < static_cast<int>(state.masks.masks.size()); ++mi) {
+                    auto& m = state.masks.masks[mi];
+                    if (!m.enabled || m.shapes.empty() || m.adjustments.is_zero()) continue;
+                    if (m.adjustments.clarity != 0.0f) { need_cpu = true; break; }
+                    active_masks.push_back({mi});
                 }
+                if (!need_cpu) gpu_mask_count = static_cast<int>(active_masks.size());
 
                 if (!need_cpu) {
                     // GPU path: full-res scene uploaded once, only LUT + uniforms update
@@ -237,6 +235,18 @@ float show_preview_interactive(const MonoImage& scene,
 
                     int lut_rows = 1 + batch_idx;
                     upload_lut_atlas(gpu, lut_atlas, lut_rows);
+
+                    // Dispatch clarity compute (only when dirty, not every frame)
+                    if (dp.user.clarity != 0.0f && state.clarity_enabled) {
+                        SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+                        if (comp_cmd) {
+                            dispatch_clarity(gpu, comp_cmd, dc.gain, dp.user.clarity_radius);
+                            SDL_SubmitGPUCommandBuffer(comp_cmd);
+                        }
+                        dc.clarity_amount = dp.user.clarity;
+                    } else {
+                        dc.clarity_amount = 0.0f;
+                    }
 
                     // TODO: multi-pass for >4 masks (not yet implemented, rare case)
                 } else {
@@ -651,8 +661,8 @@ float show_preview_interactive(const MonoImage& scene,
         vb_bind.buffer = gpu.vertex_buffer;
         SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
 
-        // Bind 4 fragment samplers: scene, LUT atlas, alpha array, prev_result
-        SDL_GPUTextureSamplerBinding ts_binds[4] = {};
+        // Bind 6 fragment samplers: scene, LUT atlas, alpha array, prev_result, toned, blurred
+        SDL_GPUTextureSamplerBinding ts_binds[6] = {};
         ts_binds[0].texture = active_texture;
         ts_binds[0].sampler = gpu.sampler;
         ts_binds[1].texture = gpu.lut_texture;
@@ -662,7 +672,12 @@ float show_preview_interactive(const MonoImage& scene,
         // prev_result: use scene texture as dummy (unused in single-pass)
         ts_binds[3].texture = active_texture;
         ts_binds[3].sampler = gpu.sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 4);
+        // toned + blurred: use active_texture as dummy when clarity is off
+        ts_binds[4].texture = gpu.toned_texture ? gpu.toned_texture : active_texture;
+        ts_binds[4].sampler = gpu.sampler;
+        ts_binds[5].texture = gpu.blur_b ? gpu.blur_b : active_texture;
+        ts_binds[5].sampler = gpu.sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 6);
 
         ZoneHighlightParams zh = {};
         if (state.zone_highlight_enabled && state.hovered_zone >= 0) {
