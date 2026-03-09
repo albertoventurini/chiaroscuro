@@ -303,7 +303,7 @@ void draw_mask_panel(SharedState& s)
 }
 
 void draw_mask_overlays(SharedState& s, const ViewState& view,
-                        const MonoImage* scene)
+                        const MonoImage* scene, bool gpu_chain_active)
 {
     ImDrawList* draw_list = ImGui::GetForegroundDrawList();
 
@@ -377,9 +377,9 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
             }
         }
 
-        // Alpha overlay tint — render at a small fixed grid to keep
-        // ImGui draw list lightweight (max ~10K rects regardless of image size).
-        if (mask.show_overlay && !mask.shapes.empty()) {
+        // Alpha overlay tint — GPU handles it pixel-perfect when active;
+        // ImGui grid fallback for CPU path only.
+        if (mask.show_overlay && !mask.shapes.empty() && !gpu_chain_active) {
             constexpr int OVERLAY_MAX = 100;  // max grid cells per axis
             int grid_w = std::min(OVERLAY_MAX, view.img_w);
             int grid_h = std::min(OVERLAY_MAX, view.img_h);

@@ -3,14 +3,24 @@ layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 frag_color;
 
 layout(set = 2, binding = 0) uniform sampler2D scene_tex;
-layout(set = 2, binding = 1) uniform sampler2D tone_lut;
+layout(set = 2, binding = 1) uniform sampler2D lut_atlas;
+layout(set = 2, binding = 2) uniform sampler2DArray alpha_array;
+layout(set = 2, binding = 3) uniform sampler2D prev_result;
 
 layout(set = 3, binding = 0) uniform ZoneHighlight {
     float zone_lo, zone_hi, enabled, _pad0;
 };
 
 layout(set = 3, binding = 1) uniform DisplayChain {
-    float gain, bypass, _pad1, _pad2;
+    float gain, bypass, viewport_w, viewport_h;
+};
+
+layout(set = 3, binding = 2) uniform MaskChain {
+    int mask_count;
+    int use_prev;
+    int overlay_idx;
+    float _mc_pad;
+    vec4 mask_gains[4];   // .x = gain per mask
 };
 
 float srgb_gamma(float x) {
@@ -19,19 +29,66 @@ float srgb_gamma(float x) {
         : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
 }
 
+float apply_chain(float v, float g, float lut_row) {
+    v = min(v * g, 1.0);
+    float u = v * (1023.0 / 1024.0) + 0.5 / 1024.0;
+    float t = (lut_row + 0.5) / 5.0;
+    v = texture(lut_atlas, vec2(u, t)).r;
+    return clamp(srgb_gamma(v), 0.0, 1.0);
+}
+
 void main() {
     if (texcoord.x < 0.0 || texcoord.x > 1.0 ||
         texcoord.y < 0.0 || texcoord.y > 1.0)
         discard;
 
-    float v = texture(scene_tex, texcoord).r;
+    float scene_v = texture(scene_tex, texcoord).r;
 
+    float v;
     if (bypass < 0.5) {
-        v = min(v * gain, 1.0);                          // exposure
-        v = texture(tone_lut, vec2(v, 0.5)).r;           // tone curve LUT
-        v = clamp(srgb_gamma(v), 0.0, 1.0);              // sRGB gamma
+        // Base: either compute global chain or read previous pass result
+        if (use_prev > 0) {
+            vec2 screen_uv = gl_FragCoord.xy / vec2(viewport_w, viewport_h);
+            v = texture(prev_result, screen_uv).r;
+        } else {
+            v = apply_chain(scene_v, gain, 0.0);
+        }
+
+        // Blend masks for this batch
+        for (int i = 0; i < mask_count; i++) {
+            float a = texture(alpha_array, vec3(texcoord, float(i))).r;
+            float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
+            v = mix(v, mv, a);
+        }
+    } else {
+        v = scene_v;
     }
 
+    // Mask overlay (red tint for selected mask)
+    if (overlay_idx >= 0) {
+        float a = texture(alpha_array, vec3(texcoord, float(overlay_idx))).r;
+        if (a > 0.01) {
+            vec3 tint = vec3(1.0, 0.2, 0.2);
+            float tint_alpha = a * 0.31;
+            vec3 base = vec3(v);
+            frag_color = vec4(mix(base, tint, tint_alpha), 1.0);
+
+            // Still apply zone highlight on top if needed
+            if (enabled > 0.5) {
+                float lum = frag_color.r * 0.3 + frag_color.g * 0.3 + frag_color.b * 0.4;
+                if (lum >= zone_lo && lum < zone_hi) {
+                    float zt = (lum - zone_lo) / max(zone_hi - zone_lo, 0.001);
+                    float bright = mix(0.3, 1.0, zt);
+                    frag_color = vec4(bright, bright * 0.3, 0.0, 1.0);
+                } else {
+                    frag_color = vec4(frag_color.rgb * 0.2, 1.0);
+                }
+            }
+            return;
+        }
+    }
+
+    // Zone highlight
     if (enabled > 0.5) {
         if (v >= zone_lo && v < zone_hi) {
             float t = (v - zone_lo) / max(zone_hi - zone_lo, 0.001);

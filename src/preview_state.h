@@ -253,8 +253,10 @@ void draw_controls(SharedState& s, const MonoImage& scene);
 void draw_mask_panel(SharedState& s);
 
 // Draw mask overlay and gradient guide lines on the image viewport.
+// When gpu_chain_active=true, alpha overlay is rendered by the GPU shader.
 void draw_mask_overlays(SharedState& s, const ViewState& view,
-                        const MonoImage* scene = nullptr);
+                        const MonoImage* scene = nullptr,
+                        bool gpu_chain_active = false);
 
 // Controls window lifecycle.
 bool create_controls_window(ControlsWindow& cw, SDL_GPUDevice* device,

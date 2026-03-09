@@ -1,5 +1,24 @@
 # Development Log
 
+## 2026-03-09 — GPU mask support for instant mask slider response
+
+Extended GPU display chain to handle masks on the GPU. When masks are active
+(up to 4), slider changes to mask EV/parametric/contrast are now instant —
+only a LUT atlas (~20KB) and uniform update, no CPU reprocessing or full-res
+texture upload.
+
+Key changes:
+- Fragment shader extended with `sampler2DArray alpha_array`, `sampler2D prev_result`,
+  and `MaskChain` UBO. Uses `apply_chain()` helper to look up per-mask LUT row.
+- LUT texture expanded from 1024×1 to 1024×5 (atlas: row 0 = global, rows 1–4 = masks).
+- Alpha array texture: 2D_ARRAY R32F, 4 layers at full image resolution.
+  Uploaded only when mask shape changes (alpha_dirty), not on slider moves.
+- Per-mask LUT built with combined global+mask parametric/contrast adjustments.
+- GPU mask overlay replaces ImGui rectangle grid — pixel-perfect red tint.
+- CPU fallback only when global or any mask clarity != 0.
+- Multi-pass (>4 masks) architecture prepared but not yet implemented (TODO).
+- Shader resources: 4 fragment samplers, 3 UBOs (was 2+2).
+
 ## 2026-03-09 — GPU display chain for instant slider response
 
 Moved the display processing chain (exposure, tone curve, parametric, contrast,

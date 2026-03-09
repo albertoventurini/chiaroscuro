@@ -30,9 +30,26 @@ static_assert(sizeof(ZoneHighlightParams) == 16, "ZoneHighlightParams must be 16
 struct DisplayChainParams {
     float gain;        // 2^(base_ev + user_ev) / white_level
     float bypass;      // >0.5 = skip GPU chain (CPU-processed texture)
-    float _pad[2];
+    float viewport_w;  // for screen-space UV in multi-pass
+    float viewport_h;
 };
 static_assert(sizeof(DisplayChainParams) == 16, "DisplayChainParams must be 16 bytes");
+
+// Per-mask gain entry (std140: array elements aligned to vec4).
+struct MaskGainEntry {
+    float gain;
+    float _pad[3];
+};
+
+// Mask chain uniform data for GPU-side mask blending.
+struct MaskChainParams {
+    int mask_count;
+    int use_prev;      // >0: read base from prev_result instead of computing global chain
+    int overlay_idx;   // -1 = no overlay, 0–3 = show this mask's alpha as red tint
+    float _pad;
+    MaskGainEntry gains[4];
+};
+static_assert(sizeof(MaskChainParams) == 80, "MaskChainParams must match std140");
 
 // GPU resource bundle for the preview window.
 struct PreviewGPU {
@@ -44,10 +61,19 @@ struct PreviewGPU {
     SDL_GPUTransferBuffer* small_tbuf = nullptr;
     SDL_GPUBuffer* vertex_buffer = nullptr;
     SDL_GPUSampler* sampler = nullptr;
-    SDL_GPUTexture* lut_texture = nullptr;       // 1024x1 R32F tone curve LUT
+    SDL_GPUTexture* lut_texture = nullptr;       // 1024x5 R32F LUT atlas (row 0=global, 1-4=masks)
     SDL_GPUTransferBuffer* lut_tbuf = nullptr;
     SDL_GPUSampler* lut_sampler = nullptr;       // linear filtering, clamp-to-edge
     SDL_GPUTextureFormat swapchain_format = {};
+
+    // Alpha array texture (full-res, 4 layers) for mask alpha maps
+    SDL_GPUTexture* alpha_texture = nullptr;     // 2D_ARRAY, R32F, 4 layers
+    SDL_GPUTransferBuffer* alpha_tbuf = nullptr; // sized for 1 full-res layer
+    SDL_GPUSampler* alpha_sampler = nullptr;     // nearest filtering, clamp-to-edge
+
+    // Ping-pong intermediate textures for multi-pass (>4 masks)
+    SDL_GPUTexture* intermediate[2] = {};        // swapchain format, SAMPLER | COLOR_TARGET
+    int intermediate_w = 0, intermediate_h = 0;  // current size (recreated on resize)
 
     int full_w = 0, full_h = 0;
     int quarter_w = 0, quarter_h = 0;
@@ -70,8 +96,14 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene);
 // Upload pixel data to the full-res or quarter-res texture.
 void upload_texture(PreviewGPU& gpu, const float* data, bool small);
 
-// Upload a 1D tone-curve LUT (1024x1 R32F) to the GPU.
-void upload_lut_texture(PreviewGPU& gpu, const float* lut, int size);
+// Upload rows of the LUT atlas (1024×N R32F, N ≤ 5).
+void upload_lut_atlas(PreviewGPU& gpu, const float* data, int rows);
+
+// Upload one alpha layer (full-res R32F) to the alpha array texture.
+void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer);
+
+// Ensure ping-pong intermediate textures match the given dimensions.
+void ensure_intermediates(PreviewGPU& gpu, int w, int h);
 
 // Release all GPU resources and destroy the device.
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window);

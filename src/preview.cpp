@@ -138,9 +138,11 @@ float show_preview_interactive(const MonoImage& scene,
 
     // GPU display chain state
     static constexpr int GPU_LUT_SIZE = 1024;
-    float gpu_lut[GPU_LUT_SIZE];
+    static constexpr int GPU_LUT_ROWS = 5;  // 1 global + 4 masks per batch
+    float lut_atlas[GPU_LUT_SIZE * GPU_LUT_ROWS];
     bool gpu_chain_active = false;
     DisplayChainParams dc = {};
+    MaskChainParams mc = {};
 
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ControlsWindow cw;
@@ -158,28 +160,85 @@ float show_preview_interactive(const MonoImage& scene,
         {
             uint64_t now = SDL_GetTicks();
             if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
-                bool need_cpu = state.masks.has_active_masks()
-                             || dp.user.clarity != 0.0f;
+                // Determine CPU fallback: only when clarity is used
+                bool need_cpu = dp.user.clarity != 0.0f;
+                int gpu_mask_count = 0;
+                struct ActiveMask { int idx; };
+                std::vector<ActiveMask> active_masks;
+
+                if (!need_cpu) {
+                    for (int mi = 0; mi < static_cast<int>(state.masks.masks.size()); ++mi) {
+                        auto& m = state.masks.masks[mi];
+                        if (!m.enabled || m.shapes.empty() || m.adjustments.is_zero()) continue;
+                        if (m.adjustments.clarity != 0.0f) { need_cpu = true; break; }
+                        active_masks.push_back({mi});
+                    }
+                    if (!need_cpu) gpu_mask_count = static_cast<int>(active_masks.size());
+                }
 
                 if (!need_cpu) {
                     // GPU path: full-res scene uploaded once, only LUT + uniforms update
-                    if (!gpu_chain_active) {
+                    bool first_gpu_frame = !gpu_chain_active;
+                    if (first_gpu_frame) {
                         upload_texture(gpu, scene.data.data(), false);
                         active_texture = gpu.texture;
                         gpu_chain_active = true;
                     }
-                    // Rebuild tone LUT (<1ms)
-                    build_tone_lut(gpu_lut, GPU_LUT_SIZE,
+
+                    // Build global LUT (row 0)
+                    build_tone_lut(lut_atlas, GPU_LUT_SIZE,
                                    dp.user.base_curve,
                                    dp.black_point, dp.white_point);
-                    apply_region_offsets_to_lut(gpu_lut, GPU_LUT_SIZE,
+                    apply_region_offsets_to_lut(lut_atlas, GPU_LUT_SIZE,
                                                dp.user.parametric);
-                    apply_contrast_to_lut(gpu_lut, GPU_LUT_SIZE,
+                    apply_contrast_to_lut(lut_atlas, GPU_LUT_SIZE,
                                           dp.user.contrast);
-                    upload_lut_texture(gpu, gpu_lut, GPU_LUT_SIZE);
+
                     dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
                             / scene.white_level;
                     dc.bypass = 0.0f;
+
+                    // Build per-mask LUTs and upload alphas
+                    mc = {};
+                    mc.overlay_idx = -1;
+                    SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
+                                       scene.white_level};
+                    int batch_idx = 0;
+                    for (int ai = 0; ai < gpu_mask_count && ai < 4; ++ai) {
+                        auto& mask = state.masks.masks[active_masks[ai].idx];
+
+                        // Build per-mask LUT (row ai+1): apply mask's adjustments on top of global
+                        float* row = lut_atlas + (ai + 1) * GPU_LUT_SIZE;
+                        build_tone_lut(row, GPU_LUT_SIZE,
+                                       dp.user.base_curve,
+                                       dp.black_point, dp.white_point);
+                        // Apply global + mask parametric adjustments
+                        ParametricAdjust combined_pa = dp.user.parametric;
+                        for (int r = 0; r < NUM_REGIONS; ++r)
+                            combined_pa[r] += mask.adjustments.parametric[r];
+                        apply_region_offsets_to_lut(row, GPU_LUT_SIZE, combined_pa);
+                        apply_contrast_to_lut(row, GPU_LUT_SIZE,
+                                              dp.user.contrast + mask.adjustments.contrast);
+
+                        // Mask gain = global gain * 2^(mask ev_offset)
+                        mc.gains[ai].gain = dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
+
+                        // Upload alpha if dirty or first GPU frame
+                        bool was_dirty = mask.alpha_dirty;
+                        generate_mask_alpha(mask, scene.width, scene.height, &scene_ref);
+                        if (was_dirty || first_gpu_frame) {
+                            upload_alpha_layer(gpu, mask.alpha.data(), ai);
+                        }
+
+                        batch_idx++;
+                    }
+                    mc.mask_count = batch_idx;
+                    mc.use_prev = 0;
+
+                    int lut_rows = 1 + batch_idx;
+                    upload_lut_atlas(gpu, lut_atlas, lut_rows);
+
+                    // TODO: multi-pass for >4 masks (not yet implemented, rare case)
                 } else {
                     // CPU fallback path
                     if (state.interacting) {
@@ -216,6 +275,8 @@ float show_preview_interactive(const MonoImage& scene,
                         SDL_SetCursor(SDL_GetDefaultCursor());
                     }
                     dc.bypass = 1.0f;
+                    mc = {};
+                    mc.overlay_idx = -1;
                     gpu_chain_active = false;
                 }
                 last_process_time = now;
@@ -513,8 +574,8 @@ float show_preview_interactive(const MonoImage& scene,
             draw_controls(state, scene);
         }
 
-        // Draw mask overlays (guide lines, alpha tint)
-        draw_mask_overlays(state, view, &scene);
+        // Draw mask overlays (guide lines, alpha tint — GPU handles overlay when active)
+        draw_mask_overlays(state, view, &scene, gpu_chain_active);
 
         // Cursor readout tooltip (always in main window)
         if (state.show_tone_tooltip && !io.WantCaptureMouse) {
@@ -590,12 +651,18 @@ float show_preview_interactive(const MonoImage& scene,
         vb_bind.buffer = gpu.vertex_buffer;
         SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
 
-        SDL_GPUTextureSamplerBinding ts_binds[2] = {};
+        // Bind 4 fragment samplers: scene, LUT atlas, alpha array, prev_result
+        SDL_GPUTextureSamplerBinding ts_binds[4] = {};
         ts_binds[0].texture = active_texture;
         ts_binds[0].sampler = gpu.sampler;
         ts_binds[1].texture = gpu.lut_texture;
         ts_binds[1].sampler = gpu.lut_sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 2);
+        ts_binds[2].texture = gpu.alpha_texture;
+        ts_binds[2].sampler = gpu.alpha_sampler;
+        // prev_result: use scene texture as dummy (unused in single-pass)
+        ts_binds[3].texture = active_texture;
+        ts_binds[3].sampler = gpu.sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 4);
 
         ZoneHighlightParams zh = {};
         if (state.zone_highlight_enabled && state.hovered_zone >= 0) {
@@ -626,8 +693,54 @@ float show_preview_interactive(const MonoImage& scene,
                 zh.enabled = 1.0f;
             }
         }
+        // Set viewport dimensions for multi-pass screen-space UV
+        dc.viewport_w = static_cast<float>(sc_w);
+        dc.viewport_h = static_cast<float>(sc_h);
+
+        // Update overlay_idx every frame (show_overlay can toggle without dirty)
+        if (gpu_chain_active) {
+            mc.overlay_idx = -1;
+            // Check active masks first (already have alpha uploaded)
+            for (int ai = 0; ai < mc.mask_count; ++ai) {
+                // Find the original mask for this batch slot
+                // active_masks may not be in scope here, so scan masks directly
+            }
+            // Scan all masks: find which one has show_overlay
+            for (int mi = 0; mi < static_cast<int>(state.masks.masks.size()); ++mi) {
+                auto& mask = state.masks.masks[mi];
+                if (!mask.show_overlay || mask.shapes.empty()) continue;
+
+                // Check if this mask is already in one of the active slots
+                // by matching pointer identity (active masks were uploaded to layers 0..N-1)
+                // We need to re-derive which layer this mask occupies
+                int found_layer = -1;
+                {
+                    int slot = 0;
+                    for (int mj = 0; mj < static_cast<int>(state.masks.masks.size()) && slot < mc.mask_count; ++mj) {
+                        auto& m2 = state.masks.masks[mj];
+                        if (!m2.enabled || m2.shapes.empty() || m2.adjustments.is_zero()) continue;
+                        if (mj == mi) { found_layer = slot; break; }
+                        slot++;
+                    }
+                }
+                if (found_layer >= 0) {
+                    mc.overlay_idx = found_layer;
+                } else {
+                    // Not an active mask — upload to spare layer
+                    int layer = std::min(mc.mask_count, 3);
+                    SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
+                                       scene.white_level};
+                    generate_mask_alpha(mask, scene.width, scene.height, &scene_ref);
+                    upload_alpha_layer(gpu, mask.alpha.data(), layer);
+                    mc.overlay_idx = layer;
+                }
+                break;  // only one overlay at a time
+            }
+        }
+
         SDL_PushGPUFragmentUniformData(cmd, 0, &zh, sizeof(zh));
         SDL_PushGPUFragmentUniformData(cmd, 1, &dc, sizeof(dc));
+        SDL_PushGPUFragmentUniformData(cmd, 2, &mc, sizeof(mc));
 
         SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
 
