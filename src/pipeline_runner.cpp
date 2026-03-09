@@ -61,6 +61,7 @@ static void write_jpeg_output(raw_mono::MonoImage& mono,
             dp.user.contrast = snap.params.contrast;
         if (!opts.has_manual_clarity) {
             dp.user.clarity = snap.params.clarity;
+            dp.user.clarity_enabled = snap.params.clarity_enabled;
             dp.user.clarity_radius = snap.params.clarity_radius;
         }
         dp.user.base_curve = snap.params.base_curve;

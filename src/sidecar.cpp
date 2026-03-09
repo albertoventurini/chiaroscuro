@@ -165,8 +165,9 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"curve",          tone_curve_to_json(up.base_curve)},
         {"parametric",     parametric_to_json(up.parametric)},
         {"contrast",       up.contrast},
-        {"clarity",        up.clarity},
-        {"clarity_radius", up.clarity_radius}
+        {"clarity",         up.clarity},
+        {"clarity_enabled", up.clarity_enabled},
+        {"clarity_radius",  up.clarity_radius}
     };
 }
 
@@ -176,8 +177,10 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("curve"))          up.base_curve     = tone_curve_from_json(j["curve"]);
     if (j.contains("parametric"))     up.parametric     = parametric_from_json(j["parametric"]);
     if (j.contains("contrast"))       up.contrast       = j["contrast"].get<float>();
-    if (j.contains("clarity"))        up.clarity        = j["clarity"].get<float>();
-    if (j.contains("clarity_radius")) up.clarity_radius = j["clarity_radius"].get<float>();
+    if (j.contains("clarity"))         up.clarity         = j["clarity"].get<float>();
+    if (j.contains("clarity_enabled")) up.clarity_enabled = j["clarity_enabled"].get<bool>();
+    else                               up.clarity_enabled = (up.clarity != 0.0f);
+    if (j.contains("clarity_radius")) up.clarity_radius  = j["clarity_radius"].get<float>();
     return up;
 }
 

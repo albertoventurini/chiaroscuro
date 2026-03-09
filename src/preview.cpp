@@ -237,7 +237,7 @@ float show_preview_interactive(const MonoImage& scene,
                     upload_lut_atlas(gpu, lut_atlas, lut_rows);
 
                     // Dispatch clarity compute (only when dirty, not every frame)
-                    if (dp.user.clarity != 0.0f && state.clarity_enabled) {
+                    if (dp.user.clarity_enabled && dp.user.clarity != 0.0f) {
                         SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
                         if (comp_cmd) {
                             dispatch_clarity(gpu, comp_cmd, dc.gain, dp.user.clarity_radius);

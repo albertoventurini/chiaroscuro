@@ -426,10 +426,21 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     }
     any_active |= ImGui::IsItemActive();
 
-    // Clarity toggle (global only, shown when clarity is configured)
-    if (!mask_mode && s.dp.user.clarity != 0.0f) {
-        if (ImGui::Checkbox("Clarity", &s.clarity_enabled))
+    // Clarity: checkbox + slider (global only)
+    if (!mask_mode) {
+        if (ImGui::Checkbox("Clarity", &s.dp.user.clarity_enabled)) {
             s.dirty = true;
+            s.history.push(capture_snapshot(s), "Clarity");
+            s.sidecar_save_pending = true;
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(slider_w - ImGui::GetCursorPosX() + ImGui::GetWindowContentRegionMin().x);
+        if (!s.dp.user.clarity_enabled) ImGui::BeginDisabled();
+        if (ImGui::SliderFloat("##clarity_amt", &s.dp.user.clarity, -1.0f, 1.0f, "%+.2f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Clarity";
+        any_active |= ImGui::IsItemActive();
+        if (!s.dp.user.clarity_enabled) ImGui::EndDisabled();
     }
 
     ImGui::Separator();

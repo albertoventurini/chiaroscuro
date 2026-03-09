@@ -33,6 +33,7 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     dp.black_point      = preset->black_point;
     dp.white_point      = preset->white_point;
     dp.user.clarity     = preset->clarity;
+    dp.user.clarity_enabled = (preset->clarity != 0.0f);
     dp.user.clarity_radius = preset->clarity_radius;
 
     // Manual contrast overrides preset
@@ -42,6 +43,7 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     // Manual clarity overrides preset
     if (opts.has_manual_clarity) {
         dp.user.clarity        = opts.clarity;
+        dp.user.clarity_enabled = (opts.clarity != 0.0f);
         dp.user.clarity_radius = opts.clarity_radius;
     }
 
@@ -79,7 +81,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
     apply_tone_curve(working, dp.user.base_curve, dp.user.parametric,
                      dp.user.contrast, dp.black_point, dp.white_point);
 
-    if (dp.user.clarity != 0.0f)
+    if (dp.user.clarity_enabled && dp.user.clarity != 0.0f)
         apply_clarity(working, dp.user.clarity, dp.user.clarity_radius);
 
     apply_srgb_gamma(working);

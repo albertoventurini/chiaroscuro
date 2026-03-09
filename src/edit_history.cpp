@@ -51,6 +51,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.parametric == b.parametric
         && a.contrast == b.contrast
         && a.clarity == b.clarity
+        && a.clarity_enabled == b.clarity_enabled
         && a.clarity_radius == b.clarity_radius;
 }
 
