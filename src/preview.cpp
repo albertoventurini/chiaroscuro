@@ -122,6 +122,7 @@ float show_preview_interactive(const MonoImage& scene,
     if (input_path)
         state.sidecar_input_path = input_path;
     state.sidecar_opts = opts;
+    state.current_preset = (opts && opts->preset_name) ? opts->preset_name : "standard";
 
     // Initialize edit history from sidecar or fresh
     if (initial_history && !initial_history->entries.empty()) {
@@ -558,7 +559,8 @@ float show_preview_interactive(const MonoImage& scene,
         if (state.sidecar_save_pending && !state.sidecar_input_path.empty()
             && state.sidecar_opts) {
             save_sidecar(state.sidecar_input_path.c_str(),
-                         *state.sidecar_opts, state.history);
+                         *state.sidecar_opts, state.history,
+                         state.current_preset.c_str());
             state.sidecar_save_pending = false;
         }
 
@@ -807,7 +809,8 @@ float show_preview_interactive(const MonoImage& scene,
     // Final sidecar save on exit
     if (!state.sidecar_input_path.empty() && state.sidecar_opts)
         save_sidecar(state.sidecar_input_path.c_str(),
-                     *state.sidecar_opts, state.history);
+                     *state.sidecar_opts, state.history,
+                     state.current_preset.c_str());
 
     // --- Cleanup ---
     SDL_DestroyCursor(wait_cursor);

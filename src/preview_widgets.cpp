@@ -2,6 +2,8 @@
 
 #if HAS_PREVIEW
 
+#include "raw_mono/presets.h"
+
 #include "imgui.h"
 
 #include <cstring>
@@ -395,6 +397,54 @@ void draw_controls(SharedState& s, const MonoImage& scene)
     float label_w = ImGui::CalcTextSize("Highlights").x
                   + ImGui::GetStyle().ItemInnerSpacing.x;
     float slider_w = ImGui::GetContentRegionAvail().x - label_w;
+
+    // Preset selector (global mode only)
+    if (!mask_mode) {
+        // Build label array from all_presets[]
+        static const char* preset_labels[raw_mono::num_presets];
+        static bool labels_init = false;
+        if (!labels_init) {
+            for (int i = 0; i < raw_mono::num_presets; ++i)
+                preset_labels[i] = raw_mono::all_presets[i].name.data();
+            labels_init = true;
+        }
+
+        int preset_idx = 0;
+        for (int i = 0; i < raw_mono::num_presets; ++i) {
+            if (raw_mono::all_presets[i].name == s.current_preset) {
+                preset_idx = i;
+                break;
+            }
+        }
+
+        ImGui::SetNextItemWidth(slider_w);
+        if (ImGui::BeginCombo("Preset", preset_labels[preset_idx])) {
+            s.render_dirty = true;  // keep rendering while dropdown is open
+            for (int i = 0; i < raw_mono::num_presets; ++i) {
+                bool selected = (i == preset_idx);
+                if (ImGui::Selectable(preset_labels[i], selected)) {
+                    const auto& p = raw_mono::all_presets[i];
+                    s.current_preset = std::string(p.name);
+                    s.dp.user.base_curve = p.curve;
+                    s.dp.user.parametric = p.parametric;
+                    s.dp.user.contrast = p.contrast;
+                    s.dp.user.clarity = p.clarity;
+                    s.dp.user.clarity_enabled = (p.clarity != 0.0f);
+                    s.dp.user.clarity_radius = p.clarity_radius;
+                    s.dp.black_point = p.black_point;
+                    s.dp.white_point = p.white_point;
+                    s.dirty = true;
+                    s.curve_lut_dirty = true;
+                    s.hist_dirty = true;
+                    s.history.push(capture_snapshot(s), "Preset");
+                    s.sidecar_save_pending = true;
+                }
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
 
     // EV slider
     ImGui::SetNextItemWidth(slider_w);

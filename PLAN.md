@@ -696,9 +696,10 @@ JPEG artistic controls (each adds one visual knob, any order):
 
 JPEG presets & batch:
 
-- [x] Film simulation presets (built-in definitions + `--preset` CLI)
+- [x] Film simulation presets (built-in definitions + `--preset` CLI + GUI selector)
   ToneCurve control points + Fritsch-Carlson monotone cubic → 65536-entry LUT.
   8 presets: flat, standard, l-mono-d, tri-x, acros, hp5, tmax100, high-contrast.
+  Preview GUI combo box in Develop panel (global mode only). Persists via sidecar.
   See `include/raw_mono/presets.h`.
 - [ ] Resize (Lanczos-3 downsampling, `--resize WxH`)
 - [ ] Output sharpening (USM after resize)

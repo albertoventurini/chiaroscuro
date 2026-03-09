@@ -133,6 +133,9 @@ struct SharedState {
     std::string last_active_control;
     uint64_t scroll_edit_time = 0;
 
+    // Preset tracking (mutable copy for UI — opts is const)
+    std::string current_preset;
+
     // Sidecar auto-save
     std::string sidecar_input_path;        // input file path for sidecar
     const Options* sidecar_opts = nullptr;  // pipeline options for saving

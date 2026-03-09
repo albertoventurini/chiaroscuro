@@ -18,6 +18,8 @@ struct SidecarData {
 SidecarData load_sidecar(const char* input_path, Options& opts);
 
 // Save full state to sidecar. Atomic write (tmp + rename).
+// If preset_override is non-null, it replaces opts.preset_name in the output.
 void save_sidecar(const char* input_path,
                   const Options& opts,
-                  const raw_mono::EditHistory& history);
+                  const raw_mono::EditHistory& history,
+                  const char* preset_override = nullptr);

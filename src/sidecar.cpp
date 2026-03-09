@@ -490,7 +490,8 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
 
 void save_sidecar(const char* input_path,
                   const Options& opts,
-                  const raw_mono::EditHistory& history) {
+                  const raw_mono::EditHistory& history,
+                  const char* preset_override) {
     std::string path = sidecar_path(input_path);
     std::string tmp_path = path + ".tmp";
 
@@ -522,7 +523,9 @@ void save_sidecar(const char* input_path,
         p["baseline_exposure"]   = opts.baseline_exposure;
         p["output_jpeg"]         = opts.output_jpeg;
         p["jpeg_quality"]        = opts.jpeg_quality;
-        if (opts.preset_name)
+        if (preset_override)
+            p["preset"] = preset_override;
+        else if (opts.preset_name)
             p["preset"] = opts.preset_name;
         else
             p["preset"] = "standard";

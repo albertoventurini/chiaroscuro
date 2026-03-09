@@ -2623,3 +2623,12 @@ R channel attenuated to 46% (was 1.91× gain), B to 28.5% (was 1.87× gain with
 much higher native noise). Green channels unchanged (reference). The strong B
 attenuation reflects that blue has both high gain AND high native noise (3× the
 shot noise coefficient of green).
+
+## 2026-03-09 — Preset selector GUI
+
+Added combo box to Develop panel for switching film presets interactively.
+Uses `BeginCombo`/`EndCombo` (not one-liner `Combo()`) with `render_dirty = true`
+inside the open block — required because the preview loop only renders on events,
+and an open dropdown needs continuous frames. Preset selection stored in
+`SharedState::current_preset` (mutable copy, since `Options` is const in preview).
+Passed to `save_sidecar()` via new `preset_override` parameter.
