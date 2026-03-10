@@ -43,6 +43,7 @@ rather than band-aids.
   context. Only read a specific `doc/` file when the current task explicitly
   references it (e.g. a PLAN.md roadmap item links to a task spec).
 - Key docs (read only when needed for the relevant task):
+  - `doc/PRESETS.md` — how to add/design film preset tone curves (HaldCLUT extraction, curve design vocabulary, checklist)
   - `doc/JPEG_PIPELINE_PLAN.md` — detailed JPEG pipeline design
   - `doc/JPEG_PIPELINE_RESEARCH.md` — research (film stocks, algorithms, references)
   - `doc/TASK_*.md` — self-contained task specifications for individual features

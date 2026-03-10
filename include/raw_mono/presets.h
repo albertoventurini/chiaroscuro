@@ -104,21 +104,23 @@ inline constexpr FilmPreset preset_l_mono_d = {
 };
 
 inline constexpr FilmPreset preset_tri_x = {
-    "tri-x", "Punchy, shoulder rolloff",
-    {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.04f}, {0.045f, 0.10f},
-      {0.090f, 0.21f}, {0.180f, 0.44f}, {0.360f, 0.66f}, {0.720f, 0.83f},
-      {0.850f, 0.91f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    "tri-x", "Classic S-curve, punchy mids, highlight shoulder",
+    {{{0.000f, 0.000f}, {0.011f, 0.005f}, {0.023f, 0.016f}, {0.045f, 0.050f},
+      {0.090f, 0.155f}, {0.130f, 0.310f}, {0.180f, 0.480f}, {0.250f, 0.635f},
+      {0.350f, 0.760f}, {0.480f, 0.848f}, {0.630f, 0.905f}, {0.780f, 0.940f},
+      {0.850f, 0.958f}, {0.950f, 0.978f}, {1.000f, 0.990f}}, 15},
     {},
     0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_acros = {
-    "acros", "Soft shadows, hard highlights",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.15f},
-      {0.090f, 0.27f}, {0.180f, 0.46f}, {0.360f, 0.64f}, {0.720f, 0.80f},
-      {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+    "acros", "Soft shadows, hard midtones & highlights",
+    {{{0.000f, 0.000f}, {0.011f, 0.015f}, {0.023f, 0.035f}, {0.045f, 0.070f},
+      {0.090f, 0.155f}, {0.130f, 0.290f}, {0.180f, 0.445f}, {0.250f, 0.600f},
+      {0.350f, 0.735f}, {0.480f, 0.835f}, {0.630f, 0.905f}, {0.780f, 0.950f},
+      {0.850f, 0.972f}, {0.950f, 0.992f}, {1.000f, 1.000f}}, 15},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.08f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_hp5 = {
@@ -130,13 +132,34 @@ inline constexpr FilmPreset preset_hp5 = {
     0.0f, 0.0f, 60.0f, 0.0f, 1.0f
 };
 
-inline constexpr FilmPreset preset_tmax100 = {
-    "tmax100", "Precise, long tonal range",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.05f}, {0.045f, 0.13f},
-      {0.090f, 0.24f}, {0.180f, 0.42f}, {0.360f, 0.61f}, {0.720f, 0.79f},
-      {0.850f, 0.90f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
+inline constexpr FilmPreset preset_tmax400 = {
+    "tmax400", "Even contrast, open highlights, no shoulder",
+    {{{0.000f, 0.000f}, {0.011f, 0.010f}, {0.023f, 0.028f}, {0.045f, 0.068f},
+      {0.090f, 0.165f}, {0.130f, 0.278f}, {0.180f, 0.400f}, {0.250f, 0.540f},
+      {0.350f, 0.668f}, {0.480f, 0.778f}, {0.630f, 0.862f}, {0.780f, 0.925f},
+      {0.850f, 0.952f}, {0.950f, 0.985f}, {1.000f, 1.000f}}, 15},
     {},
     0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+};
+
+inline constexpr FilmPreset preset_kenna = {
+    "kenna", "Ethereal, luminous highlights, committed blacks",
+    {{{0.000f, 0.000f}, {0.011f, 0.002f}, {0.023f, 0.008f}, {0.045f, 0.028f},
+      {0.090f, 0.095f}, {0.130f, 0.200f}, {0.180f, 0.330f}, {0.250f, 0.485f},
+      {0.350f, 0.630f}, {0.480f, 0.748f}, {0.630f, 0.838f}, {0.780f, 0.905f},
+      {0.850f, 0.932f}, {0.950f, 0.962f}, {1.000f, 0.978f}}, 15},
+    {},
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+};
+
+inline constexpr FilmPreset preset_fan_ho = {
+    "fan-ho", "Cinematic noir, deep shadows, narrow midtone band",
+    {{{0.000f, 0.000f}, {0.011f, 0.001f}, {0.023f, 0.004f}, {0.045f, 0.015f},
+      {0.090f, 0.060f}, {0.130f, 0.160f}, {0.180f, 0.305f}, {0.250f, 0.490f},
+      {0.350f, 0.655f}, {0.480f, 0.790f}, {0.630f, 0.888f}, {0.780f, 0.945f},
+      {0.850f, 0.968f}, {0.950f, 0.990f}, {1.000f, 1.000f}}, 15},
+    {},
+    0.0f, 0.05f, 60.0f, 0.0f, 1.0f
 };
 
 inline constexpr FilmPreset preset_high_contrast = {
@@ -151,7 +174,8 @@ inline constexpr FilmPreset preset_high_contrast = {
 // All presets, for iteration / lookup by name.
 inline constexpr FilmPreset all_presets[] = {
     preset_flat, preset_standard, preset_l_mono_d, preset_tri_x,
-    preset_acros, preset_hp5, preset_tmax100, preset_high_contrast
+    preset_acros, preset_hp5, preset_tmax400,
+    preset_kenna, preset_fan_ho, preset_high_contrast
 };
 
 inline constexpr int num_presets = static_cast<int>(
