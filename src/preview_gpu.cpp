@@ -267,26 +267,13 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
     // LUT sampler: linear filtering for smooth interpolation
     gpu.lut_sampler = SDL_CreateGPUSampler(gpu.device, &samp_info);
 
-    // --- Alpha array texture (full-res, 4 layers, R32F) ---
-    SDL_GPUTextureCreateInfo alpha_tex_info = {};
-    alpha_tex_info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
-    alpha_tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-    alpha_tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    alpha_tex_info.width = scene.width;
-    alpha_tex_info.height = scene.height;
-    alpha_tex_info.layer_count_or_depth = 4;
-    alpha_tex_info.num_levels = 1;
-    gpu.alpha_texture = SDL_CreateGPUTexture(gpu.device, &alpha_tex_info);
+    // --- Alpha array texture (initially scene-res, resized to viewport-res on first frame) ---
+    ensure_alpha_texture(gpu, scene.width, scene.height);
 
-    SDL_GPUTransferBufferCreateInfo alpha_tbuf_info = {};
-    alpha_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    alpha_tbuf_info.size = static_cast<Uint32>(gpu.tex_bytes);  // one full-res layer
-    gpu.alpha_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &alpha_tbuf_info);
-
-    // Alpha sampler: nearest filtering (pixel-exact), clamp-to-edge
+    // Alpha sampler: linear filtering (smooth upscale from viewport-res), clamp-to-edge
     SDL_GPUSamplerCreateInfo alpha_samp_info = {};
-    alpha_samp_info.min_filter = SDL_GPU_FILTER_NEAREST;
-    alpha_samp_info.mag_filter = SDL_GPU_FILTER_NEAREST;
+    alpha_samp_info.min_filter = SDL_GPU_FILTER_LINEAR;
+    alpha_samp_info.mag_filter = SDL_GPU_FILTER_LINEAR;
     alpha_samp_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     alpha_samp_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     gpu.alpha_sampler = SDL_CreateGPUSampler(gpu.device, &alpha_samp_info);
@@ -388,7 +375,7 @@ void upload_lut_atlas(PreviewGPU& gpu, const float* data, int rows) {
 }
 
 void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer) {
-    size_t bytes = gpu.tex_bytes;  // one full-res layer
+    size_t bytes = static_cast<size_t>(gpu.alpha_w) * gpu.alpha_h * sizeof(float);
     void* mapped = SDL_MapGPUTransferBuffer(gpu.device, gpu.alpha_tbuf, false);
     std::memcpy(mapped, alpha, bytes);
     SDL_UnmapGPUTransferBuffer(gpu.device, gpu.alpha_tbuf);
@@ -398,19 +385,47 @@ void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer) {
 
     SDL_GPUTextureTransferInfo tsrc = {};
     tsrc.transfer_buffer = gpu.alpha_tbuf;
-    tsrc.pixels_per_row = gpu.full_w;
-    tsrc.rows_per_layer = gpu.full_h;
+    tsrc.pixels_per_row = gpu.alpha_w;
+    tsrc.rows_per_layer = gpu.alpha_h;
 
     SDL_GPUTextureRegion tdst = {};
     tdst.texture = gpu.alpha_texture;
     tdst.layer = layer;
-    tdst.w = gpu.full_w;
-    tdst.h = gpu.full_h;
+    tdst.w = gpu.alpha_w;
+    tdst.h = gpu.alpha_h;
     tdst.d = 1;
 
     SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
     SDL_EndGPUCopyPass(cp);
     SDL_SubmitGPUCommandBuffer(cmd);
+}
+
+void ensure_alpha_texture(PreviewGPU& gpu, int w, int h) {
+    if (gpu.alpha_w == w && gpu.alpha_h == h && gpu.alpha_texture)
+        return;
+
+    if (gpu.alpha_texture)
+        SDL_ReleaseGPUTexture(gpu.device, gpu.alpha_texture);
+    if (gpu.alpha_tbuf)
+        SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.alpha_tbuf);
+
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+    info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = w;
+    info.height = h;
+    info.layer_count_or_depth = 4;
+    info.num_levels = 1;
+    gpu.alpha_texture = SDL_CreateGPUTexture(gpu.device, &info);
+
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(static_cast<size_t>(w) * h * sizeof(float));
+    gpu.alpha_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
+
+    gpu.alpha_w = w;
+    gpu.alpha_h = h;
 }
 
 void ensure_intermediates(PreviewGPU& gpu, int w, int h) {

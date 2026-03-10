@@ -29,7 +29,8 @@ float show_preview_interactive(const MonoImage& scene,
                                int orientation,
                                const char* input_path,
                                EditHistory* initial_history,
-                               const Options* opts)
+                               const Options* opts,
+                               MaskList* masks_out)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
@@ -204,29 +205,15 @@ float show_preview_interactive(const MonoImage& scene,
                     overlay_spare_mask_idx = -1;  // batch changed, invalidate spare layer cache
                     SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
                                        scene.white_level};
-                    // Quarter-res alpha during interaction for responsiveness;
-                    // full-res regenerates on slider release (was_interacting path)
-                    int alpha_w = state.interacting ? gpu.quarter_w : scene.width;
-                    int alpha_h = state.interacting ? gpu.quarter_h : scene.height;
-                    bool full_res_alpha = (alpha_w == scene.width);
 
-                    // Show busy cursor during full-res alpha regeneration
-                    bool any_alpha_dirty = false;
-                    if (full_res_alpha) {
-                        for (int ai = 0; ai < gpu_mask_count && ai < 4; ++ai) {
-                            auto& mask = state.masks.masks[active_masks[ai].idx];
-                            // alpha_dirty OR dimension mismatch (quarter→full upgrade)
-                            if (mask.alpha_dirty || first_gpu_frame
-                                || mask.alpha_w != alpha_w || mask.alpha_h != alpha_h) {
-                                any_alpha_dirty = true;
-                                break;
-                            }
-                        }
-                        if (any_alpha_dirty) {
-                            SDL_SetCursor(wait_cursor);
-                            SDL_PumpEvents();
-                        }
-                    }
+                    // Viewport-derived alpha resolution: match what the user sees
+                    float alpha_scale = std::min(1.0f, std::min(
+                        float(view.win_w) / scene.width,
+                        float(view.win_h) / scene.height));
+                    int alpha_w = std::max(1, int(scene.width * alpha_scale));
+                    int alpha_h = std::max(1, int(scene.height * alpha_scale));
+                    bool alpha_resized = (gpu.alpha_w != alpha_w || gpu.alpha_h != alpha_h);
+                    ensure_alpha_texture(gpu, alpha_w, alpha_h);
 
                     int batch_idx = 0;
                     for (int ai = 0; ai < gpu_mask_count && ai < 4; ++ai) {
@@ -248,31 +235,16 @@ float show_preview_interactive(const MonoImage& scene,
                         // Mask gain = global gain * 2^(mask ev_offset)
                         mc.gains[ai].gain = dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
 
-                        // Upload alpha if dirty or first GPU frame
+                        // Upload alpha if dirty, first GPU frame, or texture was resized
                         bool was_dirty = mask.alpha_dirty;
                         generate_mask_alpha(mask, alpha_w, alpha_h, &scene_ref);
-                        if (was_dirty || first_gpu_frame) {
-                            if (full_res_alpha) {
-                                upload_alpha_layer(gpu, mask.alpha.data(), ai);
-                            } else {
-                                // NN upscale quarter-res alpha to full-res for GPU
-                                std::vector<float> full(scene.width * scene.height);
-                                for (int y = 0; y < scene.height; ++y) {
-                                    int sy = y * alpha_h / scene.height;
-                                    const float* srow = mask.alpha.data() + sy * alpha_w;
-                                    float* drow = full.data() + y * scene.width;
-                                    for (int x = 0; x < scene.width; ++x)
-                                        drow[x] = srow[x * alpha_w / scene.width];
-                                }
-                                upload_alpha_layer(gpu, full.data(), ai);
-                            }
+                        if (was_dirty || first_gpu_frame || alpha_resized) {
+                            upload_alpha_layer(gpu, mask.alpha.data(), ai);
                         }
 
                         batch_idx++;
                     }
 
-                    if (any_alpha_dirty)
-                        SDL_SetCursor(SDL_GetDefaultCursor());
                     mc.mask_count = batch_idx;
                     mc.use_prev = 0;
 
@@ -461,6 +433,7 @@ float show_preview_interactive(const MonoImage& scene,
                     view.compute_fit();
                     view.zoom = std::max(view.zoom, view.fit_zoom);
                     view.clamp_pan();
+                    state.dirty = true;  // recompute alpha at new viewport resolution
                 }
                 break;
 
@@ -786,28 +759,20 @@ float show_preview_interactive(const MonoImage& scene,
                 if (found_layer >= 0) {
                     mc.overlay_idx = found_layer;
                 } else {
-                    // Not an active mask — upload to spare layer only when dirty
+                    // Not an active mask — upload to spare layer at viewport-res
                     int layer = std::min(mc.mask_count, 3);
                     bool need_upload = mask.alpha_dirty || overlay_spare_mask_idx != mi;
                     SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
                                        scene.white_level};
-                    int ov_w = state.interacting ? gpu.quarter_w : scene.width;
-                    int ov_h = state.interacting ? gpu.quarter_h : scene.height;
+                    float ov_scale = std::min(1.0f, std::min(
+                        float(view.win_w) / scene.width,
+                        float(view.win_h) / scene.height));
+                    int ov_w = std::max(1, int(scene.width * ov_scale));
+                    int ov_h = std::max(1, int(scene.height * ov_scale));
                     generate_mask_alpha(mask, ov_w, ov_h, &scene_ref);
                     if (need_upload) {
-                        if (ov_w == scene.width) {
-                            upload_alpha_layer(gpu, mask.alpha.data(), layer);
-                        } else {
-                            std::vector<float> full(scene.width * scene.height);
-                            for (int y = 0; y < scene.height; ++y) {
-                                int sy = y * ov_h / scene.height;
-                                const float* srow = mask.alpha.data() + sy * ov_w;
-                                float* drow = full.data() + y * scene.width;
-                                for (int x = 0; x < scene.width; ++x)
-                                    drow[x] = srow[x * ov_w / scene.width];
-                            }
-                            upload_alpha_layer(gpu, full.data(), layer);
-                        }
+                        ensure_alpha_texture(gpu, ov_w, ov_h);
+                        upload_alpha_layer(gpu, mask.alpha.data(), layer);
                         overlay_spare_mask_idx = mi;
                     }
                     mc.overlay_idx = layer;
@@ -883,6 +848,9 @@ float show_preview_interactive(const MonoImage& scene,
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 
+    if (masks_out)
+        *masks_out = state.masks;
+
     cleanup_gpu(gpu, window);
     SDL_DestroyWindow(window);
     SDL_Quit();
@@ -899,7 +867,8 @@ float show_preview_interactive(const MonoImage& scene,
 namespace raw_mono {
 
 float show_preview_interactive(const MonoImage&, DisplayParams&, const char*, int,
-                               const char*, EditHistory*, const Options*)
+                               const char*, EditHistory*, const Options*,
+                               MaskList*)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return 0.0f;

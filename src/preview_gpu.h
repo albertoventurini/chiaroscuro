@@ -68,10 +68,11 @@ struct PreviewGPU {
     SDL_GPUSampler* lut_sampler = nullptr;       // linear filtering, clamp-to-edge
     SDL_GPUTextureFormat swapchain_format = {};
 
-    // Alpha array texture (full-res, 4 layers) for mask alpha maps
+    // Alpha array texture (viewport-res, 4 layers) for mask alpha maps
     SDL_GPUTexture* alpha_texture = nullptr;     // 2D_ARRAY, R32F, 4 layers
-    SDL_GPUTransferBuffer* alpha_tbuf = nullptr; // sized for 1 full-res layer
-    SDL_GPUSampler* alpha_sampler = nullptr;     // nearest filtering, clamp-to-edge
+    SDL_GPUTransferBuffer* alpha_tbuf = nullptr; // sized for 1 layer at alpha_w × alpha_h
+    SDL_GPUSampler* alpha_sampler = nullptr;     // linear filtering, clamp-to-edge
+    int alpha_w = 0, alpha_h = 0;               // current alpha texture dimensions
 
     // Compute pipelines for GPU clarity
     SDL_GPUComputePipeline* tone_pipeline = nullptr;
@@ -114,6 +115,9 @@ void upload_lut_atlas(PreviewGPU& gpu, const float* data, int rows);
 
 // Upload one alpha layer (full-res R32F) to the alpha array texture.
 void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer);
+
+// Ensure alpha array texture matches the given dimensions (viewport-res).
+void ensure_alpha_texture(PreviewGPU& gpu, int w, int h);
 
 // Ensure ping-pong intermediate textures match the given dimensions.
 void ensure_intermediates(PreviewGPU& gpu, int w, int h);

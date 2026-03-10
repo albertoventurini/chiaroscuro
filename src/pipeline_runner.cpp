@@ -29,6 +29,7 @@
 #include "raw_mono/preview.h"
 #include "display_processing.h"
 #include "edit_history.h"
+#include "mask_composite.h"
 
 // Build auto output path: replace extension with suffix + ext
 static std::string make_output_path(const char* input, const char* suffix,
@@ -45,13 +46,39 @@ static std::string make_output_path(const char* input, const char* suffix,
 
 // JPEG pipeline: display processing → JPEG
 // If sidecar is loaded, apply the current snapshot's UserParams + masks.
-static void write_jpeg_output(raw_mono::MonoImage& mono,
-                              const Options& opts,
-                              const char* out_path,
-                              const char* src_path,
-                              const SidecarData* sidecar = nullptr)
+// Apply display chain (with optional masks) and write JPEG.
+// dp/masks are the final processing state. mono is consumed (overwritten).
+static void write_jpeg_with_masks(raw_mono::MonoImage& mono,
+                                  raw_mono::DisplayParams& dp,
+                                  raw_mono::MaskList& masks,
+                                  const char* out_path,
+                                  const char* src_path,
+                                  int jpeg_quality)
+{
+    if (masks.has_active_masks()) {
+        raw_mono::MonoImage output;
+        output.width = mono.width;
+        output.height = mono.height;
+        output.white_level = mono.white_level;
+        output.data.resize(mono.data.size());
+        raw_mono::apply_display_chain_masked(mono, output, dp, masks);
+        mono = std::move(output);
+    } else {
+        raw_mono::apply_display_chain(mono, dp);
+    }
+    raw_mono::write_jpeg(out_path, mono, jpeg_quality);
+    raw_mono::copy_exif_jpeg(src_path, out_path);
+}
+
+// Build DisplayParams + MaskList from sidecar and write JPEG (--no-gui path).
+static void write_jpeg_from_sidecar(raw_mono::MonoImage& mono,
+                                    const Options& opts,
+                                    const char* out_path,
+                                    const char* src_path,
+                                    const SidecarData* sidecar = nullptr)
 {
     auto dp = raw_mono::compute_display_params(mono, opts);
+    raw_mono::MaskList masks;
     if (sidecar && sidecar->loaded && sidecar->history.current >= 0) {
         auto& snap = sidecar->history.entries[sidecar->history.current].snapshot;
         // Apply sidecar UserParams, respecting CLI overrides
@@ -66,10 +93,22 @@ static void write_jpeg_output(raw_mono::MonoImage& mono,
         }
         dp.user.base_curve = snap.params.base_curve;
         dp.user.parametric = snap.params.parametric;
+        // Rebuild masks from sidecar snapshot
+        for (auto& ms : snap.masks) {
+            raw_mono::Mask m;
+            m.name = ms.name;
+            m.enabled = ms.enabled;
+            m.inverted = ms.inverted;
+            m.combine = ms.combine;
+            m.shapes = ms.shapes;
+            m.adjustments = ms.adjustments;
+            m.blur = ms.blur;
+            m.feathering = ms.feathering;
+            m.alpha_dirty = true;
+            masks.masks.push_back(std::move(m));
+        }
     }
-    raw_mono::apply_display_chain(mono, dp);
-    raw_mono::write_jpeg(out_path, mono, opts.jpeg_quality);
-    raw_mono::copy_exif_jpeg(src_path, out_path);
+    write_jpeg_with_masks(mono, dp, masks, out_path, src_path, opts.jpeg_quality);
 }
 
 int run_pipeline(Options opts)
@@ -191,14 +230,14 @@ int run_pipeline(Options opts)
         if (!opts.no_gui) {
             auto dp = raw_mono::compute_display_params(mono, opts);
             raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
+            raw_mono::MaskList masks;
             float ev_offset = raw_mono::show_preview_interactive(
                 mono, dp, "raw-mono preview", 1,
-                opts.input_path, init_hist, &opts);
+                opts.input_path, init_hist, &opts, &masks);
             try {
                 if (opts.output_jpeg) {
-                    raw_mono::apply_display_chain(mono, dp);
-                    raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
-                    raw_mono::copy_exif_jpeg(opts.input_path, out_path.c_str());
+                    write_jpeg_with_masks(mono, dp, masks, out_path.c_str(),
+                                          opts.input_path, opts.jpeg_quality);
                 } else {
                     raw_mono::write_dng(out_path.c_str(), mono, img,
                                         opts.clip, opts.output_bits,
@@ -212,8 +251,8 @@ int run_pipeline(Options opts)
         } else {
             try {
                 if (opts.output_jpeg) {
-                    write_jpeg_output(mono, opts, out_path.c_str(),
-                                      opts.input_path, &sidecar);
+                    write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
+                                            opts.input_path, &sidecar);
                 } else {
                     raw_mono::write_dng(out_path.c_str(), mono, img,
                                         opts.clip, opts.output_bits, baseline_exp);
@@ -737,14 +776,14 @@ int run_pipeline(Options opts)
     if (!opts.no_gui) {
         auto disp_params = raw_mono::compute_display_params(mono, opts);
         raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
+        raw_mono::MaskList masks;
         float ev_offset = raw_mono::show_preview_interactive(
             mono, disp_params, "raw-mono preview", img.orientation,
-            opts.input_path, init_hist, &opts);
+            opts.input_path, init_hist, &opts, &masks);
         try {
             if (opts.output_jpeg) {
-                raw_mono::apply_display_chain(mono, disp_params);
-                raw_mono::write_jpeg(out_path.c_str(), mono, opts.jpeg_quality);
-                raw_mono::copy_exif_jpeg(opts.input_path, out_path.c_str());
+                write_jpeg_with_masks(mono, disp_params, masks, out_path.c_str(),
+                                      opts.input_path, opts.jpeg_quality);
             } else {
                 raw_mono::write_dng(out_path.c_str(), mono, img,
                                     opts.clip, opts.output_bits,
@@ -758,8 +797,8 @@ int run_pipeline(Options opts)
     } else {
         try {
             if (opts.output_jpeg) {
-                write_jpeg_output(mono, opts, out_path.c_str(),
-                                  opts.input_path, &sidecar);
+                write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
+                                        opts.input_path, &sidecar);
             } else {
                 raw_mono::write_dng(out_path.c_str(), mono, img,
                                     opts.clip, opts.output_bits, baseline_exp);
