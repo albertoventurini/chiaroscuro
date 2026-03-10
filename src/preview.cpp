@@ -144,6 +144,7 @@ float show_preview_interactive(const MonoImage& scene,
     bool gpu_chain_active = false;
     DisplayChainParams dc = {};
     MaskChainParams mc = {};
+    int overlay_spare_mask_idx = -1;  // which mask index occupies the spare overlay layer
 
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ControlsWindow cw;
@@ -200,8 +201,33 @@ float show_preview_interactive(const MonoImage& scene,
                     // Build per-mask LUTs and upload alphas
                     mc = {};
                     mc.overlay_idx = -1;
+                    overlay_spare_mask_idx = -1;  // batch changed, invalidate spare layer cache
                     SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
                                        scene.white_level};
+                    // Quarter-res alpha during interaction for responsiveness;
+                    // full-res regenerates on slider release (was_interacting path)
+                    int alpha_w = state.interacting ? gpu.quarter_w : scene.width;
+                    int alpha_h = state.interacting ? gpu.quarter_h : scene.height;
+                    bool full_res_alpha = (alpha_w == scene.width);
+
+                    // Show busy cursor during full-res alpha regeneration
+                    bool any_alpha_dirty = false;
+                    if (full_res_alpha) {
+                        for (int ai = 0; ai < gpu_mask_count && ai < 4; ++ai) {
+                            auto& mask = state.masks.masks[active_masks[ai].idx];
+                            // alpha_dirty OR dimension mismatch (quarter→full upgrade)
+                            if (mask.alpha_dirty || first_gpu_frame
+                                || mask.alpha_w != alpha_w || mask.alpha_h != alpha_h) {
+                                any_alpha_dirty = true;
+                                break;
+                            }
+                        }
+                        if (any_alpha_dirty) {
+                            SDL_SetCursor(wait_cursor);
+                            SDL_PumpEvents();
+                        }
+                    }
+
                     int batch_idx = 0;
                     for (int ai = 0; ai < gpu_mask_count && ai < 4; ++ai) {
                         auto& mask = state.masks.masks[active_masks[ai].idx];
@@ -224,13 +250,29 @@ float show_preview_interactive(const MonoImage& scene,
 
                         // Upload alpha if dirty or first GPU frame
                         bool was_dirty = mask.alpha_dirty;
-                        generate_mask_alpha(mask, scene.width, scene.height, &scene_ref);
+                        generate_mask_alpha(mask, alpha_w, alpha_h, &scene_ref);
                         if (was_dirty || first_gpu_frame) {
-                            upload_alpha_layer(gpu, mask.alpha.data(), ai);
+                            if (full_res_alpha) {
+                                upload_alpha_layer(gpu, mask.alpha.data(), ai);
+                            } else {
+                                // NN upscale quarter-res alpha to full-res for GPU
+                                std::vector<float> full(scene.width * scene.height);
+                                for (int y = 0; y < scene.height; ++y) {
+                                    int sy = y * alpha_h / scene.height;
+                                    const float* srow = mask.alpha.data() + sy * alpha_w;
+                                    float* drow = full.data() + y * scene.width;
+                                    for (int x = 0; x < scene.width; ++x)
+                                        drow[x] = srow[x * alpha_w / scene.width];
+                                }
+                                upload_alpha_layer(gpu, full.data(), ai);
+                            }
                         }
 
                         batch_idx++;
                     }
+
+                    if (any_alpha_dirty)
+                        SDL_SetCursor(SDL_GetDefaultCursor());
                     mc.mask_count = batch_idx;
                     mc.use_prev = 0;
 
@@ -288,6 +330,7 @@ float show_preview_interactive(const MonoImage& scene,
                     dc.bypass = 1.0f;
                     mc = {};
                     mc.overlay_idx = -1;
+                    overlay_spare_mask_idx = -1;
                     gpu_chain_active = false;
                 }
                 last_process_time = now;
@@ -743,12 +786,30 @@ float show_preview_interactive(const MonoImage& scene,
                 if (found_layer >= 0) {
                     mc.overlay_idx = found_layer;
                 } else {
-                    // Not an active mask — upload to spare layer
+                    // Not an active mask — upload to spare layer only when dirty
                     int layer = std::min(mc.mask_count, 3);
+                    bool need_upload = mask.alpha_dirty || overlay_spare_mask_idx != mi;
                     SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
                                        scene.white_level};
-                    generate_mask_alpha(mask, scene.width, scene.height, &scene_ref);
-                    upload_alpha_layer(gpu, mask.alpha.data(), layer);
+                    int ov_w = state.interacting ? gpu.quarter_w : scene.width;
+                    int ov_h = state.interacting ? gpu.quarter_h : scene.height;
+                    generate_mask_alpha(mask, ov_w, ov_h, &scene_ref);
+                    if (need_upload) {
+                        if (ov_w == scene.width) {
+                            upload_alpha_layer(gpu, mask.alpha.data(), layer);
+                        } else {
+                            std::vector<float> full(scene.width * scene.height);
+                            for (int y = 0; y < scene.height; ++y) {
+                                int sy = y * ov_h / scene.height;
+                                const float* srow = mask.alpha.data() + sy * ov_w;
+                                float* drow = full.data() + y * scene.width;
+                                for (int x = 0; x < scene.width; ++x)
+                                    drow[x] = srow[x * ov_w / scene.width];
+                            }
+                            upload_alpha_layer(gpu, full.data(), layer);
+                        }
+                        overlay_spare_mask_idx = mi;
+                    }
                     mc.overlay_idx = layer;
                 }
                 break;  // only one overlay at a time
