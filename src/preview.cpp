@@ -274,6 +274,8 @@ float show_preview_interactive(const MonoImage& scene,
     float prev_clarity_radius = -1.0f;
     float prev_structure_radius = -1.0f;
     bool prev_lut_dirty = true;  // force first dispatch
+    bool prev_need_clarity = false;
+    bool prev_need_structure = false;
 
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ControlsWindow cw;
@@ -418,13 +420,14 @@ float show_preview_interactive(const MonoImage& scene,
                     bool need_clarity = dp.user.clarity_enabled && dp.user.clarity != 0.0f;
 
                     // Detect whether compute-affecting params changed.
-                    // Only re-dispatch GPU compute when gain, LUT, or radii changed.
-                    // Structure amount/zone slider changes only need uniform updates.
+                    // Only re-dispatch GPU compute when gain, LUT, radii changed,
+                    // or structure/clarity transitioned from off to on (blur textures
+                    // don't exist yet). Amount/zone slider changes only need uniforms.
                     bool compute_changed = first_gpu_frame
                         || dc.gain != prev_compute_gain
                         || prev_lut_dirty
-                        || (need_clarity && dp.user.clarity_radius != prev_clarity_radius)
-                        || (need_structure && dp.user.structure.radius != prev_structure_radius);
+                        || (need_clarity && (!prev_need_clarity || dp.user.clarity_radius != prev_clarity_radius))
+                        || (need_structure && (!prev_need_structure || dp.user.structure.radius != prev_structure_radius));
 
                     if (need_structure || need_clarity) {
                         if (compute_changed) {
@@ -460,6 +463,8 @@ float show_preview_interactive(const MonoImage& scene,
                     prev_compute_gain = dc.gain;
                     prev_clarity_radius = dp.user.clarity_radius;
                     prev_structure_radius = dp.user.structure.radius;
+                    prev_need_clarity = need_clarity;
+                    prev_need_structure = need_structure;
 
                     // Set structure uniforms
                     if (need_structure) {
