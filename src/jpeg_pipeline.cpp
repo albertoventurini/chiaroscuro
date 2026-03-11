@@ -238,6 +238,9 @@ void apply_structure(MonoImage& img, const StructureParams& params)
             if (dist < 1.0f)
                 strength += params[z] * 0.5f * (1.0f + std::cos(pi * dist));
         }
+        // Clamp combined strength to [-1, +1] to prevent halo artifacts
+        // from excessive USM when global + zone contributions stack up.
+        strength = std::clamp(strength, -1.0f, 1.0f);
         img.data[i] = std::clamp(v + strength * detail, 0.0f, 1.0f);
     }
 }

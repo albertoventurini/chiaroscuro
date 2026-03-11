@@ -74,6 +74,7 @@ void main() {
                     if (dist < 1.0)
                         strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
                 }
+                strength = clamp(strength, -1.0, 1.0);
                 toned = clamp(toned + strength * detail, 0.0, 1.0);
             }
 
