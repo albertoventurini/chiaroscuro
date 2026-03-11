@@ -268,6 +268,13 @@ float show_preview_interactive(const MonoImage& scene,
     MaskChainParams mc = {};
     int overlay_spare_mask_idx = -1;  // which mask index occupies the spare overlay layer
 
+    // Cached compute-affecting params — skip GPU compute re-dispatch when
+    // only fragment-shader uniforms changed (e.g. structure amount sliders).
+    float prev_compute_gain = -1.0f;
+    float prev_clarity_radius = -1.0f;
+    float prev_structure_radius = -1.0f;
+    bool prev_lut_dirty = true;  // force first dispatch
+
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ControlsWindow cw;
 
@@ -315,6 +322,9 @@ float show_preview_interactive(const MonoImage& scene,
 
             uint64_t now = SDL_GetTicks();
             if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
+                // Capture LUT dirty flag before draw_controls consumes it
+                prev_lut_dirty = state.curve_lut_dirty || state.hist_dirty;
+
                 // Determine CPU fallback: only per-mask clarity forces CPU
                 bool need_cpu = false;
                 int gpu_mask_count = 0;
@@ -324,7 +334,7 @@ float show_preview_interactive(const MonoImage& scene,
                 for (int mi = 0; mi < static_cast<int>(state.masks.masks.size()); ++mi) {
                     auto& m = state.masks.masks[mi];
                     if (!m.enabled || m.shapes.empty() || m.adjustments.is_zero()) continue;
-                    if (m.adjustments.clarity != 0.0f) { need_cpu = true; break; }
+                    if (m.adjustments.clarity != 0.0f || !m.adjustments.structure.is_zero()) { need_cpu = true; break; }
                     active_masks.push_back({mi});
                 }
                 if (!need_cpu) gpu_mask_count = static_cast<int>(active_masks.size());
@@ -403,16 +413,67 @@ float show_preview_interactive(const MonoImage& scene,
                     int lut_rows = 1 + batch_idx;
                     upload_lut_atlas(gpu, lut_atlas, lut_rows);
 
-                    // Dispatch clarity compute (only when dirty, not every frame)
-                    if (dp.user.clarity_enabled && dp.user.clarity != 0.0f) {
-                        SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
-                        if (comp_cmd) {
-                            dispatch_clarity(gpu, comp_cmd, dc.gain, dp.user.clarity_radius);
-                            SDL_SubmitGPUCommandBuffer(comp_cmd);
+                    // Dispatch structure and/or clarity compute passes
+                    bool need_structure = !dp.user.structure.is_zero();
+                    bool need_clarity = dp.user.clarity_enabled && dp.user.clarity != 0.0f;
+
+                    // Detect whether compute-affecting params changed.
+                    // Only re-dispatch GPU compute when gain, LUT, or radii changed.
+                    // Structure amount/zone slider changes only need uniform updates.
+                    bool compute_changed = first_gpu_frame
+                        || dc.gain != prev_compute_gain
+                        || prev_lut_dirty
+                        || (need_clarity && dp.user.clarity_radius != prev_clarity_radius)
+                        || (need_structure && dp.user.structure.radius != prev_structure_radius);
+
+                    if (need_structure || need_clarity) {
+                        if (compute_changed) {
+                            SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+                            if (comp_cmd) {
+                                ensure_clarity_textures(gpu);
+
+                                // Tone pass (shared by both structure and clarity)
+                                dispatch_tone_pass(gpu, comp_cmd, dc.gain);
+
+                                // Clarity blur (large radius) — only when clarity is on
+                                if (need_clarity)
+                                    dispatch_blur_passes(gpu, comp_cmd, dp.user.clarity_radius,
+                                                         gpu.toned_texture,
+                                                         gpu.blur_a, gpu.blur_b);
+
+                                // Structure blur (small radius) — only when structure is on
+                                if (need_structure) {
+                                    ensure_structure_textures(gpu);
+                                    dispatch_blur_passes(gpu, comp_cmd, dp.user.structure.radius,
+                                                         gpu.toned_texture,
+                                                         gpu.structure_blur_a, gpu.structure_blur_b);
+                                }
+
+                                SDL_SubmitGPUCommandBuffer(comp_cmd);
+                            }
                         }
-                        dc.clarity_amount = dp.user.clarity;
+                        dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
                     } else {
                         dc.clarity_amount = 0.0f;
+                    }
+
+                    prev_compute_gain = dc.gain;
+                    prev_clarity_radius = dp.user.clarity_radius;
+                    prev_structure_radius = dp.user.structure.radius;
+
+                    // Set structure uniforms
+                    if (need_structure) {
+                        dc.structure_enabled = 1.0f;
+                        dc.structure_global = dp.user.structure.global;
+                        dc.structure_zones[0] = dp.user.structure.shadows;
+                        dc.structure_zones[1] = dp.user.structure.darks;
+                        dc.structure_zones[2] = dp.user.structure.lights;
+                        dc.structure_zones[3] = dp.user.structure.highlights;
+                    } else {
+                        dc.structure_enabled = 0.0f;
+                        dc.structure_global = 0.0f;
+                        dc.structure_zones[0] = dc.structure_zones[1] = 0.0f;
+                        dc.structure_zones[2] = dc.structure_zones[3] = 0.0f;
                     }
 
                     // TODO: multi-pass for >4 masks (not yet implemented, rare case)
@@ -832,8 +893,8 @@ float show_preview_interactive(const MonoImage& scene,
         vb_bind.buffer = gpu.vertex_buffer;
         SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
 
-        // Bind 6 fragment samplers: scene, LUT atlas, alpha array, prev_result, toned, blurred
-        SDL_GPUTextureSamplerBinding ts_binds[6] = {};
+        // Bind 7 fragment samplers: scene, LUT atlas, alpha array, prev_result, toned, blurred, structure_blurred
+        SDL_GPUTextureSamplerBinding ts_binds[7] = {};
         ts_binds[0].texture = active_texture;
         ts_binds[0].sampler = gpu.sampler;
         ts_binds[1].texture = gpu.lut_texture;
@@ -843,12 +904,15 @@ float show_preview_interactive(const MonoImage& scene,
         // prev_result: use scene texture as dummy (unused in single-pass)
         ts_binds[3].texture = active_texture;
         ts_binds[3].sampler = gpu.sampler;
-        // toned + blurred: use active_texture as dummy when clarity is off
+        // toned + blurred: use active_texture as dummy when clarity/structure is off
         ts_binds[4].texture = gpu.toned_texture ? gpu.toned_texture : active_texture;
         ts_binds[4].sampler = gpu.sampler;
         ts_binds[5].texture = gpu.blur_b ? gpu.blur_b : active_texture;
         ts_binds[5].sampler = gpu.sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 6);
+        // structure_blurred: use dummy when structure is off
+        ts_binds[6].texture = gpu.structure_blur_b ? gpu.structure_blur_b : active_texture;
+        ts_binds[6].sampler = gpu.sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 7);
 
         ZoneHighlightParams zh = {};
         if (state.zone_highlight_enabled && state.hovered_zone >= 0) {

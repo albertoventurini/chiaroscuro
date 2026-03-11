@@ -417,6 +417,165 @@ static void test_clarity_output_clamped()
 }
 
 // =========================================================================
+// Structure tests
+// =========================================================================
+
+static void test_structure_zero_is_identity()
+{
+    auto img = make_ramp(64, 64, 1.0f);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
+    auto original = img.data;
+
+    raw_mono::StructureParams sp;
+    raw_mono::apply_structure(img, sp);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(std::fabs(img.data[i] - original[i]) < 1e-6f);
+}
+
+static void test_structure_global_positive_enhances_detail()
+{
+    // Create image with a texture edge
+    int w = 128, h = 64;
+    auto img = make_flat(w, h, 0.3f, 1.0f);
+    for (int y = 0; y < h; ++y)
+        for (int x = w / 2; x < w; ++x)
+            img.data[y * w + x] = 0.7f;
+    img.white_level = 1.0f;
+
+    auto before = img;
+    raw_mono::StructureParams sp;
+    sp.global = 0.5f;
+    sp.radius = 10.0f;
+    raw_mono::apply_structure(img, sp);
+
+    // Local contrast across the edge should increase
+    float dark_before  = before.data[h / 2 * w + 10];
+    float dark_after   = img.data[h / 2 * w + 10];
+    float bright_before = before.data[h / 2 * w + w - 10];
+    float bright_after  = img.data[h / 2 * w + w - 10];
+
+    float contrast_before = bright_before - dark_before;
+    float contrast_after  = bright_after - dark_after;
+    ASSERT(contrast_after > contrast_before);
+}
+
+static void test_structure_global_negative_softens()
+{
+    int w = 128, h = 64;
+    auto img = make_flat(w, h, 0.3f, 1.0f);
+    for (int y = 0; y < h; ++y)
+        for (int x = w / 2; x < w; ++x)
+            img.data[y * w + x] = 0.7f;
+    img.white_level = 1.0f;
+
+    auto before = img;
+    raw_mono::StructureParams sp;
+    sp.global = -0.5f;
+    sp.radius = 10.0f;
+    raw_mono::apply_structure(img, sp);
+
+    float dark_before  = before.data[h / 2 * w + 10];
+    float dark_after   = img.data[h / 2 * w + 10];
+    float bright_before = before.data[h / 2 * w + w - 10];
+    float bright_after  = img.data[h / 2 * w + w - 10];
+
+    float contrast_before = bright_before - dark_before;
+    float contrast_after  = bright_after - dark_after;
+    ASSERT(contrast_after < contrast_before);
+}
+
+static void test_structure_output_clamped()
+{
+    auto img = make_ramp(64, 64, 1.0f);
+    raw_mono::apply_tone_curve(img, raw_mono::preset_standard.curve);
+
+    raw_mono::StructureParams sp;
+    sp.global = 1.0f;
+    sp.radius = 10.0f;
+    raw_mono::apply_structure(img, sp);
+
+    for (float v : img.data) {
+        ASSERT(v >= 0.0f);
+        ASSERT(v <= 1.0f);
+    }
+}
+
+static void test_structure_zone_selectivity()
+{
+    // Shadow-only structure should not affect bright areas
+    int w = 64, h = 64;
+    // Bright flat image (0.8 = highlights zone)
+    auto img = make_flat(w, h, 0.8f, 1.0f);
+    // Add some texture
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; x += 2)
+            img.data[y * w + x] = 0.85f;
+    img.white_level = 1.0f;
+    auto before = img;
+
+    raw_mono::StructureParams sp;
+    sp.shadows = 1.0f;  // only shadows zone
+    sp.radius = 5.0f;
+    raw_mono::apply_structure(img, sp);
+
+    // Bright pixels should be nearly unchanged (shadow zone weight is ~0 at 0.8)
+    float max_diff = 0.0f;
+    for (size_t i = 0; i < img.data.size(); ++i)
+        max_diff = std::max(max_diff, std::fabs(img.data[i] - before.data[i]));
+    ASSERT(max_diff < 0.01f);
+}
+
+static void test_structure_zone_affects_target()
+{
+    // Midtone structure should affect midtone areas
+    int w = 128, h = 64;
+    auto img = make_flat(w, h, 0.3f, 1.0f);  // darks zone (~0.30)
+    for (int y = 0; y < h; ++y)
+        for (int x = w / 2; x < w; ++x)
+            img.data[y * w + x] = 0.35f;
+    img.white_level = 1.0f;
+    auto before = img;
+
+    raw_mono::StructureParams sp;
+    sp.darks = 0.8f;  // darks zone centre = 0.30
+    sp.radius = 10.0f;
+    raw_mono::apply_structure(img, sp);
+
+    // Should have noticeable effect in the darks zone
+    float max_diff = 0.0f;
+    for (size_t i = 0; i < img.data.size(); ++i)
+        max_diff = std::max(max_diff, std::fabs(img.data[i] - before.data[i]));
+    ASSERT(max_diff > 0.001f);
+}
+
+static void test_structure_is_zero()
+{
+    raw_mono::StructureParams sp;
+    ASSERT(sp.is_zero());
+    sp.global = 0.1f;
+    ASSERT(!sp.is_zero());
+    sp.global = 0.0f;
+    sp.shadows = -0.5f;
+    ASSERT(!sp.is_zero());
+}
+
+static void test_structure_flat_image_unchanged()
+{
+    // A perfectly flat image has no detail to enhance
+    auto img = make_flat(64, 64, 0.5f, 1.0f);
+    auto before = img;
+
+    raw_mono::StructureParams sp;
+    sp.global = 1.0f;
+    sp.radius = 10.0f;
+    raw_mono::apply_structure(img, sp);
+
+    for (size_t i = 0; i < img.data.size(); ++i)
+        ASSERT(std::fabs(img.data[i] - before.data[i]) < 0.01f);
+}
+
+// =========================================================================
 // Main
 // =========================================================================
 
@@ -452,6 +611,16 @@ int main()
     RUN_TEST(test_clarity_positive_increases_local_contrast);
     RUN_TEST(test_clarity_negative_decreases_local_contrast);
     RUN_TEST(test_clarity_output_clamped);
+
+    std::printf("\n  Structure:\n");
+    RUN_TEST(test_structure_zero_is_identity);
+    RUN_TEST(test_structure_global_positive_enhances_detail);
+    RUN_TEST(test_structure_global_negative_softens);
+    RUN_TEST(test_structure_output_clamped);
+    RUN_TEST(test_structure_zone_selectivity);
+    RUN_TEST(test_structure_zone_affects_target);
+    RUN_TEST(test_structure_is_zero);
+    RUN_TEST(test_structure_flat_image_unchanged);
 
     std::printf("\n  JPEG writer:\n");
     RUN_TEST(test_jpeg_write_creates_file);

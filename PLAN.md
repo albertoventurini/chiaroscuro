@@ -712,6 +712,13 @@ JPEG presets & batch:
 - [ ] Comprehensive EXIF copying (GPS, XMP, IPTC, lens data)
 - [ ] Embedded thumbnail in DNG
 - [x] GPU compute shaders for clarity (SDL3 compute, SPIRV)
+- [x] Structure control (mid-frequency micro-contrast with per-zone weighting).
+  Per-pixel zone-weighted USM at small radius (~10px). 4 display-space zones
+  (shadows/darks/lights/highlights). CPU `apply_structure()` in jpeg_pipeline,
+  GPU via structure blur textures + fragment shader. CLI: `--structure`,
+  `--structure-radius`. Preview UI: collapsible Structure section with global +
+  per-zone sliders. Sidecar, mask composite, edit history all wired up.
+  See `src/jpeg_pipeline.cpp`, `src/shaders/preview.frag`.
 - [ ] GUI (optional)
 
 

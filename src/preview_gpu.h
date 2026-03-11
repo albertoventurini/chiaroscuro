@@ -33,9 +33,12 @@ struct DisplayChainParams {
     float viewport_w;        // for screen-space UV in multi-pass
     float viewport_h;
     float clarity_amount;    // 0.0 = off, positive = boost local contrast
-    float _pad[3];
+    float structure_global;  // global structure amount
+    float structure_enabled; // >0.5 = structure active
+    float _pad;
+    float structure_zones[4]; // per-zone structure amounts (shadows, darks, lights, highlights)
 };
-static_assert(sizeof(DisplayChainParams) == 32, "DisplayChainParams must be 32 bytes");
+static_assert(sizeof(DisplayChainParams) == 48, "DisplayChainParams must be 48 bytes");
 
 // Per-mask gain entry (std140: array elements aligned to vec4).
 struct MaskGainEntry {
@@ -78,8 +81,10 @@ struct PreviewGPU {
     SDL_GPUComputePipeline* tone_pipeline = nullptr;
     SDL_GPUComputePipeline* blur_pipeline = nullptr;
     SDL_GPUTexture* toned_texture = nullptr;     // R32F, full-res (pre-gamma toned)
-    SDL_GPUTexture* blur_a = nullptr;            // R32F, full-res (ping-pong A)
-    SDL_GPUTexture* blur_b = nullptr;            // R32F, full-res (ping-pong B)
+    SDL_GPUTexture* blur_a = nullptr;            // R32F, full-res (ping-pong A for clarity)
+    SDL_GPUTexture* blur_b = nullptr;            // R32F, full-res (ping-pong B for clarity)
+    SDL_GPUTexture* structure_blur_a = nullptr;  // R32F, full-res (ping-pong A for structure)
+    SDL_GPUTexture* structure_blur_b = nullptr;  // R32F, full-res (ping-pong B for structure)
 
     // Ping-pong intermediate textures for multi-pass (>4 masks)
     SDL_GPUTexture* intermediate[2] = {};        // swapchain format, SAMPLER | COLOR_TARGET
@@ -125,10 +130,22 @@ void ensure_intermediates(PreviewGPU& gpu, int w, int h);
 // Ensure clarity compute textures are allocated (lazy — only on first use).
 void ensure_clarity_textures(PreviewGPU& gpu);
 
-// Dispatch clarity compute passes: tone mapping + 3-pass box blur.
+// Ensure structure compute textures are allocated (lazy — only on first use).
+void ensure_structure_textures(PreviewGPU& gpu);
+
+// Dispatch tone mapping compute pass only (scene + LUT -> toned_texture).
+void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain);
+
+// Dispatch tone mapping + 3-pass box blur (convenience wrapper).
 // Writes toned_texture (pre-gamma toned) and blur_b (blurred).
 void dispatch_clarity(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                       float gain, float sigma);
+
+// Dispatch blur passes only (using existing toned_texture as source).
+// Writes result to dst_b via dst_a/dst_b ping-pong.
+void dispatch_blur_passes(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                          float sigma, SDL_GPUTexture* src_tex,
+                          SDL_GPUTexture* dst_a, SDL_GPUTexture* dst_b);
 
 // Release all GPU resources and destroy the device.
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window);

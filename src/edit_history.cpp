@@ -9,6 +9,13 @@ namespace raw_mono {
 // LinearGradientParams, RadialGradientParams, LuminanceSelectionParams, Shape
 // have operator== defined in mask.h (friend functions).
 
+static bool operator==(const StructureParams& a, const StructureParams& b) {
+    return a.global == b.global
+        && a.shadows == b.shadows && a.darks == b.darks
+        && a.lights == b.lights && a.highlights == b.highlights
+        && a.radius == b.radius;
+}
+
 static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
     return a.ev_offset == b.ev_offset
         && a.parametric[0] == b.parametric[0]
@@ -17,7 +24,8 @@ static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
         && a.parametric[3] == b.parametric[3]
         && a.contrast == b.contrast
         && a.clarity == b.clarity
-        && a.clarity_radius == b.clarity_radius;
+        && a.clarity_radius == b.clarity_radius
+        && a.structure == b.structure;
 }
 
 static bool operator==(const MaskSnapshot& a, const MaskSnapshot& b) {
@@ -53,6 +61,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.clarity == b.clarity
         && a.clarity_enabled == b.clarity_enabled
         && a.clarity_radius == b.clarity_radius
+        && a.structure == b.structure
         && a.filter_name == b.filter_name;
 }
 

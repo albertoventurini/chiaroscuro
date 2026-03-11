@@ -17,6 +17,7 @@ struct UserParams {
     float clarity         = 0.0f;
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;
+    StructureParams structure;
     std::string filter_name = "neutral";
 };
 

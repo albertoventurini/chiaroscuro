@@ -216,6 +216,32 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     img.white_level = 1.0f;
 }
 
+// ── Structure (mid-frequency micro-contrast) ────────────────────────────
+
+void apply_structure(MonoImage& img, const StructureParams& params)
+{
+    if (params.is_zero()) return;
+
+    int n = img.width * img.height;
+    std::vector<float> blurred(n);
+    gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, params.radius);
+
+    constexpr float pi = 3.14159265f;
+
+    #pragma omp parallel for schedule(static)
+    for (int i = 0; i < n; ++i) {
+        float v = img.data[i];
+        float detail = v - blurred[i];
+        float strength = params.global;
+        for (int z = 0; z < 4; ++z) {
+            float dist = std::abs(v - structure_zone_centres[z]) / structure_zone_half_width;
+            if (dist < 1.0f)
+                strength += params[z] * 0.5f * (1.0f + std::cos(pi * dist));
+        }
+        img.data[i] = std::clamp(v + strength * detail, 0.0f, 1.0f);
+    }
+}
+
 // ── Local contrast / clarity ────────────────────────────────────────────
 
 void apply_clarity(MonoImage& img, float amount, float radius)

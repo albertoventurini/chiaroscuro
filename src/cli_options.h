@@ -103,6 +103,11 @@ struct Options {
     float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)
     bool  has_manual_clarity  = false;   // true when --clarity was given
 
+    // Structure
+    float structure           = 0.0f;    // -1.0 to +1.0
+    float structure_radius    = 10.0f;   // Gaussian sigma in pixels (5-20)
+    bool  has_manual_structure = false;  // true when --structure was given
+
     // Preset
     const char* preset_name   = nullptr; // film simulation preset name
 

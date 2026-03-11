@@ -1,5 +1,22 @@
 # Development Log
 
+## 2026-03-11 — Structure control (mid-frequency micro-contrast)
+
+Implemented Silver Efex-style "Structure" slider with per-zone application.
+Algorithm: USM at small radius (~10px) with zone-weighted strength in display
+space. Processing order: Exposure → Tone curve → Structure → Clarity → sRGB gamma.
+
+Key design choices:
+- Zone weights use raised cosine in display space (post-tone-curve [0,1]),
+  not scene-linear, because structure is a display-space operation.
+- Zone centres: Shadows=0.10, Darks=0.30, Lights=0.60, Highlights=0.85,
+  half-width=0.25.
+- GPU path: separate structure blur textures (ping-pong pair), reuses existing
+  tone compute pass. Structure applied in fragment shader before clarity.
+- Per-mask structure forces CPU fallback (same pattern as per-mask clarity).
+- 8 unit tests covering identity, enhancement, softening, clamping,
+  zone selectivity, and flat image invariance.
+
 ## 2026-03-09 — GPU mask support for instant mask slider response
 
 Extended GPU display chain to handle masks on the GPU. When masks are active

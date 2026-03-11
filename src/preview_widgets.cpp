@@ -432,6 +432,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
                     s.dp.user.clarity = p.clarity;
                     s.dp.user.clarity_enabled = (p.clarity != 0.0f);
                     s.dp.user.clarity_radius = p.clarity_radius;
+                    s.dp.user.structure = p.structure;
                     s.dp.black_point = p.black_point;
                     s.dp.white_point = p.white_point;
                     s.dirty = true;
@@ -523,6 +524,35 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         if (ImGui::IsItemActive()) s.last_active_control = "Clarity";
         any_active |= ImGui::IsItemActive();
         if (!s.dp.user.clarity_enabled) ImGui::EndDisabled();
+    }
+
+    // Structure section
+    {
+        StructureParams* sp = mask_mode ? &ma->structure : &s.dp.user.structure;
+        if (ImGui::CollapsingHeader("Structure")) {
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Amount##struct", &sp->global, -1.0f, 1.0f, "%+.2f"))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
+            any_active |= ImGui::IsItemActive();
+
+            static const char* zone_labels[] = { "Shadows##s", "Darks##s", "Lights##s", "Highlights##s" };
+            for (int z = 0; z < 4; ++z) {
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat(zone_labels[z], &(*sp)[z], -1.0f, 1.0f, "%+.2f"))
+                    s.dirty = true;
+                if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
+                any_active |= ImGui::IsItemActive();
+            }
+
+            if (!mask_mode) {
+                ImGui::SetNextItemWidth(slider_w);
+                if (ImGui::SliderFloat("Radius##struct", &sp->radius, 5.0f, 20.0f, "%.1f px"))
+                    s.dirty = true;
+                if (ImGui::IsItemActive()) s.last_active_control = "Structure";
+                any_active |= ImGui::IsItemActive();
+            }
+        }
     }
 
     ImGui::Separator();

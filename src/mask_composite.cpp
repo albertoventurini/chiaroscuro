@@ -45,6 +45,13 @@ void apply_display_chain_masked(const MonoImage& scene,
         if (mask.adjustments.clarity_radius != 60.0f)
             mask_dp.user.clarity_radius = mask.adjustments.clarity_radius;
 
+        // Merge structure: additive deltas for global and per-zone
+        mask_dp.user.structure.global += mask.adjustments.structure.global;
+        for (int z = 0; z < 4; ++z)
+            mask_dp.user.structure[z] += mask.adjustments.structure[z];
+        if (mask.adjustments.structure.radius != 10.0f)
+            mask_dp.user.structure.radius = mask.adjustments.structure.radius;
+
         // Process mask result
         MonoImage mask_result = scene;
         apply_display_chain(mask_result, mask_dp);

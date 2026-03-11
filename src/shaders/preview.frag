@@ -8,6 +8,7 @@ layout(set = 2, binding = 2) uniform sampler2DArray alpha_array;
 layout(set = 2, binding = 3) uniform sampler2D prev_result;
 layout(set = 2, binding = 4) uniform sampler2D toned_tex;
 layout(set = 2, binding = 5) uniform sampler2D blurred_tex;
+layout(set = 2, binding = 6) uniform sampler2D structure_blurred_tex;
 
 layout(set = 3, binding = 0) uniform ZoneHighlight {
     float zone_lo, zone_hi, enabled, _pad0;
@@ -16,7 +17,10 @@ layout(set = 3, binding = 0) uniform ZoneHighlight {
 layout(set = 3, binding = 1) uniform DisplayChain {
     float gain, bypass, viewport_w, viewport_h;
     float clarity_amount;
-    float _dc_pad1, _dc_pad2, _dc_pad3;
+    float structure_global;
+    float structure_enabled;
+    float _dc_pad;
+    vec4 structure_zones;  // shadows, darks, lights, highlights
 };
 
 layout(set = 3, binding = 2) uniform MaskChain {
@@ -54,10 +58,32 @@ void main() {
         if (use_prev > 0) {
             vec2 screen_uv = gl_FragCoord.xy / vec2(viewport_w, viewport_h);
             v = texture(prev_result, screen_uv).r;
-        } else if (clarity_amount != 0.0) {
+        } else if (structure_enabled > 0.5 || clarity_amount != 0.0) {
+            // Structure and/or clarity active — use toned texture
             float toned = texture(toned_tex, texcoord).r;
-            float blurred = texture(blurred_tex, texcoord).r;
-            v = clamp(srgb_gamma(clamp(toned + clarity_amount * (toned - blurred), 0.0, 1.0)), 0.0, 1.0);
+
+            // Apply structure (per-zone USM at small radius)
+            if (structure_enabled > 0.5) {
+                float sblur = texture(structure_blurred_tex, texcoord).r;
+                float detail = toned - sblur;
+                float strength = structure_global;
+                vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
+                float hw = 0.25;
+                for (int z = 0; z < 4; z++) {
+                    float dist = abs(toned - centres[z]) / hw;
+                    if (dist < 1.0)
+                        strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
+                }
+                toned = clamp(toned + strength * detail, 0.0, 1.0);
+            }
+
+            // Apply clarity (USM at large radius)
+            if (clarity_amount != 0.0) {
+                float cblur = texture(blurred_tex, texcoord).r;
+                toned = clamp(toned + clarity_amount * (toned - cblur), 0.0, 1.0);
+            }
+
+            v = clamp(srgb_gamma(toned), 0.0, 1.0);
         } else {
             v = apply_chain(scene_v, gain, 0.0);
         }

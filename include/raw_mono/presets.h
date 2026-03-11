@@ -44,6 +44,30 @@ inline constexpr const char* region_labels[NUM_REGIONS] = {
     "Shadows", "Darks", "Lights", "Highlights"
 };
 
+// ── Structure (mid-frequency micro-contrast) ────────────────────────────
+
+struct StructureParams {
+    float global     = 0.0f;  // [-1, +1] overall structure amount
+    float shadows    = 0.0f;  // [-1, +1] additive per-zone modifier
+    float darks      = 0.0f;
+    float lights     = 0.0f;
+    float highlights = 0.0f;
+    float radius     = 10.0f; // blur sigma in pixels (5-20)
+
+    float  operator[](int i) const { return (&shadows)[i]; }
+    float& operator[](int i)       { return (&shadows)[i]; }
+
+    bool is_zero() const {
+        return global == 0.0f && shadows == 0.0f && darks == 0.0f
+            && lights == 0.0f && highlights == 0.0f;
+    }
+};
+
+// Display-space zone centres for structure's per-zone weighting.
+// Zones defined in post-tone-curve [0,1] display space.
+inline constexpr float  structure_zone_centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
+inline constexpr float  structure_zone_half_width = 0.25f;
+
 // ── Zone reference marks ────────────────────────────────────────────────
 // Zone input positions (normalised to white_level), kept as UI reference.
 // Zones 0-VII are stop-spaced from Zone V (18% of white).
@@ -71,6 +95,7 @@ struct FilmPreset {
     float clarity_radius;         // pixels
     float black_point;            // output black (0 = true black, >0 = faded)
     float white_point;            // output white (1.0 = full white)
+    StructureParams structure;    // mid-frequency micro-contrast
 };
 
 // ── Preset definitions ──────────────────────────────────────────────────
@@ -81,7 +106,7 @@ inline constexpr FilmPreset preset_flat = {
       {0.090f, 0.22f}, {0.180f, 0.40f}, {0.360f, 0.58f}, {0.720f, 0.76f},
       {0.850f, 0.88f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_standard = {
@@ -90,7 +115,7 @@ inline constexpr FilmPreset preset_standard = {
       {0.090f, 0.20f}, {0.180f, 0.42f}, {0.360f, 0.64f}, {0.720f, 0.82f},
       {0.850f, 0.92f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_l_mono_d = {
@@ -100,7 +125,7 @@ inline constexpr FilmPreset preset_l_mono_d = {
       {0.350f, 0.670f}, {0.480f, 0.785f}, {0.630f, 0.870f}, {0.780f, 0.930f},
       {0.900f, 0.965f}, {0.960f, 0.985f}, {1.000f, 1.000f}}, 15},
     {},
-    0.0f, 0.10f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.10f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_tri_x = {
@@ -110,7 +135,7 @@ inline constexpr FilmPreset preset_tri_x = {
       {0.350f, 0.760f}, {0.480f, 0.848f}, {0.630f, 0.905f}, {0.780f, 0.940f},
       {0.850f, 0.958f}, {0.950f, 0.978f}, {1.000f, 0.990f}}, 15},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_acros = {
@@ -120,7 +145,7 @@ inline constexpr FilmPreset preset_acros = {
       {0.350f, 0.735f}, {0.480f, 0.835f}, {0.630f, 0.905f}, {0.780f, 0.950f},
       {0.850f, 0.972f}, {0.950f, 0.992f}, {1.000f, 1.000f}}, 15},
     {},
-    0.0f, 0.08f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.08f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_hp5 = {
@@ -129,7 +154,7 @@ inline constexpr FilmPreset preset_hp5 = {
       {0.090f, 0.25f}, {0.180f, 0.43f}, {0.360f, 0.60f}, {0.720f, 0.77f},
       {0.850f, 0.88f}, {0.950f, 0.95f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_tmax400 = {
@@ -139,7 +164,7 @@ inline constexpr FilmPreset preset_tmax400 = {
       {0.350f, 0.668f}, {0.480f, 0.778f}, {0.630f, 0.862f}, {0.780f, 0.925f},
       {0.850f, 0.952f}, {0.950f, 0.985f}, {1.000f, 1.000f}}, 15},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_kenna = {
@@ -149,7 +174,7 @@ inline constexpr FilmPreset preset_kenna = {
       {0.350f, 0.630f}, {0.480f, 0.748f}, {0.630f, 0.838f}, {0.780f, 0.905f},
       {0.850f, 0.932f}, {0.950f, 0.962f}, {1.000f, 0.978f}}, 15},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_fan_ho = {
@@ -159,7 +184,7 @@ inline constexpr FilmPreset preset_fan_ho = {
       {0.350f, 0.655f}, {0.480f, 0.790f}, {0.630f, 0.888f}, {0.780f, 0.945f},
       {0.850f, 0.968f}, {0.950f, 0.990f}, {1.000f, 1.000f}}, 15},
     {},
-    0.0f, 0.05f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.05f, 60.0f, 0.0f, 1.0f, {}
 };
 
 inline constexpr FilmPreset preset_high_contrast = {
@@ -168,7 +193,7 @@ inline constexpr FilmPreset preset_high_contrast = {
       {0.090f, 0.10f}, {0.180f, 0.45f}, {0.360f, 0.75f}, {0.720f, 0.92f},
       {0.850f, 0.97f}, {0.950f, 0.99f}, {1.000f, 1.00f}}, 11},
     {},
-    0.0f, 0.0f, 60.0f, 0.0f, 1.0f
+    0.0f, 0.0f, 60.0f, 0.0f, 1.0f, {}
 };
 
 // All presets, for iteration / lookup by name.

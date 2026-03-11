@@ -159,6 +159,29 @@ static raw_mono::ParametricAdjust parametric_from_json(const json& j) {
     return p;
 }
 
+static json structure_to_json(const raw_mono::StructureParams& s) {
+    return {
+        {"global",     s.global},
+        {"shadows",    s.shadows},
+        {"darks",      s.darks},
+        {"lights",     s.lights},
+        {"highlights", s.highlights},
+        {"radius",     s.radius}
+    };
+}
+
+static raw_mono::StructureParams structure_from_json(const json& j) {
+    raw_mono::StructureParams s;
+    if (!j.is_object()) return s;
+    if (j.contains("global"))     s.global     = j["global"].get<float>();
+    if (j.contains("shadows"))    s.shadows    = j["shadows"].get<float>();
+    if (j.contains("darks"))      s.darks      = j["darks"].get<float>();
+    if (j.contains("lights"))     s.lights     = j["lights"].get<float>();
+    if (j.contains("highlights")) s.highlights = j["highlights"].get<float>();
+    if (j.contains("radius"))     s.radius     = j["radius"].get<float>();
+    return s;
+}
+
 static json user_params_to_json(const raw_mono::UserParams& up) {
     return {
         {"ev",             up.ev},
@@ -168,6 +191,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"clarity",         up.clarity},
         {"clarity_enabled", up.clarity_enabled},
         {"clarity_radius",  up.clarity_radius},
+        {"structure",       structure_to_json(up.structure)},
         {"filter_name",     up.filter_name}
     };
 }
@@ -182,6 +206,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("clarity_enabled")) up.clarity_enabled = j["clarity_enabled"].get<bool>();
     else                               up.clarity_enabled = (up.clarity != 0.0f);
     if (j.contains("clarity_radius")) up.clarity_radius  = j["clarity_radius"].get<float>();
+    if (j.contains("structure"))     up.structure       = structure_from_json(j["structure"]);
     if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
     return up;
 }
@@ -249,7 +274,8 @@ static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
         {"parametric",     parametric_to_json(ma.parametric)},
         {"contrast",       ma.contrast},
         {"clarity",        ma.clarity},
-        {"clarity_radius", ma.clarity_radius}
+        {"clarity_radius", ma.clarity_radius},
+        {"structure",      structure_to_json(ma.structure)}
     };
 }
 
@@ -260,6 +286,7 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     if (j.contains("contrast"))       ma.contrast        = j["contrast"].get<float>();
     if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_radius")) ma.clarity_radius  = j["clarity_radius"].get<float>();
+    if (j.contains("structure"))      ma.structure       = structure_from_json(j["structure"]);
     return ma;
 }
 

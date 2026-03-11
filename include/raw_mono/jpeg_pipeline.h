@@ -40,6 +40,12 @@ void apply_contrast_to_lut(float* lut, int size, float contrast);
 // Uses raised-cosine blending in log domain, enforces monotonicity.
 void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa);
 
+// ── Structure (mid-frequency micro-contrast with per-zone weighting) ──
+// Same USM formula as clarity but at smaller radius (~10px), with per-pixel
+// zone-weighted strength in display space.
+// Operates on display-referred [0, 1] data (post-tone-curve, pre-gamma).
+void apply_structure(MonoImage& img, const StructureParams& params);
+
 // ── Stage 12: Local contrast / clarity ────────────────────────────────
 // Large-radius unsharp mask for local contrast enhancement.
 //   amount > 0: increases local contrast ("pop")

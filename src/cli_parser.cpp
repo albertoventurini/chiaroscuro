@@ -90,6 +90,8 @@ static void print_help(const char* prog)
 "LOCAL CONTRAST:\n"
 "  --clarity <amount>           Local contrast (-1.0 to +1.0, default: from preset)\n"
 "  --clarity-radius <px>        Clarity blur radius (20-100, default: 60)\n"
+"  --structure <amount>         Micro-contrast / structure (-1.0 to +1.0, default: 0)\n"
+"  --structure-radius <px>      Structure blur radius (5-20, default: 10)\n"
 "\n"
 "WHITE BALANCE / NORMALISATION:\n"
 "  --wb <mode>                  WB source: camera (default) | daylight | none\n"
@@ -842,6 +844,29 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.clarity_radius = std::strtof(val, &end);
             if (end == val || opts.clarity_radius < 1.0f || opts.clarity_radius > 500.0f) {
                 std::fprintf(stderr, "Error: --clarity-radius must be 1-500.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--structure") {
+            const char* val = next_arg(argc, argv, i, "--structure");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.structure = std::strtof(val, &end);
+            if (end == val || opts.structure < -1.0f || opts.structure > 1.0f) {
+                std::fprintf(stderr, "Error: --structure must be -1.0 to +1.0.\n");
+                return false;
+            }
+            opts.has_manual_structure = true;
+            continue;
+        }
+        if (arg == "--structure-radius") {
+            const char* val = next_arg(argc, argv, i, "--structure-radius");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.structure_radius = std::strtof(val, &end);
+            if (end == val || opts.structure_radius < 1.0f || opts.structure_radius > 100.0f) {
+                std::fprintf(stderr, "Error: --structure-radius must be 1-100.\n");
                 return false;
             }
             continue;
