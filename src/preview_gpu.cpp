@@ -376,7 +376,9 @@ void upload_lut_atlas(PreviewGPU& gpu, const float* data, int rows) {
 
 void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer) {
     size_t bytes = static_cast<size_t>(gpu.alpha_w) * gpu.alpha_h * sizeof(float);
-    void* mapped = SDL_MapGPUTransferBuffer(gpu.device, gpu.alpha_tbuf, false);
+    // cycle=true on the transfer buffer so SDL allocates fresh backing
+    // if the previous upload's read is still in flight.
+    void* mapped = SDL_MapGPUTransferBuffer(gpu.device, gpu.alpha_tbuf, true);
     std::memcpy(mapped, alpha, bytes);
     SDL_UnmapGPUTransferBuffer(gpu.device, gpu.alpha_tbuf);
 
@@ -395,7 +397,9 @@ void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer) {
     tdst.h = gpu.alpha_h;
     tdst.d = 1;
 
-    SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
+    // cycle=false: preserve data in other layers of the 2D_ARRAY texture.
+    // cycle=true would discard all layers and replace the backing memory.
+    SDL_UploadToGPUTexture(cp, &tsrc, &tdst, false);
     SDL_EndGPUCopyPass(cp);
     SDL_SubmitGPUCommandBuffer(cmd);
 }

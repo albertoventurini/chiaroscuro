@@ -603,3 +603,42 @@ endif()
 
 add_test(NAME mask COMMAND test_mask)
 
+add_executable(test_mask_composite
+    test/test_mask_composite.cpp
+    src/mask.cpp
+    src/mask_composite.cpp
+    src/display_processing.cpp
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
+    src/jpeg_pipeline.cpp
+    src/auto_exposure.cpp
+)
+
+target_include_directories(test_mask_composite PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_mask_composite PRIVATE
+    PkgConfig::LIBJPEG
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_mask_composite PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME mask_composite COMMAND test_mask_composite)
+
+if(SDL3_FOUND)
+    add_executable(test_gpu_alpha_upload
+        test/test_gpu_alpha_upload.cpp
+    )
+    target_include_directories(test_gpu_alpha_upload PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_link_libraries(test_gpu_alpha_upload PRIVATE PkgConfig::SDL3)
+    add_test(NAME gpu_alpha_upload COMMAND test_gpu_alpha_upload)
+    set_tests_properties(gpu_alpha_upload PROPERTIES LABELS "gpu")
+endif()
+
