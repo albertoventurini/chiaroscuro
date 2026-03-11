@@ -62,12 +62,15 @@ void main() {
             v = apply_chain(scene_v, gain, 0.0);
         }
 
-        // Blend masks for this batch
+        // Additive delta blend: each mask contributes alpha * (mask_result - global)
+        // so masks accumulate without later masks overriding earlier ones.
+        float global_v = v;
         for (int i = 0; i < mask_count; i++) {
             float a = texture(alpha_array, vec3(texcoord, float(i))).r;
             float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
-            v = mix(v, mv, a);
+            v += a * (mv - global_v);
         }
+        v = clamp(v, 0.0, 1.0);
     } else {
         v = scene_v;
     }

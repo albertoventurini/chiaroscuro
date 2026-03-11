@@ -19,6 +19,11 @@ void apply_display_chain_masked(const MonoImage& scene,
 
     int npx = output.width * output.height;
 
+    // Save global result — mask deltas are relative to this baseline.
+    // Using additive compositing (v += alpha * (mask_result - global)) so
+    // masks accumulate without later masks overriding earlier ones.
+    std::vector<float> global_result(output.data.begin(), output.data.end());
+
     for (auto& mask : masks.masks) {
         if (!mask.enabled || mask.shapes.empty() || mask.adjustments.is_zero())
             continue;
@@ -44,12 +49,14 @@ void apply_display_chain_masked(const MonoImage& scene,
         MonoImage mask_result = scene;
         apply_display_chain(mask_result, mask_dp);
 
-        // Blend
+        // Additive delta blend: each mask contributes its difference from global
         const float* alpha = mask.alpha.data();
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < npx; ++i) {
             float a = alpha[i];
-            output.data[i] = (1.0f - a) * output.data[i] + a * mask_result.data[i];
+            output.data[i] = std::clamp(
+                output.data[i] + a * (mask_result.data[i] - global_result[i]),
+                0.0f, 1.0f);
         }
     }
 }

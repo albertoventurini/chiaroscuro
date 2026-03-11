@@ -280,6 +280,108 @@ static void test_second_mask_activation_preserves_first()
     ASSERT_NEAR(step2_m1, step1_m1, 1e-4f);
 }
 
+// A broad third mask (linear gradient covering whole image) with a tiny EV
+// should NOT override the strong darkening/brightening of two radial masks.
+// Bug: the sequential mix() blending model computes each mask's result from
+// the raw scene independently, so later masks' blending undoes earlier masks.
+static void test_broad_mask_does_not_override_earlier_masks()
+{
+    const int W = 200, H = 100;
+    auto scene = make_scene(W, H, 0.5f);
+    auto dp = make_dp();
+
+    raw_mono::MaskList masks;
+
+    // Mask 01: radial at left, EV=-2.5 (strong darken)
+    {
+        raw_mono::Mask m;
+        m.name = "Mask 01";
+        m.enabled = true;
+        raw_mono::RadialGradientParams rg;
+        rg.cx = 0.25f; rg.cy = 0.5f;
+        rg.radius = 0.1f;
+        rg.feather = 0.0f;
+        m.shapes.push_back(raw_mono::Shape{rg});
+        m.adjustments.ev_offset = -2.5f;
+        m.alpha_dirty = true;
+        masks.masks.push_back(std::move(m));
+    }
+
+    // Mask 02: radial at right, EV=+2.5 (strong brighten)
+    {
+        raw_mono::Mask m;
+        m.name = "Mask 02";
+        m.enabled = true;
+        raw_mono::RadialGradientParams rg;
+        rg.cx = 0.75f; rg.cy = 0.5f;
+        rg.radius = 0.1f;
+        rg.feather = 0.0f;
+        m.shapes.push_back(raw_mono::Shape{rg});
+        m.adjustments.ev_offset = 2.5f;
+        m.alpha_dirty = true;
+        masks.masks.push_back(std::move(m));
+    }
+
+    // First: compute result with only the two radial masks
+    raw_mono::MonoImage out_two;
+    out_two.width = W; out_two.height = H;
+    out_two.white_level = scene.white_level;
+    out_two.data.resize(W * H);
+    raw_mono::apply_display_chain_masked(scene, out_two, dp, masks);
+
+    // Mask 03: linear gradient covering entire image, tiny EV=+0.04
+    {
+        raw_mono::Mask m;
+        m.name = "Mask 03";
+        m.enabled = true;
+        raw_mono::LinearGradientParams lg;
+        lg.x0 = 0.0f; lg.y0 = 0.0f;
+        lg.x1 = 1.0f; lg.y1 = 1.0f;
+        lg.feather = 1.0f;  // broad feather = covers whole image
+        m.shapes.push_back(raw_mono::Shape{lg});
+        m.adjustments.ev_offset = 0.04f;
+        m.alpha_dirty = true;
+        masks.masks.push_back(std::move(m));
+    }
+
+    // Now compute result with all three masks
+    raw_mono::MonoImage out_three;
+    out_three.width = W; out_three.height = H;
+    out_three.white_level = scene.white_level;
+    out_three.data.resize(W * H);
+    raw_mono::apply_display_chain_masked(scene, out_three, dp, masks);
+
+    // Global reference
+    raw_mono::MonoImage global_only = scene;
+    raw_mono::apply_display_chain(global_only, dp);
+
+    int m1x = W / 4, m1y = H / 2;  // center of radial mask 01
+    int m2x = 3 * W / 4, m2y = H / 2;  // center of radial mask 02
+
+    float two_m1 = out_two.data[m1y * W + m1x];
+    float three_m1 = out_three.data[m1y * W + m1x];
+    float global_val = global_only.data[m1y * W + m1x];
+
+    float two_m2 = out_two.data[m2y * W + m2x];
+    float three_m2 = out_three.data[m2y * W + m2x];
+
+    // Mask 01 should still be significantly darker than global with 3 masks
+    ASSERT(three_m1 < global_val - 0.05f);
+
+    // The darkening from mask 01 should be mostly preserved (tiny EV=0.04
+    // from mask 03 should NOT significantly undo the -2.5 EV darkening)
+    // Allow some tolerance for the tiny 0.04 EV adjustment
+    float m1_change = std::fabs(three_m1 - two_m1);
+    ASSERT(m1_change < 0.05f);  // should change by at most a tiny amount
+
+    // Mask 02 should still be significantly brighter than global
+    ASSERT(three_m2 > global_val + 0.01f);
+
+    // Same check: brightening should be mostly preserved
+    float m2_change = std::fabs(three_m2 - two_m2);
+    ASSERT(m2_change < 0.05f);
+}
+
 // =========================================================================
 // Main
 // =========================================================================
@@ -291,6 +393,7 @@ int main()
     RUN_TEST(test_single_mask_ev_offset);
     RUN_TEST(test_two_masks_both_applied);
     RUN_TEST(test_second_mask_activation_preserves_first);
+    RUN_TEST(test_broad_mask_does_not_override_earlier_masks);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
