@@ -673,5 +673,30 @@ if(SDL3_FOUND)
     target_link_libraries(test_gpu_alpha_upload PRIVATE PkgConfig::SDL3)
     add_test(NAME gpu_alpha_upload COMMAND test_gpu_alpha_upload)
     set_tests_properties(gpu_alpha_upload PROPERTIES LABELS "gpu")
+
+    add_executable(test_display_pipeline
+        test/test_display_pipeline.cpp
+        src/jpeg_pipeline.cpp
+        src/gaussian_blur.cpp
+        src/auto_exposure.cpp
+        src/display_processing.cpp
+        src/mask.cpp
+        src/mask_composite.cpp
+        src/guided_filter.cpp
+    )
+    target_include_directories(test_display_pipeline PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_compile_definitions(test_display_pipeline PRIVATE HAS_PREVIEW=1)
+    target_link_libraries(test_display_pipeline PRIVATE
+        PkgConfig::SDL3
+        PkgConfig::LIBJPEG
+    )
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(test_display_pipeline PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    add_test(NAME display_pipeline COMMAND test_display_pipeline)
+    set_tests_properties(display_pipeline PROPERTIES LABELS "gpu")
 endif()
 
