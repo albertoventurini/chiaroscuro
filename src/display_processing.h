@@ -3,6 +3,8 @@
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/presets.h"
 
+#include <string>
+
 struct Options;  // forward-declare
 
 namespace raw_mono {
@@ -15,6 +17,7 @@ struct UserParams {
     float clarity         = 0.0f;
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;
+    std::string filter_name = "neutral";
 };
 
 struct DisplayParams {

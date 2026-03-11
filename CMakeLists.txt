@@ -629,6 +629,39 @@ endif()
 
 add_test(NAME mask_composite COMMAND test_mask_composite)
 
+add_executable(test_filter_ui
+    test/test_filter_ui.cpp
+    src/edit_history.cpp
+    src/sidecar.cpp
+    src/mask.cpp
+    src/demosaic_common.cpp
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/pipeline.cpp
+    src/raw_import.cpp
+    src/guided_filter.cpp
+    src/gaussian_blur.cpp
+    src/jpeg_pipeline.cpp
+    src/auto_exposure.cpp
+    src/display_processing.cpp
+)
+
+target_include_directories(test_filter_ui PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_filter_ui PRIVATE
+    PkgConfig::LIBJPEG
+    PkgConfig::LIBRAW
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_filter_ui PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME filter_ui COMMAND test_filter_ui)
+
 if(SDL3_FOUND)
     add_executable(test_gpu_alpha_upload
         test/test_gpu_alpha_upload.cpp

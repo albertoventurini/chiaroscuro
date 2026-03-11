@@ -17,7 +17,8 @@ namespace {
 MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
                                          const ProcessingBuffer& buf,
                                          const HybridWaveletParams& params,
-                                         const float* filter_weights)
+                                         const float* filter_weights,
+                                         MonoImage* neutral_out = nullptr)
 {
     // 1. Direct readout (no anti-grid — we want the raw sensor signal)
     auto direct = bayer_to_mono(buf, /*strength=*/0.0f);
@@ -122,7 +123,11 @@ MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
         result.data[i] = std::clamp(val, 0.0f, wl);
     }
 
-    // 9. Apply colour filter as a guided-filter-smoothed gain map.
+    // 9. Save neutral (pre-filter) result if requested.
+    if (neutral_out)
+        *neutral_out = result;
+
+    // 10. Apply colour filter as a guided-filter-smoothed gain map.
     if (filter_weights) {
         apply_guided_gain_map(result, rgb, filter_weights);
     }
@@ -135,10 +140,14 @@ MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
 MonoImage libraw_hybrid_wavelet(const char* raw_path,
                                const ProcessingBuffer& buf,
                                const HybridWaveletParams& params,
-                               const float* filter_weights)
+                               const float* filter_weights,
+                               DemosaicRgbImage* rgb_out,
+                               MonoImage* neutral_out)
 {
     auto rgb = libraw_demosaic(raw_path, /*preserve_orientation=*/true);
-    return hybrid_wavelet_from_rgb(rgb, buf, params, filter_weights);
+    if (rgb_out)
+        *rgb_out = rgb;
+    return hybrid_wavelet_from_rgb(rgb, buf, params, filter_weights, neutral_out);
 }
 
 } // namespace raw_mono

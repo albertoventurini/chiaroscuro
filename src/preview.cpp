@@ -1,5 +1,7 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/filters.h"
+#include "raw_mono/guided_filter.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pyramid.h"
@@ -23,6 +25,109 @@
 
 namespace raw_mono {
 
+// Fast gain map for interactive filter switching.
+// Computes the gain at reduced resolution (target_w x target_h), runs the
+// guided filter there, then bilinearly upsamples the smooth gain and applies
+// it at full resolution. The gain map is spatially smooth by nature, so
+// computing at reduced resolution is visually equivalent.
+static void apply_guided_gain_map_fast(MonoImage& mono,
+                                        const DemosaicRgbImage& rgb,
+                                        const float filter_weights[3],
+                                        int target_w, int target_h)
+{
+    // Skip if neutral filter
+    if (filter_weights[0] == filter_weights[1] &&
+        filter_weights[1] == filter_weights[2])
+        return;
+
+    const int W = mono.width, H = mono.height;
+    const size_t N = static_cast<size_t>(W) * H;
+
+    // Clamp target to image size
+    if (target_w <= 0 || target_w > W) target_w = W;
+    if (target_h <= 0 || target_h > H) target_h = H;
+
+    // If target is close to full-res, just use the normal path
+    if (target_w >= W / 2 && target_h >= H / 2) {
+        apply_guided_gain_map(mono, rgb, filter_weights);
+        return;
+    }
+
+    // 1. Compute full-res gain map (cheap per-pixel math)
+    auto gain_full = compute_colour_gain_map(rgb, filter_weights);
+
+    // 2. Compute full-res guide
+    const float inv_wl = 1.0f / mono.white_level;
+    std::vector<float> guide_full(N);
+    for (size_t i = 0; i < N; ++i)
+        guide_full[i] = mono.data[i] * inv_wl;
+
+    // 3. Area-average downsample guide and gain to target resolution
+    const size_t Ns = static_cast<size_t>(target_w) * target_h;
+    std::vector<float> guide_s(Ns), gain_s(Ns);
+    {
+        float sx = static_cast<float>(W) / target_w;
+        float sy = static_cast<float>(H) / target_h;
+
+        #pragma omp parallel for schedule(static)
+        for (int ty = 0; ty < target_h; ++ty) {
+            int y0 = static_cast<int>(ty * sy);
+            int y1 = std::min(static_cast<int>((ty + 1) * sy), H);
+            for (int tx = 0; tx < target_w; ++tx) {
+                int x0 = static_cast<int>(tx * sx);
+                int x1 = std::min(static_cast<int>((tx + 1) * sx), W);
+                float sum_g = 0.0f, sum_p = 0.0f;
+                int cnt = 0;
+                for (int y = y0; y < y1; ++y) {
+                    for (int x = x0; x < x1; ++x) {
+                        size_t idx = static_cast<size_t>(y) * W + x;
+                        sum_g += guide_full[idx];
+                        sum_p += gain_full[idx];
+                        ++cnt;
+                    }
+                }
+                float inv_cnt = 1.0f / std::max(cnt, 1);
+                size_t tidx = static_cast<size_t>(ty) * target_w + tx;
+                guide_s[tidx] = sum_g * inv_cnt;
+                gain_s[tidx] = sum_p * inv_cnt;
+            }
+        }
+    }
+
+    // 4. Guided-filter the gain at reduced resolution
+    int radius_s = std::max(1, static_cast<int>(8.0f * target_w / W + 0.5f));
+    std::vector<float> smooth_s(Ns);
+    guided_filter(guide_s.data(), gain_s.data(), smooth_s.data(),
+                  target_w, target_h, radius_s, 0.01f);
+
+    // 5. Bilinearly upsample smooth gain to full res and apply
+    const float wl = mono.white_level;
+    float inv_sx = static_cast<float>(target_w) / W;
+    float inv_sy = static_cast<float>(target_h) / H;
+
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < H; ++y) {
+        float fy = (y + 0.5f) * inv_sy - 0.5f;
+        int sy0 = std::max(0, static_cast<int>(fy));
+        int sy1 = std::min(sy0 + 1, target_h - 1);
+        float wy = fy - sy0;
+        for (int x = 0; x < W; ++x) {
+            float fx = (x + 0.5f) * inv_sx - 0.5f;
+            int sx0 = std::max(0, static_cast<int>(fx));
+            int sx1 = std::min(sx0 + 1, target_w - 1);
+            float wx = fx - sx0;
+            float v00 = smooth_s[sy0 * target_w + sx0];
+            float v10 = smooth_s[sy0 * target_w + sx1];
+            float v01 = smooth_s[sy1 * target_w + sx0];
+            float v11 = smooth_s[sy1 * target_w + sx1];
+            float gain = (1 - wy) * ((1 - wx) * v00 + wx * v10)
+                        + wy * ((1 - wx) * v01 + wx * v11);
+            size_t idx = static_cast<size_t>(y) * W + x;
+            mono.data[idx] = std::clamp(mono.data[idx] * gain, 0.0f, wl);
+        }
+    }
+}
+
 float show_preview_interactive(const MonoImage& scene,
                                DisplayParams& dp,
                                const char* title,
@@ -30,7 +135,9 @@ float show_preview_interactive(const MonoImage& scene,
                                const char* input_path,
                                EditHistory* initial_history,
                                const Options* opts,
-                               MaskList* masks_out)
+                               MaskList* masks_out,
+                               const DemosaicRgbImage* rgb_ref,
+                               const MonoImage* neutral_mono)
 {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
@@ -125,6 +232,13 @@ float show_preview_interactive(const MonoImage& scene,
     state.sidecar_opts = opts;
     state.current_preset = (opts && opts->preset_name) ? opts->preset_name : "standard";
 
+    // Filter state
+    state.rgb_ref = rgb_ref;
+    state.neutral_mono = neutral_mono;
+    state.filter_interactive = (rgb_ref != nullptr && neutral_mono != nullptr);
+    state.current_filter = (opts && opts->filter) ? std::string(opts->filter->name) : "neutral";
+    state.dp.user.filter_name = state.current_filter;
+
     // Initialize edit history from sidecar or fresh
     if (initial_history && !initial_history->entries.empty()) {
         state.history = std::move(*initial_history);
@@ -133,6 +247,13 @@ float show_preview_interactive(const MonoImage& scene,
     } else {
         state.history.push(capture_snapshot(state), "Initial");
     }
+
+    // Mutable copy for filter recomputation (gain-map modes only)
+    MonoImage filtered_scene = scene;
+    // Track which filter is baked into filtered_scene.
+    // Start with the pipeline filter (what opts->filter produced).
+    std::string applied_filter = (opts && opts->filter)
+        ? std::string(opts->filter->name) : "neutral";
 
     MonoImage working;
     SDL_GPUTexture* active_texture = gpu.texture;
@@ -161,6 +282,37 @@ float show_preview_interactive(const MonoImage& scene,
 
         // 1. Reprocess if dirty (debounced: max ~20 fps)
         {
+            // Filter change detection: recompute filtered_scene if user changed filter
+            if (state.filter_interactive
+                && state.dp.user.filter_name != applied_filter) {
+                SDL_SetCursor(wait_cursor);
+                SDL_PumpEvents();
+                filtered_scene = *state.neutral_mono;
+                auto* fw = find_filter(state.dp.user.filter_name);
+                if (fw && !(fw->weights[0] == fw->weights[1]
+                         && fw->weights[1] == fw->weights[2])) {
+                    apply_guided_gain_map_fast(filtered_scene, *state.rgb_ref,
+                                              fw->weights,
+                                              view.win_w, view.win_h);
+                }
+                // Rebuild quarter-res preview_scene
+                {
+                    std::vector<float> half_buf(half_w * half_h);
+                    downsample_2x(filtered_scene.data.data(), half_buf.data(),
+                                  filtered_scene.width, filtered_scene.height,
+                                  half_w, half_h);
+                    downsample_2x(half_buf.data(), preview_scene.data.data(),
+                                  half_w, half_h, gpu.quarter_w, gpu.quarter_h);
+                }
+                applied_filter = state.dp.user.filter_name;
+                state.current_filter = applied_filter;
+                // Force full reprocess + texture re-upload
+                state.dirty = true;
+                state.hist_dirty = true;
+                gpu_chain_active = false;  // force texture re-upload
+                SDL_SetCursor(SDL_GetDefaultCursor());
+            }
+
             uint64_t now = SDL_GetTicks();
             if (state.dirty && (now - last_process_time >= PROCESS_INTERVAL_MS)) {
                 // Determine CPU fallback: only per-mask clarity forces CPU
@@ -181,7 +333,7 @@ float show_preview_interactive(const MonoImage& scene,
                     // GPU path: full-res scene uploaded once, only LUT + uniforms update
                     bool first_gpu_frame = !gpu_chain_active;
                     if (first_gpu_frame) {
-                        upload_texture(gpu, scene.data.data(), false);
+                        upload_texture(gpu, filtered_scene.data.data(), false);
                         active_texture = gpu.texture;
                         gpu_chain_active = true;
                     }
@@ -196,15 +348,15 @@ float show_preview_interactive(const MonoImage& scene,
                                           dp.user.contrast);
 
                     dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
-                            / scene.white_level;
+                            / filtered_scene.white_level;
                     dc.bypass = 0.0f;
 
                     // Build per-mask LUTs and upload alphas
                     mc = {};
                     mc.overlay_idx = -1;
                     overlay_spare_mask_idx = -1;  // batch changed, invalidate spare layer cache
-                    SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
-                                       scene.white_level};
+                    SceneRef scene_ref{filtered_scene.data.data(), filtered_scene.width, filtered_scene.height,
+                                       filtered_scene.white_level};
 
                     // Viewport-derived alpha resolution: match what the user sees
                     float alpha_scale = std::min(1.0f, std::min(
@@ -274,7 +426,7 @@ float show_preview_interactive(const MonoImage& scene,
                         small_working.data.resize(preview_scene.data.size());
                         if (state.masks.has_active_masks()) {
                             apply_display_chain_masked(preview_scene, small_working,
-                                                       dp, state.masks);
+                                                      dp, state.masks);
                         } else {
                             small_working = preview_scene;
                             apply_display_chain(small_working, dp);
@@ -285,14 +437,14 @@ float show_preview_interactive(const MonoImage& scene,
                         SDL_SetCursor(wait_cursor);
                         SDL_PumpEvents();
                         if (state.masks.has_active_masks()) {
-                            working.width = scene.width;
-                            working.height = scene.height;
-                            working.white_level = scene.white_level;
-                            working.data.resize(scene.data.size());
-                            apply_display_chain_masked(scene, working,
+                            working.width = filtered_scene.width;
+                            working.height = filtered_scene.height;
+                            working.white_level = filtered_scene.white_level;
+                            working.data.resize(filtered_scene.data.size());
+                            apply_display_chain_masked(filtered_scene, working,
                                                        dp, state.masks);
                         } else {
-                            working = scene;
+                            working = filtered_scene;
                             apply_display_chain(working, dp);
                         }
                         upload_texture(gpu, working.data.data(), false);
@@ -316,7 +468,7 @@ float show_preview_interactive(const MonoImage& scene,
             std::memset(state.hist, 0, sizeof(state.hist));
 
             float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-            const MonoImage& hist_src = state.interacting ? preview_scene : scene;
+            const MonoImage& hist_src = state.interacting ? preview_scene : filtered_scene;
             float inv_wl = total_gain / hist_src.white_level;
             int hist_npx = hist_src.width * hist_src.height;
 
@@ -446,9 +598,9 @@ float show_preview_interactive(const MonoImage& scene,
                     if (shift) {
                         int col, row;
                         if (screen_to_image_pixel(view, mx, my, col, row)) {
-                            float scene_val = scene.data[row * scene.width + col];
+                            float scene_val = filtered_scene.data[row * filtered_scene.width + col];
                             float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-                            float exposed = scene_val * total_gain / scene.white_level;
+                            float exposed = scene_val * total_gain / filtered_scene.white_level;
                             int region = value_to_region(exposed);
                             dp.user.parametric[region] += 0.005f * ev.wheel.y;
                             dp.user.parametric[region] = std::clamp(dp.user.parametric[region], -0.05f, 0.05f);
@@ -481,7 +633,7 @@ float show_preview_interactive(const MonoImage& scene,
                                     if (screen_to_image_pixel(view, ev.button.x, ev.button.y, col, row)) {
                                         lum->sample_x = nx;
                                         lum->sample_y = ny;
-                                        lum->target = scene.data[row * scene.width + col];
+                                        lum->target = filtered_scene.data[row * filtered_scene.width + col];
                                         mask.alpha_dirty = true;
                                         state.dirty = true;
                                         state.history.push(capture_snapshot(state), mask.name);
@@ -576,7 +728,8 @@ float show_preview_interactive(const MonoImage& scene,
             && state.sidecar_opts) {
             save_sidecar(state.sidecar_input_path.c_str(),
                          *state.sidecar_opts, state.history,
-                         state.current_preset.c_str());
+                         state.current_preset.c_str(),
+                         state.current_filter.c_str());
             state.sidecar_save_pending = false;
         }
 
@@ -599,20 +752,20 @@ float show_preview_interactive(const MonoImage& scene,
         ImGui::NewFrame();
 
         if (!state.undocked) {
-            draw_controls(state, scene);
+            draw_controls(state, filtered_scene);
         }
 
         // Draw mask overlays (guide lines, alpha tint — GPU handles overlay when active)
-        draw_mask_overlays(state, view, &scene, gpu_chain_active);
+        draw_mask_overlays(state, view, &filtered_scene, gpu_chain_active);
 
         // Cursor readout tooltip (always in main window)
         if (state.show_tone_tooltip && !io.WantCaptureMouse) {
             float mx = io.MousePos.x, my = io.MousePos.y;
             int col, row;
             if (screen_to_image_pixel(view, mx, my, col, row)) {
-                float scene_val = scene.data[row * scene.width + col];
+                float scene_val = filtered_scene.data[row * filtered_scene.width + col];
                 float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-                float exposed = std::clamp(scene_val * total_gain / scene.white_level,
+                float exposed = std::clamp(scene_val * total_gain / filtered_scene.white_level,
                                            0.0f, 1.0f);
                 int region = value_to_region(exposed);
                 ImGui::SetNextWindowBgAlpha(0.7f);
@@ -634,7 +787,7 @@ float show_preview_interactive(const MonoImage& scene,
             ImGui_ImplSDLGPU3_NewFrame();
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
-            draw_controls(state, scene);
+            draw_controls(state, filtered_scene);
             ImGui::Render();
             ctrl_draw_data = ImGui::GetDrawData();
             ImGui::SetCurrentContext(main_ctx);
@@ -762,8 +915,8 @@ float show_preview_interactive(const MonoImage& scene,
                     // Not an active mask — upload to spare layer at viewport-res
                     int layer = std::min(mc.mask_count, 3);
                     bool need_upload = mask.alpha_dirty || overlay_spare_mask_idx != mi;
-                    SceneRef scene_ref{scene.data.data(), scene.width, scene.height,
-                                       scene.white_level};
+                    SceneRef scene_ref{filtered_scene.data.data(), filtered_scene.width, filtered_scene.height,
+                                       filtered_scene.white_level};
                     float ov_scale = std::min(1.0f, std::min(
                         float(view.win_w) / scene.width,
                         float(view.win_h) / scene.height));
@@ -836,7 +989,8 @@ float show_preview_interactive(const MonoImage& scene,
     if (!state.sidecar_input_path.empty() && state.sidecar_opts)
         save_sidecar(state.sidecar_input_path.c_str(),
                      *state.sidecar_opts, state.history,
-                     state.current_preset.c_str());
+                     state.current_preset.c_str(),
+                     state.current_filter.c_str());
 
     // --- Cleanup ---
     SDL_DestroyCursor(wait_cursor);
@@ -868,7 +1022,8 @@ namespace raw_mono {
 
 float show_preview_interactive(const MonoImage&, DisplayParams&, const char*, int,
                                const char*, EditHistory*, const Options*,
-                               MaskList*)
+                               MaskList*,
+                               const DemosaicRgbImage*, const MonoImage*)
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return 0.0f;

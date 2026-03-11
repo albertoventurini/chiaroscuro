@@ -3,6 +3,7 @@
 #if HAS_PREVIEW
 
 #include "raw_mono/presets.h"
+#include "raw_mono/filters.h"
 
 #include "imgui.h"
 
@@ -443,6 +444,37 @@ void draw_controls(SharedState& s, const MonoImage& scene)
                     ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
+        }
+
+        // Filter selector (interactive filter switching for gain-map modes)
+        if (s.filter_interactive) {
+            int filter_idx = 0;
+            for (int i = 0; i < raw_mono::num_filters; ++i)
+                if (raw_mono::all_filters[i].name == s.dp.user.filter_name)
+                    filter_idx = i;
+
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::BeginCombo("Filter", raw_mono::all_filters[filter_idx].name.data())) {
+                s.render_dirty = true;
+                for (int i = 0; i < raw_mono::num_filters; ++i) {
+                    bool selected = (i == filter_idx);
+                    if (ImGui::Selectable(raw_mono::all_filters[i].name.data(), selected)) {
+                        s.current_filter = std::string(raw_mono::all_filters[i].name);
+                        s.dp.user.filter_name = s.current_filter;
+                        s.dirty = true;
+                        s.hist_dirty = true;
+                        s.history.push(capture_snapshot(s), "Filter");
+                        s.sidecar_save_pending = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        } else {
+            ImGui::BeginDisabled();
+            ImGui::SetNextItemWidth(slider_w);
+            ImGui::BeginCombo("Filter", s.current_filter.c_str());
+            ImGui::EndDisabled();
         }
     }
 

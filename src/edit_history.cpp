@@ -52,7 +52,8 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.contrast == b.contrast
         && a.clarity == b.clarity
         && a.clarity_enabled == b.clarity_enabled
-        && a.clarity_radius == b.clarity_radius;
+        && a.clarity_radius == b.clarity_radius
+        && a.filter_name == b.filter_name;
 }
 
 bool EditSnapshot::operator==(const EditSnapshot& o) const {
@@ -130,6 +131,7 @@ EditSnapshot capture_snapshot(const SharedState& s) {
 
 void restore_snapshot(SharedState& s, const EditSnapshot& snap) {
     s.dp.user = snap.params;
+    s.current_filter = snap.params.filter_name;
 
     // Rebuild mask list from snapshot
     // Preserve selected/selected_shape where possible

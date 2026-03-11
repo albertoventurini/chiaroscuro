@@ -37,7 +37,9 @@ struct HybridWaveletParams {
 MonoImage libraw_hybrid_wavelet(const char* raw_path,
                         const ProcessingBuffer& buf,
                         const HybridWaveletParams& params = {},
-                        const float* filter_weights = nullptr);
+                        const float* filter_weights = nullptr,
+                        DemosaicRgbImage* rgb_out = nullptr,
+                        MonoImage* neutral_out = nullptr);
 
 } // namespace raw_mono
 

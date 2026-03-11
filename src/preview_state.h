@@ -1,6 +1,7 @@
 #pragma once
 
 #include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/demosaic_common.h"
 #include "display_processing.h"
 #include "edit_history.h"
 #include "mask.h"
@@ -135,6 +136,12 @@ struct SharedState {
 
     // Preset tracking (mutable copy for UI — opts is const)
     std::string current_preset;
+
+    // Filter tracking (interactive filter switching for gain-map modes)
+    const DemosaicRgbImage* rgb_ref = nullptr;
+    const MonoImage* neutral_mono = nullptr;
+    bool filter_interactive = false;  // true when rgb_ref && neutral_mono are set
+    std::string current_filter;
 
     // Sidecar auto-save
     std::string sidecar_input_path;        // input file path for sidecar

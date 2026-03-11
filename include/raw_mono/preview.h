@@ -2,6 +2,7 @@
 #define RAW_MONO_PREVIEW_H
 
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/demosaic_common.h"
 
 struct Options;  // forward
 
@@ -16,6 +17,8 @@ struct MaskList;
 // Optional sidecar params: input_path for save path, initial_history for
 // restoring edit timeline, opts for saving pipeline state.
 // If masks_out is non-null, receives the final mask state on exit.
+// If rgb_ref and neutral_mono are both non-null, interactive filter switching
+// is enabled (gain-map fusion modes only). Both null = filter combo greyed out.
 // Returns the EV offset the user chose (0.0 = no change from auto/manual).
 float show_preview_interactive(const MonoImage& scene,
                                DisplayParams& dp,
@@ -24,7 +27,9 @@ float show_preview_interactive(const MonoImage& scene,
                                const char* input_path = nullptr,
                                EditHistory* initial_history = nullptr,
                                const Options* opts = nullptr,
-                               MaskList* masks_out = nullptr);
+                               MaskList* masks_out = nullptr,
+                               const DemosaicRgbImage* rgb_ref = nullptr,
+                               const MonoImage* neutral_mono = nullptr);
 
 } // namespace raw_mono
 

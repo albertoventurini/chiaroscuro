@@ -167,7 +167,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"contrast",       up.contrast},
         {"clarity",         up.clarity},
         {"clarity_enabled", up.clarity_enabled},
-        {"clarity_radius",  up.clarity_radius}
+        {"clarity_radius",  up.clarity_radius},
+        {"filter_name",     up.filter_name}
     };
 }
 
@@ -181,6 +182,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("clarity_enabled")) up.clarity_enabled = j["clarity_enabled"].get<bool>();
     else                               up.clarity_enabled = (up.clarity != 0.0f);
     if (j.contains("clarity_radius")) up.clarity_radius  = j["clarity_radius"].get<float>();
+    if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
     return up;
 }
 
@@ -491,7 +493,8 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
 void save_sidecar(const char* input_path,
                   const Options& opts,
                   const raw_mono::EditHistory& history,
-                  const char* preset_override) {
+                  const char* preset_override,
+                  const char* filter_override) {
     std::string path = sidecar_path(input_path);
     std::string tmp_path = path + ".tmp";
 
@@ -503,7 +506,8 @@ void save_sidecar(const char* input_path,
         json p;
         p["wb_mode"]             = wb_mode_str(opts.wb_mode);
         p["norm_method"]         = norm_method_str(opts.norm_method);
-        p["filter"]              = std::string(opts.filter->name);
+        p["filter"]              = filter_override ? std::string(filter_override)
+                                                      : std::string(opts.filter->name);
         p["fusion"]              = fusion_mode_str(opts.fusion);
         p["denoise"]             = opts.denoise;
         p["denoise_mode"]        = denoise_mode_str(opts.denoise_mode);

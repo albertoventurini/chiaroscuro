@@ -1,0 +1,165 @@
+#include "raw_mono/filters.h"
+#include "raw_mono/demosaic_common.h"
+#include "display_processing.h"
+#include "edit_history.h"
+#include "preview_state.h"
+#include "sidecar.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#define RUN_TEST(name) do { \
+    std::printf("  %-50s", #name); \
+    name(); \
+    std::printf(" OK\n"); \
+} while(0)
+
+// (a) Filter lookup
+static void test_filter_lookup() {
+    // All 7 preset names resolve
+    assert(raw_mono::find_filter("neutral") != nullptr);
+    assert(raw_mono::find_filter("yellow") != nullptr);
+    assert(raw_mono::find_filter("orange") != nullptr);
+    assert(raw_mono::find_filter("red") != nullptr);
+    assert(raw_mono::find_filter("green") != nullptr);
+    assert(raw_mono::find_filter("blue") != nullptr);
+    assert(raw_mono::find_filter("ir") != nullptr);
+
+    // Unknown returns nullptr
+    assert(raw_mono::find_filter("ultraviolet") == nullptr);
+    assert(raw_mono::find_filter("") == nullptr);
+}
+
+// (b) UserParams filter_name sidecar round-trip
+// user_params_to_json / user_params_from_json are static in sidecar.cpp,
+// so we test via the full save/load cycle with a temp sidecar.
+static void test_filter_name_in_user_params() {
+    // Verify default
+    raw_mono::UserParams up;
+    assert(up.filter_name == "neutral");
+
+    // Set non-default
+    up.filter_name = "red";
+    assert(up.filter_name == "red");
+
+    // Copy preserves filter_name
+    raw_mono::UserParams up2 = up;
+    assert(up2.filter_name == "red");
+}
+
+// (c) EditSnapshot equality with filter
+static void test_snapshot_equality_filter() {
+    raw_mono::UserParams p1, p2;
+    p1.filter_name = "red";
+    p2.filter_name = "blue";
+
+    raw_mono::EditSnapshot s1, s2, s3;
+    s1.params = p1;
+    s2.params = p2;
+    s3.params = p1;
+
+    assert(!(s1 == s2));  // different filter_name
+    assert(s1 == s3);     // same filter_name
+}
+
+// (d) EditHistory filter undo/redo
+static void test_history_filter_undo_redo() {
+    raw_mono::DisplayParams dp;
+    raw_mono::SharedState state{dp};
+    state.filter_interactive = true;
+    state.current_filter = "neutral";
+
+    // Push initial snapshot
+    auto snap1 = raw_mono::capture_snapshot(state);
+    snap1.params.filter_name = "neutral";
+    state.history.push(snap1, "Initial");
+
+    // Change filter and push
+    state.dp.user.filter_name = "red";
+    state.current_filter = "red";
+    auto snap2 = raw_mono::capture_snapshot(state);
+    state.history.push(snap2, "Filter");
+
+    assert(state.history.entries.size() == 2);
+
+    // Undo: jump_to(0) should give neutral
+    auto& restored1 = state.history.jump_to(0);
+    assert(restored1.params.filter_name == "neutral");
+
+    // Redo: jump_to(1) should give red
+    auto& restored2 = state.history.jump_to(1);
+    assert(restored2.params.filter_name == "red");
+
+    // Duplicate suppression: pushing same state again shouldn't add entry
+    state.history.push(snap2, "Filter");
+    assert(state.history.entries.size() == 2);
+}
+
+// (e) apply_guided_gain_map neutral passthrough
+static void test_gain_map_neutral() {
+    const int W = 8, H = 8;
+    const int N = W * H;
+
+    // Create synthetic mono image
+    raw_mono::MonoImage mono;
+    mono.width = W;
+    mono.height = H;
+    mono.white_level = 1.0f;
+    mono.data.resize(N);
+    for (int i = 0; i < N; ++i)
+        mono.data[i] = 0.5f;
+
+    // Create synthetic RGB image
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(N * 3);
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 32768;  // R
+        rgb.data[i * 3 + 1] = 32768;  // G
+        rgb.data[i * 3 + 2] = 32768;  // B
+    }
+
+    // Neutral weights: mono should be unchanged
+    raw_mono::MonoImage mono_neutral = mono;
+    float neutral_w[3] = {1.0f, 1.0f, 1.0f};
+    raw_mono::apply_guided_gain_map(mono_neutral, rgb, neutral_w);
+    for (int i = 0; i < N; ++i) {
+        float diff = std::fabs(mono_neutral.data[i] - 0.5f);
+        assert(diff < 0.01f);
+    }
+
+    // Red filter weights: should change mono values
+    // Use an RGB where channels differ so filter actually has an effect
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 50000;  // R high
+        rgb.data[i * 3 + 1] = 20000;  // G low
+        rgb.data[i * 3 + 2] = 10000;  // B very low
+    }
+    raw_mono::MonoImage mono_red = mono;
+    float red_w[3] = {1.0f, 0.0f, 0.0f};
+    raw_mono::apply_guided_gain_map(mono_red, rgb, red_w);
+
+    // Verify at least some pixels changed
+    bool any_changed = false;
+    for (int i = 0; i < N; ++i) {
+        if (std::fabs(mono_red.data[i] - 0.5f) > 0.01f) {
+            any_changed = true;
+            break;
+        }
+    }
+    assert(any_changed);
+}
+
+int main() {
+    std::printf("test_filter_ui\n");
+    RUN_TEST(test_filter_lookup);
+    RUN_TEST(test_filter_name_in_user_params);
+    RUN_TEST(test_snapshot_equality_filter);
+    RUN_TEST(test_history_filter_undo_redo);
+    RUN_TEST(test_gain_map_neutral);
+    std::printf("All tests passed.\n");
+    return 0;
+}

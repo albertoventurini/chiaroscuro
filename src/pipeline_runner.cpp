@@ -159,13 +159,16 @@ int run_pipeline(Options opts)
     // Colour filter is applied post-fusion as a guided gain map.
     if (opts.fusion == Options::FusionMode::libraw) {
         raw_mono::MonoImage mono;
+        raw_mono::DemosaicRgbImage libraw_rgb;
+        raw_mono::MonoImage libraw_neutral;
         try {
-            auto rgb = raw_mono::libraw_demosaic(opts.input_path);
-            mono = raw_mono::desaturate_rgb(rgb);
+            libraw_rgb = raw_mono::libraw_demosaic(opts.input_path);
+            mono = raw_mono::desaturate_rgb(libraw_rgb);
+            libraw_neutral = mono;  // save neutral (unfiltered) copy
             const float* fw = opts.has_custom_weights
                 ? opts.custom_weights
                 : opts.filter->weights;
-            raw_mono::apply_guided_gain_map(mono, rgb, fw);
+            raw_mono::apply_guided_gain_map(mono, libraw_rgb, fw);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -233,7 +236,20 @@ int run_pipeline(Options opts)
             raw_mono::MaskList masks;
             float ev_offset = raw_mono::show_preview_interactive(
                 mono, dp, "raw-mono preview", 1,
-                opts.input_path, init_hist, &opts, &masks);
+                opts.input_path, init_hist, &opts, &masks,
+                &libraw_rgb, &libraw_neutral);
+
+            // Re-apply filter at full resolution if the user changed it
+            if (dp.user.filter_name != std::string(opts.filter->name)) {
+                mono = libraw_neutral;
+                auto* fw = raw_mono::find_filter(dp.user.filter_name);
+                if (fw && !(fw->weights[0] == fw->weights[1]
+                         && fw->weights[1] == fw->weights[2])) {
+                    raw_mono::apply_guided_gain_map(mono, libraw_rgb,
+                                                    fw->weights);
+                }
+            }
+
             try {
                 if (opts.output_jpeg) {
                     write_jpeg_with_masks(mono, dp, masks, out_path.c_str(),
@@ -491,6 +507,11 @@ int run_pipeline(Options opts)
         desat_weights = filter_weights;  // {R, G, B} — first 3 elements
     }
 
+    // RGB reference and neutral mono for interactive filter switching
+    raw_mono::DemosaicRgbImage filter_rgb_ref;
+    raw_mono::MonoImage filter_neutral_mono;
+    bool filter_interactive = false;
+
     if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
         // Wire shared thresholds, noise profile, and channel weights
         // Note: opts is const, so we copy the params locally
@@ -501,7 +522,10 @@ int run_pipeline(Options opts)
             hwp.noise_aware = &noise_aware;
         try {
             mono = raw_mono::libraw_hybrid_wavelet(opts.input_path, buf, hwp,
-                                                   desat_weights);
+                                                   desat_weights,
+                                                   &filter_rgb_ref,
+                                                   &filter_neutral_mono);
+            filter_interactive = true;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -517,17 +541,22 @@ int run_pipeline(Options opts)
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
-        auto rgb = raw_mono::amaze_demosaic_native(buf);
-        mono = raw_mono::desaturate_rgb(rgb);
-        raw_mono::apply_guided_gain_map(mono, rgb, filter_weights);
+        filter_rgb_ref = raw_mono::amaze_demosaic_native(buf);
+        mono = raw_mono::desaturate_rgb(filter_rgb_ref);
+        filter_neutral_mono = mono;
+        raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
+        filter_interactive = true;
 
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
         }
     } else if (opts.fusion == Options::FusionMode::ahd_native) {
-        auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-        mono = raw_mono::desaturate_rgb(rgb);
-        raw_mono::apply_guided_gain_map(mono, rgb, filter_weights);
+        filter_rgb_ref = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+        mono = raw_mono::desaturate_rgb(filter_rgb_ref);
+        filter_neutral_mono = mono;
+        raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
+
+        filter_interactive = true;
 
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
@@ -600,11 +629,15 @@ int run_pipeline(Options opts)
 
         mono = raw_mono::bayer_to_mono_native(buf, np);
 
+        // Always compute RGB for interactive filter switching
+        filter_rgb_ref = raw_mono::bilinear_demosaic(buf);
+        filter_neutral_mono = mono;
+        filter_interactive = true;
+
         // Apply colour filter as post-fusion gain map (buf is unfiltered)
         if (!(filter_weights[0] == filter_weights[1]
            && filter_weights[1] == filter_weights[2])) {
-            auto rgb = raw_mono::bilinear_demosaic(buf);
-            raw_mono::apply_guided_gain_map(mono, rgb, filter_weights);
+            raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
         }
 
         if (opts.verbose) {
@@ -779,7 +812,22 @@ int run_pipeline(Options opts)
         raw_mono::MaskList masks;
         float ev_offset = raw_mono::show_preview_interactive(
             mono, disp_params, "raw-mono preview", img.orientation,
-            opts.input_path, init_hist, &opts, &masks);
+            opts.input_path, init_hist, &opts, &masks,
+            filter_interactive ? &filter_rgb_ref : nullptr,
+            filter_interactive ? &filter_neutral_mono : nullptr);
+
+        // Re-apply filter at full resolution if the user changed it in the preview
+        if (filter_interactive
+            && disp_params.user.filter_name != std::string(opts.filter->name)) {
+            mono = filter_neutral_mono;
+            auto* fw = raw_mono::find_filter(disp_params.user.filter_name);
+            if (fw && !(fw->weights[0] == fw->weights[1]
+                     && fw->weights[1] == fw->weights[2])) {
+                raw_mono::apply_guided_gain_map(mono, filter_rgb_ref,
+                                                fw->weights);
+            }
+        }
+
         try {
             if (opts.output_jpeg) {
                 write_jpeg_with_masks(mono, disp_params, masks, out_path.c_str(),
