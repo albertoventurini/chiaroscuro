@@ -19,6 +19,7 @@
 #include "preview_gpu.h"
 #include "preview_layout.h"
 #include "preview_theme.h"
+#include "compute_dispatch.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -422,69 +423,67 @@ float show_preview_interactive(const MonoImage& scene,
                     bool need_structure = !dp.user.structure.is_zero();
                     bool need_clarity = dp.user.clarity_enabled && dp.user.clarity != 0.0f;
 
-                    // Detect whether compute-affecting params changed.
-                    // "Hard" changes (radius, on/off, first frame) always require
-                    // full recompute including blur passes.
-                    // "Soft" changes (gain, LUT) only need the tone pass re-run
-                    // and can defer blur passes while dragging for responsiveness.
-                    bool hard_compute_changed = first_gpu_frame
-                        || (need_clarity && (!prev_need_clarity || dp.user.clarity_radius != prev_clarity_radius))
-                        || (need_structure && (!prev_need_structure || dp.user.structure.radius != prev_structure_radius));
-                    bool soft_compute_changed = prev_lut_dirty || dc.gain != prev_compute_gain;
-                    bool compute_changed = hard_compute_changed || soft_compute_changed || deferred_compute;
+                    ComputeState cs = {};
+                    cs.first_gpu_frame = first_gpu_frame;
+                    cs.interacting = state.interacting;
+                    cs.deferred_compute = deferred_compute;
+                    cs.lut_dirty = prev_lut_dirty;
+                    cs.need_structure = need_structure;
+                    cs.need_clarity = need_clarity;
+                    cs.prev_need_structure = prev_need_structure;
+                    cs.prev_need_clarity = prev_need_clarity;
+                    cs.gain = dc.gain;
+                    cs.prev_gain = prev_compute_gain;
+                    cs.clarity_radius = dp.user.clarity_radius;
+                    cs.prev_clarity_radius = prev_clarity_radius;
+                    cs.structure_radius = dp.user.structure.radius;
+                    cs.prev_structure_radius = prev_structure_radius;
+
+                    ComputeAction action = decide_compute_dispatch(cs, deferred_compute);
+
+                    if (action == ComputeAction::ToneOnly) {
+                        SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+                        if (comp_cmd) {
+                            ensure_clarity_textures(gpu);
+                            dispatch_tone_pass(gpu, comp_cmd, dc.gain);
+                            SDL_SubmitGPUCommandBuffer(comp_cmd);
+                        }
+                    }
+
+                    if (action == ComputeAction::Full) {
+                        if (!state.interacting && cs.deferred_compute) {
+                            SDL_SetCursor(wait_cursor);
+                            SDL_PumpEvents();
+                        }
+                        SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+                        if (comp_cmd) {
+                            ensure_clarity_textures(gpu);
+
+                            // Tone pass (shared by both structure and clarity)
+                            dispatch_tone_pass(gpu, comp_cmd, dc.gain);
+
+                            // Clarity blur (large radius) — only when clarity is on
+                            if (need_clarity)
+                                dispatch_blur_passes(gpu, comp_cmd, dp.user.clarity_radius,
+                                                     gpu.toned_texture,
+                                                     gpu.blur_a, gpu.blur_b);
+
+                            // Structure blur (small radius) — only when structure is on
+                            if (need_structure) {
+                                ensure_structure_textures(gpu);
+                                dispatch_blur_passes(gpu, comp_cmd, dp.user.structure.radius,
+                                                     gpu.toned_texture,
+                                                     gpu.structure_blur_a, gpu.structure_blur_b);
+                            }
+
+                            SDL_SubmitGPUCommandBuffer(comp_cmd);
+                        }
+                        if (!state.interacting && cs.deferred_compute) {
+                            SDL_SetCursor(SDL_GetDefaultCursor());
+                        }
+                    }
 
                     if (need_structure || need_clarity) {
-                        // During interaction, only re-run the cheap tone pass (gain/LUT
-                        // changes) and defer the expensive blur passes until release.
-                        // The detail signal (toned - blur) will be slightly stale but
-                        // EV/parametric/contrast changes remain visible in real time.
-                        bool should_dispatch_full = compute_changed;
-                        if (should_dispatch_full && !hard_compute_changed && state.interacting) {
-                            // Tone-only update: re-run tone pass so toned_tex reflects
-                            // the new LUT, but skip blur passes
-                            SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
-                            if (comp_cmd) {
-                                ensure_clarity_textures(gpu);
-                                dispatch_tone_pass(gpu, comp_cmd, dc.gain);
-                                SDL_SubmitGPUCommandBuffer(comp_cmd);
-                            }
-                            deferred_compute = true;
-                            should_dispatch_full = false;
-                        }
-
-                        if (should_dispatch_full) {
-                            if (!state.interacting && deferred_compute) {
-                                SDL_SetCursor(wait_cursor);
-                                SDL_PumpEvents();
-                            }
-                            SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
-                            if (comp_cmd) {
-                                ensure_clarity_textures(gpu);
-
-                                // Tone pass (shared by both structure and clarity)
-                                dispatch_tone_pass(gpu, comp_cmd, dc.gain);
-
-                                // Clarity blur (large radius) — only when clarity is on
-                                if (need_clarity)
-                                    dispatch_blur_passes(gpu, comp_cmd, dp.user.clarity_radius,
-                                                         gpu.toned_texture,
-                                                         gpu.blur_a, gpu.blur_b);
-
-                                // Structure blur (small radius) — only when structure is on
-                                if (need_structure) {
-                                    ensure_structure_textures(gpu);
-                                    dispatch_blur_passes(gpu, comp_cmd, dp.user.structure.radius,
-                                                         gpu.toned_texture,
-                                                         gpu.structure_blur_a, gpu.structure_blur_b);
-                                }
-
-                                SDL_SubmitGPUCommandBuffer(comp_cmd);
-                            }
-                            if (!state.interacting && deferred_compute) {
-                                SDL_SetCursor(SDL_GetDefaultCursor());
-                            }
-                            deferred_compute = false;
-                        }
                         dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
                     } else {
                         dc.clarity_amount = 0.0f;

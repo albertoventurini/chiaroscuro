@@ -701,5 +701,11 @@ if(SDL3_FOUND)
     endif()
     add_test(NAME display_pipeline COMMAND test_display_pipeline)
     set_tests_properties(display_pipeline PROPERTIES LABELS "gpu")
+
+    add_executable(test_compute_dispatch test/test_compute_dispatch.cpp)
+    target_include_directories(test_compute_dispatch PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    add_test(NAME compute_dispatch COMMAND test_compute_dispatch)
 endif()
 
