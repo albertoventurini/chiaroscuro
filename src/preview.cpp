@@ -278,6 +278,7 @@ float show_preview_interactive(const MonoImage& scene,
     bool prev_lut_dirty = true;  // force first dispatch
     bool prev_need_clarity = false;
     bool prev_need_structure = false;
+    bool deferred_compute = false;  // blur recompute deferred during interaction
 
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ViewportRect viewport;
@@ -422,17 +423,39 @@ float show_preview_interactive(const MonoImage& scene,
                     bool need_clarity = dp.user.clarity_enabled && dp.user.clarity != 0.0f;
 
                     // Detect whether compute-affecting params changed.
-                    // Only re-dispatch GPU compute when gain, LUT, radii changed,
-                    // or structure/clarity transitioned from off to on (blur textures
-                    // don't exist yet). Amount/zone slider changes only need uniforms.
-                    bool compute_changed = first_gpu_frame
+                    // "Hard" changes (gain, radius, on/off) always require recompute.
+                    // "Soft" changes (LUT-only) can be deferred while dragging to
+                    // keep parametric/contrast sliders responsive.
+                    bool hard_compute_changed = first_gpu_frame
                         || dc.gain != prev_compute_gain
-                        || prev_lut_dirty
                         || (need_clarity && (!prev_need_clarity || dp.user.clarity_radius != prev_clarity_radius))
                         || (need_structure && (!prev_need_structure || dp.user.structure.radius != prev_structure_radius));
+                    bool compute_changed = hard_compute_changed || prev_lut_dirty || deferred_compute;
 
                     if (need_structure || need_clarity) {
-                        if (compute_changed) {
+                        // During interaction, only re-run the cheap tone pass (LUT-only
+                        // changes) and defer the expensive blur passes until release.
+                        // The detail signal (toned - blur) will be slightly stale but
+                        // parametric/contrast changes remain visible in real time.
+                        bool should_dispatch_full = compute_changed;
+                        if (should_dispatch_full && !hard_compute_changed && state.interacting) {
+                            // Tone-only update: re-run tone pass so toned_tex reflects
+                            // the new LUT, but skip blur passes
+                            SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+                            if (comp_cmd) {
+                                ensure_clarity_textures(gpu);
+                                dispatch_tone_pass(gpu, comp_cmd, dc.gain);
+                                SDL_SubmitGPUCommandBuffer(comp_cmd);
+                            }
+                            deferred_compute = true;
+                            should_dispatch_full = false;
+                        }
+
+                        if (should_dispatch_full) {
+                            if (!state.interacting && deferred_compute) {
+                                SDL_SetCursor(wait_cursor);
+                                SDL_PumpEvents();
+                            }
                             SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
                             if (comp_cmd) {
                                 ensure_clarity_textures(gpu);
@@ -456,6 +479,10 @@ float show_preview_interactive(const MonoImage& scene,
 
                                 SDL_SubmitGPUCommandBuffer(comp_cmd);
                             }
+                            if (!state.interacting && deferred_compute) {
+                                SDL_SetCursor(SDL_GetDefaultCursor());
+                            }
+                            deferred_compute = false;
                         }
                         dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
                     } else {
