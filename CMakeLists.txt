@@ -63,7 +63,9 @@ add_executable(raw-mono
     src/preview_gpu.cpp
     src/preview_widgets.cpp
     src/preview_masks.cpp
-    src/preview_controls_window.cpp
+    src/preview_theme.cpp
+    src/preview_custom_widgets.cpp
+    src/preview_layout.cpp
     src/display_processing.cpp
 )
 
@@ -98,6 +100,7 @@ if(SDL3_FOUND)
     target_include_directories(raw-mono PRIVATE
         ${CMAKE_SOURCE_DIR}/third_party/imgui
         ${CMAKE_SOURCE_DIR}/third_party/imgui/backends
+        ${CMAKE_SOURCE_DIR}/third_party/fonts
     )
 endif()
 

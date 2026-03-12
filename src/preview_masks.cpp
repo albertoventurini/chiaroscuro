@@ -24,6 +24,7 @@ void draw_mask_panel(SharedState& s)
         m.name = buf;
         s.masks.masks.push_back(std::move(m));
         s.masks.selected = static_cast<int>(s.masks.masks.size()) - 1;
+        s.mask_mode = true;
         s.history.push(capture_snapshot(s),
                        s.masks.masks.back().name);
         s.sidecar_save_pending = true;
@@ -49,6 +50,7 @@ void draw_mask_panel(SharedState& s)
                               ImGuiSelectableFlags_None,
                               ImVec2(ImGui::GetContentRegionAvail().x - 25, 0))) {
             s.masks.selected = selected ? -1 : i;
+            if (s.masks.selected >= 0) s.mask_mode = true;
         }
 
         // Delete button
@@ -58,6 +60,7 @@ void draw_mask_panel(SharedState& s)
             else if (s.masks.selected > i) s.masks.selected--;
             std::string deleted_name = s.masks.masks[i].name;
             s.masks.masks.erase(s.masks.masks.begin() + i);
+            if (s.masks.masks.empty()) s.mask_mode = false;
             s.dirty = true;
             s.history.push(capture_snapshot(s), deleted_name);
             s.sidecar_save_pending = true;
@@ -306,6 +309,7 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
                         const MonoImage* scene, bool gpu_chain_active)
 {
     ImDrawList* draw_list = ImGui::GetForegroundDrawList();
+    float vp_ox = s.viewport.x, vp_oy = s.viewport.y;
 
     for (int i = 0; i < static_cast<int>(s.masks.masks.size()); ++i) {
         auto& mask = s.masks.masks[i];
@@ -320,6 +324,7 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
                 float sx0, sy0, sx1, sy1;
                 image_norm_to_screen(view, geo->x0, geo->y0, sx0, sy0);
                 image_norm_to_screen(view, geo->x1, geo->y1, sx1, sy1);
+                sx0 += vp_ox; sy0 += vp_oy; sx1 += vp_ox; sy1 += vp_oy;
 
                 // Gradient direction line
                 draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
@@ -350,6 +355,7 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
             if (auto* geo = std::get_if<RadialGradientParams>(&shape.params)) {
                 float scx, scy;
                 image_norm_to_screen(view, geo->cx, geo->cy, scx, scy);
+                scx += vp_ox; scy += vp_oy;
 
                 float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
                                      + static_cast<float>(view.img_h) * view.img_h);
@@ -368,6 +374,7 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
             if (auto* lum = std::get_if<LuminanceSelectionParams>(&shape.params)) {
                 float scx, scy;
                 image_norm_to_screen(view, lum->sample_x, lum->sample_y, scx, scy);
+                scx += vp_ox; scy += vp_oy;
 
                 float arm = 8.0f;
                 draw_list->AddLine(ImVec2(scx - arm, scy), ImVec2(scx + arm, scy),
@@ -414,6 +421,7 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
                     float sx0, sy0, sx1, sy1;
                     image_norm_to_screen(view, nx0, ny0, sx0, sy0);
                     image_norm_to_screen(view, nx1, ny1, sx1, sy1);
+                    sx0 += vp_ox; sy0 += vp_oy; sx1 += vp_ox; sy1 += vp_oy;
 
                     uint8_t alpha_byte = static_cast<uint8_t>(a * 80);
                     draw_list->AddRectFilled(ImVec2(sx0, sy0), ImVec2(sx1, sy1),

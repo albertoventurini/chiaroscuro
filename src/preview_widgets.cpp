@@ -1,4 +1,5 @@
 #include "preview_state.h"
+#include "preview_custom_widgets.h"
 
 #if HAS_PREVIEW
 
@@ -255,12 +256,10 @@ static CurveCanvasResult draw_curve_canvas(
     return result;
 }
 
-// Draw the visual history panel.
-static void draw_history_panel(SharedState& s)
-{
-    if (!ImGui::CollapsingHeader("History"))
-        return;
+// --- Section drawing functions ---
 
+void draw_history_panel(SharedState& s)
+{
     // Scrollable numbered list
     float line_h = ImGui::GetTextLineHeightWithSpacing();
     float max_h = std::min(line_h * 12.0f, 200.0f);
@@ -287,13 +286,19 @@ static void draw_history_panel(SharedState& s)
         if (is_future) ImGui::PopStyleColor();
     }
 
-    // Auto-scroll to current
-    if (s.history.current >= 0) {
-        float scroll_target = s.history.current * line_h;
-        float scroll_y = ImGui::GetScrollY();
-        float visible_h = ImGui::GetWindowHeight();
-        if (scroll_target < scroll_y || scroll_target > scroll_y + visible_h - line_h)
-            ImGui::SetScrollY(std::max(0.0f, scroll_target - visible_h * 0.5f));
+    // Auto-scroll to current only when it changes (undo/redo/click)
+    {
+        static int prev_current = -1;
+        if (s.history.current != prev_current) {
+            prev_current = s.history.current;
+            if (s.history.current >= 0) {
+                float scroll_target = s.history.current * line_h;
+                float scroll_y = ImGui::GetScrollY();
+                float visible_h = ImGui::GetWindowHeight();
+                if (scroll_target < scroll_y || scroll_target > scroll_y + visible_h - line_h)
+                    ImGui::SetScrollY(std::max(0.0f, scroll_target - visible_h * 0.5f));
+            }
+        }
     }
 
     ImGui::EndChild();
@@ -335,153 +340,129 @@ static void draw_history_panel(SharedState& s)
     }
 }
 
-// Draw the Develop panel contents (sliders, curve canvas, histogram).
-// Works in whichever ImGui context is current.
-void draw_controls(SharedState& s, const MonoImage& scene)
+void draw_histogram_curve_section(SharedState& s)
 {
-    // Reset interaction tracking; draw_mask_panel and sliders below will |= it
-    bool was_interacting = s.interacting;
-    s.interacting = false;
-    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(280, 380), ImVec2(800, 2000));
-    ImGui::SetNextWindowBgAlpha(0.85f);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar;
-    if (s.undocked) {
-        // Fill the entire OS window when undocked
-        ImVec2 vp = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowPos(ImVec2(0, 0));
-        ImGui::SetNextWindowSize(vp);
-        flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
-              |  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse;
-    } else {
-        ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
+    // Rebuild curve LUTs if needed
+    if (s.curve_lut_dirty) {
+        build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.user.base_curve,
+                       s.dp.black_point, s.dp.white_point);
+        std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
+        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.parametric);
+        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
+        s.curve_lut_dirty = false;
     }
 
-    ImGui::Begin("Develop", nullptr, flags);
-    bool any_active = false;
+    // Curve canvas with fixed height
+    float curve_w = ImGui::GetContentRegionAvail().x;
+    float curve_h = 180.0f;
 
-    // Dock/Undock button -- top-right
-    {
-        const char* btn = s.undocked ? "Dock" : "Undock";
-        float btn_w = ImGui::CalcTextSize(btn).x
-                    + ImGui::GetStyle().FramePadding.x * 2.0f;
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - btn_w);
-        if (ImGui::SmallButton(btn)) {
-            if (s.undocked) s.request_dock = true;
-            else            s.request_undock = true;
-        }
+    CurveCanvasResult ccr = draw_curve_canvas(
+        s.dp.user.base_curve, s.curve_lut, CURVE_LUT_SIZE, s.base_lut,
+        s.hist, HIST_BINS, s.zone_highlight_enabled,
+        s.curve_drag, curve_w, curve_h);
+    if (ccr.dirty) s.dirty = true;
+    if (ccr.curve_lut_dirty) s.curve_lut_dirty = true;
+    s.hovered_zone = ccr.hovered_zone;
+
+    // Push history for instantaneous curve point changes
+    if (ccr.point_added || ccr.point_removed) {
+        s.history.push(capture_snapshot(s), "Tone Curve");
+        s.sidecar_save_pending = true;
     }
 
-    // History panel (before mask panel and sliders)
-    draw_history_panel(s);
+    // Track curve drag as active control
+    if (s.curve_drag.dragging_point >= 0)
+        s.last_active_control = "Tone Curve";
+}
 
-    // Mask panel (above sliders)
-    draw_mask_panel(s);
-
-    // Determine if sliders target a mask or global adjustments
-    bool mask_mode = s.masks.selected >= 0
-                  && s.masks.selected < static_cast<int>(s.masks.masks.size());
-    MaskAdjustments* ma = mask_mode
-        ? &s.masks.masks[s.masks.selected].adjustments : nullptr;
-
-    std::string mask_name;
-    if (mask_mode)
-        mask_name = s.masks.masks[s.masks.selected].name;
-
-    if (mask_mode) {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
-                           "Editing: %s", s.masks.masks[s.masks.selected].name.c_str());
-    }
-
-    // Compute slider width: leave room for the longest label
-    float label_w = ImGui::CalcTextSize("Highlights").x
-                  + ImGui::GetStyle().ItemInnerSpacing.x;
-    float slider_w = ImGui::GetContentRegionAvail().x - label_w;
-
-    // Preset selector (global mode only)
-    if (!mask_mode) {
-        // Build label array from all_presets[]
-        static const char* preset_labels[raw_mono::num_presets];
-        static bool labels_init = false;
-        if (!labels_init) {
-            for (int i = 0; i < raw_mono::num_presets; ++i)
-                preset_labels[i] = raw_mono::all_presets[i].name.data();
-            labels_init = true;
-        }
-
-        int preset_idx = 0;
-        for (int i = 0; i < raw_mono::num_presets; ++i) {
-            if (raw_mono::all_presets[i].name == s.current_preset) {
-                preset_idx = i;
-                break;
-            }
-        }
+void draw_filter_section(SharedState& s, float slider_w)
+{
+    if (s.filter_interactive) {
+        int filter_idx = 0;
+        for (int i = 0; i < raw_mono::num_filters; ++i)
+            if (raw_mono::all_filters[i].name == s.dp.user.filter_name)
+                filter_idx = i;
 
         ImGui::SetNextItemWidth(slider_w);
-        if (ImGui::BeginCombo("Preset", preset_labels[preset_idx])) {
-            s.render_dirty = true;  // keep rendering while dropdown is open
-            for (int i = 0; i < raw_mono::num_presets; ++i) {
-                bool selected = (i == preset_idx);
-                if (ImGui::Selectable(preset_labels[i], selected)) {
-                    const auto& p = raw_mono::all_presets[i];
-                    s.current_preset = std::string(p.name);
-                    s.dp.user.base_curve = p.curve;
-                    s.dp.user.parametric = {};  // reset user adjustments
-                    s.dp.user.contrast = 0.0f;
-                    s.dp.user.clarity = p.clarity;
-                    s.dp.user.clarity_enabled = (p.clarity != 0.0f);
-                    s.dp.user.clarity_radius = p.clarity_radius;
-                    s.dp.user.structure = p.structure;
-                    s.dp.black_point = p.black_point;
-                    s.dp.white_point = p.white_point;
+        if (ImGui::BeginCombo("Filter", raw_mono::all_filters[filter_idx].name.data())) {
+            s.render_dirty = true;
+            for (int i = 0; i < raw_mono::num_filters; ++i) {
+                bool selected = (i == filter_idx);
+                if (ImGui::Selectable(raw_mono::all_filters[i].name.data(), selected)) {
+                    s.current_filter = std::string(raw_mono::all_filters[i].name);
+                    s.dp.user.filter_name = s.current_filter;
                     s.dirty = true;
-                    s.curve_lut_dirty = true;
                     s.hist_dirty = true;
-                    s.history.push(capture_snapshot(s), "Preset");
+                    s.history.push(capture_snapshot(s), "Filter");
                     s.sidecar_save_pending = true;
                 }
-                if (selected)
-                    ImGui::SetItemDefaultFocus();
+                if (selected) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
         }
+    } else {
+        ImGui::BeginDisabled();
+        ImGui::SetNextItemWidth(slider_w);
+        ImGui::BeginCombo("Filter", s.current_filter.c_str());
+        ImGui::EndDisabled();
+    }
+}
 
-        // Filter selector (interactive filter switching for gain-map modes)
-        if (s.filter_interactive) {
-            int filter_idx = 0;
-            for (int i = 0; i < raw_mono::num_filters; ++i)
-                if (raw_mono::all_filters[i].name == s.dp.user.filter_name)
-                    filter_idx = i;
+void draw_preset_section(SharedState& s, float slider_w)
+{
+    static const char* preset_labels[raw_mono::num_presets];
+    static bool labels_init = false;
+    if (!labels_init) {
+        for (int i = 0; i < raw_mono::num_presets; ++i)
+            preset_labels[i] = raw_mono::all_presets[i].name.data();
+        labels_init = true;
+    }
 
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::BeginCombo("Filter", raw_mono::all_filters[filter_idx].name.data())) {
-                s.render_dirty = true;
-                for (int i = 0; i < raw_mono::num_filters; ++i) {
-                    bool selected = (i == filter_idx);
-                    if (ImGui::Selectable(raw_mono::all_filters[i].name.data(), selected)) {
-                        s.current_filter = std::string(raw_mono::all_filters[i].name);
-                        s.dp.user.filter_name = s.current_filter;
-                        s.dirty = true;
-                        s.hist_dirty = true;
-                        s.history.push(capture_snapshot(s), "Filter");
-                        s.sidecar_save_pending = true;
-                    }
-                    if (selected) ImGui::SetItemDefaultFocus();
-                }
-                ImGui::EndCombo();
-            }
-        } else {
-            ImGui::BeginDisabled();
-            ImGui::SetNextItemWidth(slider_w);
-            ImGui::BeginCombo("Filter", s.current_filter.c_str());
-            ImGui::EndDisabled();
+    int preset_idx = 0;
+    for (int i = 0; i < raw_mono::num_presets; ++i) {
+        if (raw_mono::all_presets[i].name == s.current_preset) {
+            preset_idx = i;
+            break;
         }
     }
 
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::BeginCombo("Preset", preset_labels[preset_idx])) {
+        s.render_dirty = true;
+        for (int i = 0; i < raw_mono::num_presets; ++i) {
+            bool selected = (i == preset_idx);
+            if (ImGui::Selectable(preset_labels[i], selected)) {
+                const auto& p = raw_mono::all_presets[i];
+                s.current_preset = std::string(p.name);
+                s.dp.user.base_curve = p.curve;
+                s.dp.user.parametric = {};
+                s.dp.user.contrast = 0.0f;
+                s.dp.user.clarity = p.clarity;
+                s.dp.user.clarity_enabled = (p.clarity != 0.0f);
+                s.dp.user.clarity_radius = p.clarity_radius;
+                s.dp.user.structure = p.structure;
+                s.dp.black_point = p.black_point;
+                s.dp.white_point = p.white_point;
+                s.dirty = true;
+                s.curve_lut_dirty = true;
+                s.hist_dirty = true;
+                s.history.push(capture_snapshot(s), "Preset");
+                s.sidecar_save_pending = true;
+            }
+            if (selected)
+                ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+}
+
+void draw_basic_section(SharedState& s, float slider_w, bool mask_mode,
+                        MaskAdjustments* ma, const std::string& mask_name,
+                        bool& any_active)
+{
     // EV slider
     ImGui::SetNextItemWidth(slider_w);
-    if (mask_mode) {
+    if (mask_mode && ma) {
         if (ImGui::SliderFloat("EV", &ma->ev_offset, -2.5f, 2.5f, "%+.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": EV";
@@ -496,7 +477,7 @@ void draw_controls(SharedState& s, const MonoImage& scene)
 
     // Contrast slider
     ImGui::SetNextItemWidth(slider_w);
-    if (mask_mode) {
+    if (mask_mode && ma) {
         if (ImGui::SliderFloat("Contrast", &ma->contrast, -1.0f, 1.0f, "%+.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Contrast";
@@ -508,7 +489,37 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         if (ImGui::IsItemActive()) s.last_active_control = "Contrast";
     }
     any_active |= ImGui::IsItemActive();
+}
 
+void draw_tone_section(SharedState& s, float slider_w, bool mask_mode,
+                       MaskAdjustments* ma, const std::string& mask_name,
+                       bool& any_active)
+{
+    ImGui::Checkbox("Tone tooltip", &s.show_tone_tooltip);
+
+    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+        ImGui::SetNextItemWidth(slider_w);
+        if (mask_mode && ma) {
+            if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                    &ma->parametric[r], -0.05f, 0.05f, "%+.4f"))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
+        } else {
+            if (ImGui::SliderFloat(raw_mono::region_labels[r],
+                    &s.dp.user.parametric[r], -0.05f, 0.05f, "%+.4f")) {
+                s.dirty = true;
+                s.curve_lut_dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = "Parametric";
+        }
+        any_active |= ImGui::IsItemActive();
+    }
+}
+
+void draw_effects_section(SharedState& s, float slider_w, bool mask_mode,
+                          MaskAdjustments* ma, const std::string& mask_name,
+                          bool& any_active)
+{
     // Clarity: checkbox + slider (global only)
     if (!mask_mode) {
         if (ImGui::Checkbox("Clarity", &s.dp.user.clarity_enabled)) {
@@ -528,59 +539,36 @@ void draw_controls(SharedState& s, const MonoImage& scene)
 
     // Structure section
     {
-        StructureParams* sp = mask_mode ? &ma->structure : &s.dp.user.structure;
-        if (ImGui::CollapsingHeader("Structure")) {
+        StructureParams* sp = (mask_mode && ma) ? &ma->structure : &s.dp.user.structure;
+        ImGui::SetNextItemWidth(slider_w);
+        if (ImGui::SliderFloat("Amount##struct", &sp->global, -1.0f, 1.0f, "%+.2f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
+        any_active |= ImGui::IsItemActive();
+
+        static const char* structure_zone_labels[] = { "Shadows##s", "Darks##s", "Lights##s", "Highlights##s" };
+        for (int z = 0; z < 4; ++z) {
             ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Amount##struct", &sp->global, -1.0f, 1.0f, "%+.2f"))
+            if (ImGui::SliderFloat(structure_zone_labels[z], &(*sp)[z], -1.0f, 1.0f, "%+.2f"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
             any_active |= ImGui::IsItemActive();
+        }
 
-            static const char* zone_labels[] = { "Shadows##s", "Darks##s", "Lights##s", "Highlights##s" };
-            for (int z = 0; z < 4; ++z) {
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat(zone_labels[z], &(*sp)[z], -1.0f, 1.0f, "%+.2f"))
-                    s.dirty = true;
-                if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
-                any_active |= ImGui::IsItemActive();
-            }
-
-            if (!mask_mode) {
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Radius##struct", &sp->radius, 5.0f, 20.0f, "%.1f px"))
-                    s.dirty = true;
-                if (ImGui::IsItemActive()) s.last_active_control = "Structure";
-                any_active |= ImGui::IsItemActive();
-            }
+        if (!mask_mode) {
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Radius##struct", &sp->radius, 5.0f, 20.0f, "%.1f px"))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = "Structure";
+            any_active |= ImGui::IsItemActive();
         }
     }
+}
 
-    ImGui::Separator();
-
-    // Parametric region sliders
-    ImGui::Text("Parametric");
-    ImGui::SameLine();
-    ImGui::Checkbox("Tone tooltip", &s.show_tone_tooltip);
-    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
-        ImGui::SetNextItemWidth(slider_w);
-        if (mask_mode) {
-            if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &ma->parametric[r], -0.05f, 0.05f, "%+.4f"))
-                s.dirty = true;
-            if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
-        } else {
-            if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &s.dp.user.parametric[r], -0.05f, 0.05f, "%+.4f")) {
-                s.dirty = true;
-                s.curve_lut_dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = "Parametric";
-        }
-        any_active |= ImGui::IsItemActive();
-    }
-
+void draw_reset_button(SharedState& s, bool mask_mode, MaskAdjustments* ma)
+{
     if (ImGui::Button("Reset")) {
-        if (mask_mode) {
+        if (mask_mode && ma) {
             *ma = MaskAdjustments{};
         } else {
             s.dp.user.base_curve = s.original_curve;
@@ -594,59 +582,6 @@ void draw_controls(SharedState& s, const MonoImage& scene)
         s.history.push(capture_snapshot(s), "Reset");
         s.sidecar_save_pending = true;
     }
-
-    ImGui::Separator();
-    ImGui::Checkbox("Highlight zones", &s.zone_highlight_enabled);
-
-    // Rebuild curve LUTs if needed
-    if (s.curve_lut_dirty) {
-        build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.user.base_curve,
-                       s.dp.black_point, s.dp.white_point);
-        std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
-        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.parametric);
-        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
-        s.curve_lut_dirty = false;
-    }
-
-    // Dynamic curve canvas -- fills remaining space
-    ImVec2 avail = ImGui::GetContentRegionAvail();
-    float curve_w = std::max(avail.x, 150.0f);
-    float curve_h = std::max(avail.y - 4.0f, 150.0f);
-
-    CurveCanvasResult ccr = draw_curve_canvas(
-        s.dp.user.base_curve, s.curve_lut, CURVE_LUT_SIZE, s.base_lut,
-        s.hist, HIST_BINS, s.zone_highlight_enabled,
-        s.curve_drag, curve_w, curve_h);
-    if (ccr.dirty) s.dirty = true;
-    if (ccr.curve_lut_dirty) s.curve_lut_dirty = true;
-    s.hovered_zone = ccr.hovered_zone;
-
-    // Push history for instantaneous curve point changes
-    if (ccr.point_added || ccr.point_removed) {
-        s.history.push(capture_snapshot(s), "Tone Curve");
-        s.sidecar_save_pending = true;
-    }
-
-    // Track curve drag as active control
-    if (s.curve_drag.dragging_point >= 0)
-        s.last_active_control = "Tone Curve";
-
-    // Track interaction state for preview downscaling
-    // (was_interacting saved and s.interacting reset at top of draw_controls;
-    //  draw_mask_panel may have already |='d it for mask slider activity)
-    s.interacting |= any_active || s.curve_drag.dragging_point >= 0
-                  || s.gradient_dragging;
-
-    // Push history on interaction end (slider release, curve drag end)
-    if (was_interacting && !s.interacting) {
-        s.dirty = true;
-        s.hist_dirty = true;
-        if (!s.last_active_control.empty())
-            s.history.push(capture_snapshot(s), s.last_active_control);
-        s.sidecar_save_pending = true;
-    }
-
-    ImGui::End();
 }
 
 } // namespace raw_mono

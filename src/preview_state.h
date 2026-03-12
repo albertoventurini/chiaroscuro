@@ -103,7 +103,12 @@ struct CurveCanvasResult {
     bool point_removed = false;
 };
 
-// Shared state for dockable controls.
+// Viewport rect for layout-aware rendering.
+struct ViewportRect {
+    float x = 0, y = 0, w = 0, h = 0;
+};
+
+// Shared state for controls.
 struct SharedState {
     DisplayParams& dp;
     bool dirty = true;
@@ -148,16 +153,20 @@ struct SharedState {
     const Options* sidecar_opts = nullptr;  // pipeline options for saving
     bool sidecar_save_pending = false;
 
-    // Undocking
-    bool undocked = false;
-    bool request_undock = true;
-    bool request_dock = false;
-};
+    // Layout state
+    bool mask_mode = false;
+    bool history_panel_open = false;
+    float right_panel_width = 300.0f;
+    float left_panel_width = 220.0f;
 
-// Controls window state.
-struct ControlsWindow {
-    SDL_Window* window = nullptr;
-    ImGuiContext* ctx = nullptr;
+    // Viewport rect for overlay offset
+    ViewportRect viewport;
+
+    // Toolbar zoom actions (consumed by main loop)
+    bool toolbar_fit_zoom = false;
+    bool toolbar_100_zoom = false;
+    bool toolbar_zoom_in = false;
+    bool toolbar_zoom_out = false;
 };
 
 // --- Inline helper functions ---
@@ -256,9 +265,6 @@ inline int value_to_region(float x)
 
 // --- Function declarations (implemented in separate .cpp files) ---
 
-// Draw the Develop panel contents (sliders, curve canvas, histogram).
-void draw_controls(SharedState& s, const MonoImage& scene);
-
 // Draw the mask panel (mask list, shape controls, create/delete).
 void draw_mask_panel(SharedState& s);
 
@@ -268,9 +274,14 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
                         const MonoImage* scene = nullptr,
                         bool gpu_chain_active = false);
 
-// Controls window lifecycle.
-bool create_controls_window(ControlsWindow& cw, SDL_GPUDevice* device,
-                            SDL_Window* main_window);
-void destroy_controls_window(ControlsWindow& cw, SDL_GPUDevice* device);
+// Section drawing functions (extracted from draw_controls, called by layout).
+void draw_histogram_curve_section(SharedState& s);
+void draw_filter_section(SharedState& s, float slider_w);
+void draw_preset_section(SharedState& s, float slider_w);
+void draw_basic_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_tone_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_effects_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_reset_button(SharedState& s, bool mask_mode, MaskAdjustments* ma);
+void draw_history_panel(SharedState& s);
 
 } // namespace raw_mono

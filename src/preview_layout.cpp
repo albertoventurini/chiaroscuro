@@ -1,0 +1,245 @@
+#include "preview_layout.h"
+
+#if HAS_PREVIEW
+
+#include "preview_state.h"
+#include "preview_custom_widgets.h"
+#include "raw_mono/presets.h"
+#include "raw_mono/filters.h"
+
+#include "imgui.h"
+#include "../third_party/fonts/IconsFontAwesome6.h"
+
+#include <cstdio>
+#include <cstring>
+
+namespace raw_mono {
+
+// Forward declarations for section drawing functions (in preview_widgets.cpp)
+void draw_histogram_curve_section(SharedState& s);
+void draw_filter_section(SharedState& s, float slider_w);
+void draw_preset_section(SharedState& s, float slider_w);
+void draw_basic_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_tone_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_effects_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_reset_button(SharedState& s, bool mask_mode, MaskAdjustments* ma);
+void draw_history_panel(SharedState& s);
+
+ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    float win_w = io.DisplaySize.x;
+    float win_h = io.DisplaySize.y;
+
+    // Layout constants
+    float toolbar_h = 36.0f;
+    float right_panel_w = s.right_panel_width;
+    float left_panel_w = s.history_panel_open ? s.left_panel_width : 24.0f;
+
+    // --- Top Toolbar ---
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(win_w, toolbar_h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 6));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
+    ImGui::Begin("##toolbar", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+                 | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
+                 | ImGuiWindowFlags_NoScrollWithMouse
+                 | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+    // Zoom controls
+    if (ImGui::Button("Fit")) {
+        s.toolbar_fit_zoom = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fit to window (F)");
+    ImGui::SameLine();
+    if (ImGui::Button("100%%")) {
+        s.toolbar_100_zoom = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("100%% zoom (1)");
+    ImGui::SameLine();
+    if (ImGui::Button("+")) {
+        s.toolbar_zoom_in = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("-")) {
+        s.toolbar_zoom_out = true;
+    }
+
+    // Right-aligned: mask mode + history toggles
+    float right_x = win_w - 80.0f;
+    ImGui::SameLine(right_x);
+
+    // Mask mode toggle
+    if (s.mask_mode) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.29f, 0.56f, 0.85f, 0.7f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.65f, 0.95f, 0.8f));
+    }
+    if (ImGui::Button(ICON_FA_MASKS_THEATER "##mask_toggle")) {
+        s.mask_mode = !s.mask_mode;
+    }
+    if (s.mask_mode) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mask mode (M)");
+
+    ImGui::SameLine();
+
+    // History toggle
+    if (s.history_panel_open) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.29f, 0.56f, 0.85f, 0.7f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.65f, 0.95f, 0.8f));
+    }
+    if (ImGui::Button(ICON_FA_CLOCK_ROTATE_LEFT "##history_toggle")) {
+        s.history_panel_open = !s.history_panel_open;
+    }
+    if (s.history_panel_open) ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("History panel (H)");
+
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    // --- Left Panel (History) ---
+    float left_start = 0.0f;
+    float content_y = toolbar_h;
+    float content_h = win_h - toolbar_h;
+
+    if (s.history_panel_open) {
+        ImGui::SetNextWindowPos(ImVec2(0, content_y));
+        ImGui::SetNextWindowSize(ImVec2(left_panel_w, content_h));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.13f, 0.13f, 0.13f, 1.0f));
+        ImGui::Begin("##history_panel", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+                     | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
+                     | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+        ImGui::Text(ICON_FA_CLOCK_ROTATE_LEFT " History");
+        ImGui::Separator();
+        draw_history_panel(s);
+
+        ImGui::End();
+        ImGui::PopStyleColor();
+        left_start = left_panel_w;
+    } else {
+        // Collapsed: thin strip with icon
+        ImGui::SetNextWindowPos(ImVec2(0, content_y));
+        ImGui::SetNextWindowSize(ImVec2(24.0f, content_h));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.11f, 0.11f, 0.11f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2, 8));
+        ImGui::Begin("##history_collapsed", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+                     | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
+                     | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+        if (ImGui::Button(ICON_FA_CLOCK_ROTATE_LEFT "##expand_history")) {
+            s.history_panel_open = true;
+        }
+
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+        left_start = 24.0f;
+    }
+
+    // --- Right Panel (Controls) ---
+    float right_start = win_w - right_panel_w;
+    ImGui::SetNextWindowPos(ImVec2(right_start, content_y));
+    ImGui::SetNextWindowSize(ImVec2(right_panel_w, content_h));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.13f, 0.13f, 0.13f, 1.0f));
+    ImGui::Begin("##controls_panel", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+                 | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
+                 | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+    // Interaction tracking
+    bool was_interacting = s.interacting;
+    s.interacting = false;
+    bool any_active = false;
+
+    // Determine mask editing mode
+    bool mask_mode = s.mask_mode && s.masks.selected >= 0
+                  && s.masks.selected < static_cast<int>(s.masks.masks.size());
+    MaskAdjustments* ma = mask_mode
+        ? &s.masks.masks[s.masks.selected].adjustments : nullptr;
+    std::string mask_name;
+    if (mask_mode)
+        mask_name = s.masks.masks[s.masks.selected].name;
+
+    // Compute slider width
+    float label_w = 80.0f;
+    float slider_w = ImGui::GetContentRegionAvail().x - label_w;
+
+    // Always show histogram/curve at top
+    draw_histogram_curve_section(s);
+
+    if (s.mask_mode) {
+        // Mask mode: mask list + selected mask adjustments
+        ImGui::Separator();
+        draw_mask_panel(s);
+
+        if (mask_mode) {
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
+                               "Editing: %s", mask_name.c_str());
+        }
+
+        if (StyledSection("Basic")) {
+            draw_basic_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+        }
+        if (StyledSection("Tone")) {
+            draw_tone_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+        }
+        if (StyledSection("Effects")) {
+            draw_effects_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+        }
+        draw_reset_button(s, mask_mode, ma);
+    } else {
+        // Global mode: full controls
+        if (StyledSection("Color Filters")) {
+            draw_filter_section(s, slider_w);
+        }
+        if (StyledSection("Presets")) {
+            draw_preset_section(s, slider_w);
+        }
+        if (StyledSection("Basic")) {
+            draw_basic_section(s, slider_w, false, nullptr, "", any_active);
+        }
+        if (StyledSection("Tone")) {
+            draw_tone_section(s, slider_w, false, nullptr, "", any_active);
+        }
+        if (StyledSection("Effects")) {
+            draw_effects_section(s, slider_w, false, nullptr, "", any_active);
+        }
+        draw_reset_button(s, false, nullptr);
+    }
+
+    // Highlight zones checkbox
+    ImGui::Separator();
+    ImGui::Checkbox("Highlight zones", &s.zone_highlight_enabled);
+
+    // Interaction tracking: push history on release
+    s.interacting |= any_active || s.curve_drag.dragging_point >= 0
+                  || s.gradient_dragging;
+
+    if (was_interacting && !s.interacting) {
+        s.dirty = true;
+        s.hist_dirty = true;
+        if (!s.last_active_control.empty())
+            s.history.push(capture_snapshot(s), s.last_active_control);
+        s.sidecar_save_pending = true;
+    }
+
+    ImGui::End();
+    ImGui::PopStyleColor();
+
+    // --- Compute viewport rect ---
+    ViewportRect vp;
+    vp.x = left_start;
+    vp.y = content_y;
+    vp.w = right_start - left_start;
+    vp.h = content_h;
+
+    return vp;
+}
+
+} // namespace raw_mono
+
+#endif // HAS_PREVIEW
