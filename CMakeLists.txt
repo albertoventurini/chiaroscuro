@@ -66,6 +66,7 @@ add_executable(raw-mono
     src/preview_theme.cpp
     src/preview_custom_widgets.cpp
     src/preview_layout.cpp
+    src/preview_crop.cpp
     src/display_processing.cpp
 )
 
@@ -665,6 +666,39 @@ endif()
 
 add_test(NAME filter_ui COMMAND test_filter_ui)
 
+add_executable(test_crop
+    test/test_crop.cpp
+    src/edit_history.cpp
+    src/sidecar.cpp
+    src/mask.cpp
+    src/display_processing.cpp
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
+    src/jpeg_pipeline.cpp
+    src/auto_exposure.cpp
+    src/demosaic_common.cpp
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/pipeline.cpp
+    src/raw_import.cpp
+)
+
+target_include_directories(test_crop PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_crop PRIVATE
+    PkgConfig::LIBJPEG
+    PkgConfig::LIBRAW
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_crop PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME crop COMMAND test_crop)
+
 if(SDL3_FOUND)
     add_executable(test_gpu_alpha_upload
         test/test_gpu_alpha_upload.cpp
@@ -707,5 +741,27 @@ if(SDL3_FOUND)
         ${CMAKE_SOURCE_DIR}/src
     )
     add_test(NAME compute_dispatch COMMAND test_compute_dispatch)
+
+    add_executable(test_crop_viewport
+        test/test_crop_viewport.cpp
+        src/preview_gpu.cpp
+        src/display_processing.cpp
+        src/jpeg_pipeline.cpp
+        src/gaussian_blur.cpp
+        src/auto_exposure.cpp
+    )
+    target_include_directories(test_crop_viewport PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_compile_definitions(test_crop_viewport PRIVATE HAS_PREVIEW=1)
+    target_link_libraries(test_crop_viewport PRIVATE
+        PkgConfig::SDL3
+        PkgConfig::LIBJPEG
+    )
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(test_crop_viewport PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    add_test(NAME crop_viewport COMMAND test_crop_viewport)
 endif()
 

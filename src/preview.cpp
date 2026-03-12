@@ -18,6 +18,7 @@
 #include "preview_state.h"
 #include "preview_gpu.h"
 #include "preview_layout.h"
+#include "preview_crop.h"
 #include "preview_theme.h"
 #include "compute_dispatch.h"
 
@@ -128,6 +129,33 @@ static void apply_guided_gain_map_fast(MonoImage& mono,
             size_t idx = static_cast<size_t>(y) * W + x;
             mono.data[idx] = std::clamp(mono.data[idx] * gain, 0.0f, wl);
         }
+    }
+}
+
+// Compute crop dimensions and center in display space (orientation-aware).
+static void crop_display_dims(const ViewState& v, const CropRect& c,
+                              float& dw, float& dh, float& dcx, float& dcy)
+{
+    float tex_cx = (c.left + c.right) * 0.5f * v.img_w;
+    float tex_cy = (c.top + c.bottom) * 0.5f * v.img_h;
+    switch (v.orientation) {
+    default:
+    case 1:
+        dcx = tex_cx; dcy = tex_cy;
+        dw = c.width() * v.img_w; dh = c.height() * v.img_h;
+        break;
+    case 3:
+        dcx = v.img_w - tex_cx; dcy = v.img_h - tex_cy;
+        dw = c.width() * v.img_w; dh = c.height() * v.img_h;
+        break;
+    case 6:
+        dcx = v.img_h - tex_cy; dcy = tex_cx;
+        dw = c.height() * v.img_h; dh = c.width() * v.img_w;
+        break;
+    case 8:
+        dcx = tex_cy; dcy = v.img_w - tex_cx;
+        dw = c.height() * v.img_h; dh = c.width() * v.img_w;
+        break;
     }
 }
 
@@ -247,6 +275,18 @@ float show_preview_interactive(const MonoImage& scene,
         state.history = std::move(*initial_history);
         if (state.history.current >= 0)
             restore_snapshot(state, state.history.entries[state.history.current].snapshot);
+        // If restored state has an active crop, fit view to crop
+        if (!dp.user.crop.is_full()) {
+            float crop_dw, crop_dh, dcx, dcy;
+            crop_display_dims(view, dp.user.crop, crop_dw, crop_dh, dcx, dcy);
+            view.fit_zoom = std::min(static_cast<float>(view.win_w) / crop_dw,
+                                     static_cast<float>(view.win_h) / crop_dh);
+            view.zoom = view.fit_zoom;
+            view.pan_x = dcx;
+            view.pan_y = dcy;
+            // Don't clamp_pan — crop center is always valid, and clamping
+            // against full-image bounds would shift the crop off-center.
+        }
     } else {
         state.history.push(capture_snapshot(state), "Initial");
     }
@@ -289,6 +329,7 @@ float show_preview_interactive(const MonoImage& scene,
     bool running = true;
     bool panning = false;
     bool needs_render = true;   // first frame always renders
+    bool prev_crop_mode = false;
 
     while (running) {
         uint64_t frame_start = SDL_GetTicks();
@@ -620,8 +661,14 @@ float show_preview_interactive(const MonoImage& scene,
                     }
                     else if (ev.key.key == SDLK_H)
                         state.history_panel_open = !state.history_panel_open;
-                    else if (ev.key.key == SDLK_M)
+                    else if (ev.key.key == SDLK_M) {
                         state.mask_mode = !state.mask_mode;
+                        if (state.mask_mode) state.crop_mode = false;
+                    }
+                    else if (ev.key.key == SDLK_C) {
+                        state.crop_mode = !state.crop_mode;
+                        if (state.crop_mode) state.mask_mode = false;
+                    }
                 }
                 break;
 
@@ -660,7 +707,36 @@ float show_preview_interactive(const MonoImage& scene,
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 needs_render = true;
-                if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT) {
+                if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
+                    && state.crop_mode) {
+                    float btn_x = ev.button.x;
+                    float btn_y = ev.button.y;
+                    int handle = hit_test_crop_handle(state, view, btn_x, btn_y);
+                    if (handle >= 0) {
+                        state.crop_drag_edge = handle;
+                        state.crop_drag_interior = false;
+                        state.crop_drag_start = state.dp.user.crop;
+                        // Store start normalised position
+                        float rel_x = btn_x - viewport.x;
+                        float rel_y = btn_y - viewport.y;
+                        int col, row;
+                        screen_to_image_pixel(view, rel_x, rel_y, col, row);
+                        state.crop_drag_start_mx = static_cast<float>(col) / view.img_w;
+                        state.crop_drag_start_my = static_cast<float>(row) / view.img_h;
+                    } else if (point_inside_crop(state, view, btn_x, btn_y)) {
+                        state.crop_drag_interior = true;
+                        state.crop_drag_edge = -1;
+                        state.crop_drag_start = state.dp.user.crop;
+                        float rel_x = btn_x - viewport.x;
+                        float rel_y = btn_y - viewport.y;
+                        int col, row;
+                        screen_to_image_pixel(view, rel_x, rel_y, col, row);
+                        state.crop_drag_start_mx = static_cast<float>(col) / view.img_w;
+                        state.crop_drag_start_my = static_cast<float>(row) / view.img_h;
+                    } else {
+                        panning = true;
+                    }
+                } else if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT) {
                     // Gradient drag: right-click or Alt+click to define gradient
                     bool alt_held = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
                     if (alt_held && state.masks.selected >= 0) {
@@ -707,6 +783,12 @@ float show_preview_interactive(const MonoImage& scene,
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 needs_render = true;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (state.crop_drag_edge >= 0 || state.crop_drag_interior) {
+                        state.crop_drag_edge = -1;
+                        state.crop_drag_interior = false;
+                        state.history.push(capture_snapshot(state), "Crop");
+                        state.sidecar_save_pending = true;
+                    }
                     if (state.gradient_dragging) {
                         state.gradient_dragging = false;
                         state.gradient_drag_shape = -1;
@@ -726,7 +808,10 @@ float show_preview_interactive(const MonoImage& scene,
                     prev_mx = imx;
                     prev_my = imy;
                 }
-                if (state.gradient_dragging && state.masks.selected >= 0
+                if ((state.crop_drag_edge >= 0 || state.crop_drag_interior)
+                    && !io.WantCaptureMouse) {
+                    apply_crop_drag(state, view, ev.motion.x, ev.motion.y);
+                } else if (state.gradient_dragging && state.masks.selected >= 0
                     && !io.WantCaptureMouse) {
                     auto& mask = state.masks.masks[state.masks.selected];
                     int si = state.gradient_drag_shape;
@@ -824,16 +909,79 @@ float show_preview_interactive(const MonoImage& scene,
             int new_vw = static_cast<int>(viewport.w);
             int new_vh = static_cast<int>(viewport.h);
             if (new_vw != view.win_w || new_vh != view.win_h) {
+                // If user was at fit_zoom, stay at fit after resize
+                bool was_at_fit = (std::fabs(view.zoom - view.fit_zoom) < 0.001f);
                 view.win_w = new_vw;
                 view.win_h = new_vh;
                 view.compute_fit();
-                view.zoom = std::max(view.zoom, view.fit_zoom);
-                view.clamp_pan();
+                // When viewing a crop, always re-fit to the crop on resize
+                if (!state.crop_mode && !dp.user.crop.is_full()) {
+                    float crop_dw, crop_dh, dcx, dcy;
+                    crop_display_dims(view, dp.user.crop, crop_dw, crop_dh, dcx, dcy);
+                    view.fit_zoom = std::min(static_cast<float>(view.win_w) / crop_dw,
+                                             static_cast<float>(view.win_h) / crop_dh);
+                    view.zoom = view.fit_zoom;
+                    view.pan_x = dcx;
+                    view.pan_y = dcy;
+                } else if (was_at_fit) {
+                    view.zoom = view.fit_zoom;
+                    view.pan_x = view.display_w() * 0.5f;
+                    view.pan_y = view.display_h() * 0.5f;
+                } else {
+                    view.zoom = std::max(view.zoom, view.fit_zoom);
+                    view.clamp_pan();
+                }
+            }
+        }
+
+        // Crop mode transition: reset view
+        if (state.crop_mode != prev_crop_mode) {
+            prev_crop_mode = state.crop_mode;
+            if (!state.crop_mode && !dp.user.crop.is_full()) {
+                // Exiting crop mode: fit viewport to the crop region.
+                float disp_cx, disp_cy, crop_dw, crop_dh;
+                crop_display_dims(view, dp.user.crop, crop_dw, crop_dh, disp_cx, disp_cy);
+                view.fit_zoom = std::min(static_cast<float>(view.win_w) / crop_dw,
+                                         static_cast<float>(view.win_h) / crop_dh);
+                view.zoom = view.fit_zoom;
+                view.pan_x = disp_cx;
+                view.pan_y = disp_cy;
+                // Don't clamp_pan — crop center is always valid, and clamping
+                // against full-image bounds shifts the crop off-center.
+            } else {
+                // Entering crop mode: show full image
+                view.reset();
             }
         }
 
         // Draw mask overlays (guide lines, alpha tint — GPU handles overlay when active)
         draw_mask_overlays(state, view, &filtered_scene, gpu_chain_active);
+
+        // Draw crop overlay when in crop mode
+        if (state.crop_mode)
+            draw_crop_overlay(state, view);
+
+        // Draw letterbox (black bars) when viewing cropped image
+        if (!state.crop_mode && !dp.user.crop.is_full()) {
+            auto& c = dp.user.crop;
+            // Screen positions of two opposite crop corners
+            float sx0, sy0, sx1, sy1;
+            image_norm_to_screen(view, c.left, c.top, sx0, sy0);
+            image_norm_to_screen(view, c.right, c.bottom, sx1, sy1);
+            // Handle rotations: take min/max for screen-space bounds
+            float sl = std::min(sx0, sx1) + viewport.x;
+            float st = std::min(sy0, sy1) + viewport.y;
+            float sr = std::max(sx0, sx1) + viewport.x;
+            float sb = std::max(sy0, sy1) + viewport.y;
+            float vx0 = viewport.x, vy0 = viewport.y;
+            float vx1 = viewport.x + viewport.w, vy1 = viewport.y + viewport.h;
+            ImDrawList* dl = ImGui::GetForegroundDrawList();
+            ImU32 black = IM_COL32(0, 0, 0, 255);
+            if (st > vy0) dl->AddRectFilled({vx0, vy0}, {vx1, st}, black);
+            if (sb < vy1) dl->AddRectFilled({vx0, sb}, {vx1, vy1}, black);
+            if (sl > vx0) dl->AddRectFilled({vx0, std::max(vy0, st)}, {sl, std::min(vy1, sb)}, black);
+            if (sr < vx1) dl->AddRectFilled({sr, std::max(vy0, st)}, {vx1, std::min(vy1, sb)}, black);
+        }
 
         // Cursor readout tooltip (always in main window)
         if (state.show_tone_tooltip && !io.WantCaptureMouse) {

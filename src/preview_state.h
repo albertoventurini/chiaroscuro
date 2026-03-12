@@ -153,6 +153,12 @@ struct SharedState {
     const Options* sidecar_opts = nullptr;  // pipeline options for saving
     bool sidecar_save_pending = false;
 
+    // Crop mode
+    bool crop_mode = false;
+    int crop_drag_edge = -1;        // -1=none, 0-3=edges (L/T/R/B), 4-7=corners (TL/TR/BR/BL)
+    bool crop_drag_interior = false;
+    float crop_drag_start_mx = 0, crop_drag_start_my = 0;
+    CropRect crop_drag_start;
     // Layout state
     bool mask_mode = false;
     bool history_panel_open = false;

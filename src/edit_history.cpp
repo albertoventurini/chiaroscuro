@@ -53,6 +53,11 @@ static bool operator==(const ParametricAdjust& a, const ParametricAdjust& b) {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
 }
 
+static bool operator==(const CropRect& a, const CropRect& b) {
+    return a.left == b.left && a.top == b.top
+        && a.right == b.right && a.bottom == b.bottom;
+}
+
 static bool operator==(const UserParams& a, const UserParams& b) {
     return a.ev == b.ev
         && a.base_curve == b.base_curve
@@ -62,7 +67,9 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.clarity_enabled == b.clarity_enabled
         && a.clarity_radius == b.clarity_radius
         && a.structure == b.structure
-        && a.filter_name == b.filter_name;
+        && a.filter_name == b.filter_name
+        && a.crop == b.crop
+        && a.crop_aspect == b.crop_aspect;
 }
 
 bool EditSnapshot::operator==(const EditSnapshot& o) const {

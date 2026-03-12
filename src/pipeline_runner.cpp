@@ -66,6 +66,8 @@ static void write_jpeg_with_masks(raw_mono::MonoImage& mono,
     } else {
         raw_mono::apply_display_chain(mono, dp);
     }
+    if (!dp.user.crop.is_full())
+        mono = raw_mono::crop_image(mono, dp.user.crop);
     raw_mono::write_jpeg(out_path, mono, jpeg_quality);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
@@ -93,6 +95,7 @@ static void write_jpeg_from_sidecar(raw_mono::MonoImage& mono,
         }
         dp.user.base_curve = snap.params.base_curve;
         dp.user.parametric = snap.params.parametric;
+        dp.user.crop = snap.params.crop;
         // Rebuild masks from sidecar snapshot
         for (auto& ms : snap.masks) {
             raw_mono::Mask m;
@@ -255,6 +258,8 @@ int run_pipeline(Options opts)
                     write_jpeg_with_masks(mono, dp, masks, out_path.c_str(),
                                           opts.input_path, opts.jpeg_quality);
                 } else {
+                    if (!dp.user.crop.is_full())
+                        mono = raw_mono::crop_image(mono, dp.user.crop);
                     raw_mono::write_dng(out_path.c_str(), mono, img,
                                         opts.clip, opts.output_bits,
                                         baseline_exp + ev_offset);
@@ -270,6 +275,12 @@ int run_pipeline(Options opts)
                     write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
                                             opts.input_path, &sidecar);
                 } else {
+                    // Apply crop from sidecar if loaded
+                    if (sidecar.loaded && sidecar.history.current >= 0) {
+                        auto& snap = sidecar.history.entries[sidecar.history.current].snapshot;
+                        if (!snap.params.crop.is_full())
+                            mono = raw_mono::crop_image(mono, snap.params.crop);
+                    }
                     raw_mono::write_dng(out_path.c_str(), mono, img,
                                         opts.clip, opts.output_bits, baseline_exp);
                     raw_mono::copy_exif(opts.input_path, out_path.c_str());
@@ -833,6 +844,8 @@ int run_pipeline(Options opts)
                 write_jpeg_with_masks(mono, disp_params, masks, out_path.c_str(),
                                       opts.input_path, opts.jpeg_quality);
             } else {
+                if (!disp_params.user.crop.is_full())
+                    mono = raw_mono::crop_image(mono, disp_params.user.crop);
                 raw_mono::write_dng(out_path.c_str(), mono, img,
                                     opts.clip, opts.output_bits,
                                     baseline_exp + ev_offset);
@@ -848,6 +861,12 @@ int run_pipeline(Options opts)
                 write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
                                         opts.input_path, &sidecar);
             } else {
+                // Apply crop from sidecar if loaded
+                if (sidecar.loaded && sidecar.history.current >= 0) {
+                    auto& snap = sidecar.history.entries[sidecar.history.current].snapshot;
+                    if (!snap.params.crop.is_full())
+                        mono = raw_mono::crop_image(mono, snap.params.crop);
+                }
                 raw_mono::write_dng(out_path.c_str(), mono, img,
                                     opts.clip, opts.output_bits, baseline_exp);
                 raw_mono::copy_exif(opts.input_path, out_path.c_str());

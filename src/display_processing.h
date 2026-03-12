@@ -9,6 +9,13 @@ struct Options;  // forward-declare
 
 namespace raw_mono {
 
+struct CropRect {
+    float left = 0.0f, top = 0.0f, right = 1.0f, bottom = 1.0f; // normalised [0,1]
+    bool is_full() const { return left <= 0.0f && top <= 0.0f && right >= 1.0f && bottom >= 1.0f; }
+    float width() const { return right - left; }
+    float height() const { return bottom - top; }
+};
+
 struct UserParams {
     float ev              = 0.0f;
     ToneCurve base_curve  = preset_flat.curve;
@@ -19,6 +26,8 @@ struct UserParams {
     float clarity_radius  = 60.0f;
     StructureParams structure;
     std::string filter_name = "neutral";
+    CropRect crop;
+    int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9
 };
 
 struct DisplayParams {
@@ -35,5 +44,8 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
 // Apply full display chain to a working copy.
 // Total gain = base_gain * 2^user.ev.
 void apply_display_chain(MonoImage& working, const DisplayParams& dp);
+
+// Crop a MonoImage to the region specified by a normalised CropRect.
+MonoImage crop_image(const MonoImage& src, const CropRect& crop);
 
 } // namespace raw_mono

@@ -3,6 +3,7 @@
 #if HAS_PREVIEW
 
 #include "preview_state.h"
+#include "preview_crop.h"
 #include "preview_custom_widgets.h"
 #include "raw_mono/presets.h"
 #include "raw_mono/filters.h"
@@ -14,6 +15,8 @@
 #include <cstring>
 
 namespace raw_mono {
+
+static constexpr float HISTORY_COLLAPSED_W = 32.0f;
 
 // Forward declarations for section drawing functions (in preview_widgets.cpp)
 void draw_histogram_curve_section(SharedState& s);
@@ -34,7 +37,7 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
     // Layout constants
     float toolbar_h = 36.0f;
     float right_panel_w = s.right_panel_width;
-    float left_panel_w = s.history_panel_open ? s.left_panel_width : 24.0f;
+    float left_panel_w = s.history_panel_open ? s.left_panel_width : HISTORY_COLLAPSED_W;
 
     // --- Top Toolbar ---
     ImGui::SetNextWindowPos(ImVec2(0, 0));
@@ -66,9 +69,34 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
         s.toolbar_zoom_out = true;
     }
 
-    // Right-aligned: mask mode toggle
-    float right_x = win_w - 44.0f;
+    // Right-aligned: crop + mask mode toggles
+    float right_x = win_w - 80.0f;
     ImGui::SameLine(right_x);
+
+    // Crop mode toggle
+    {
+        bool was_active = s.crop_mode;
+        if (was_active) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.29f, 0.56f, 0.85f, 0.7f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.65f, 0.95f, 0.8f));
+        }
+        if (ImGui::Button(ICON_FA_CROP "##crop_toggle")) {
+            s.crop_mode = !s.crop_mode;
+            if (s.crop_mode) s.mask_mode = false; // mutually exclusive
+            s.render_dirty = true;
+        }
+        if (was_active) ImGui::PopStyleColor(2);
+        // Active crop badge: small dot when crop is active but mode is off
+        if (!s.crop_mode && !s.dp.user.crop.is_full()) {
+            ImVec2 btn_max = ImGui::GetItemRectMax();
+            ImGui::GetForegroundDrawList()->AddCircleFilled(
+                ImVec2(btn_max.x - 2.0f, btn_max.y - ImGui::GetItemRectSize().y + 2.0f),
+                4.0f, IM_COL32(100, 180, 255, 255));
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Crop (C)");
+    }
+
+    ImGui::SameLine();
 
     // Mask mode toggle
     {
@@ -79,6 +107,7 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
         }
         if (ImGui::Button(ICON_FA_LAYER_GROUP "##mask_toggle")) {
             s.mask_mode = !s.mask_mode;
+            if (s.mask_mode) s.crop_mode = false; // mutually exclusive
             s.render_dirty = true;
         }
         if (was_active) ImGui::PopStyleColor(2);
@@ -118,14 +147,18 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
     } else {
         // Collapsed: thin strip with icon
         ImGui::SetNextWindowPos(ImVec2(0, content_y));
-        ImGui::SetNextWindowSize(ImVec2(24.0f, content_h));
+        ImGui::SetNextWindowSize(ImVec2(HISTORY_COLLAPSED_W, content_h));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.11f, 0.11f, 0.11f, 1.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2, 8));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 8));
         ImGui::Begin("##history_collapsed", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
                      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
                      | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
+        // Centre the button horizontally
+        float btn_w = ImGui::CalcTextSize(ICON_FA_CLOCK_ROTATE_LEFT).x
+                    + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SetCursorPosX((HISTORY_COLLAPSED_W - btn_w) * 0.5f);
         if (ImGui::Button(ICON_FA_CLOCK_ROTATE_LEFT "##expand_history")) {
             s.history_panel_open = true;
             s.render_dirty = true;
@@ -134,7 +167,7 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
         ImGui::End();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
-        left_start = 24.0f;
+        left_start = HISTORY_COLLAPSED_W;
     }
 
     // --- Right Panel (Controls) ---
@@ -168,7 +201,10 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
     // Always show histogram/curve at top
     draw_histogram_curve_section(s);
 
-    if (s.mask_mode) {
+    if (s.crop_mode) {
+        ImGui::Separator();
+        draw_crop_panel(s, slider_w, scene.width, scene.height);
+    } else if (s.mask_mode) {
         // Mask mode: mask list + selected mask adjustments
         ImGui::Separator();
         draw_mask_panel(s);

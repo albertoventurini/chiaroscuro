@@ -183,7 +183,7 @@ static raw_mono::StructureParams structure_from_json(const json& j) {
 }
 
 static json user_params_to_json(const raw_mono::UserParams& up) {
-    return {
+    json j = {
         {"ev",             up.ev},
         {"curve",          tone_curve_to_json(up.base_curve)},
         {"parametric",     parametric_to_json(up.parametric)},
@@ -194,6 +194,17 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"structure",       structure_to_json(up.structure)},
         {"filter_name",     up.filter_name}
     };
+    if (!up.crop.is_full()) {
+        j["crop"] = {
+            {"left",   up.crop.left},
+            {"top",    up.crop.top},
+            {"right",  up.crop.right},
+            {"bottom", up.crop.bottom}
+        };
+        if (up.crop_aspect != 0)
+            j["crop_aspect"] = up.crop_aspect;
+    }
+    return j;
 }
 
 static raw_mono::UserParams user_params_from_json(const json& j) {
@@ -208,6 +219,14 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("clarity_radius")) up.clarity_radius  = j["clarity_radius"].get<float>();
     if (j.contains("structure"))     up.structure       = structure_from_json(j["structure"]);
     if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
+    if (j.contains("crop") && j["crop"].is_object()) {
+        auto& c = j["crop"];
+        if (c.contains("left"))   up.crop.left   = c["left"].get<float>();
+        if (c.contains("top"))    up.crop.top    = c["top"].get<float>();
+        if (c.contains("right"))  up.crop.right  = c["right"].get<float>();
+        if (c.contains("bottom")) up.crop.bottom = c["bottom"].get<float>();
+    }
+    if (j.contains("crop_aspect")) up.crop_aspect = j["crop_aspect"].get<int>();
     return up;
 }
 

@@ -95,4 +95,31 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
     apply_srgb_gamma(working);
 }
 
+MonoImage crop_image(const MonoImage& src, const CropRect& crop)
+{
+    if (crop.is_full())
+        return src;
+
+    int x0 = std::clamp(static_cast<int>(crop.left   * src.width),  0, src.width);
+    int y0 = std::clamp(static_cast<int>(crop.top    * src.height), 0, src.height);
+    int x1 = std::clamp(static_cast<int>(crop.right  * src.width),  0, src.width);
+    int y1 = std::clamp(static_cast<int>(crop.bottom * src.height), 0, src.height);
+
+    int cw = std::max(x1 - x0, 1);
+    int ch = std::max(y1 - y0, 1);
+
+    MonoImage dst;
+    dst.width = cw;
+    dst.height = ch;
+    dst.white_level = src.white_level;
+    dst.data.resize(static_cast<size_t>(cw) * ch);
+
+    for (int y = 0; y < ch; ++y) {
+        const float* src_row = src.data.data() + static_cast<size_t>(y + y0) * src.width + x0;
+        float* dst_row = dst.data.data() + static_cast<size_t>(y) * cw;
+        std::copy(src_row, src_row + cw, dst_row);
+    }
+    return dst;
+}
+
 } // namespace raw_mono
