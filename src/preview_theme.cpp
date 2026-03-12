@@ -5,7 +5,9 @@
 #include "imgui.h"
 #include "../third_party/fonts/IconsFontAwesome6.h"
 
+#include <SDL3/SDL.h>
 #include <cstdio>
+#include <string>
 
 namespace raw_mono {
 
@@ -13,12 +15,28 @@ void apply_custom_theme()
 {
     ImGuiIO& io = ImGui::GetIO();
 
+    // Resolve font paths relative to executable
+    std::string base_dir;
+    const char* bp = SDL_GetBasePath();
+    if (bp) {
+        base_dir = bp;
+        // SDL_GetBasePath returns the dir containing the executable (e.g. "build/")
+        // Font files are in the source tree, so go up one level
+        // But if running from project root as ./build/raw-mono, basepath is "build/"
+        // We need paths relative to CWD, not to executable. Use CWD-relative paths.
+    }
+
+    // Try CWD-relative paths first (normal invocation from project root)
+    std::string roboto_path = "third_party/imgui/misc/fonts/Roboto-Medium.ttf";
+    std::string fa_path = "third_party/fonts/fa-solid-900.ttf";
+
     // Load Roboto font at 15px
-    const char* roboto_path = "third_party/imgui/misc/fonts/Roboto-Medium.ttf";
-    ImFont* font = io.Fonts->AddFontFromFileTTF(roboto_path, 15.0f);
+    ImFont* font = io.Fonts->AddFontFromFileTTF(roboto_path.c_str(), 15.0f);
     if (!font) {
         std::fprintf(stderr, "Warning: Could not load %s, using default font\n",
-                     roboto_path);
+                     roboto_path.c_str());
+        // Ensure default font atlas is built even if custom font fails
+        io.Fonts->AddFontDefault();
     }
 
     // Merge Font Awesome icons
@@ -27,10 +45,9 @@ void apply_custom_theme()
     fa_config.PixelSnapH = true;
     fa_config.GlyphMinAdvanceX = 15.0f;
     static const ImWchar icon_ranges[] = { 0xf000, 0xf8ff, 0 };
-    const char* fa_path = "third_party/fonts/fa-solid-900.ttf";
-    if (!io.Fonts->AddFontFromFileTTF(fa_path, 14.0f, &fa_config, icon_ranges)) {
+    if (!io.Fonts->AddFontFromFileTTF(fa_path.c_str(), 14.0f, &fa_config, icon_ranges)) {
         std::fprintf(stderr, "Warning: Could not load %s, icons unavailable\n",
-                     fa_path);
+                     fa_path.c_str());
     }
 
     // Dark flat color scheme

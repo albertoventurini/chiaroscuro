@@ -528,7 +528,8 @@ void draw_effects_section(SharedState& s, float slider_w, bool mask_mode,
             s.sidecar_save_pending = true;
         }
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(slider_w - ImGui::GetCursorPosX() + ImGui::GetWindowContentRegionMin().x);
+        float remaining_w = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(remaining_w);
         if (!s.dp.user.clarity_enabled) ImGui::BeginDisabled();
         if (ImGui::SliderFloat("##clarity_amt", &s.dp.user.clarity, -1.0f, 1.0f, "%+.2f"))
             s.dirty = true;
@@ -537,7 +538,10 @@ void draw_effects_section(SharedState& s, float slider_w, bool mask_mode,
         if (!s.dp.user.clarity_enabled) ImGui::EndDisabled();
     }
 
-    // Structure section
+    // Structure
+    ImGui::Spacing();
+    ImGui::Text("Structure");
+
     {
         StructureParams* sp = (mask_mode && ma) ? &ma->structure : &s.dp.user.structure;
         ImGui::SetNextItemWidth(slider_w);

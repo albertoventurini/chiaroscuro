@@ -13,6 +13,8 @@ namespace raw_mono {
 
 // Track which widget is in edit mode (click-to-edit value text)
 static ImGuiID s_editing_id = 0;
+static char s_edit_buf[32];
+static bool s_edit_just_opened = false;
 
 bool StyledSlider(const char* label, float* value, float min, float max,
                   const char* format)
@@ -55,33 +57,27 @@ bool StyledSlider(const char* label, float* value, float min, float max,
 
     // Value text (right, click-to-edit)
     if (s_editing_id == id) {
-        // Inline InputFloat
-        static char edit_buf[32];
-        static bool edit_just_opened = false;
-
-        if (edit_just_opened) {
-            std::snprintf(edit_buf, sizeof(edit_buf), format, *value);
-            edit_just_opened = false;
+        // Populate buffer on first frame of editing
+        if (s_edit_just_opened) {
+            std::snprintf(s_edit_buf, sizeof(s_edit_buf), format, *value);
+            s_edit_just_opened = false;
+            ImGui::SetKeyboardFocusHere();
         }
 
         ImGui::SetNextItemWidth(value_w);
         char input_id[96];
         std::snprintf(input_id, sizeof(input_id), "##input_%s", label);
-        if (ImGui::InputText(input_id, edit_buf, sizeof(edit_buf),
+        if (ImGui::InputText(input_id, s_edit_buf, sizeof(s_edit_buf),
                              ImGuiInputTextFlags_EnterReturnsTrue
                              | ImGuiInputTextFlags_AutoSelectAll)) {
-            float parsed = std::strtof(edit_buf, nullptr);
+            float parsed = std::strtof(s_edit_buf, nullptr);
             if (parsed >= min && parsed <= max) {
                 *value = parsed;
                 changed = true;
             }
             s_editing_id = 0;
         }
-        // Close on click elsewhere
-        if (!ImGui::IsItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            s_editing_id = 0;
-        }
-        // Auto-focus on first frame
+        // Close on deactivation (click elsewhere, tab out, etc.)
         if (ImGui::IsItemDeactivated()) {
             s_editing_id = 0;
         }
@@ -98,10 +94,7 @@ bool StyledSlider(const char* label, float* value, float min, float max,
         std::snprintf(btn_id, sizeof(btn_id), "%s##val_%s", val_text, label);
         if (ImGui::SmallButton(btn_id)) {
             s_editing_id = id;
-            // Set up the edit buffer
-            static char edit_buf[32];
-            std::snprintf(edit_buf, sizeof(edit_buf), format, *value);
-            // s_editing_id set; next frame will show InputText
+            s_edit_just_opened = true;
         }
 
         ImGui::PopStyleColor(3);

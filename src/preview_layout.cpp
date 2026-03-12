@@ -53,7 +53,7 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fit to window (F)");
     ImGui::SameLine();
-    if (ImGui::Button("100%%")) {
+    if (ImGui::Button("100%")) {
         s.toolbar_100_zoom = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("100%% zoom (1)");
@@ -66,33 +66,24 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
         s.toolbar_zoom_out = true;
     }
 
-    // Right-aligned: mask mode + history toggles
-    float right_x = win_w - 80.0f;
+    // Right-aligned: mask mode toggle
+    float right_x = win_w - 44.0f;
     ImGui::SameLine(right_x);
 
     // Mask mode toggle
-    if (s.mask_mode) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.29f, 0.56f, 0.85f, 0.7f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.65f, 0.95f, 0.8f));
+    {
+        bool was_active = s.mask_mode;
+        if (was_active) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.29f, 0.56f, 0.85f, 0.7f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.65f, 0.95f, 0.8f));
+        }
+        if (ImGui::Button(ICON_FA_LAYER_GROUP "##mask_toggle")) {
+            s.mask_mode = !s.mask_mode;
+            s.render_dirty = true;
+        }
+        if (was_active) ImGui::PopStyleColor(2);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mask mode (M)");
     }
-    if (ImGui::Button(ICON_FA_MASKS_THEATER "##mask_toggle")) {
-        s.mask_mode = !s.mask_mode;
-    }
-    if (s.mask_mode) ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mask mode (M)");
-
-    ImGui::SameLine();
-
-    // History toggle
-    if (s.history_panel_open) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.29f, 0.56f, 0.85f, 0.7f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.65f, 0.95f, 0.8f));
-    }
-    if (ImGui::Button(ICON_FA_CLOCK_ROTATE_LEFT "##history_toggle")) {
-        s.history_panel_open = !s.history_panel_open;
-    }
-    if (s.history_panel_open) ImGui::PopStyleColor(2);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("History panel (H)");
 
     ImGui::End();
     ImGui::PopStyleColor();
@@ -113,6 +104,11 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
                      | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
         ImGui::Text(ICON_FA_CLOCK_ROTATE_LEFT " History");
+        ImGui::SameLine(left_panel_w - 30.0f);
+        if (ImGui::SmallButton(ICON_FA_XMARK "##close_history")) {
+            s.history_panel_open = false;
+            s.render_dirty = true;
+        }
         ImGui::Separator();
         draw_history_panel(s);
 
@@ -132,6 +128,7 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
 
         if (ImGui::Button(ICON_FA_CLOCK_ROTATE_LEFT "##expand_history")) {
             s.history_panel_open = true;
+            s.render_dirty = true;
         }
 
         ImGui::End();
@@ -181,31 +178,31 @@ ViewportRect draw_layout(SharedState& s, const MonoImage& scene)
                                "Editing: %s", mask_name.c_str());
         }
 
-        if (StyledSection("Basic")) {
+        if (StyledSection("Basic", false)) {
             draw_basic_section(s, slider_w, mask_mode, ma, mask_name, any_active);
         }
-        if (StyledSection("Tone")) {
+        if (StyledSection("Tone", false)) {
             draw_tone_section(s, slider_w, mask_mode, ma, mask_name, any_active);
         }
-        if (StyledSection("Effects")) {
+        if (StyledSection("Effects", false)) {
             draw_effects_section(s, slider_w, mask_mode, ma, mask_name, any_active);
         }
         draw_reset_button(s, mask_mode, ma);
     } else {
         // Global mode: full controls
-        if (StyledSection("Color Filters")) {
+        if (StyledSection("Color Filters", false)) {
             draw_filter_section(s, slider_w);
         }
-        if (StyledSection("Presets")) {
+        if (StyledSection("Presets", false)) {
             draw_preset_section(s, slider_w);
         }
-        if (StyledSection("Basic")) {
+        if (StyledSection("Basic", false)) {
             draw_basic_section(s, slider_w, false, nullptr, "", any_active);
         }
-        if (StyledSection("Tone")) {
+        if (StyledSection("Tone", false)) {
             draw_tone_section(s, slider_w, false, nullptr, "", any_active);
         }
-        if (StyledSection("Effects")) {
+        if (StyledSection("Effects", false)) {
             draw_effects_section(s, slider_w, false, nullptr, "", any_active);
         }
         draw_reset_button(s, false, nullptr);

@@ -51,6 +51,7 @@ void draw_mask_panel(SharedState& s)
                               ImVec2(ImGui::GetContentRegionAvail().x - 25, 0))) {
             s.masks.selected = selected ? -1 : i;
             if (s.masks.selected >= 0) s.mask_mode = true;
+            s.render_dirty = true;
         }
 
         // Delete button
