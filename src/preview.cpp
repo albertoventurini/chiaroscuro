@@ -159,6 +159,23 @@ static void crop_display_dims(const ViewState& v, const CropRect& c,
     }
 }
 
+// Fit the view to the current state: crop region if active, full image otherwise.
+// Does not call clamp_pan — crop center may be outside clamp bounds.
+static void fit_view(ViewState& v, const CropRect& crop, bool crop_mode)
+{
+    if (!crop_mode && !crop.is_full()) {
+        float crop_dw, crop_dh, dcx, dcy;
+        crop_display_dims(v, crop, crop_dw, crop_dh, dcx, dcy);
+        v.fit_zoom = std::min(static_cast<float>(v.win_w) / crop_dw,
+                              static_cast<float>(v.win_h) / crop_dh);
+        v.zoom = v.fit_zoom;
+        v.pan_x = dcx;
+        v.pan_y = dcy;
+    } else {
+        v.reset();
+    }
+}
+
 float show_preview_interactive(const MonoImage& scene,
                                DisplayParams& dp,
                                const char* title,
@@ -275,18 +292,7 @@ float show_preview_interactive(const MonoImage& scene,
         state.history = std::move(*initial_history);
         if (state.history.current >= 0)
             restore_snapshot(state, state.history.entries[state.history.current].snapshot);
-        // If restored state has an active crop, fit view to crop
-        if (!dp.user.crop.is_full()) {
-            float crop_dw, crop_dh, dcx, dcy;
-            crop_display_dims(view, dp.user.crop, crop_dw, crop_dh, dcx, dcy);
-            view.fit_zoom = std::min(static_cast<float>(view.win_w) / crop_dw,
-                                     static_cast<float>(view.win_h) / crop_dh);
-            view.zoom = view.fit_zoom;
-            view.pan_x = dcx;
-            view.pan_y = dcy;
-            // Don't clamp_pan — crop center is always valid, and clamping
-            // against full-image bounds would shift the crop off-center.
-        }
+        fit_view(view, dp.user.crop, false);
     } else {
         state.history.push(capture_snapshot(state), "Initial");
     }
@@ -652,9 +658,9 @@ float show_preview_interactive(const MonoImage& scene,
                     if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q)
                         running = false;
                     else if (ev.key.key == SDLK_0 || ev.key.key == SDLK_HOME)
-                        view.reset();
+                        fit_view(view, dp.user.crop, state.crop_mode);
                     else if (ev.key.key == SDLK_F)
-                        view.reset();
+                        fit_view(view, dp.user.crop, state.crop_mode);
                     else if (ev.key.key == SDLK_1) {
                         view.zoom = 1.0f;
                         view.clamp_pan();
@@ -887,7 +893,7 @@ float show_preview_interactive(const MonoImage& scene,
 
         // Handle toolbar zoom actions
         if (state.toolbar_fit_zoom) {
-            view.reset();
+            fit_view(view, dp.user.crop, state.crop_mode);
             state.toolbar_fit_zoom = false;
         }
         if (state.toolbar_100_zoom) {
@@ -914,15 +920,8 @@ float show_preview_interactive(const MonoImage& scene,
                 view.win_w = new_vw;
                 view.win_h = new_vh;
                 view.compute_fit();
-                // When viewing a crop, always re-fit to the crop on resize
                 if (!state.crop_mode && !dp.user.crop.is_full()) {
-                    float crop_dw, crop_dh, dcx, dcy;
-                    crop_display_dims(view, dp.user.crop, crop_dw, crop_dh, dcx, dcy);
-                    view.fit_zoom = std::min(static_cast<float>(view.win_w) / crop_dw,
-                                             static_cast<float>(view.win_h) / crop_dh);
-                    view.zoom = view.fit_zoom;
-                    view.pan_x = dcx;
-                    view.pan_y = dcy;
+                    fit_view(view, dp.user.crop, false);
                 } else if (was_at_fit) {
                     view.zoom = view.fit_zoom;
                     view.pan_x = view.display_w() * 0.5f;
@@ -937,21 +936,7 @@ float show_preview_interactive(const MonoImage& scene,
         // Crop mode transition: reset view
         if (state.crop_mode != prev_crop_mode) {
             prev_crop_mode = state.crop_mode;
-            if (!state.crop_mode && !dp.user.crop.is_full()) {
-                // Exiting crop mode: fit viewport to the crop region.
-                float disp_cx, disp_cy, crop_dw, crop_dh;
-                crop_display_dims(view, dp.user.crop, crop_dw, crop_dh, disp_cx, disp_cy);
-                view.fit_zoom = std::min(static_cast<float>(view.win_w) / crop_dw,
-                                         static_cast<float>(view.win_h) / crop_dh);
-                view.zoom = view.fit_zoom;
-                view.pan_x = disp_cx;
-                view.pan_y = disp_cy;
-                // Don't clamp_pan — crop center is always valid, and clamping
-                // against full-image bounds shifts the crop off-center.
-            } else {
-                // Entering crop mode: show full image
-                view.reset();
-            }
+            fit_view(view, dp.user.crop, state.crop_mode);
         }
 
         // Draw mask overlays (guide lines, alpha tint — GPU handles overlay when active)
@@ -975,7 +960,7 @@ float show_preview_interactive(const MonoImage& scene,
             float sb = std::max(sy0, sy1) + viewport.y;
             float vx0 = viewport.x, vy0 = viewport.y;
             float vx1 = viewport.x + viewport.w, vy1 = viewport.y + viewport.h;
-            ImDrawList* dl = ImGui::GetForegroundDrawList();
+            ImDrawList* dl = ImGui::GetBackgroundDrawList();
             ImU32 black = IM_COL32(0, 0, 0, 255);
             if (st > vy0) dl->AddRectFilled({vx0, vy0}, {vx1, st}, black);
             if (sb < vy1) dl->AddRectFilled({vx0, sb}, {vx1, vy1}, black);
