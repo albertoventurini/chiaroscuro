@@ -423,20 +423,21 @@ float show_preview_interactive(const MonoImage& scene,
                     bool need_clarity = dp.user.clarity_enabled && dp.user.clarity != 0.0f;
 
                     // Detect whether compute-affecting params changed.
-                    // "Hard" changes (gain, radius, on/off) always require recompute.
-                    // "Soft" changes (LUT-only) can be deferred while dragging to
-                    // keep parametric/contrast sliders responsive.
+                    // "Hard" changes (radius, on/off, first frame) always require
+                    // full recompute including blur passes.
+                    // "Soft" changes (gain, LUT) only need the tone pass re-run
+                    // and can defer blur passes while dragging for responsiveness.
                     bool hard_compute_changed = first_gpu_frame
-                        || dc.gain != prev_compute_gain
                         || (need_clarity && (!prev_need_clarity || dp.user.clarity_radius != prev_clarity_radius))
                         || (need_structure && (!prev_need_structure || dp.user.structure.radius != prev_structure_radius));
-                    bool compute_changed = hard_compute_changed || prev_lut_dirty || deferred_compute;
+                    bool soft_compute_changed = prev_lut_dirty || dc.gain != prev_compute_gain;
+                    bool compute_changed = hard_compute_changed || soft_compute_changed || deferred_compute;
 
                     if (need_structure || need_clarity) {
-                        // During interaction, only re-run the cheap tone pass (LUT-only
+                        // During interaction, only re-run the cheap tone pass (gain/LUT
                         // changes) and defer the expensive blur passes until release.
                         // The detail signal (toned - blur) will be slightly stale but
-                        // parametric/contrast changes remain visible in real time.
+                        // EV/parametric/contrast changes remain visible in real time.
                         bool should_dispatch_full = compute_changed;
                         if (should_dispatch_full && !hard_compute_changed && state.interacting) {
                             // Tone-only update: re-run tone pass so toned_tex reflects
