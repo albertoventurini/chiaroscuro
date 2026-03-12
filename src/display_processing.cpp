@@ -28,8 +28,6 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     }
 
     dp.user.base_curve  = preset->curve;
-    dp.user.parametric  = preset->parametric;
-    dp.user.contrast    = preset->contrast;
     dp.black_point      = preset->black_point;
     dp.white_point      = preset->white_point;
     dp.user.clarity     = preset->clarity;

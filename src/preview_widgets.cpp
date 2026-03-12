@@ -427,8 +427,8 @@ void draw_controls(SharedState& s, const MonoImage& scene)
                     const auto& p = raw_mono::all_presets[i];
                     s.current_preset = std::string(p.name);
                     s.dp.user.base_curve = p.curve;
-                    s.dp.user.parametric = p.parametric;
-                    s.dp.user.contrast = p.contrast;
+                    s.dp.user.parametric = {};  // reset user adjustments
+                    s.dp.user.contrast = 0.0f;
                     s.dp.user.clarity = p.clarity;
                     s.dp.user.clarity_enabled = (p.clarity != 0.0f);
                     s.dp.user.clarity_radius = p.clarity_radius;
