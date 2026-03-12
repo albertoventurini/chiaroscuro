@@ -38,27 +38,49 @@ struct ViewState {
     float zoom;       // image pixels per screen pixel
     float pan_x;      // display-space x coord of viewport centre
     float pan_y;      // display-space y coord of viewport centre
-    float fit_zoom;   // zoom that fits entire image in window
+    float fit_zoom;   // zoom that fits the view region in the window
     int   win_w;
     int   win_h;
     int   img_w;      // raw texture width (unrotated)
     int   img_h;      // raw texture height (unrotated)
     int   orientation = 1;
 
+    // Effective viewing region in display-space coordinates.
+    // All zoom/pan/fit operations use these bounds instead of the full image.
+    // Set by set_view_region(); defaults to full image via clear_view_region().
+    float region_cx, region_cy;  // centre of region
+    float region_w, region_h;    // dimensions of region
+
     // Display dimensions (after EXIF rotation)
     int display_w() const { return (orientation == 6 || orientation == 8) ? img_h : img_w; }
     int display_h() const { return (orientation == 6 || orientation == 8) ? img_w : img_h; }
 
+    // Set the view region to the full image.
+    void clear_view_region() {
+        region_w  = static_cast<float>(display_w());
+        region_h  = static_cast<float>(display_h());
+        region_cx = region_w * 0.5f;
+        region_cy = region_h * 0.5f;
+    }
+
+    // Set the view region to an arbitrary rectangle in display space.
+    void set_view_region(float cx, float cy, float w, float h) {
+        region_cx = cx;
+        region_cy = cy;
+        region_w  = w;
+        region_h  = h;
+    }
+
     void compute_fit() {
-        fit_zoom = std::min(static_cast<float>(win_w) / display_w(),
-                            static_cast<float>(win_h) / display_h());
+        fit_zoom = std::min(static_cast<float>(win_w) / region_w,
+                            static_cast<float>(win_h) / region_h);
     }
 
     void reset() {
         compute_fit();
         zoom = fit_zoom;
-        pan_x = display_w() * 0.5f;
-        pan_y = display_h() * 0.5f;
+        pan_x = region_cx;
+        pan_y = region_cy;
     }
 
     void zoom_at(float mx, float my, float factor) {
@@ -71,7 +93,7 @@ struct ViewState {
         clamp_pan();
     }
 
-    void pan(float dx, float dy) {
+    void pan_by(float dx, float dy) {
         pan_x -= dx / zoom;
         pan_y -= dy / zoom;
         clamp_pan();
@@ -80,10 +102,15 @@ struct ViewState {
     void clamp_pan() {
         float half_vw = win_w * 0.5f / zoom;
         float half_vh = win_h * 0.5f / zoom;
-        float lo_x = half_vw, hi_x = display_w() - half_vw;
-        float lo_y = half_vh, hi_y = display_h() - half_vh;
-        pan_x = (lo_x <= hi_x) ? std::clamp(pan_x, lo_x, hi_x) : display_w() * 0.5f;
-        pan_y = (lo_y <= hi_y) ? std::clamp(pan_y, lo_y, hi_y) : display_h() * 0.5f;
+        // Clamp against the view region, not the full image.
+        float r_x0 = region_cx - region_w * 0.5f;
+        float r_y0 = region_cy - region_h * 0.5f;
+        float r_x1 = region_cx + region_w * 0.5f;
+        float r_y1 = region_cy + region_h * 0.5f;
+        float lo_x = r_x0 + half_vw, hi_x = r_x1 - half_vw;
+        float lo_y = r_y0 + half_vh, hi_y = r_y1 - half_vh;
+        pan_x = (lo_x <= hi_x) ? std::clamp(pan_x, lo_x, hi_x) : region_cx;
+        pan_y = (lo_y <= hi_y) ? std::clamp(pan_y, lo_y, hi_y) : region_cy;
     }
 };
 

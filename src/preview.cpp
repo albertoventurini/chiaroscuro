@@ -159,21 +159,18 @@ static void crop_display_dims(const ViewState& v, const CropRect& c,
     }
 }
 
-// Fit the view to the current state: crop region if active, full image otherwise.
-// Does not call clamp_pan — crop center may be outside clamp bounds.
+// Set the view region to match the current state (crop or full image)
+// and reset zoom/pan to fit it.
 static void fit_view(ViewState& v, const CropRect& crop, bool crop_mode)
 {
     if (!crop_mode && !crop.is_full()) {
         float crop_dw, crop_dh, dcx, dcy;
         crop_display_dims(v, crop, crop_dw, crop_dh, dcx, dcy);
-        v.fit_zoom = std::min(static_cast<float>(v.win_w) / crop_dw,
-                              static_cast<float>(v.win_h) / crop_dh);
-        v.zoom = v.fit_zoom;
-        v.pan_x = dcx;
-        v.pan_y = dcy;
+        v.set_view_region(dcx, dcy, crop_dw, crop_dh);
     } else {
-        v.reset();
+        v.clear_view_region();
     }
+    v.reset();
 }
 
 float show_preview_interactive(const MonoImage& scene,
@@ -265,6 +262,7 @@ float show_preview_interactive(const MonoImage& scene,
     view.orientation = orientation;
     view.win_w = init_w;
     view.win_h = init_h;
+    view.clear_view_region();
     view.reset();
 
     // --- Interactive state ---
@@ -843,7 +841,7 @@ float show_preview_interactive(const MonoImage& scene,
                         state.dirty = true;
                     }
                 } else if (panning && !io.WantCaptureMouse) {
-                    view.pan(ev.motion.xrel, ev.motion.yrel);
+                    view.pan_by(ev.motion.xrel, ev.motion.yrel);
                 }
                 break;
             }
@@ -919,16 +917,16 @@ float show_preview_interactive(const MonoImage& scene,
                 bool was_at_fit = (std::fabs(view.zoom - view.fit_zoom) < 0.001f);
                 view.win_w = new_vw;
                 view.win_h = new_vh;
-                view.compute_fit();
                 if (!state.crop_mode && !dp.user.crop.is_full()) {
                     fit_view(view, dp.user.crop, false);
-                } else if (was_at_fit) {
-                    view.zoom = view.fit_zoom;
-                    view.pan_x = view.display_w() * 0.5f;
-                    view.pan_y = view.display_h() * 0.5f;
                 } else {
-                    view.zoom = std::max(view.zoom, view.fit_zoom);
-                    view.clamp_pan();
+                    view.compute_fit();
+                    if (was_at_fit) {
+                        view.reset();
+                    } else {
+                        view.zoom = std::max(view.zoom, view.fit_zoom);
+                        view.clamp_pan();
+                    }
                 }
             }
         }
