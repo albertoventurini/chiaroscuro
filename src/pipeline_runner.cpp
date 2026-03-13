@@ -168,11 +168,7 @@ int run_pipeline(Options opts)
             auto result = raw_mono::libraw_demosaic(opts.input_path);
             mono = std::move(result.mono);
             libraw_rgb = std::move(result.rgb);
-            libraw_neutral = mono;  // save neutral (unfiltered) copy
-            const float* fw = opts.has_custom_weights
-                ? opts.custom_weights
-                : opts.filter->weights;
-            raw_mono::apply_direct_gain_map(mono, libraw_rgb, fw);
+            raw_mono::chroma_denoise_rgb(libraw_rgb);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -206,6 +202,15 @@ int run_pipeline(Options opts)
             if (opts.verbose) {
                 std::printf("  Denoise:    complete\n");
             }
+        }
+
+        // Save denoised neutral and apply filter gain map
+        libraw_neutral = mono;
+        {
+            const float* fw = opts.has_custom_weights
+                ? opts.custom_weights
+                : opts.filter->weights;
+            raw_mono::apply_direct_gain_map(mono, libraw_rgb, fw);
         }
 
         // Capture sharpening (LibRaw path)
@@ -526,6 +531,9 @@ int run_pipeline(Options opts)
     raw_mono::MonoImage filter_neutral_mono;
     bool filter_interactive = false;
 
+    bool apply_gain_guided = false;
+    bool apply_gain_deferred = false;  // true = gain map applied in shared section
+
     if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
         // Wire shared thresholds, noise profile, and channel weights
         // Note: opts is const, so we copy the params locally
@@ -536,10 +544,13 @@ int run_pipeline(Options opts)
             hwp.noise_aware = &noise_aware;
         try {
             mono = raw_mono::libraw_hybrid_wavelet(opts.input_path, buf, hwp,
-                                                   desat_weights,
+                                                   nullptr,
                                                    &filter_rgb_ref,
-                                                   &filter_neutral_mono);
+                                                   nullptr);
+            raw_mono::chroma_denoise_rgb(filter_rgb_ref);
             filter_interactive = true;
+            apply_gain_guided = true;
+            apply_gain_deferred = true;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -646,14 +657,9 @@ int run_pipeline(Options opts)
             mono = std::move(result.mono);
             filter_rgb_ref = std::move(result.rgb);
         }
-        filter_neutral_mono = mono;
+        raw_mono::chroma_denoise_rgb(filter_rgb_ref);
         filter_interactive = true;
-
-        // Apply colour filter as post-fusion gain map (buf is unfiltered)
-        if (!(filter_weights[0] == filter_weights[1]
-           && filter_weights[1] == filter_weights[2])) {
-            raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
-        }
+        apply_gain_deferred = true;
 
         if (opts.verbose) {
             std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f,"
@@ -742,6 +748,20 @@ int run_pipeline(Options opts)
         if (opts.verbose) {
             std::printf("  Denoise:    complete\n");
         }
+    }
+
+    // ── Post-denoise: save neutral mono and apply colour filter gain map ──
+    // Deferred from per-mode blocks so that filter_neutral_mono is denoised
+    // and the gain map is derived from chroma-denoised RGB.
+    if (filter_interactive)
+        filter_neutral_mono = mono;
+
+    if (apply_gain_deferred && !(filter_weights[0] == filter_weights[1]
+                             && filter_weights[1] == filter_weights[2])) {
+        if (apply_gain_guided)
+            raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
+        else
+            raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
     }
 
     // ── Capture sharpening ──

@@ -1,5 +1,6 @@
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/guided_filter.h"
+#include "raw_mono/denoise.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,77 @@ DemosaicRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
         rgb.data[i] = static_cast<uint16_t>(
             std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
     return rgb;
+}
+
+void chroma_denoise_rgb(DemosaicRgbImage& rgb)
+{
+    const int w = rgb.width;
+    const int h = rgb.height;
+    const size_t n = static_cast<size_t>(w) * h;
+
+    // Rec.709 luminance weights
+    constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
+
+    // Convert RGB → Y/Cb/Cr  (Cb = B-Y, Cr = R-Y)
+    // Offset Cb/Cr by 32768 to make non-negative for the wavelet denoiser
+    constexpr float offset = 32768.0f;
+    constexpr float wl = 65535.0f;
+
+    MonoImage cb, cr;
+    cb.width = cr.width = w;
+    cb.height = cr.height = h;
+    cb.white_level = cr.white_level = wl;
+    cb.data.resize(n);
+    cr.data.resize(n);
+
+    std::vector<float> y_chan(n);
+
+    for (size_t i = 0; i < n; ++i) {
+        float r = static_cast<float>(rgb.data[i * 3 + 0]);
+        float g = static_cast<float>(rgb.data[i * 3 + 1]);
+        float b = static_cast<float>(rgb.data[i * 3 + 2]);
+        float y = kr * r + kg * g + kb * b;
+        y_chan[i] = y;
+        cb.data[i] = std::clamp((b - y) + offset, 0.0f, wl);
+        cr.data[i] = std::clamp((r - y) + offset, 0.0f, wl);
+    }
+
+    // Denoise Y, Cb, Cr with wavelet BayesShrink (auto MAD sigma estimation).
+    // Y denoise is needed because luminance noise in the gain ratio
+    // (filtered_lum / neutral_lum) doesn't cancel — it creates per-pixel
+    // gain fluctuations even with clean chroma. Since this RGB is only used
+    // for gain map computation (not the base mono), denoising Y is safe.
+    // Aggressive strength: this RGB is only used for gain map computation,
+    // not the final image. We need smooth colour character, not pixel detail.
+    // strength=3 triples the BayesShrink sigma, yielding ~9x stronger
+    // thresholding (threshold ∝ sigma²).
+    DenoiseParams dp;
+    dp.mode = DenoiseMode::wavelet;
+    dp.sigma = 0.0f;      // auto MAD estimation
+    dp.strength = 3.0f;
+
+    MonoImage y_img;
+    y_img.width = w;
+    y_img.height = h;
+    y_img.white_level = wl;
+    y_img.data = std::move(y_chan);
+    y_img = denoise(y_img, dp);
+    cb = denoise(cb, dp);
+    cr = denoise(cr, dp);
+
+    // Reconstruct RGB from denoised Y + denoised Cb/Cr
+    for (size_t i = 0; i < n; ++i) {
+        float y  = y_img.data[i];
+        float cb_val = cb.data[i] - offset;  // B - Y (denoised)
+        float cr_val = cr.data[i] - offset;  // R - Y (denoised)
+        float r = cr_val + y;
+        float b = cb_val + y;
+        // G from Y = kr*R + kg*G + kb*B → G = (Y - kr*R - kb*B) / kg
+        float g = (y - kr * r - kb * b) / kg;
+        rgb.data[i * 3 + 0] = static_cast<uint16_t>(std::clamp(std::roundf(r), 0.0f, wl));
+        rgb.data[i * 3 + 1] = static_cast<uint16_t>(std::clamp(std::roundf(g), 0.0f, wl));
+        rgb.data[i * 3 + 2] = static_cast<uint16_t>(std::clamp(std::roundf(b), 0.0f, wl));
+    }
 }
 
 MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,

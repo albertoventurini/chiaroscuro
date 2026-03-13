@@ -369,6 +369,14 @@ add_executable(test_libraw_hybrid
     src/pipeline.cpp
     src/bayer_to_mono.cpp
     src/noise_profile.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
 )
 
 target_include_directories(test_libraw_hybrid PRIVATE
@@ -530,6 +538,14 @@ add_executable(test_amaze_demosaic
     src/pipeline.cpp
     src/bayer_to_mono.cpp
     src/noise_profile.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
 )
 
 target_include_directories(test_amaze_demosaic PRIVATE
@@ -561,10 +577,19 @@ add_executable(test_ahd_demosaic
     src/demosaic_common.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
+    src/wavelet_utils.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp
     src/noise_profile.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
 )
 
 target_include_directories(test_ahd_demosaic PRIVATE
@@ -648,6 +673,15 @@ add_executable(test_filter_ui
     src/jpeg_pipeline.cpp
     src/auto_exposure.cpp
     src/display_processing.cpp
+    src/wavelet_utils.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
 )
 
 target_include_directories(test_filter_ui PRIVATE
@@ -681,6 +715,15 @@ add_executable(test_crop
     src/ahd_demosaic.cpp
     src/pipeline.cpp
     src/raw_import.cpp
+    src/wavelet_utils.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
 )
 
 target_include_directories(test_crop PRIVATE

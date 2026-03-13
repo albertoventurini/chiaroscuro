@@ -60,6 +60,12 @@ std::vector<float> compute_colour_gain_map(
     const float filter_weights[3],
     float epsilon = 1e-6f);
 
+// Denoise demosaiced RGB in-place using wavelet BayesShrink in YCbCr space.
+// Converts to YCbCr, denoises all three channels, reconstructs RGB.
+// Used to produce clean gain maps for the colour filter — the denoised RGB
+// is NOT used for the base mono image (which comes from bayer_to_mono).
+void chroma_denoise_rgb(DemosaicRgbImage& rgb);
+
 // AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses clean-room AMaZE operating on the in-memory buffer, so virtual
 // colour filters applied in the Bayer domain are visible to the demosaicer.

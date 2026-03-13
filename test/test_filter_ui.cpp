@@ -3,11 +3,11 @@
 #include "display_processing.h"
 #include "edit_history.h"
 #include "preview_state.h"
-#include "sidecar.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #define RUN_TEST(name) do { \
@@ -317,6 +317,116 @@ static void test_direct_gain_map_strength_exponent() {
     assert(dev2 > dev1);
 }
 
+// (l) chroma_denoise_rgb preserves neutral gain map
+static void test_chroma_denoise_preserves_neutral_gain() {
+    const int W = 64, H = 64;
+    const int N = W * H;
+
+    // Create uniform-colour RGB (R=G=B)
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(N * 3);
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 30000;
+        rgb.data[i * 3 + 1] = 30000;
+        rgb.data[i * 3 + 2] = 30000;
+    }
+
+    raw_mono::chroma_denoise_rgb(rgb);
+
+    // Compute gain map with neutral weights — should still be all ~1.0
+    float neutral_w[3] = {1.0f, 1.0f, 1.0f};
+    auto gain = raw_mono::compute_colour_gain_map(rgb, neutral_w);
+    for (int i = 0; i < N; ++i)
+        assert(std::fabs(gain[i] - 1.0f) < 1e-4f);
+}
+
+// (m) chroma_denoise_rgb preserves luminance
+static void test_chroma_denoise_preserves_luminance() {
+    const int W = 64, H = 64;
+    const int N = W * H;
+
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(N * 3);
+    // Create RGB with known luminance (varying across image)
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 40000;  // R
+        rgb.data[i * 3 + 1] = 25000;  // G
+        rgb.data[i * 3 + 2] = 15000;  // B
+    }
+
+    // Compute mean luminance before
+    auto mono_before = raw_mono::desaturate_rgb(rgb);
+    double mean_before = 0.0;
+    for (int i = 0; i < N; ++i)
+        mean_before += mono_before.data[i];
+    mean_before /= N;
+
+    raw_mono::chroma_denoise_rgb(rgb);
+
+    // Compute mean luminance after
+    auto mono_after = raw_mono::desaturate_rgb(rgb);
+    double mean_after = 0.0;
+    for (int i = 0; i < N; ++i)
+        mean_after += mono_after.data[i];
+    mean_after /= N;
+
+    // Should be within uint16 quantisation tolerance
+    double rel_diff = std::fabs(mean_after - mean_before) / mean_before;
+    assert(rel_diff < 0.01);  // < 1% difference
+}
+
+// (n) chroma_denoise_rgb reduces gain map noise
+static void test_chroma_denoise_reduces_gain_noise() {
+    const int W = 128, H = 128;
+    const int N = W * H;
+
+    // Create base RGB with random per-pixel chroma noise
+    raw_mono::DemosaicRgbImage rgb_noisy;
+    rgb_noisy.width = W;
+    rgb_noisy.height = H;
+    rgb_noisy.data.resize(N * 3);
+
+    std::srand(42);
+    for (int i = 0; i < N; ++i) {
+        // Base colour
+        float r = 35000.0f, g = 25000.0f, b = 15000.0f;
+        // Add chroma noise (random offset to R and B, opposite to preserve ~lum)
+        float noise = static_cast<float>(std::rand() % 4000) - 2000.0f;
+        rgb_noisy.data[i * 3 + 0] = static_cast<uint16_t>(std::clamp(r + noise, 0.0f, 65535.0f));
+        rgb_noisy.data[i * 3 + 1] = static_cast<uint16_t>(g);
+        rgb_noisy.data[i * 3 + 2] = static_cast<uint16_t>(std::clamp(b - noise * 0.3f, 0.0f, 65535.0f));
+    }
+
+    // Compute gain map variance before chroma denoise
+    float red_w[3] = {1.0f, 0.0f, 0.0f};
+    auto gain_before = raw_mono::compute_colour_gain_map(rgb_noisy, red_w);
+    double mean_b = 0.0;
+    for (auto v : gain_before) mean_b += v;
+    mean_b /= N;
+    double var_before = 0.0;
+    for (auto v : gain_before) var_before += (v - mean_b) * (v - mean_b);
+    var_before /= N;
+
+    // Chroma denoise
+    raw_mono::chroma_denoise_rgb(rgb_noisy);
+
+    // Compute gain map variance after
+    auto gain_after = raw_mono::compute_colour_gain_map(rgb_noisy, red_w);
+    double mean_a = 0.0;
+    for (auto v : gain_after) mean_a += v;
+    mean_a /= N;
+    double var_after = 0.0;
+    for (auto v : gain_after) var_after += (v - mean_a) * (v - mean_a);
+    var_after /= N;
+
+    // Variance should decrease
+    assert(var_after < var_before);
+}
+
 int main() {
     std::printf("test_filter_ui\n");
     RUN_TEST(test_filter_lookup);
@@ -330,6 +440,9 @@ int main() {
     RUN_TEST(test_direct_gain_map_neutral);
     RUN_TEST(test_direct_gain_map_strength_zero);
     RUN_TEST(test_direct_gain_map_strength_exponent);
+    RUN_TEST(test_chroma_denoise_preserves_neutral_gain);
+    RUN_TEST(test_chroma_denoise_preserves_luminance);
+    RUN_TEST(test_chroma_denoise_reduces_gain_noise);
     std::printf("All tests passed.\n");
     return 0;
 }
