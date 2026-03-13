@@ -329,7 +329,7 @@ void test_native_ahd_vs_libraw()
         buf.white_level, img.cam_xyz);
 
     // LibRaw demosaic
-    auto libraw_rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto libraw_rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true).rgb;
 
     ASSERT(native.width == libraw_rgb.width);
     ASSERT(native.height == libraw_rgb.height);

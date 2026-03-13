@@ -198,6 +198,125 @@ static void test_gain_map_neutral() {
     assert(any_changed);
 }
 
+// (i) apply_direct_gain_map neutral passthrough
+static void test_direct_gain_map_neutral() {
+    const int W = 8, H = 8;
+    const int N = W * H;
+
+    raw_mono::MonoImage mono;
+    mono.width = W;
+    mono.height = H;
+    mono.white_level = 1.0f;
+    mono.data.resize(N);
+    for (int i = 0; i < N; ++i)
+        mono.data[i] = 0.5f;
+
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(N * 3);
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 32768;
+        rgb.data[i * 3 + 1] = 32768;
+        rgb.data[i * 3 + 2] = 32768;
+    }
+
+    // Neutral weights: mono should be unchanged
+    raw_mono::MonoImage mono_neutral = mono;
+    float neutral_w[3] = {1.0f, 1.0f, 1.0f};
+    raw_mono::apply_direct_gain_map(mono_neutral, rgb, neutral_w);
+    for (int i = 0; i < N; ++i) {
+        float diff = std::fabs(mono_neutral.data[i] - 0.5f);
+        assert(diff < 0.01f);
+    }
+
+    // Red filter with coloured RGB: should change mono values
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 50000;
+        rgb.data[i * 3 + 1] = 20000;
+        rgb.data[i * 3 + 2] = 10000;
+    }
+    raw_mono::MonoImage mono_red = mono;
+    float red_w[3] = {1.0f, 0.0f, 0.0f};
+    raw_mono::apply_direct_gain_map(mono_red, rgb, red_w);
+
+    bool any_changed = false;
+    for (int i = 0; i < N; ++i) {
+        if (std::fabs(mono_red.data[i] - 0.5f) > 0.01f) {
+            any_changed = true;
+            break;
+        }
+    }
+    assert(any_changed);
+}
+
+// (j) apply_direct_gain_map with strength=0 is a no-op
+static void test_direct_gain_map_strength_zero() {
+    const int W = 8, H = 8;
+    const int N = W * H;
+
+    raw_mono::MonoImage mono;
+    mono.width = W;
+    mono.height = H;
+    mono.white_level = 1.0f;
+    mono.data.resize(N);
+    for (int i = 0; i < N; ++i)
+        mono.data[i] = 0.5f;
+
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(N * 3);
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 50000;
+        rgb.data[i * 3 + 1] = 20000;
+        rgb.data[i * 3 + 2] = 10000;
+    }
+
+    float red_w[3] = {1.0f, 0.0f, 0.0f};
+    raw_mono::apply_direct_gain_map(mono, rgb, red_w, 0.0f);
+
+    for (int i = 0; i < N; ++i)
+        assert(mono.data[i] == 0.5f);
+}
+
+// (k) apply_direct_gain_map strength=2.0 > strength=1.0 deviation
+static void test_direct_gain_map_strength_exponent() {
+    const int W = 8, H = 8;
+    const int N = W * H;
+
+    raw_mono::MonoImage mono1, mono2;
+    mono1.width = mono2.width = W;
+    mono1.height = mono2.height = H;
+    mono1.white_level = mono2.white_level = 65535.0f;
+    mono1.data.resize(N);
+    mono2.data.resize(N);
+    for (int i = 0; i < N; ++i)
+        mono1.data[i] = mono2.data[i] = 30000.0f;
+
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.data.resize(N * 3);
+    for (int i = 0; i < N; ++i) {
+        rgb.data[i * 3 + 0] = 50000;
+        rgb.data[i * 3 + 1] = 20000;
+        rgb.data[i * 3 + 2] = 10000;
+    }
+
+    float red_w[3] = {1.0f, 0.0f, 0.0f};
+    raw_mono::apply_direct_gain_map(mono1, rgb, red_w, 1.0f);
+    raw_mono::apply_direct_gain_map(mono2, rgb, red_w, 2.0f);
+
+    // strength=2 should produce larger deviation from 30000
+    float dev1 = 0.0f, dev2 = 0.0f;
+    for (int i = 0; i < N; ++i) {
+        dev1 += std::fabs(mono1.data[i] - 30000.0f);
+        dev2 += std::fabs(mono2.data[i] - 30000.0f);
+    }
+    assert(dev2 > dev1);
+}
+
 int main() {
     std::printf("test_filter_ui\n");
     RUN_TEST(test_filter_lookup);
@@ -208,6 +327,9 @@ int main() {
     RUN_TEST(test_apply_gain_strength);
     RUN_TEST(test_snapshot_equality_filter_strength);
     RUN_TEST(test_gain_map_neutral);
+    RUN_TEST(test_direct_gain_map_neutral);
+    RUN_TEST(test_direct_gain_map_strength_zero);
+    RUN_TEST(test_direct_gain_map_strength_exponent);
     std::printf("All tests passed.\n");
     return 0;
 }

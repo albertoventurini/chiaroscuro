@@ -1,8 +1,9 @@
 #ifndef RAW_MONO_NATIVE_DEMOSAIC_H
 #define RAW_MONO_NATIVE_DEMOSAIC_H
 
-#include "raw_mono/bayer_to_mono.h"  // MonoImage, NoiseAwareParams
-#include "raw_mono/pipeline.h"       // ProcessingBuffer
+#include "raw_mono/bayer_to_mono.h"    // MonoImage, NoiseAwareParams
+#include "raw_mono/demosaic_common.h"  // DemosaicResult, DemosaicRgbImage
+#include "raw_mono/pipeline.h"         // ProcessingBuffer
 
 namespace raw_mono {
 
@@ -63,8 +64,8 @@ struct NativeDemosaicParams {
     float nyquist_thresh    = 0.5f;    // Nyquist detection threshold (vcd-hcd divergence)
 };
 
-MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
-                               const NativeDemosaicParams& params = {});
+DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
+                                    const NativeDemosaicParams& params = {});
 
 } // namespace raw_mono
 

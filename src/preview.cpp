@@ -1,7 +1,6 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/filters.h"
-#include "raw_mono/guided_filter.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pyramid.h"
@@ -29,102 +28,12 @@
 
 namespace raw_mono {
 
-// Fast gain map for interactive filter switching.
-// Computes the gain at reduced resolution (target_w x target_h), runs the
-// guided filter there, then bilinearly upsamples the smooth gain and applies
-// it at full resolution. The gain map is spatially smooth by nature, so
-// computing at reduced resolution is visually equivalent.
-// Compute guided-filter-smoothed gain map at full resolution (strength=1).
-// Returns per-pixel smooth gain values. Caller applies pow() for strength.
-static std::vector<float> compute_smooth_gain_fast(
-    const MonoImage& mono, const DemosaicRgbImage& rgb,
-    const float filter_weights[3], int target_w, int target_h)
+// Compute direct (unsmoothed) gain map for interactive filter switching.
+// Returns per-pixel gain values (strength=1). Caller applies pow() for strength.
+static std::vector<float> compute_direct_gain(
+    const DemosaicRgbImage& rgb, const float filter_weights[3])
 {
-    const int W = mono.width, H = mono.height;
-    const size_t N = static_cast<size_t>(W) * H;
-
-    auto gain_full = compute_colour_gain_map(rgb, filter_weights);
-
-    const float inv_wl = 1.0f / mono.white_level;
-    std::vector<float> guide_full(N);
-    for (size_t i = 0; i < N; ++i)
-        guide_full[i] = mono.data[i] * inv_wl;
-
-    // Clamp target to image size
-    if (target_w <= 0 || target_w > W) target_w = W;
-    if (target_h <= 0 || target_h > H) target_h = H;
-
-    // Full-res path
-    if (target_w >= W / 2 && target_h >= H / 2) {
-        std::vector<float> smooth(N);
-        guided_filter(guide_full.data(), gain_full.data(), smooth.data(),
-                      W, H, /*radius=*/8, /*epsilon=*/0.01f);
-        return smooth;
-    }
-
-    // Reduced-res path: downsample, guided filter, upsample
-    const size_t Ns = static_cast<size_t>(target_w) * target_h;
-    std::vector<float> guide_s(Ns), gain_s(Ns);
-    {
-        float sx = static_cast<float>(W) / target_w;
-        float sy = static_cast<float>(H) / target_h;
-
-        #pragma omp parallel for schedule(static)
-        for (int ty = 0; ty < target_h; ++ty) {
-            int y0 = static_cast<int>(ty * sy);
-            int y1 = std::min(static_cast<int>((ty + 1) * sy), H);
-            for (int tx = 0; tx < target_w; ++tx) {
-                int x0 = static_cast<int>(tx * sx);
-                int x1 = std::min(static_cast<int>((tx + 1) * sx), W);
-                float sum_g = 0.0f, sum_p = 0.0f;
-                int cnt = 0;
-                for (int y = y0; y < y1; ++y) {
-                    for (int x = x0; x < x1; ++x) {
-                        size_t idx = static_cast<size_t>(y) * W + x;
-                        sum_g += guide_full[idx];
-                        sum_p += gain_full[idx];
-                        ++cnt;
-                    }
-                }
-                float inv_cnt = 1.0f / std::max(cnt, 1);
-                size_t tidx = static_cast<size_t>(ty) * target_w + tx;
-                guide_s[tidx] = sum_g * inv_cnt;
-                gain_s[tidx] = sum_p * inv_cnt;
-            }
-        }
-    }
-
-    int radius_s = std::max(1, static_cast<int>(8.0f * target_w / W + 0.5f));
-    std::vector<float> smooth_s(Ns);
-    guided_filter(guide_s.data(), gain_s.data(), smooth_s.data(),
-                  target_w, target_h, radius_s, 0.01f);
-
-    // Bilinearly upsample to full res
-    std::vector<float> smooth(N);
-    float inv_sx = static_cast<float>(target_w) / W;
-    float inv_sy = static_cast<float>(target_h) / H;
-
-    #pragma omp parallel for schedule(static)
-    for (int y = 0; y < H; ++y) {
-        float fy = (y + 0.5f) * inv_sy - 0.5f;
-        int sy0 = std::max(0, static_cast<int>(fy));
-        int sy1 = std::min(sy0 + 1, target_h - 1);
-        float wy = fy - sy0;
-        for (int x = 0; x < W; ++x) {
-            float fx = (x + 0.5f) * inv_sx - 0.5f;
-            int sx0 = std::max(0, static_cast<int>(fx));
-            int sx1 = std::min(sx0 + 1, target_w - 1);
-            float wx = fx - sx0;
-            float v00 = smooth_s[sy0 * target_w + sx0];
-            float v10 = smooth_s[sy0 * target_w + sx1];
-            float v01 = smooth_s[sy1 * target_w + sx0];
-            float v11 = smooth_s[sy1 * target_w + sx1];
-            smooth[static_cast<size_t>(y) * W + x] =
-                (1 - wy) * ((1 - wx) * v00 + wx * v10)
-                + wy * ((1 - wx) * v01 + wx * v11);
-        }
-    }
-    return smooth;
+    return compute_colour_gain_map(rgb, filter_weights);
 }
 
 // Apply a cached smooth gain map with strength exponent.
@@ -374,9 +283,8 @@ float show_preview_interactive(const MonoImage& scene,
                     SDL_SetCursor(wait_cursor);
                     SDL_PumpEvents();
                     if (!is_neutral) {
-                        cached_smooth_gain = compute_smooth_gain_fast(
-                            *state.neutral_mono, *state.rgb_ref, fw->weights,
-                            view.win_w, view.win_h);
+                        cached_smooth_gain = compute_direct_gain(
+                            *state.rgb_ref, fw->weights);
                     } else {
                         cached_smooth_gain.clear();
                     }

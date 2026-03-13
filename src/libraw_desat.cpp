@@ -10,7 +10,7 @@
 
 namespace raw_mono {
 
-DemosaicRgbImage libraw_demosaic(const char* raw_path, bool preserve_orientation)
+DemosaicResult libraw_demosaic(const char* raw_path, bool preserve_orientation)
 {
     LibRaw raw;
 
@@ -54,23 +54,18 @@ DemosaicRgbImage libraw_demosaic(const char* raw_path, bool preserve_orientation
         throw std::runtime_error("LibRaw demosaic: unexpected image format from LibRaw");
     }
 
-    DemosaicRgbImage result;
-    result.width  = img->width;
-    result.height = img->height;
-    const size_t n = static_cast<size_t>(result.width) * result.height * 3;
-    result.data.resize(n);
-    std::memcpy(result.data.data(), img->data, n * sizeof(uint16_t));
+    DemosaicRgbImage rgb;
+    rgb.width  = img->width;
+    rgb.height = img->height;
+    const size_t n = static_cast<size_t>(rgb.width) * rgb.height * 3;
+    rgb.data.resize(n);
+    std::memcpy(rgb.data.data(), img->data, n * sizeof(uint16_t));
 
     LibRaw::dcraw_clear_mem(img);
     raw.recycle();
 
-    return result;
-}
-
-MonoImage libraw_desaturate(const char* raw_path, bool preserve_orientation)
-{
-    auto rgb = libraw_demosaic(raw_path, preserve_orientation);
-    return desaturate_rgb(rgb);
+    auto mono = desaturate_rgb(rgb);
+    return DemosaicResult{std::move(mono), std::move(rgb)};
 }
 
 } // namespace raw_mono

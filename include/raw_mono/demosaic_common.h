@@ -16,6 +16,12 @@ struct DemosaicRgbImage {
     int height = 0;
 };
 
+// Combined result from any demosaic that produces both mono + RGB.
+struct DemosaicResult {
+    MonoImage mono;
+    DemosaicRgbImage rgb;
+};
+
 // Apply a colour filter to a MonoImage via guided-filter-smoothed gain map.
 // Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
 // RGB, smooths it with a guided filter using the mono image as guide, then
@@ -23,6 +29,15 @@ struct DemosaicRgbImage {
 // strength: power curve exponent on the gain (1.0 = normal, 0.0 = no effect,
 // >1.0 = exaggerated).
 void apply_guided_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
+                           const float filter_weights[3],
+                           float strength = 1.0f);
+
+// Apply a colour filter to a MonoImage via direct (unsmoothed) gain map.
+// Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
+// RGB, applies strength exponent, then multiplies. No guided filter, no
+// spatial smoothing — relies on the input RGB being pixel-accurate.
+// No-op if filter_weights are neutral (all equal) or strength is 0.
+void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
                            const float filter_weights[3],
                            float strength = 1.0f);
 
@@ -44,11 +59,6 @@ std::vector<float> compute_colour_gain_map(
     const DemosaicRgbImage& rgb,
     const float filter_weights[3],
     float epsilon = 1e-6f);
-
-// Quick bilinear demosaic of a ProcessingBuffer to approximate RGB.
-// Intended for computing colour gain maps — not for final output.
-// Each pixel's missing channels are interpolated from the 3×3 neighbourhood.
-DemosaicRgbImage bilinear_demosaic(const ProcessingBuffer& buf);
 
 // AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses clean-room AMaZE operating on the in-memory buffer, so virtual

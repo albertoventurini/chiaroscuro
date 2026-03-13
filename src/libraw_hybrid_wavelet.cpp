@@ -144,10 +144,10 @@ MonoImage libraw_hybrid_wavelet(const char* raw_path,
                                DemosaicRgbImage* rgb_out,
                                MonoImage* neutral_out)
 {
-    auto rgb = libraw_demosaic(raw_path, /*preserve_orientation=*/true);
+    auto result = libraw_demosaic(raw_path, /*preserve_orientation=*/true);
     if (rgb_out)
-        *rgb_out = rgb;
-    return hybrid_wavelet_from_rgb(rgb, buf, params, filter_weights, neutral_out);
+        *rgb_out = result.rgb;
+    return hybrid_wavelet_from_rgb(result.rgb, buf, params, filter_weights, neutral_out);
 }
 
 } // namespace raw_mono

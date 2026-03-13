@@ -165,13 +165,14 @@ int run_pipeline(Options opts)
         raw_mono::DemosaicRgbImage libraw_rgb;
         raw_mono::MonoImage libraw_neutral;
         try {
-            libraw_rgb = raw_mono::libraw_demosaic(opts.input_path);
-            mono = raw_mono::desaturate_rgb(libraw_rgb);
+            auto result = raw_mono::libraw_demosaic(opts.input_path);
+            mono = std::move(result.mono);
+            libraw_rgb = std::move(result.rgb);
             libraw_neutral = mono;  // save neutral (unfiltered) copy
             const float* fw = opts.has_custom_weights
                 ? opts.custom_weights
                 : opts.filter->weights;
-            raw_mono::apply_guided_gain_map(mono, libraw_rgb, fw);
+            raw_mono::apply_direct_gain_map(mono, libraw_rgb, fw);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -249,7 +250,7 @@ int run_pipeline(Options opts)
                 auto* fw = raw_mono::find_filter(dp.user.filter_name);
                 if (fw && !(fw->weights[0] == fw->weights[1]
                          && fw->weights[1] == fw->weights[2])) {
-                    raw_mono::apply_guided_gain_map(mono, libraw_rgb,
+                    raw_mono::apply_direct_gain_map(mono, libraw_rgb,
                                                     fw->weights,
                                                     dp.user.filter_strength);
                 }
@@ -640,17 +641,18 @@ int run_pipeline(Options opts)
         if (noise_profile_loaded)
             np.noise_aware = &noise_aware;
 
-        mono = raw_mono::bayer_to_mono_native(buf, np);
-
-        // Always compute RGB for interactive filter switching
-        filter_rgb_ref = raw_mono::bilinear_demosaic(buf);
+        {
+            auto result = raw_mono::bayer_to_mono_native(buf, np);
+            mono = std::move(result.mono);
+            filter_rgb_ref = std::move(result.rgb);
+        }
         filter_neutral_mono = mono;
         filter_interactive = true;
 
         // Apply colour filter as post-fusion gain map (buf is unfiltered)
         if (!(filter_weights[0] == filter_weights[1]
            && filter_weights[1] == filter_weights[2])) {
-            raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
+            raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
         }
 
         if (opts.verbose) {
@@ -837,7 +839,7 @@ int run_pipeline(Options opts)
             auto* fw = raw_mono::find_filter(disp_params.user.filter_name);
             if (fw && !(fw->weights[0] == fw->weights[1]
                      && fw->weights[1] == fw->weights[2])) {
-                raw_mono::apply_guided_gain_map(mono, filter_rgb_ref,
+                raw_mono::apply_direct_gain_map(mono, filter_rgb_ref,
                                                 fw->weights,
                                                 disp_params.user.filter_strength);
             }

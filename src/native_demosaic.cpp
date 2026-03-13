@@ -1,4 +1,5 @@
 #include "raw_mono/native_demosaic.h"
+#include "raw_mono/demosaic_common.h"
 #include "math_utils.h"
 #include "wavelet_utils.h"
 
@@ -141,8 +142,8 @@ static inline float edge_aware_avg4_diagonal(float nw, float se, float ne, float
 
 // ── Main function ────────────────────────────────────────────────────
 
-MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
-                               const NativeDemosaicParams& params)
+DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
+                                    const NativeDemosaicParams& params)
 {
     const int W = buf.width;
     const int H = buf.height;
@@ -979,6 +980,32 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
     { std::vector<float>().swap(PQ_Dir); }
 
     // ═══════════════════════════════════════════════════════════════════
+    // RGB extraction (for colour filter gain map)
+    // ═══════════════════════════════════════════════════════════════════
+    // Reconstruct full-colour RGB from the demosaiced colour differences.
+    // This RGB is pixel-accurate (no spatial smoothing needed) because it
+    // comes from the edge-directed interpolation in Phases 2-3.
+    DemosaicRgbImage rgb_out;
+    rgb_out.width = W;
+    rgb_out.height = H;
+    rgb_out.data.resize(static_cast<size_t>(N) * 3);
+    {
+        const float scale = 65535.0f / buf.white_level;
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < N; ++i) {
+            float r = G_est[i] - dGR[i];  // R = G - (G-R) = G - dGR
+            float g = G_est[i];
+            float b = G_est[i] - dGB[i];  // B = G - (G-B) = G - dGB
+            rgb_out.data[i * 3 + 0] = static_cast<uint16_t>(
+                std::clamp(std::roundf(r * scale), 0.0f, 65535.0f));
+            rgb_out.data[i * 3 + 1] = static_cast<uint16_t>(
+                std::clamp(std::roundf(g * scale), 0.0f, 65535.0f));
+            rgb_out.data[i * 3 + 2] = static_cast<uint16_t>(
+                std::clamp(std::roundf(b * scale), 0.0f, 65535.0f));
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
     // Phase 4: Luminance Assembly
     // ═══════════════════════════════════════════════════════════════════
 
@@ -1099,7 +1126,7 @@ MonoImage bayer_to_mono_native(const ProcessingBuffer& buf,
         }
     }
 
-    return out;
+    return DemosaicResult{std::move(out), std::move(rgb_out)};
 }
 
 } // namespace raw_mono

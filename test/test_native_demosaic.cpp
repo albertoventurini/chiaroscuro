@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "raw_mono/native_demosaic.h"
+#include "raw_mono/demosaic_common.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/pipeline.h"
 
@@ -80,7 +81,7 @@ static void test_neutral_close_to_direct()
     // Disable xtalk: synthetic uniform data has no spectral crosstalk to correct
     raw_mono::NativeDemosaicParams params;
     params.xtalk_correct = false;
-    auto result = raw_mono::bayer_to_mono_native(buf, params);
+    auto result = raw_mono::bayer_to_mono_native(buf, params).mono;
 
     for (size_t i = 0; i < result.data.size(); ++i)
         ASSERT(std::fabs(result.data[i] - 500.0f) < 2.0f);
@@ -95,7 +96,7 @@ static void test_output_metadata()
     auto buf = make_uniform_buf(20, 700.0f, 500.0f, 300.0f, 500.0f);
     buf.white_level = 3841.0f;
 
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    auto result = raw_mono::bayer_to_mono_native(buf).mono;
 
     ASSERT(result.width == buf.width);
     ASSERT(result.height == buf.height);
@@ -112,7 +113,7 @@ static void test_output_clamping()
     auto buf = make_uniform_buf(32, 4000.0f, 4000.0f, 4000.0f, 4000.0f);
     buf.white_level = 4095.0f;
 
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    auto result = raw_mono::bayer_to_mono_native(buf).mono;
 
     for (float v : result.data) {
         ASSERT(v >= 0.0f);
@@ -131,7 +132,7 @@ static void test_small_image()
 
     raw_mono::NativeDemosaicParams params;
     params.xtalk_correct = false;
-    auto result = raw_mono::bayer_to_mono_native(buf, params);
+    auto result = raw_mono::bayer_to_mono_native(buf, params).mono;
 
     ASSERT(result.width == 12);
     ASSERT(result.height == 12);
@@ -149,7 +150,7 @@ static void test_coloured_grid_suppression()
     auto buf = make_uniform_buf(32, 1200.0f, 600.0f, 300.0f, 600.0f);
 
     auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    auto result = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Measure 2x2 block variation in the interior
     int r0 = 14, c0 = 14;
@@ -186,7 +187,7 @@ static void test_green_channel_passthrough()
 
     raw_mono::NativeDemosaicParams params;
     params.xtalk_correct = false;
-    auto result = raw_mono::bayer_to_mono_native(buf, params);
+    auto result = raw_mono::bayer_to_mono_native(buf, params).mono;
 
     // Check green sites in the interior
     for (int r = 6; r < 26; ++r)
@@ -221,7 +222,7 @@ static void test_luminance_formula()
     params.lo_threshold = 0.001f;  // very low → nearly everything is "coloured"
     params.hi_threshold = 0.002f;
 
-    auto result = raw_mono::bayer_to_mono_native(buf, params);
+    auto result = raw_mono::bayer_to_mono_native(buf, params).mono;
 
     // Check interior pixels (avoid border effects)
     double sum = 0.0;
@@ -279,8 +280,8 @@ static void test_nyquist_refinement()
     params_nyq.nyquist_refine = true;
     params_nyq.nyquist_reduction = 0.3f;
 
-    auto result_no = raw_mono::bayer_to_mono_native(buf, params_no_nyq);
-    auto result_yes = raw_mono::bayer_to_mono_native(buf, params_nyq);
+    auto result_no = raw_mono::bayer_to_mono_native(buf, params_no_nyq).mono;
+    auto result_yes = raw_mono::bayer_to_mono_native(buf, params_nyq).mono;
 
     // Both should produce valid output
     ASSERT(result_no.width == sz);
@@ -321,7 +322,7 @@ static void test_notch_reduces_checkerboard()
     // should be suppressed.
     auto buf = make_uniform_buf(64, 550.0f, 500.0f, 450.0f, 500.0f);
 
-    auto result = raw_mono::bayer_to_mono_native(buf);
+    auto result = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Measure 2x2 block variation in the interior — checkerboard shows
     // as alternating high/low values within every 2x2 block.
@@ -343,6 +344,72 @@ static void test_notch_reduces_checkerboard()
 }
 
 // =========================================================================
+// Test 10: Native RGB output dimensions
+// =========================================================================
+
+static void test_native_rgb_dimensions()
+{
+    auto buf = make_uniform_buf(32, 500.0f, 500.0f, 500.0f, 500.0f);
+    auto result = raw_mono::bayer_to_mono_native(buf);
+
+    ASSERT(result.rgb.width == buf.width);
+    ASSERT(result.rgb.height == buf.height);
+    ASSERT(result.rgb.data.size() ==
+           static_cast<size_t>(buf.width) * buf.height * 3);
+}
+
+// =========================================================================
+// Test 11: Uniform Bayer → RGB channels approximately equal
+// =========================================================================
+
+static void test_native_rgb_values_uniform()
+{
+    auto buf = make_uniform_buf(32, 500.0f, 500.0f, 500.0f, 500.0f);
+    raw_mono::NativeDemosaicParams params;
+    params.xtalk_correct = false;
+    auto result = raw_mono::bayer_to_mono_native(buf, params);
+
+    // Interior pixels should have R ≈ G ≈ B
+    for (int r = 8; r < 24; ++r)
+        for (int c = 8; c < 24; ++c) {
+            size_t i = (static_cast<size_t>(r) * 32 + c) * 3;
+            float rv = static_cast<float>(result.rgb.data[i + 0]);
+            float gv = static_cast<float>(result.rgb.data[i + 1]);
+            float bv = static_cast<float>(result.rgb.data[i + 2]);
+            ASSERT(std::fabs(rv - gv) < 200.0f);  // tolerance for interpolation
+            ASSERT(std::fabs(gv - bv) < 200.0f);
+        }
+}
+
+// =========================================================================
+// Test 12: Coloured Bayer → RGB preserves channel ordering
+// =========================================================================
+
+static void test_native_rgb_colour_separation()
+{
+    // R > G > B in Bayer → RGB means should follow same ordering
+    auto buf = make_uniform_buf(64, 1200.0f, 600.0f, 300.0f, 600.0f);
+    auto result = raw_mono::bayer_to_mono_native(buf);
+
+    double sum_r = 0, sum_g = 0, sum_b = 0;
+    int count = 0;
+    for (int r = 12; r < 52; ++r)
+        for (int c = 12; c < 52; ++c) {
+            size_t i = (static_cast<size_t>(r) * 64 + c) * 3;
+            sum_r += result.rgb.data[i + 0];
+            sum_g += result.rgb.data[i + 1];
+            sum_b += result.rgb.data[i + 2];
+            count++;
+        }
+    float mean_r = static_cast<float>(sum_r / count);
+    float mean_g = static_cast<float>(sum_g / count);
+    float mean_b = static_cast<float>(sum_b / count);
+
+    ASSERT(mean_r > mean_g);
+    ASSERT(mean_g > mean_b);
+}
+
+// =========================================================================
 // Integration tests — require a real RAW file
 // =========================================================================
 #ifdef TEST_RAW_FILE
@@ -358,7 +425,7 @@ static void test_native_real_file()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
-    auto mono = raw_mono::bayer_to_mono_native(buf);
+    auto mono = raw_mono::bayer_to_mono_native(buf).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -381,7 +448,7 @@ static void test_native_real_file_red_filter()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
-    auto mono = raw_mono::bayer_to_mono_native(buf);
+    auto mono = raw_mono::bayer_to_mono_native(buf).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -389,6 +456,40 @@ static void test_native_real_file_red_filter()
         ASSERT(v >= 0.0f);
         ASSERT(v <= mono.white_level);
     }
+}
+
+static void test_native_rgb_real_file()
+{
+    auto img = raw_mono::load_raw(TEST_RAW_FILE);
+    raw_mono::linearise(img);
+    auto buf = raw_mono::subtract_black(img);
+    raw_mono::normalise_channels(buf, img.cam_mul);
+    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+
+    auto result = raw_mono::bayer_to_mono_native(buf);
+
+    ASSERT(result.rgb.width == buf.width);
+    ASSERT(result.rgb.height == buf.height);
+    ASSERT(result.rgb.data.size() ==
+           static_cast<size_t>(buf.width) * buf.height * 3);
+
+    // All values in [0, 65535], non-zero means for all channels
+    double sum_r = 0, sum_g = 0, sum_b = 0;
+    size_t npix = static_cast<size_t>(result.rgb.width) * result.rgb.height;
+    for (size_t i = 0; i < npix; ++i) {
+        uint16_t rv = result.rgb.data[i * 3 + 0];
+        uint16_t gv = result.rgb.data[i * 3 + 1];
+        uint16_t bv = result.rgb.data[i * 3 + 2];
+        ASSERT(rv <= 65535);
+        ASSERT(gv <= 65535);
+        ASSERT(bv <= 65535);
+        sum_r += rv;
+        sum_g += gv;
+        sum_b += bv;
+    }
+    ASSERT(sum_r / npix > 0.0);
+    ASSERT(sum_g / npix > 0.0);
+    ASSERT(sum_b / npix > 0.0);
 }
 
 static void test_native_vs_adaptive_gradient()
@@ -401,7 +502,7 @@ static void test_native_vs_adaptive_gradient()
 
     raw_mono::AdaptiveFusionParams ap;
     auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
-    auto native = raw_mono::bayer_to_mono_native(buf);
+    auto native = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Compute sum of absolute horizontal gradients as a sharpness proxy
     double adap_grad = 0.0, native_grad = 0.0;
@@ -435,11 +536,15 @@ int main()
     RUN_TEST(test_luminance_formula);
     RUN_TEST(test_nyquist_refinement);
     RUN_TEST(test_notch_reduces_checkerboard);
+    RUN_TEST(test_native_rgb_dimensions);
+    RUN_TEST(test_native_rgb_values_uniform);
+    RUN_TEST(test_native_rgb_colour_separation);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests — native demosaic (file: %s):\n", TEST_RAW_FILE);
     RUN_TEST(test_native_real_file);
     RUN_TEST(test_native_real_file_red_filter);
+    RUN_TEST(test_native_rgb_real_file);
     RUN_TEST(test_native_vs_adaptive_gradient);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");

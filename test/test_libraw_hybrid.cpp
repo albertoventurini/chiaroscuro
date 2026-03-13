@@ -47,22 +47,20 @@ static int tests_passed = 0;
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/filters.h"
 
-// Test 1: libraw_demosaic() + desaturate_rgb() matches libraw_desaturate()
-// Factored API must produce identical output to monolithic function.
+// Test 1: libraw_demosaic() returns mono + RGB consistently
+// The mono in the result must match desaturate_rgb(result.rgb).
 static void test_factored_api_matches_monolithic()
 {
-    auto mono_direct = raw_mono::libraw_desaturate(TEST_RAW_FILE, true);
+    auto result = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto mono_factored = raw_mono::desaturate_rgb(result.rgb);
 
-    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
-    auto mono_factored = raw_mono::desaturate_rgb(rgb);
-
-    ASSERT(mono_direct.width == mono_factored.width);
-    ASSERT(mono_direct.height == mono_factored.height);
-    ASSERT(mono_direct.white_level == mono_factored.white_level);
+    ASSERT(result.mono.width == mono_factored.width);
+    ASSERT(result.mono.height == mono_factored.height);
+    ASSERT(result.mono.white_level == mono_factored.white_level);
 
     float max_err = 0.0f;
-    for (size_t i = 0; i < mono_direct.data.size(); ++i) {
-        float err = std::fabs(mono_direct.data[i] - mono_factored.data[i]);
+    for (size_t i = 0; i < result.mono.data.size(); ++i) {
+        float err = std::fabs(result.mono.data[i] - mono_factored.data[i]);
         if (err > max_err) max_err = err;
     }
     std::printf("[max_err=%.4f] ", max_err);
@@ -73,13 +71,13 @@ static void test_factored_api_matches_monolithic()
 // proportional weights {2,1,0.5} and {4,2,1} produce identical output.
 static void test_desaturate_rgb_weight_normalisation()
 {
-    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto result = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
 
     float w1[3] = {2.0f, 1.0f, 0.5f};
     float w2[3] = {4.0f, 2.0f, 1.0f};
 
-    auto a = raw_mono::desaturate_rgb(rgb, w1);
-    auto b = raw_mono::desaturate_rgb(rgb, w2);
+    auto a = raw_mono::desaturate_rgb(result.rgb, w1);
+    auto b = raw_mono::desaturate_rgb(result.rgb, w2);
 
     ASSERT(a.width == b.width);
     ASSERT(a.height == b.height);
@@ -96,7 +94,7 @@ static void test_desaturate_rgb_weight_normalisation()
 // Test 3: Gain map for neutral filter is unity -- all values exactly 1.0.
 static void test_gain_map_neutral_is_unity()
 {
-    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true).rgb;
 
     float neutral[3] = {1.0f, 1.0f, 1.0f};
     auto gain = raw_mono::compute_colour_gain_map(rgb, neutral);
@@ -112,7 +110,7 @@ static void test_gain_map_neutral_is_unity()
 // mean ~1.0, min < 0.5, max > 1.5.
 static void test_gain_map_red_filter_range()
 {
-    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true).rgb;
 
     float red[3] = {2.0f, 0.7f, 0.25f};
     auto gain = raw_mono::compute_colour_gain_map(rgb, red);
@@ -239,7 +237,7 @@ static void test_neutral_diff_smaller_than_filtered()
     auto direct_filtered = raw_mono::bayer_to_mono(buf_filtered, 0.0f);
 
     // LibRaw ref: equal-weight for neutral, red-weight for filtered
-    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true);
+    auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true).rgb;
     float equal[3] = {1.0f, 1.0f, 1.0f};
     auto ref_equal = raw_mono::desaturate_rgb(rgb, equal);
     auto ref_red = raw_mono::desaturate_rgb(rgb, raw_mono::filter_red.weights);
