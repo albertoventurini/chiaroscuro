@@ -5,6 +5,10 @@
 #include <cmath>
 #include <vector>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace raw_mono {
 
 // Variance reduction factor per a-trous scale.
@@ -89,6 +93,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
 
         // Detail = current - smoothed
         details[s].resize(n);
+        #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; i++)
             details[s][i] = current[i] - smoothed[i];
 
@@ -113,6 +118,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
         if (has_profile) {
             // Signal-dependent BayesShrink: per-pixel threshold
             const auto& lp = lowpass[s];
+            #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < n; i++) {
                 // Local noise sigma at this pixel's signal level
                 float sigma_local = sigma_at_signal(
@@ -154,6 +160,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                 float threshold = sigma_n_sq / std::sqrt(sigma_x_sq);
                 threshold *= params.strength;
 
+                #pragma omp parallel for schedule(static)
                 for (size_t i = 0; i < n; i++) {
                     float x = details[s][i];
                     float ax = std::fabs(x);
@@ -175,13 +182,15 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
     out.white_level = input.white_level;
     out.data = std::move(current);  // start from lowpass residual
 
-    for (int s = 0; s < num_scales; s++)
-        for (size_t i = 0; i < n; i++)
-            out.data[i] += details[s][i];
-
-    // Clamp to valid range
-    for (size_t i = 0; i < n; i++)
-        out.data[i] = std::clamp(out.data[i], 0.0f, out.white_level);
+    // Fused reconstruction + clamping: each pixel accumulates all scales
+    // independently, preserving addition order (scale 0, 1, 2, ...).
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; i++) {
+        float v = out.data[i];
+        for (int s = 0; s < num_scales; s++)
+            v += details[s][i];
+        out.data[i] = std::clamp(v, 0.0f, out.white_level);
+    }
 
     return out;
 }

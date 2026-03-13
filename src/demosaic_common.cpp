@@ -59,6 +59,7 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
 
     std::vector<float> y_chan(n);
 
+    #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
         float r = static_cast<float>(rgb.data[i * 3 + 0]);
         float g = static_cast<float>(rgb.data[i * 3 + 1]);
@@ -89,6 +90,7 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
     cr = denoise(cr, dp);
 
     // Reconstruct RGB from denoised Y + denoised Cb/Cr
+    #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
         float y  = y_img.data[i];
         float cb_val = cb.data[i] - offset;  // B - Y (denoised)
@@ -165,6 +167,7 @@ std::vector<float> compute_colour_gain_map(
     std::vector<float> gain(n);
     const auto* pixels = rgb.data.data();
 
+    #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
         float r = static_cast<float>(pixels[i * 3 + 0]);
         float g = static_cast<float>(pixels[i * 3 + 1]);

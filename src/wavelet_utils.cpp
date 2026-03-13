@@ -59,6 +59,7 @@ void atrous_blur(const float* src, float* dst, float* tmp,
                  int width, int height, int spacing)
 {
     // Horizontal pass: src → tmp
+    #pragma omp parallel for schedule(static)
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             int x0 = mirror(x - 2 * spacing, width);
@@ -77,6 +78,7 @@ void atrous_blur(const float* src, float* dst, float* tmp,
     }
 
     // Vertical pass: tmp → dst
+    #pragma omp parallel for schedule(static)
     for (int y = 0; y < height; ++y) {
         int y0 = mirror(y - 2 * spacing, height);
         int y1 = mirror(y - spacing, height);

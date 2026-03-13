@@ -79,6 +79,7 @@ static float estimate_sigma_mad(const MonoImage& img)
 
     // Detail = original - blurred
     std::vector<float> detail_buf(n);
+    #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; i++)
         detail_buf[i] = std::fabs(img.data[i] - blurred[i]);
 

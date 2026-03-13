@@ -155,6 +155,18 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     const auto& cfa = cfa_buf;
     const float eps = params.eps;
 
+    // Precompute CFA colour lookup table — avoids calling buf.cfa_color()
+    // (defined in pipeline.cpp, not inlinable without LTO) on every pixel.
+    int cfa_lut[2][2];
+    for (int r = 0; r < 2; r++)
+        for (int c = 0; c < 2; c++)
+            cfa_lut[r][c] = buf.cfa_color(r, c);
+
+    // Non-green column start per row parity — for R/B-only loops (step by 2).
+    int rb_c_start[2];
+    for (int rp = 0; rp < 2; rp++)
+        rb_c_start[rp] = is_green(cfa_lut[rp][0]) ? 1 : 0;
+
     // ═══════════════════════════════════════════════════════════════════
     // Phase 0: Spectral Crosstalk Correction
     // ═══════════════════════════════════════════════════════════════════
@@ -179,7 +191,7 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
             for (int r = 1; r < H - 1; ++r) {
                 for (int c = 1; c < W - 1; ++c) {
-                    int ch = buf.cfa_color(r, c);
+                    int ch = cfa_lut[r & 1][c & 1];
                     size_t i = idx(r, c, W);
                     float raw = cfa_buf[i];
 
@@ -327,30 +339,31 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         }
     }  // H_osc, V_osc freed
 
-    // Neighbourhood refinement for VH_Dir
+    // Neighbourhood refinement for VH_Dir and PQ_Dir — shared temp buffer
     {
-        std::vector<float> raw(VH_Dir);
+        std::vector<float> refine_tmp(N);
+
+        // VH_Dir refinement
+        std::copy(VH_Dir.begin(), VH_Dir.end(), refine_tmp.begin());
         #pragma omp parallel for schedule(static)
         for (int r = BORDER; r < H - BORDER; ++r) {
             for (int c = BORDER; c < W - BORDER; ++c) {
-                float central = raw[idx(r, c, W)];
-                float neigh = 0.25f * (raw[idx(r-1, c-1, W)] + raw[idx(r-1, c+1, W)]
-                                      + raw[idx(r+1, c-1, W)] + raw[idx(r+1, c+1, W)]);
+                float central = refine_tmp[idx(r, c, W)];
+                float neigh = 0.25f * (refine_tmp[idx(r-1, c-1, W)] + refine_tmp[idx(r-1, c+1, W)]
+                                      + refine_tmp[idx(r+1, c-1, W)] + refine_tmp[idx(r+1, c+1, W)]);
                 if (std::fabs(0.5f - central) < std::fabs(0.5f - neigh))
                     VH_Dir[idx(r, c, W)] = neigh;
             }
         }
-    }
 
-    // Neighbourhood refinement for PQ_Dir
-    {
-        std::vector<float> raw(PQ_Dir);
+        // PQ_Dir refinement — reuse same temp buffer
+        std::copy(PQ_Dir.begin(), PQ_Dir.end(), refine_tmp.begin());
         #pragma omp parallel for schedule(static)
         for (int r = BORDER; r < H - BORDER; ++r) {
             for (int c = BORDER; c < W - BORDER; ++c) {
-                float central = raw[idx(r, c, W)];
-                float neigh = 0.25f * (raw[idx(r-1, c, W)] + raw[idx(r+1, c, W)]
-                                      + raw[idx(r, c-1, W)] + raw[idx(r, c+1, W)]);
+                float central = refine_tmp[idx(r, c, W)];
+                float neigh = 0.25f * (refine_tmp[idx(r-1, c, W)] + refine_tmp[idx(r+1, c, W)]
+                                      + refine_tmp[idx(r, c-1, W)] + refine_tmp[idx(r, c+1, W)]);
                 if (std::fabs(0.5f - central) < std::fabs(0.5f - neigh))
                     PQ_Dir[idx(r, c, W)] = neigh;
             }
@@ -361,19 +374,41 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Phase 2: Green Channel Interpolation (two-pass)
     // ═══════════════════════════════════════════════════════════════════
 
-    // 2a: Low-pass filter
+    // 2a: Low-pass filter — split interior/border to avoid mirror() overhead
     const float lpf_card = 0.5f * params.lpf_spread;
     const float lpf_diag = 0.25f * params.lpf_spread;
     std::vector<float> LPF(N);
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
-        for (int c = 0; c < W; ++c) {
-            float v = cfa[idx(r, c, W)];
-            v += lpf_card * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
-                           + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
-            v += lpf_diag * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
-                           + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
-            LPF[idx(r, c, W)] = v;
+        if (r >= 1 && r < H - 1) {
+            // Interior rows: direct indexing (no mirror)
+            for (int c = 1; c < W - 1; ++c) {
+                float v = cfa[idx(r, c, W)];
+                v += lpf_card * (cfa[idx(r-1, c, W)] + cfa[idx(r+1, c, W)]
+                               + cfa[idx(r, c-1, W)] + cfa[idx(r, c+1, W)]);
+                v += lpf_diag * (cfa[idx(r-1, c-1, W)] + cfa[idx(r-1, c+1, W)]
+                               + cfa[idx(r+1, c-1, W)] + cfa[idx(r+1, c+1, W)]);
+                LPF[idx(r, c, W)] = v;
+            }
+            // Left and right border columns of interior rows
+            for (int c : {0, W - 1}) {
+                float v = cfa[idx(r, c, W)];
+                v += lpf_card * (cfa[idx(r-1, c, W)] + cfa[idx(r+1, c, W)]
+                               + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
+                v += lpf_diag * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
+                               + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
+                LPF[idx(r, c, W)] = v;
+            }
+        } else {
+            // Border rows: use px() with mirror
+            for (int c = 0; c < W; ++c) {
+                float v = cfa[idx(r, c, W)];
+                v += lpf_card * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
+                               + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
+                v += lpf_diag * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
+                               + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
+                LPF[idx(r, c, W)] = v;
+            }
         }
     }
 
@@ -386,14 +421,13 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r)
         for (int c = 0; c < W; ++c)
-            if (is_green(buf.cfa_color(r, c)))
+            if (is_green(cfa_lut[r & 1][c & 1]))
                 G_est[idx(r, c, W)] = cfa[idx(r, c, W)];
 
     // Pass 1: Compute V_est and H_est at all R/B sites → store as vcd/hcd
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
-        for (int c = 0; c < W; ++c) {
-            if (is_green(buf.cfa_color(r, c))) continue;
+        for (int c = rb_c_start[r & 1]; c < W; c += 2) {
 
             if (r < BORDER || r >= H - BORDER || c < BORDER || c >= W - BORDER) {
                 // Border: bilinear green estimate, vcd=hcd=0 (no directional info)
@@ -457,12 +491,11 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     std::vector<uint8_t> dir_map(N, 0);
 
     #pragma omp parallel for schedule(static)
-    for (int r = 0; r < H; ++r) {
-        for (int c = 0; c < W; ++c) {
-            if (is_green(buf.cfa_color(r, c))) continue;
-            if (r < BORDER || r >= H - BORDER || c < BORDER || c >= W - BORDER)
-                continue;  // border G_est already set in pass 1
-
+    for (int r = BORDER; r < H - BORDER; ++r) {
+        int cs = rb_c_start[r & 1];
+        // Align to first R/B column at or after BORDER
+        int c0 = BORDER + ((cs - (BORDER & 1) + 2) & 1);
+        for (int c = c0; c < W - BORDER; c += 2) {
             size_t i = idx(r, c, W);
             float cd_H = hcd[i];
             float cd_V = vcd[i];
@@ -535,12 +568,12 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // 3a: Compute known colour differences at R and B sites
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
-        for (int c = 0; c < W; ++c) {
-            int ch = buf.cfa_color(r, c);
+        int ch = cfa_lut[r & 1][rb_c_start[r & 1] & 1];
+        for (int c = rb_c_start[r & 1]; c < W; c += 2) {
             size_t i = idx(r, c, W);
             if (ch == 0)
                 dGR[i] = G_est[i] - cfa[i];
-            else if (ch == 2)
+            else
                 dGB[i] = G_est[i] - cfa[i];
         }
     }
@@ -554,7 +587,7 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
-            int ch = buf.cfa_color(r, c);
+            int ch = cfa_lut[r & 1][c & 1];
             size_t i = idx(r, c, W);
             bool in_border = (r < BORDER || r >= H - BORDER
                            || c < BORDER || c >= W - BORDER);
@@ -763,9 +796,10 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Step 1: Refine G_est at R/B sites
     #pragma omp parallel for schedule(static)
     for (int r = BORDER; r < H - BORDER; ++r) {
-        for (int c = BORDER; c < W - BORDER; ++c) {
-            int ch = buf.cfa_color(r, c);
-            if (is_green(ch)) continue;
+        int cs = rb_c_start[r & 1];
+        int c0 = BORDER + ((cs ^ BORDER) & 1);
+        int ch = cfa_lut[r & 1][cs];
+        for (int c = c0; c < W - BORDER; c += 2) {
             size_t i = idx(r, c, W);
             if (ch == 0)
                 G_est[i] = std::clamp(cfa[i] + dGR[i], 0.0f, buf.white_level);
@@ -777,12 +811,13 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Step 2: Recompute known colour differences with refined G_est
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
-        for (int c = 0; c < W; ++c) {
-            int ch = buf.cfa_color(r, c);
+        int cs = rb_c_start[r & 1];
+        int ch = cfa_lut[r & 1][cs];
+        for (int c = cs; c < W; c += 2) {
             size_t i = idx(r, c, W);
             if (ch == 0)
                 dGR[i] = G_est[i] - cfa[i];
-            else if (ch == 2)
+            else
                 dGB[i] = G_est[i] - cfa[i];
         }
     }
@@ -791,7 +826,7 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
-            int ch = buf.cfa_color(r, c);
+            int ch = cfa_lut[r & 1][c & 1];
             size_t i = idx(r, c, W);
             bool in_border = (r < BORDER || r >= H - BORDER
                            || c < BORDER || c >= W - BORDER);
@@ -1039,14 +1074,16 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
     // 4b: Notch-filter the difference to suppress checkerboard at (pi,pi)
     if (params.notch_strength > 0.0f) {
-        std::vector<float> diff_raw(diff);  // save unfiltered
         std::vector<float> tmp(N);
-        detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
         if (params.notch_strength < 1.0f) {
+            std::vector<float> diff_raw(diff);  // save unfiltered for blending
+            detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
             float s = params.notch_strength;
             #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < N; ++i)
                 diff[i] = s * diff[i] + (1.0f - s) * diff_raw[i];
+        } else {
+            detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
         }
     }
 
@@ -1058,7 +1095,7 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             float alpha = alpha_map[i];
 
             // Phase 5 (optional): Nyquist refinement
-            if (params.nyquist_refine && !is_green(buf.cfa_color(r, c))
+            if (params.nyquist_refine && !is_green(cfa_lut[r & 1][c & 1])
                 && r >= BORDER && r < H - BORDER && c >= BORDER && c < W - BORDER) {
                 float cddiff_sq = sqr(vcd[i] - hcd[i]);
                 float local_var = sqr(vcd[i]) + sqr(hcd[i]) + eps;
