@@ -531,7 +531,6 @@ int run_pipeline(Options opts)
     raw_mono::MonoImage filter_neutral_mono;
     bool filter_interactive = false;
 
-    bool apply_gain_guided = false;
     bool apply_gain_deferred = false;  // true = gain map applied in shared section
 
     if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
@@ -549,7 +548,6 @@ int run_pipeline(Options opts)
                                                    nullptr);
             raw_mono::chroma_denoise_rgb(filter_rgb_ref);
             filter_interactive = true;
-            apply_gain_guided = true;
             apply_gain_deferred = true;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
@@ -569,7 +567,7 @@ int run_pipeline(Options opts)
         filter_rgb_ref = raw_mono::amaze_demosaic_native(buf);
         mono = raw_mono::desaturate_rgb(filter_rgb_ref);
         filter_neutral_mono = mono;
-        raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
+        raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
         filter_interactive = true;
 
         if (opts.verbose) {
@@ -579,7 +577,7 @@ int run_pipeline(Options opts)
         filter_rgb_ref = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         mono = raw_mono::desaturate_rgb(filter_rgb_ref);
         filter_neutral_mono = mono;
-        raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
+        raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
 
         filter_interactive = true;
 
@@ -758,10 +756,7 @@ int run_pipeline(Options opts)
 
     if (apply_gain_deferred && !(filter_weights[0] == filter_weights[1]
                              && filter_weights[1] == filter_weights[2])) {
-        if (apply_gain_guided)
-            raw_mono::apply_guided_gain_map(mono, filter_rgb_ref, filter_weights);
-        else
-            raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
+        raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
     }
 
     // ── Capture sharpening ──

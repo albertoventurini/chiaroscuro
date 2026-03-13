@@ -22,16 +22,6 @@ struct DemosaicResult {
     DemosaicRgbImage rgb;
 };
 
-// Apply a colour filter to a MonoImage via guided-filter-smoothed gain map.
-// Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
-// RGB, smooths it with a guided filter using the mono image as guide, then
-// multiplies. No-op if filter_weights are neutral (all equal).
-// strength: power curve exponent on the gain (1.0 = normal, 0.0 = no effect,
-// >1.0 = exaggerated).
-void apply_guided_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
-                           const float filter_weights[3],
-                           float strength = 1.0f);
-
 // Apply a colour filter to a MonoImage via direct (unsmoothed) gain map.
 // Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
 // RGB, applies strength exponent, then multiplies. No guided filter, no

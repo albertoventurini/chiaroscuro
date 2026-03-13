@@ -363,8 +363,8 @@ Gaussian blur attempt (2026-02-19).
 
 - `src/guided_filter.cpp`: O(N) guided filter via box filter decomposition.
   6 box passes + 5 element-wise passes. Parameters: radius=8, epsilon=0.01.
-- `src/demosaic_common.cpp`: `apply_guided_gain_map()` shared helper normalises
-  the mono guide to [0,1] so epsilon is scale-independent.
+- `src/demosaic_common.cpp`: `apply_direct_gain_map()` shared helper applies
+  the per-pixel gain map directly (no spatial smoothing).
 - Gain map now applied to all demosaic-to-RGB modes: libraw-hybrid-wavelet
   (was raw gain map), libraw (was no filter support), amaze-native and
   ahd-native (were Bayer-domain filter, now post-fusion gain map).

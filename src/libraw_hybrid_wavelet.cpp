@@ -129,7 +129,7 @@ MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
 
     // 10. Apply colour filter as a guided-filter-smoothed gain map.
     if (filter_weights) {
-        apply_guided_gain_map(result, rgb, filter_weights);
+        apply_direct_gain_map(result, rgb, filter_weights);
     }
 
     return result;

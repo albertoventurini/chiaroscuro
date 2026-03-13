@@ -142,7 +142,7 @@ static void test_snapshot_equality_filter_strength() {
     assert(s1 == s3);     // same filter_strength
 }
 
-// (h) apply_guided_gain_map neutral passthrough
+// (h) apply_direct_gain_map neutral passthrough
 static void test_gain_map_neutral() {
     const int W = 8, H = 8;
     const int N = W * H;
@@ -170,7 +170,7 @@ static void test_gain_map_neutral() {
     // Neutral weights: mono should be unchanged
     raw_mono::MonoImage mono_neutral = mono;
     float neutral_w[3] = {1.0f, 1.0f, 1.0f};
-    raw_mono::apply_guided_gain_map(mono_neutral, rgb, neutral_w);
+    raw_mono::apply_direct_gain_map(mono_neutral, rgb, neutral_w);
     for (int i = 0; i < N; ++i) {
         float diff = std::fabs(mono_neutral.data[i] - 0.5f);
         assert(diff < 0.01f);
@@ -185,7 +185,7 @@ static void test_gain_map_neutral() {
     }
     raw_mono::MonoImage mono_red = mono;
     float red_w[3] = {1.0f, 0.0f, 0.0f};
-    raw_mono::apply_guided_gain_map(mono_red, rgb, red_w);
+    raw_mono::apply_direct_gain_map(mono_red, rgb, red_w);
 
     // Verify at least some pixels changed
     bool any_changed = false;
