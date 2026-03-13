@@ -70,19 +70,15 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
         cr.data[i] = std::clamp((r - y) + offset, 0.0f, wl);
     }
 
-    // Denoise Y, Cb, Cr with wavelet BayesShrink (auto MAD sigma estimation).
-    // Y denoise is needed because luminance noise in the gain ratio
-    // (filtered_lum / neutral_lum) doesn't cancel — it creates per-pixel
-    // gain fluctuations even with clean chroma. Since this RGB is only used
-    // for gain map computation (not the base mono), denoising Y is safe.
-    // Aggressive strength: this RGB is only used for gain map computation,
-    // not the final image. We need smooth colour character, not pixel detail.
-    // strength=3 triples the BayesShrink sigma, yielding ~9x stronger
-    // thresholding (threshold ∝ sigma²).
+    // Denoise all channels uniformly. Split Y/chroma strengths create worse
+    // halos: smooth Cr + sharp Y → R = Y_sharp + Cr_halo, exaggerating edge
+    // artifacts in the gain ratio. Uniform smoothing partially cancels in the
+    // ratio since both numerator and denominator are smoothed at the same scale.
+    // strength=2 balances noise reduction vs halo severity.
     DenoiseParams dp;
     dp.mode = DenoiseMode::wavelet;
-    dp.sigma = 0.0f;      // auto MAD estimation
-    dp.strength = 3.0f;
+    dp.sigma = 0.0f;
+    dp.strength = 1.5f;
 
     MonoImage y_img;
     y_img.width = w;
