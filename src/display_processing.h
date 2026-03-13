@@ -26,6 +26,7 @@ struct UserParams {
     float clarity_radius  = 60.0f;
     StructureParams structure;
     std::string filter_name = "neutral";
+    float filter_strength = 1.0f;
     CropRect crop;
     int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9
 };

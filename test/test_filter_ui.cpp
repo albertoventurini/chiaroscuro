@@ -97,7 +97,52 @@ static void test_history_filter_undo_redo() {
     assert(state.history.entries.size() == 2);
 }
 
-// (e) apply_guided_gain_map neutral passthrough
+// (e) UserParams default filter_strength
+static void test_filter_strength_default() {
+    raw_mono::UserParams up;
+    assert(up.filter_strength == 1.0f);
+}
+
+// (f) apply_gain_strength semantics
+static void test_apply_gain_strength() {
+    // Identity: strength=1 should not change values
+    std::vector<float> gain = {0.5f, 1.0f, 2.0f, 0.8f};
+    std::vector<float> expected = gain;
+    raw_mono::apply_gain_strength(gain, 1.0f);
+    for (size_t i = 0; i < gain.size(); ++i)
+        assert(std::fabs(gain[i] - expected[i]) < 1e-6f);
+
+    // Strength=0 should reset all to 1.0
+    gain = {0.5f, 1.0f, 2.0f, 0.8f};
+    raw_mono::apply_gain_strength(gain, 0.0f);
+    for (auto v : gain)
+        assert(v == 1.0f);
+
+    // Strength=2: pow semantics
+    gain = {0.5f, 1.0f, 2.0f, 4.0f};
+    raw_mono::apply_gain_strength(gain, 2.0f);
+    assert(std::fabs(gain[0] - 0.25f) < 1e-5f);  // 0.5^2
+    assert(std::fabs(gain[1] - 1.0f)  < 1e-5f);  // 1.0^2
+    assert(std::fabs(gain[2] - 4.0f)  < 1e-5f);  // 2.0^2
+    assert(std::fabs(gain[3] - 16.0f) < 1e-5f);  // 4.0^2
+}
+
+// (g) EditSnapshot equality distinguishes filter_strength
+static void test_snapshot_equality_filter_strength() {
+    raw_mono::UserParams p1, p2;
+    p1.filter_strength = 1.0f;
+    p2.filter_strength = 2.0f;
+
+    raw_mono::EditSnapshot s1, s2, s3;
+    s1.params = p1;
+    s2.params = p2;
+    s3.params = p1;
+
+    assert(!(s1 == s2));  // different filter_strength
+    assert(s1 == s3);     // same filter_strength
+}
+
+// (h) apply_guided_gain_map neutral passthrough
 static void test_gain_map_neutral() {
     const int W = 8, H = 8;
     const int N = W * H;
@@ -159,6 +204,9 @@ int main() {
     RUN_TEST(test_filter_name_in_user_params);
     RUN_TEST(test_snapshot_equality_filter);
     RUN_TEST(test_history_filter_undo_redo);
+    RUN_TEST(test_filter_strength_default);
+    RUN_TEST(test_apply_gain_strength);
+    RUN_TEST(test_snapshot_equality_filter_strength);
     RUN_TEST(test_gain_map_neutral);
     std::printf("All tests passed.\n");
     return 0;

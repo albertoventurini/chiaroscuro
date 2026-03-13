@@ -34,39 +34,35 @@ namespace raw_mono {
 // guided filter there, then bilinearly upsamples the smooth gain and applies
 // it at full resolution. The gain map is spatially smooth by nature, so
 // computing at reduced resolution is visually equivalent.
-static void apply_guided_gain_map_fast(MonoImage& mono,
-                                        const DemosaicRgbImage& rgb,
-                                        const float filter_weights[3],
-                                        int target_w, int target_h)
+// Compute guided-filter-smoothed gain map at full resolution (strength=1).
+// Returns per-pixel smooth gain values. Caller applies pow() for strength.
+static std::vector<float> compute_smooth_gain_fast(
+    const MonoImage& mono, const DemosaicRgbImage& rgb,
+    const float filter_weights[3], int target_w, int target_h)
 {
-    // Skip if neutral filter
-    if (filter_weights[0] == filter_weights[1] &&
-        filter_weights[1] == filter_weights[2])
-        return;
-
     const int W = mono.width, H = mono.height;
     const size_t N = static_cast<size_t>(W) * H;
 
-    // Clamp target to image size
-    if (target_w <= 0 || target_w > W) target_w = W;
-    if (target_h <= 0 || target_h > H) target_h = H;
-
-    // If target is close to full-res, just use the normal path
-    if (target_w >= W / 2 && target_h >= H / 2) {
-        apply_guided_gain_map(mono, rgb, filter_weights);
-        return;
-    }
-
-    // 1. Compute full-res gain map (cheap per-pixel math)
     auto gain_full = compute_colour_gain_map(rgb, filter_weights);
 
-    // 2. Compute full-res guide
     const float inv_wl = 1.0f / mono.white_level;
     std::vector<float> guide_full(N);
     for (size_t i = 0; i < N; ++i)
         guide_full[i] = mono.data[i] * inv_wl;
 
-    // 3. Area-average downsample guide and gain to target resolution
+    // Clamp target to image size
+    if (target_w <= 0 || target_w > W) target_w = W;
+    if (target_h <= 0 || target_h > H) target_h = H;
+
+    // Full-res path
+    if (target_w >= W / 2 && target_h >= H / 2) {
+        std::vector<float> smooth(N);
+        guided_filter(guide_full.data(), gain_full.data(), smooth.data(),
+                      W, H, /*radius=*/8, /*epsilon=*/0.01f);
+        return smooth;
+    }
+
+    // Reduced-res path: downsample, guided filter, upsample
     const size_t Ns = static_cast<size_t>(target_w) * target_h;
     std::vector<float> guide_s(Ns), gain_s(Ns);
     {
@@ -98,14 +94,13 @@ static void apply_guided_gain_map_fast(MonoImage& mono,
         }
     }
 
-    // 4. Guided-filter the gain at reduced resolution
     int radius_s = std::max(1, static_cast<int>(8.0f * target_w / W + 0.5f));
     std::vector<float> smooth_s(Ns);
     guided_filter(guide_s.data(), gain_s.data(), smooth_s.data(),
                   target_w, target_h, radius_s, 0.01f);
 
-    // 5. Bilinearly upsample smooth gain to full res and apply
-    const float wl = mono.white_level;
+    // Bilinearly upsample to full res
+    std::vector<float> smooth(N);
     float inv_sx = static_cast<float>(target_w) / W;
     float inv_sy = static_cast<float>(target_h) / H;
 
@@ -124,11 +119,32 @@ static void apply_guided_gain_map_fast(MonoImage& mono,
             float v10 = smooth_s[sy0 * target_w + sx1];
             float v01 = smooth_s[sy1 * target_w + sx0];
             float v11 = smooth_s[sy1 * target_w + sx1];
-            float gain = (1 - wy) * ((1 - wx) * v00 + wx * v10)
-                        + wy * ((1 - wx) * v01 + wx * v11);
-            size_t idx = static_cast<size_t>(y) * W + x;
-            mono.data[idx] = std::clamp(mono.data[idx] * gain, 0.0f, wl);
+            smooth[static_cast<size_t>(y) * W + x] =
+                (1 - wy) * ((1 - wx) * v00 + wx * v10)
+                + wy * ((1 - wx) * v01 + wx * v11);
         }
+    }
+    return smooth;
+}
+
+// Apply a cached smooth gain map with strength exponent.
+// out = neutral * pow(cached_gain, strength), clamped to [0, wl].
+static void apply_cached_gain(MonoImage& out, const MonoImage& neutral,
+                              const std::vector<float>& smooth_gain,
+                              float strength)
+{
+    const size_t N = neutral.data.size();
+    const float wl = neutral.white_level;
+    out.width = neutral.width;
+    out.height = neutral.height;
+    out.white_level = wl;
+    out.data.resize(N);
+
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < N; ++i) {
+        float g = (strength == 1.0f) ? smooth_gain[i]
+                                     : std::pow(smooth_gain[i], strength);
+        out.data[i] = std::clamp(neutral.data[i] * g, 0.0f, wl);
     }
 }
 
@@ -301,6 +317,8 @@ float show_preview_interactive(const MonoImage& scene,
     // Start with the pipeline filter (what opts->filter produced).
     std::string applied_filter = (opts && opts->filter)
         ? std::string(opts->filter->name) : "neutral";
+    float applied_strength = 1.0f;
+    std::vector<float> cached_smooth_gain;  // smooth gain at strength=1 for current filter
 
     MonoImage working;
     SDL_GPUTexture* active_texture = gpu.texture;
@@ -340,19 +358,39 @@ float show_preview_interactive(const MonoImage& scene,
 
         // 1. Reprocess if dirty (debounced: max ~20 fps)
         {
-            // Filter change detection: recompute filtered_scene if user changed filter
+            // Filter change detection: recompute filtered_scene if user changed filter or strength
             if (state.filter_interactive
-                && state.dp.user.filter_name != applied_filter) {
-                SDL_SetCursor(wait_cursor);
-                SDL_PumpEvents();
-                filtered_scene = *state.neutral_mono;
+                && (state.dp.user.filter_name != applied_filter
+                    || state.dp.user.filter_strength != applied_strength)) {
+                bool filter_name_changed = (state.dp.user.filter_name != applied_filter);
+
                 auto* fw = find_filter(state.dp.user.filter_name);
-                if (fw && !(fw->weights[0] == fw->weights[1]
-                         && fw->weights[1] == fw->weights[2])) {
-                    apply_guided_gain_map_fast(filtered_scene, *state.rgb_ref,
-                                              fw->weights,
-                                              view.win_w, view.win_h);
+                bool is_neutral = !fw || (fw->weights[0] == fw->weights[1]
+                                       && fw->weights[1] == fw->weights[2]);
+
+                // Compute smooth gain if needed: on filter name change, or if
+                // cache is empty (e.g. startup from sidecar with non-default strength).
+                if (filter_name_changed || (cached_smooth_gain.empty() && !is_neutral)) {
+                    SDL_SetCursor(wait_cursor);
+                    SDL_PumpEvents();
+                    if (!is_neutral) {
+                        cached_smooth_gain = compute_smooth_gain_fast(
+                            *state.neutral_mono, *state.rgb_ref, fw->weights,
+                            view.win_w, view.win_h);
+                    } else {
+                        cached_smooth_gain.clear();
+                    }
                 }
+
+                // Apply cached gain with current strength
+                if (!cached_smooth_gain.empty()) {
+                    apply_cached_gain(filtered_scene, *state.neutral_mono,
+                                      cached_smooth_gain,
+                                      state.dp.user.filter_strength);
+                } else {
+                    filtered_scene = *state.neutral_mono;
+                }
+
                 // Rebuild quarter-res preview_scene
                 {
                     std::vector<float> half_buf(half_w * half_h);
@@ -363,12 +401,20 @@ float show_preview_interactive(const MonoImage& scene,
                                   half_w, half_h, gpu.quarter_w, gpu.quarter_h);
                 }
                 applied_filter = state.dp.user.filter_name;
+                applied_strength = state.dp.user.filter_strength;
                 state.current_filter = applied_filter;
                 // Force full reprocess + texture re-upload
                 state.dirty = true;
                 state.hist_dirty = true;
-                gpu_chain_active = false;  // force texture re-upload
                 SDL_SetCursor(SDL_GetDefaultCursor());
+                if (filter_name_changed) {
+                    gpu_chain_active = false;  // filter name change: full re-upload
+                } else if (gpu_chain_active) {
+                    // Strength-only change: re-upload scene texture directly,
+                    // keep gpu_chain_active true so compute dispatch sees a soft
+                    // change (lut_dirty → ToneOnly) — avoids expensive blur passes.
+                    upload_texture(gpu, filtered_scene.data.data(), false);
+                }
             }
 
             uint64_t now = SDL_GetTicks();

@@ -610,6 +610,10 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   See `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
 - [ ] Row/column banding correction
 - [x] Stage 7 Level 3: Frequency-domain fusion
+- [x] **Colour filter strength slider** — power-curve exponent on the gain map
+  (`gain = pow(raw_gain, strength)`). Range 1–3, default 1.0, no numeric readout. UI-only (not CLI).
+  Applies to gain-map fusion modes. Deferred blur during drag.
+  See `src/demosaic_common.cpp` (`apply_gain_strength`), `src/preview_widgets.cpp`.
 - [ ] Virtual colour filter preset tuning (against real images)
 - [x] **Pre-output noise reduction** — Multi-backend denoiser with shared sigma
   estimation (noise profile or MAD fallback). Three modes: a-trous wavelet +

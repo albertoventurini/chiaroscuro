@@ -243,13 +243,15 @@ int run_pipeline(Options opts)
                 &libraw_rgb, &libraw_neutral);
 
             // Re-apply filter at full resolution if the user changed it
-            if (dp.user.filter_name != std::string(opts.filter->name)) {
+            if (dp.user.filter_name != std::string(opts.filter->name)
+                || dp.user.filter_strength != 1.0f) {
                 mono = libraw_neutral;
                 auto* fw = raw_mono::find_filter(dp.user.filter_name);
                 if (fw && !(fw->weights[0] == fw->weights[1]
                          && fw->weights[1] == fw->weights[2])) {
                     raw_mono::apply_guided_gain_map(mono, libraw_rgb,
-                                                    fw->weights);
+                                                    fw->weights,
+                                                    dp.user.filter_strength);
                 }
             }
 
@@ -829,13 +831,15 @@ int run_pipeline(Options opts)
 
         // Re-apply filter at full resolution if the user changed it in the preview
         if (filter_interactive
-            && disp_params.user.filter_name != std::string(opts.filter->name)) {
+            && (disp_params.user.filter_name != std::string(opts.filter->name)
+                || disp_params.user.filter_strength != 1.0f)) {
             mono = filter_neutral_mono;
             auto* fw = raw_mono::find_filter(disp_params.user.filter_name);
             if (fw && !(fw->weights[0] == fw->weights[1]
                      && fw->weights[1] == fw->weights[2])) {
                 raw_mono::apply_guided_gain_map(mono, filter_rgb_ref,
-                                                fw->weights);
+                                                fw->weights,
+                                                disp_params.user.filter_strength);
             }
         }
 

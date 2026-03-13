@@ -107,15 +107,35 @@ std::vector<float> compute_colour_gain_map(
     return gain;
 }
 
+void apply_gain_strength(std::vector<float>& gain, float strength)
+{
+    if (strength == 1.0f) return;
+    const size_t n = gain.size();
+    if (strength == 0.0f) {
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i)
+            gain[i] = 1.0f;
+        return;
+    }
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i)
+        gain[i] = std::pow(gain[i], strength);
+}
+
 void apply_guided_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
-                           const float filter_weights[3])
+                           const float filter_weights[3],
+                           float strength)
 {
     // Skip if neutral filter
     if (filter_weights[0] == filter_weights[1] &&
         filter_weights[1] == filter_weights[2])
         return;
 
+    // Strength 0 = no filter effect
+    if (strength == 0.0f) return;
+
     auto gain = compute_colour_gain_map(rgb, filter_weights);
+    apply_gain_strength(gain, strength);
 
     // Normalize guide to [0,1] so epsilon is scale-independent
     const size_t N = mono.data.size();

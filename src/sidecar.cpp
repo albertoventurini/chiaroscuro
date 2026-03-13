@@ -192,7 +192,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"clarity_enabled", up.clarity_enabled},
         {"clarity_radius",  up.clarity_radius},
         {"structure",       structure_to_json(up.structure)},
-        {"filter_name",     up.filter_name}
+        {"filter_name",     up.filter_name},
+        {"filter_strength", up.filter_strength}
     };
     if (!up.crop.is_full()) {
         j["crop"] = {
@@ -219,6 +220,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("clarity_radius")) up.clarity_radius  = j["clarity_radius"].get<float>();
     if (j.contains("structure"))     up.structure       = structure_from_json(j["structure"]);
     if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
+    if (j.contains("filter_strength")) up.filter_strength = j["filter_strength"].get<float>();
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];
         if (c.contains("left"))   up.crop.left   = c["left"].get<float>();

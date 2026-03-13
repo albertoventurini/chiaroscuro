@@ -68,6 +68,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.clarity_radius == b.clarity_radius
         && a.structure == b.structure
         && a.filter_name == b.filter_name
+        && a.filter_strength == b.filter_strength
         && a.crop == b.crop
         && a.crop_aspect == b.crop_aspect;
 }

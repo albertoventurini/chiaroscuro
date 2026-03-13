@@ -20,8 +20,15 @@ struct DemosaicRgbImage {
 // Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
 // RGB, smooths it with a guided filter using the mono image as guide, then
 // multiplies. No-op if filter_weights are neutral (all equal).
+// strength: power curve exponent on the gain (1.0 = normal, 0.0 = no effect,
+// >1.0 = exaggerated).
 void apply_guided_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
-                           const float filter_weights[3]);
+                           const float filter_weights[3],
+                           float strength = 1.0f);
+
+// Apply strength exponent to a gain map: gain[i] = pow(gain[i], strength).
+// No-op if strength == 1.0. Strength 0.0 resets all gains to 1.0.
+void apply_gain_strength(std::vector<float>& gain, float strength);
 
 // Desaturate RGB to mono.
 // channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.

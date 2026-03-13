@@ -375,7 +375,7 @@ void draw_histogram_curve_section(SharedState& s)
         s.last_active_control = "Tone Curve";
 }
 
-void draw_filter_section(SharedState& s, float slider_w)
+void draw_filter_section(SharedState& s, float slider_w, bool& any_active)
 {
     if (s.filter_interactive) {
         int filter_idx = 0;
@@ -400,10 +400,27 @@ void draw_filter_section(SharedState& s, float slider_w)
             }
             ImGui::EndCombo();
         }
+
+        // Strength slider: always visible, greyed out when neutral
+        bool is_neutral = (raw_mono::all_filters[filter_idx].weights[0] ==
+                           raw_mono::all_filters[filter_idx].weights[1]
+                        && raw_mono::all_filters[filter_idx].weights[1] ==
+                           raw_mono::all_filters[filter_idx].weights[2]);
+        if (is_neutral) ImGui::BeginDisabled();
+        ImGui::SetNextItemWidth(slider_w);
+        if (ImGui::SliderFloat("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, "")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Filter Strength";
+        any_active |= ImGui::IsItemActive();
+        if (is_neutral) ImGui::EndDisabled();
     } else {
         ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(slider_w);
         ImGui::BeginCombo("Filter", s.current_filter.c_str());
+        ImGui::SetNextItemWidth(slider_w);
+        ImGui::SliderFloat("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, "");
         ImGui::EndDisabled();
     }
 }
