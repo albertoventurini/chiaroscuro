@@ -1,5 +1,30 @@
 # Development Log
 
+## 2026-03-13 — Colour filter gain map: noise vs halo trade-off
+
+The direct gain map (gain = filtered_lum / neutral_lum from demosaiced RGB)
+amplifies per-pixel noise, visible with strong filters in smooth areas (sky).
+
+Attempted fixes and outcomes:
+- **Chroma-only denoise (Cb/Cr)**: doesn't help — luminance noise in the ratio
+  `filtered/neutral` doesn't cancel even with clean chroma.
+- **Full YCbCr denoise, split strength (Y=1, Cb/Cr=3)**: WORST halos. Smooth Cr
+  + sharp Y means `R = Y_sharp + Cr_halo`, exaggerating edge artifacts in the
+  gain ratio more than uniform smoothing.
+- **Full YCbCr denoise, uniform strength=3**: noise-free but visible halos at
+  high-contrast colour edges (tree trunks vs sky).
+- **Full YCbCr denoise, uniform strength=1.5**: acceptable compromise.
+
+Key insight: uniform smoothing of all YCbCr channels partially cancels halos
+in the gain ratio because both numerator and denominator are smoothed at the
+same scale. Asymmetric smoothing (chroma aggressive, luma gentle) breaks this
+cancellation and creates worse halos than either extreme.
+
+Pipeline reorder: `filter_neutral_mono` is now saved AFTER mono denoise (not
+before), so interactive filter switching in the preview uses the denoised mono
+as base. This was a prerequisite — without it, the preview always showed
+undenoised output when switching filters.
+
 ## 2026-03-11 — Structure control (mid-frequency micro-contrast)
 
 Implemented Silver Efex-style "Structure" slider with per-zone application.
