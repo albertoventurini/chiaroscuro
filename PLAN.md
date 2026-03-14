@@ -191,7 +191,7 @@ estimate. Used internally as a baseline by other fusion modes. See
 Edge-directed cross-channel blending adapted to local colour content. Uses 2×2
 Bayer cell colour metric, smoothstep transition, and edge-directed cross-channel
 neighbours. Includes noise-aware thresholds when a noise profile is available.
-Not user-facing — used internally as Pass 1 of residual fusion. Threshold
+Not user-facing — used as a test/comparison utility. Threshold
 parameters (`lo_threshold`, `hi_threshold`) are shared by multiple modes.
 See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 
@@ -218,18 +218,6 @@ and `doc/TASK_FREQUENCY_FUSION.md` for the full design.
 
 CLI: `--fusion frequency`, `--freq-scales <N>`, `--freq-detail <f>`.
 Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
-
-#### Residual Wavelet Fusion (implemented)
-
-Two-pass fusion decoupling artifact suppression from detail preservation.
-Pass 1: adaptive fusion produces a clean base. Pass 2: wavelet decomposition
-of the residual (direct - adaptive), lossless injection of scales 2+, and
-notch-filtered injection of scale 1 modulated by a colour-strength alpha map.
-See `src/residual_fusion.cpp` and `doc/TASK_RESIDUAL_WAVELET_FUSION.md`.
-
-CLI: `--fusion residual`, `--residual-strength <f>`, `--residual-scales <N>`.
-Shared: `--fusion-lo`, `--fusion-hi`, `--base-blend`, `--grid-suppress`,
-`--range-sigma`, `--noise-profile`.
 
 #### Direct-Source Wavelet Notch Fusion (implemented)
 
@@ -388,12 +376,10 @@ CONVERSION:
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: libraw-hybrid-wavelet (default) |
-                             native | frequency | residual | direct-notch |
+                             native | frequency | direct-notch |
                              libraw | ahd-native | amaze-native
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
-  --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
-  --residual-scales <N>      Residual fusion: wavelet scales (default: 3, 2-5)
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
 NOISE:
@@ -431,7 +417,6 @@ raw_monochrome/
 │   ├── pipeline.h/.cpp      # Stages 3-7: The processing pipeline
 │   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (L1/L2)
 │   ├── freq_fusion.h/.cpp  # Stage 7 Level 3: Frequency-domain fusion
-│   ├── residual_fusion.h/.cpp # Stage 7: Residual wavelet fusion
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
 │   ├── amaze_demosaic.h/.cpp # Clean-room AMaZE demosaicing (buffer-based)
@@ -454,7 +439,7 @@ raw_monochrome/
     ├── TASK_LUMINANCE_FILTER.md     # Task: luminance filter preset using sRGB Y coefficients
     ├── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
     ├── TASK_ADAPTIVE_FUSION_TUNING.md # Task: incremental improvements to adaptive fusion
-    ├── TASK_ADVANCED_FUSION.md      # Task: new algorithmic approaches (guided, residual, notch, LMMSE)
+    ├── TASK_ADVANCED_FUSION.md      # Task: new algorithmic approaches (guided, notch, LMMSE)
     ├── TASK_TV_REGULARIZED_RL.md   # Task: TV regularisation for existing RL deconvolution
     ├── TASK_LOCAL_LAPLACIAN.md     # Task: Local Laplacian halo-free detail enhancement
     ├── TASK_PNP_ADMM_BM3D.md      # Task: PnP-ADMM joint denoise+deblur with BM3D
@@ -504,7 +489,7 @@ These are the features that make this tool genuinely superior. Each one exploits
 information that conventional colour-then-desaturate pipelines discard.
 
 - [x] **Stage 7 Level 2: Adaptive local fusion** — edge-directed cross-channel
-  blending. Now an internal utility (Pass 1 of residual fusion), no longer a
+  blending. Now an internal utility used in tests/comparisons, no longer a
   user-facing `--fusion` mode. See §3.7 Level 2 for algorithm.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
   pixels. When one channel saturates, unclipped channels at adjacent positions
@@ -551,14 +536,8 @@ information that conventional colour-then-desaturate pipelines discard.
   grid-level residuals), (E) capture sharpening via Richardson-Lucy
   deconvolution as a post-fusion step. See DEVLOG.md for A+B+D findings.
   See `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
-- [x] **Wavelet-scale-selective residual fusion** — two-pass fusion that
-  decouples artifact suppression from detail preservation. Pass 1: adaptive
-  fusion produces a clean base. Pass 2: compute residual (direct - adaptive),
-  decompose into à trous wavelet scales, inject scales 2+ losslessly, notch-
-  filter only scale 1 in coloured areas (alpha-modulated). Shared wavelet
-  utilities extracted to `src/wavelet_utils.h/.cpp`. See
-  `src/residual_fusion.cpp` and `include/raw_mono/residual_fusion.h`.
-  CLI: `--fusion residual`, `--residual-strength`, `--residual-scales`.
+- [x] ~~**Wavelet-scale-selective residual fusion**~~ — removed. Superseded by
+  native demosaicing. Implementation and tests deleted.
 - [x] **Native monochrome demosaicing** — CFA-aware, edge-directed demosaicing
   inspired by RCD (ratio-corrected interpolation, oscillation-energy direction
   discrimination) and AMaZE (variance-based direction selection, adaptive

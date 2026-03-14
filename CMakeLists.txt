@@ -37,7 +37,6 @@ add_executable(raw-mono
     src/noise_profile.cpp
     src/freq_fusion.cpp
     src/wavelet_utils.cpp
-    src/residual_fusion.cpp
     src/direct_notch_fusion.cpp
     src/native_demosaic.cpp
     src/demosaic_common.cpp
@@ -298,35 +297,6 @@ endif()
 
 add_test(NAME freq_fusion COMMAND test_freq_fusion)
 set_tests_properties(freq_fusion PROPERTIES LABELS "slow")
-
-add_executable(test_residual_fusion
-    test/test_residual_fusion.cpp
-    src/residual_fusion.cpp
-    src/wavelet_utils.cpp
-    src/freq_fusion.cpp
-    src/raw_import.cpp
-    src/pipeline.cpp
-    src/bayer_to_mono.cpp
-    src/noise_profile.cpp
-)
-
-target_include_directories(test_residual_fusion PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/src
-)
-
-target_link_libraries(test_residual_fusion PRIVATE
-    PkgConfig::LIBRAW
-)
-
-if(TEST_RAW_FILE)
-    target_compile_definitions(test_residual_fusion PRIVATE
-        TEST_RAW_FILE="${TEST_RAW_FILE}"
-    )
-endif()
-
-add_test(NAME residual_fusion COMMAND test_residual_fusion)
-set_tests_properties(residual_fusion PROPERTIES LABELS "slow")
 
 add_executable(test_direct_notch_fusion
     test/test_direct_notch_fusion.cpp

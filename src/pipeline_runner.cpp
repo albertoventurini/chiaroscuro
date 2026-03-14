@@ -12,7 +12,6 @@
 #include "raw_mono/pipeline.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/freq_fusion.h"
-#include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
@@ -347,7 +346,6 @@ int run_pipeline(Options opts)
 
     // ── Noise profile lookup ──
     if (opts.noise_profile && (opts.fusion == Options::FusionMode::frequency
-                              || opts.fusion == Options::FusionMode::residual
                               || opts.fusion == Options::FusionMode::direct_notch
                               || opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::native)) {
@@ -505,30 +503,6 @@ int run_pipeline(Options opts)
                         dnp.lo_threshold,
                         dnp.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
-        }
-    } else if (opts.fusion == Options::FusionMode::residual) {
-        auto rp = opts.residual_params;
-        rp.adaptive = opts.adaptive_params;
-        if (noise_profile_loaded)
-            rp.adaptive.noise_aware = &noise_aware;
-
-        result = raw_mono::bayer_to_mono_residual(buf, rp);
-        if (opts.verbose) {
-            std::printf("  Fusion:     residual (strength=%.2f, scales=%d,"
-                        " lo=%.2f, hi=%.2f%s)\n",
-                        rp.strength,
-                        rp.num_scales,
-                        opts.adaptive_params.lo_threshold,
-                        opts.adaptive_params.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
-            std::printf("              Pass 1: adaptive (base=%.2f, gs=%.2f,"
-                        " rs=%.3f)\n",
-                        opts.adaptive_params.base_blend,
-                        opts.adaptive_params.grid_suppress,
-                        opts.adaptive_params.range_sigma);
-            std::printf("              Pass 2: residual wavelet injection"
-                        " (%d scales)\n",
-                        rp.num_scales);
         }
     } else if (opts.fusion == Options::FusionMode::frequency) {
         auto fp = opts.freq_params;

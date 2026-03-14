@@ -4,7 +4,6 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/freq_fusion.h"
-#include "raw_mono/residual_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/libraw_hybrid_wavelet.h"
 #include "raw_mono/native_demosaic.h"
@@ -34,7 +33,7 @@ struct Options {
 
     // Fusion mode
     enum class FusionMode {
-        frequency, residual, direct_notch,
+        frequency, direct_notch,
         // LibRaw demosaic (delegates to LibRaw's internal algorithm)
         libraw, libraw_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
@@ -46,7 +45,6 @@ struct Options {
     FusionMode fusion         = FusionMode::native;
     raw_mono::AdaptiveFusionParams adaptive_params;
     raw_mono::FreqFusionParams freq_params;
-    raw_mono::ResidualFusionParams residual_params;
     raw_mono::DirectNotchParams direct_notch_params;
     raw_mono::HybridWaveletParams hybrid_wavelet_params;
     raw_mono::NativeDemosaicParams native_params;
