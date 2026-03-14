@@ -135,7 +135,7 @@ float show_preview_interactive(const MonoImage& scene,
     SDL_Window* window = SDL_CreateWindow(
         title ? title : "raw-mono preview",
         init_w, init_h,
-        SDL_WINDOW_RESIZABLE);
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_MAXIMIZED);
     if (!window) {
         std::fprintf(stderr, "Preview: SDL_CreateWindow failed: %s\n",
                      SDL_GetError());
