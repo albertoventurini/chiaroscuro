@@ -230,13 +230,13 @@ static void test_neutral_diff_smaller_than_filtered()
     // Neutral buf (no filter)
     auto buf_neutral = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf_neutral, img.cam_mul);
-    auto direct_neutral = raw_mono::bayer_to_mono(buf_neutral, 0.0f).mono;
+    auto direct_neutral = raw_mono::bayer_to_mono(buf_neutral).mono;
 
     // Filtered buf (red filter in Bayer domain)
     auto buf_filtered = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf_filtered, img.cam_mul);
     raw_mono::apply_colour_filter(buf_filtered, raw_mono::filter_red.weights);
-    auto direct_filtered = raw_mono::bayer_to_mono(buf_filtered, 0.0f).mono;
+    auto direct_filtered = raw_mono::bayer_to_mono(buf_filtered).mono;
 
     // LibRaw ref: equal-weight for neutral, red-weight for filtered
     auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true).rgb;

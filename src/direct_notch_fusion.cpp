@@ -14,8 +14,8 @@ DemosaicResult bayer_to_mono_direct_notch(const ProcessingBuffer& buf,
     const int H = buf.height;
     const size_t npix = static_cast<size_t>(W) * H;
 
-    // Step 1: Direct readout (strength=0 → no anti-grid, pure sensor values)
-    MonoImage direct = bayer_to_mono(buf, /*strength=*/0.0f).mono;
+    // Step 1: Direct readout — pure sensor values as luminance baseline
+    MonoImage direct = bayer_to_mono(buf).mono;
 
     // Step 2: Alpha map (colour-strength [0,1])
     std::vector<float> alpha(npix);

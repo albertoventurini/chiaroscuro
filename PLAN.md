@@ -180,12 +180,13 @@ CLI: `--filter <name>` or `--weights R,G,B`.
 Fuse gain-normalised, filter-weighted Bayer pixels into a single monochrome
 channel at full sensor resolution. See `src/bayer_to_mono.cpp`.
 
-#### Level 1 — Direct Readout (implemented)
+#### Direct Readout (internal utility)
 
 Direct pixel passthrough — each normalised/weighted pixel is already a luminance
-estimate. Optional light anti-grid filter. See `src/bayer_to_mono.cpp`.
+estimate. Used internally as a baseline by other fusion modes. See
+`bayer_to_mono()` in `src/bayer_to_mono.cpp`.
 
-#### Level 2 — Adaptive Local Fusion (implemented)
+#### Adaptive Local Fusion (implemented)
 
 Edge-directed cross-channel blending adapted to local colour content. Uses 2×2
 Bayer cell colour metric, smoothstep transition, and edge-directed cross-channel
@@ -200,7 +201,7 @@ See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 | `lo_threshold` | 0.05 | colour_strength below this → base blend only |
 | `hi_threshold` | 0.20 | colour_strength above this → full suppression |
 
-CLI: `--fusion direct|adaptive`, `--base-blend`, `--grid-suppress`,
+CLI: `--fusion adaptive`, `--base-blend`, `--grid-suppress`,
 `--range-sigma`, `--fusion-lo`, `--fusion-hi`, `--noise-sigma <n>`,
 `--no-noise-profile`.
 
@@ -487,7 +488,7 @@ raw_monochrome/
 - [x] Stage 4: Linearisation
 - [x] Stage 5: Channel normalisation (camera WB)
 - [x] Stage 6: Virtual colour filter (neutral + 6 presets)
-- [x] Stage 7: Bayer-to-mono Level 1 (direct readout + light anti-grid filter)
+- [x] Stage 7: Bayer-to-mono direct readout (internal utility for other fusion modes)
 - [x] DNG writer: write valid monochrome Linear DNG via libtiff
 - [x] EXIF: copy basic metadata via exiv2
 - [x] CLI: basic argument parsing, single-file conversion
@@ -506,7 +507,7 @@ information that conventional colour-then-desaturate pipelines discard.
   jump. Neutral areas: average all 4 Bayer samples per 2×2 block for ~2×
   noise reduction (better than a native mono sensor). Coloured edges:
   edge-directed interpolation to suppress grid artifacts while preserving
-  detail. See §3.7 Level 2 for algorithm. CLI: `--fusion direct|adaptive`.
+  detail. See §3.7 Level 2 for algorithm. CLI: `--fusion adaptive`.
   Now includes noise-aware thresholds: when a noise profile is available,
   replaces fixed lo/hi with per-pixel noise-derived thresholds.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped

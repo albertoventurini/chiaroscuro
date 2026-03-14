@@ -34,7 +34,7 @@ struct Options {
 
     // Fusion mode
     enum class FusionMode {
-        direct, adaptive, frequency, residual, direct_notch,
+        adaptive, frequency, residual, direct_notch,
         // LibRaw demosaic (delegates to LibRaw's internal algorithm)
         libraw, libraw_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
@@ -58,13 +58,6 @@ struct Options {
 
     // Noise equalisation
     float noise_eq            = 0.5f;          // 0.0 = off, 1.0 = full
-
-    // Anti-grid (Level 1 / direct mode only)
-    float anti_grid           = 0.3f;
-    int   anti_grid_kernel    = 3;
-    float ag_centre_w         = 0.50f;
-    float ag_same_w           = 0.15f;
-    float ag_cross_w          = 0.05f;
 
     // Output
     raw_mono::ClipMode clip   = raw_mono::ClipMode::clamp;

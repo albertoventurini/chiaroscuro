@@ -18,8 +18,8 @@ MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
                                          const ProcessingBuffer& buf,
                                          const HybridWaveletParams& params)
 {
-    // 1. Direct readout (no anti-grid — we want the raw sensor signal)
-    auto direct = bayer_to_mono(buf, /*strength=*/0.0f).mono;
+    // 1. Direct readout — raw sensor signal as luminance baseline
+    auto direct = bayer_to_mono(buf).mono;
 
     // 2. Desaturate demosaiced RGB — always Rec.709 (neutral, clean)
     auto ref = desaturate_rgb(rgb);

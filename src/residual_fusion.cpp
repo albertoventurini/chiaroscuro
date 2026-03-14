@@ -18,7 +18,7 @@ DemosaicResult bayer_to_mono_residual(const ProcessingBuffer& buf,
 
     // ── Pass 1: Compute direct and adaptive ──
 
-    MonoImage direct = bayer_to_mono(buf, /*strength=*/0.0f).mono;
+    MonoImage direct = bayer_to_mono(buf).mono;
     MonoImage adaptive = bayer_to_mono_adaptive(buf, params.adaptive).mono;
 
     // ── Colour-strength alpha map ──

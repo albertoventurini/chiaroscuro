@@ -104,7 +104,7 @@ static void print_help(const char* prog)
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: libraw-hybrid-wavelet (default) |\n"
 "                               ahd-native | amaze-native | native |\n"
-"                               adaptive | direct | frequency | residual |\n"
+"                               adaptive | frequency | residual |\n"
 "                               direct-notch | libraw\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
@@ -132,10 +132,6 @@ static void print_help(const char* prog)
 "  --zipper-strength <f>        Zipper correction 0-1 (default: 1.0, native mode)\n"
 "  --zipper-threshold <f>       Zipper edge threshold 0-0.1 (default: 0.01)\n"
 "  --zipper-iters <N>           Zipper correction iterations 1-5 (default: 1)\n"
-"  --anti-grid <strength>       Direct mode: grid suppression 0.0-1.0 (default: 0.3)\n"
-"  --anti-grid-kernel <size>    Direct mode: kernel size 3 or 5 (default: 3)\n"
-"  --anti-grid-weights <c,s,x>  Direct mode: centre,same,cross weights\n"
-"                               (default: 0.50,0.15,0.05)\n"
 "  --clip <mode>                Highlight handling: clamp (default) | scale\n"
 "  --output-bits <n>            Output bit depth: 16 (default) | 8\n"
 "  -E, --baseline-exposure <EV> Additional DNG exposure offset (default: 0)\n"
@@ -381,8 +377,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (!val) return false;
             if (std::strcmp(val, "adaptive") == 0)
                 opts.fusion = Options::FusionMode::adaptive;
-            else if (std::strcmp(val, "direct") == 0)
-                opts.fusion = Options::FusionMode::direct;
             else if (std::strcmp(val, "frequency") == 0)
                 opts.fusion = Options::FusionMode::frequency;
             else if (std::strcmp(val, "residual") == 0)
@@ -401,7 +395,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::native;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, direct, frequency, residual, direct-notch,"
+                             " (use: adaptive, frequency, residual, direct-notch,"
                              " libraw, libraw-hybrid-wavelet,"
                              " amaze-native, ahd-native, native).\n", val);
                 return false;
@@ -698,41 +692,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --zipper-iters must be 1-5.\n");
                 return false;
             }
-            continue;
-        }
-        if (arg == "--anti-grid") {
-            const char* val = next_arg(argc, argv, i, "--anti-grid");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.anti_grid = std::strtof(val, &end);
-            if (end == val || opts.anti_grid < 0.0f || opts.anti_grid > 1.0f) {
-                std::fprintf(stderr, "Error: --anti-grid must be 0.0-1.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--anti-grid-kernel") {
-            const char* val = next_arg(argc, argv, i, "--anti-grid-kernel");
-            if (!val) return false;
-            opts.anti_grid_kernel = std::atoi(val);
-            if (opts.anti_grid_kernel != 3 && opts.anti_grid_kernel != 5) {
-                std::fprintf(stderr, "Error: --anti-grid-kernel must be 3 or 5.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--anti-grid-weights") {
-            const char* val = next_arg(argc, argv, i, "--anti-grid-weights");
-            if (!val) return false;
-            float w[3];
-            if (!parse_floats(val, w, 3)) {
-                std::fprintf(stderr, "Error: --anti-grid-weights expects 3 "
-                             "comma-separated floats (centre,same,cross).\n");
-                return false;
-            }
-            opts.ag_centre_w = w[0];
-            opts.ag_same_w   = w[1];
-            opts.ag_cross_w  = w[2];
             continue;
         }
         if (arg == "--clip") {

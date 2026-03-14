@@ -812,7 +812,7 @@ void test_integration_denoise_pipeline()
     raw_mono::normalise_channels(buf, img.cam_mul);
 
     // Simple direct fusion for speed
-    auto mono = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto mono = raw_mono::bayer_to_mono(buf).mono;
 
     raw_mono::DenoiseParams dp;
     dp.sigma = 0.0f;  // auto-estimate

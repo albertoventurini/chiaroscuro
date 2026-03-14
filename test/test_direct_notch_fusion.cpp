@@ -94,7 +94,7 @@ static void test_wavelet_perfect_reconstruction()
     // readout because: raw scale1 + scales 2+ + lowpass = original.
     auto buf = make_uniform_buf(32, 700.0f, 700.0f, 700.0f, 700.0f);
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto direct = raw_mono::bayer_to_mono(buf).mono;
     auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     ASSERT(result.width == direct.width);
@@ -172,7 +172,7 @@ static void test_coloured_grid_suppression()
     // Direct readout has a strong grid; direct-notch should suppress it.
     auto buf = make_uniform_buf(32, 1200.0f, 600.0f, 300.0f, 600.0f);
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto direct = raw_mono::bayer_to_mono(buf).mono;
     auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     // Measure 2x2 block variation in the interior

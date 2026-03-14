@@ -564,19 +564,6 @@ int run_pipeline(Options opts)
                         ap.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
         }
-    } else {
-        result = raw_mono::bayer_to_mono(buf,
-                                         opts.anti_grid,
-                                         opts.anti_grid_kernel,
-                                         opts.ag_centre_w,
-                                         opts.ag_same_w,
-                                         opts.ag_cross_w);
-        if (opts.verbose) {
-            std::printf("  Fusion:     direct (anti-grid=%.2f, kernel=%d, "
-                        "weights=%.2f,%.2f,%.2f)\n",
-                        opts.anti_grid, opts.anti_grid_kernel,
-                        opts.ag_centre_w, opts.ag_same_w, opts.ag_cross_w);
-        }
     }
 
     auto& mono = result.mono;

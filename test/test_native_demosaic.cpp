@@ -149,7 +149,7 @@ static void test_coloured_grid_suppression()
     // Strongly coloured: R=1200, G=600, B=300 → big grid in direct readout
     auto buf = make_uniform_buf(32, 1200.0f, 600.0f, 300.0f, 600.0f);
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto direct = raw_mono::bayer_to_mono(buf).mono;
     auto result = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Measure 2x2 block variation in the interior
