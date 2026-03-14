@@ -17,7 +17,7 @@ namespace raw_mono {
 
 // --- Shared demosaic utilities ---
 
-DemosaicRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
+DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
 {
     auto result = amaze_demosaic_buffer(
         buf.data.data(), buf.width, buf.height,
@@ -33,7 +33,9 @@ DemosaicRgbImage amaze_demosaic_native(const ProcessingBuffer& buf)
     for (size_t i = 0; i < result.rgb.size(); ++i)
         rgb.data[i] = static_cast<uint16_t>(
             std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
-    return rgb;
+
+    auto mono = desaturate_rgb(rgb);
+    return {std::move(mono), std::move(rgb)};
 }
 
 void chroma_denoise_rgb(DemosaicRgbImage& rgb)
@@ -218,8 +220,8 @@ void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
         mono.data[i] = std::clamp(mono.data[i] * gain[i], 0.0f, wl);
 }
 
-DemosaicRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
-                                     const float cam_xyz[4][3])
+DemosaicResult ahd_demosaic_native(const ProcessingBuffer& buf,
+                                   const float cam_xyz[4][3])
 {
     auto result = ahd_demosaic_buffer(
         buf.data.data(), buf.width, buf.height,
@@ -231,7 +233,9 @@ DemosaicRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
     rgb.width = result.width;
     rgb.height = result.height;
     rgb.data = std::move(result.rgb);
-    return rgb;
+
+    auto mono = desaturate_rgb(rgb);
+    return {std::move(mono), std::move(rgb)};
 }
 
 } // namespace raw_mono

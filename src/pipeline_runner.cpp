@@ -157,160 +157,30 @@ int run_pipeline(Options opts)
 
     // ── Pipeline ──
 
-    // LibRaw desaturation: completely separate code path — LibRaw handles
-    // black sub, WB, demosaic internally; we just desaturate the RGB output.
-    // Colour filter is applied post-fusion as a guided gain map.
-    if (opts.fusion == Options::FusionMode::libraw) {
-        raw_mono::MonoImage mono;
-        raw_mono::DemosaicRgbImage libraw_rgb;
-        raw_mono::MonoImage libraw_neutral;
-        try {
-            auto result = raw_mono::libraw_demosaic(opts.input_path);
-            mono = std::move(result.mono);
-            libraw_rgb = std::move(result.rgb);
-            raw_mono::chroma_denoise_rgb(libraw_rgb);
-        } catch (const std::exception& e) {
-            std::fprintf(stderr, "Error: %s\n", e.what());
-            return 1;
-        }
+    // Stage 6: Virtual colour filter weights (needed for all paths)
+    const float* filter_weights = opts.has_custom_weights
+        ? opts.custom_weights
+        : opts.filter->weights;
+    const bool uses_gain_map = opts.mode_has_rgb();
 
-        if (opts.verbose) {
-            std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
-            std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
-                        mono.width, mono.height, opts.output_bits,
-                        opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
-        }
+    // ── Pre-fusion stages (3–6): only for non-libraw modes ──
+    // LibRaw handles black sub, WB, demosaic internally.
+    raw_mono::ProcessingBuffer buf;
+    float raw_white_level = 0.0f;
+    const float* wb = nullptr;
+    bool wb_applied = false;
+    raw_mono::NoiseAwareParams noise_aware;
+    bool noise_profile_loaded = false;
+    float auto_sigma = 0.0f;
 
-        // Post-fusion denoise (LibRaw path)
-        if (opts.denoise) {
-            raw_mono::DenoiseParams dp;
-            dp.mode = opts.denoise_mode;
-            dp.sigma = opts.denoise_sigma;
-            dp.strength = opts.denoise_strength;
-            dp.nlm_patch = opts.nlm_patch;
-            dp.nlm_search = opts.nlm_search;
-            // No noise profile available in libraw path — use explicit sigma
-            const char* mode_str = "wavelet";
-            if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
-            else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
-            if (!opts.quiet) {
-                std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
-                            mode_str, dp.strength,
-                            dp.sigma > 0 ? "explicit" : "auto");
-            }
-            mono = raw_mono::denoise(mono, dp);
-            if (opts.verbose) {
-                std::printf("  Denoise:    complete\n");
-            }
-        }
-
-        // Save denoised neutral and apply filter gain map
-        libraw_neutral = mono;
-        {
-            const float* fw = opts.has_custom_weights
-                ? opts.custom_weights
-                : opts.filter->weights;
-            raw_mono::apply_direct_gain_map(mono, libraw_rgb, fw);
-        }
-
-        // Capture sharpening (LibRaw path)
-        if (opts.sharpen) {
-            raw_mono::CaptureSharpParams sp;
-            sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : 0.5f;
-            sp.iterations = opts.sharpen_iterations;
-            sp.damping    = opts.sharpen_damping;
-            sp.range_sigma = opts.sharpen_range_sigma;
-            sp.verbose    = opts.verbose;
-            sp.noise_mask = !opts.no_sharpen_mask;
-            sp.iso             = img.iso;
-            sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
-            if (opts.sharpen_sigma <= 0.0f && opts.verbose)
-                std::printf("  Auto-radius: N/A for LibRaw mode, using default 0.5\n");
-            if (!opts.quiet)
-                std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
-                            sp.sigma, sp.iterations, sp.damping,
-                            sp.noise_mask ? ", mask=on" : "",
-                            sp.range_sigma > 0 ? ", bilateral=on" : "");
-            raw_mono::capture_sharpen(mono, sp);
-        }
-
-        float baseline_exp = opts.baseline_exposure;
-        if (opts.verbose) {
-            std::printf("  Baseline:   user=%.2f EV\n", baseline_exp);
-        }
-
-        if (!opts.no_gui) {
-            auto dp = raw_mono::compute_display_params(mono, opts);
-            raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
-            raw_mono::MaskList masks;
-            float ev_offset = raw_mono::show_preview_interactive(
-                mono, dp, "raw-mono preview", 1,
-                opts.input_path, init_hist, &opts, &masks,
-                &libraw_rgb, &libraw_neutral);
-
-            // Re-apply filter at full resolution using user's channel weights
-            {
-                const float* uw = dp.user.filter_weights;
-                bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-                if (!is_neutral || dp.user.filter_strength != 1.0f) {
-                    mono = libraw_neutral;
-                    if (!is_neutral) {
-                        raw_mono::apply_direct_gain_map(mono, libraw_rgb,
-                                                        uw,
-                                                        dp.user.filter_strength);
-                    }
-                }
-            }
-
-            try {
-                if (opts.output_jpeg) {
-                    write_jpeg_with_masks(mono, dp, masks, out_path.c_str(),
-                                          opts.input_path, opts.jpeg_quality);
-                } else {
-                    if (!dp.user.crop.is_full())
-                        mono = raw_mono::crop_image(mono, dp.user.crop);
-                    raw_mono::write_dng(out_path.c_str(), mono, img,
-                                        opts.clip, opts.output_bits,
-                                        baseline_exp + ev_offset);
-                    raw_mono::copy_exif(opts.input_path, out_path.c_str());
-                }
-            } catch (const std::exception& e) {
-                std::fprintf(stderr, "Error writing output: %s\n", e.what());
-                return 1;
-            }
-        } else {
-            try {
-                if (opts.output_jpeg) {
-                    write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
-                                            opts.input_path, &sidecar);
-                } else {
-                    // Apply crop from sidecar if loaded
-                    if (sidecar.loaded && sidecar.history.current >= 0) {
-                        auto& snap = sidecar.history.entries[sidecar.history.current].snapshot;
-                        if (!snap.params.crop.is_full())
-                            mono = raw_mono::crop_image(mono, snap.params.crop);
-                    }
-                    raw_mono::write_dng(out_path.c_str(), mono, img,
-                                        opts.clip, opts.output_bits, baseline_exp);
-                    raw_mono::copy_exif(opts.input_path, out_path.c_str());
-                }
-            } catch (const std::exception& e) {
-                std::fprintf(stderr, "Error writing output: %s\n", e.what());
-                return 1;
-            }
-        }
-
-        if (!opts.quiet)
-            std::printf("Output: %s\n", out_path.c_str());
-        return 0;
-    }
+    if (opts.fusion != Options::FusionMode::libraw) {
 
     // Stage 4: Linearisation (before black subtraction — see PLAN.md)
     raw_mono::linearise(img);
 
     // Stage 3: Black level subtraction
-    auto buf = raw_mono::subtract_black(img);
-    const float raw_white_level = buf.white_level;  // before WB/filter gains
+    buf = raw_mono::subtract_black(img);
+    raw_white_level = buf.white_level;  // before WB/filter gains
 
     if (opts.verbose) {
         std::printf("  Black sub:  levels R=%.0f G=%.0f B=%.0f G2=%.0f,"
@@ -321,9 +191,6 @@ int run_pipeline(Options opts)
     }
 
     // Stage 5: Channel normalisation
-    const float* wb = nullptr;
-    bool wb_applied = false;
-
     if (opts.has_wb_mul) {
         wb = opts.wb_mul;
     } else {
@@ -412,19 +279,10 @@ int run_pipeline(Options opts)
             std::printf("  Noise EQ:   skipped (no WB applied)\n");
     }
 
-    // Stage 6: Virtual colour filter
-    const float* filter_weights = opts.has_custom_weights
-        ? opts.custom_weights
-        : opts.filter->weights;
-
     // Apply colour filter in the Bayer domain.
     // Modes that produce demosaiced RGB skip this: they keep buf unfiltered
     // and apply the filter effect post-fusion as a guided gain map on the
     // mono image. This avoids CFA-frequency spatial modulation artefacts.
-    bool uses_gain_map = (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
-                       || opts.fusion == Options::FusionMode::amaze_native
-                       || opts.fusion == Options::FusionMode::ahd_native
-                       || opts.fusion == Options::FusionMode::native);
     if (!uses_gain_map)
         raw_mono::apply_colour_filter(buf, filter_weights);
 
@@ -441,9 +299,6 @@ int run_pipeline(Options opts)
     }
 
     // ── Noise profile lookup ──
-    raw_mono::NoiseAwareParams noise_aware;
-    bool noise_profile_loaded = false;
-
     if (opts.noise_profile && (opts.fusion == Options::FusionMode::adaptive
                               || opts.fusion == Options::FusionMode::frequency
                               || opts.fusion == Options::FusionMode::residual
@@ -507,49 +362,37 @@ int run_pipeline(Options opts)
     }
 
     // Auto-radius estimation (needs CFA structure, must run before fusion)
-    float auto_sigma = 0.0f;
     if (opts.sharpen && opts.sharpen_sigma <= 0.0f) {
         auto_sigma = raw_mono::estimate_psf_sigma(buf);
         if (opts.verbose)
             std::printf("  Auto-radius: sigma=%.3f\n", auto_sigma);
     }
 
-    // Stage 7: Bayer-to-mono conversion
-    raw_mono::MonoImage mono;
+    } // end non-libraw pre-fusion
 
-    // For LibRaw hybrid wavelet, pass non-neutral filter weights as
-    // desaturation weights.  Neutral weights ({1,1,1}) would produce
-    // equal-weight desaturation instead of Rec.709, so pass nullptr.
-    const float* desat_weights = nullptr;
-    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
-        && !(filter_weights[0] == filter_weights[1]
-          && filter_weights[1] == filter_weights[2])) {
-        desat_weights = filter_weights;  // {R, G, B} — first 3 elements
-    }
+    // ── Stage 7: Fusion dispatch — all modes return DemosaicResult ──
+    raw_mono::DemosaicResult result;
 
-    // RGB reference and neutral mono for interactive filter switching
-    raw_mono::DemosaicRgbImage filter_rgb_ref;
-    raw_mono::MonoImage filter_neutral_mono;
-    bool filter_interactive = false;
-
-    bool apply_gain_deferred = false;  // true = gain map applied in shared section
-
-    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
-        // Wire shared thresholds, noise profile, and channel weights
-        // Note: opts is const, so we copy the params locally
+    if (opts.fusion == Options::FusionMode::libraw) {
+        try {
+            result = raw_mono::libraw_demosaic(opts.input_path);
+            raw_mono::chroma_denoise_rgb(result.rgb);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "Error: %s\n", e.what());
+            return 1;
+        }
+        if (opts.verbose) {
+            std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
+        }
+    } else if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
         auto hwp = opts.hybrid_wavelet_params;
         hwp.lo_threshold = opts.adaptive_params.lo_threshold;
         hwp.hi_threshold = opts.adaptive_params.hi_threshold;
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
         try {
-            mono = raw_mono::libraw_hybrid_wavelet(opts.input_path, buf, hwp,
-                                                   nullptr,
-                                                   &filter_rgb_ref,
-                                                   nullptr);
-            raw_mono::chroma_denoise_rgb(filter_rgb_ref);
-            filter_interactive = true;
-            apply_gain_deferred = true;
+            result = raw_mono::libraw_hybrid_wavelet(opts.input_path, buf, hwp);
+            raw_mono::chroma_denoise_rgb(result.rgb);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
@@ -565,85 +408,16 @@ int run_pipeline(Options opts)
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
-        filter_rgb_ref = raw_mono::amaze_demosaic_native(buf);
-        mono = raw_mono::desaturate_rgb(filter_rgb_ref);
-        filter_neutral_mono = mono;
-        raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
-        filter_interactive = true;
-
+        result = raw_mono::amaze_demosaic_native(buf);
+        raw_mono::chroma_denoise_rgb(result.rgb);
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
         }
     } else if (opts.fusion == Options::FusionMode::ahd_native) {
-        filter_rgb_ref = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-        mono = raw_mono::desaturate_rgb(filter_rgb_ref);
-        filter_neutral_mono = mono;
-        raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
-
-        filter_interactive = true;
-
+        result = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+        raw_mono::chroma_denoise_rgb(result.rgb);
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
-        }
-    } else if (opts.fusion == Options::FusionMode::direct_notch) {
-        // Wire shared thresholds and noise profile
-        auto dnp = opts.direct_notch_params;
-        dnp.lo_threshold = opts.adaptive_params.lo_threshold;
-        dnp.hi_threshold = opts.adaptive_params.hi_threshold;
-        if (noise_profile_loaded)
-            dnp.noise_aware = &noise_aware;
-
-        mono = raw_mono::bayer_to_mono_direct_notch(buf, dnp);
-        if (opts.verbose) {
-            std::printf("  Fusion:     direct-notch (scales=%d, lo=%.2f,"
-                        " hi=%.2f%s)\n",
-                        dnp.num_scales,
-                        dnp.lo_threshold,
-                        dnp.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
-        }
-    } else if (opts.fusion == Options::FusionMode::residual) {
-        // Wire shared adaptive params and noise profile
-        auto rp = opts.residual_params;
-        rp.adaptive = opts.adaptive_params;
-        if (noise_profile_loaded)
-            rp.adaptive.noise_aware = &noise_aware;
-
-        mono = raw_mono::bayer_to_mono_residual(buf, rp);
-        if (opts.verbose) {
-            std::printf("  Fusion:     residual (strength=%.2f, scales=%d,"
-                        " lo=%.2f, hi=%.2f%s)\n",
-                        rp.strength,
-                        rp.num_scales,
-                        opts.adaptive_params.lo_threshold,
-                        opts.adaptive_params.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
-            std::printf("              Pass 1: adaptive (base=%.2f, gs=%.2f,"
-                        " rs=%.3f)\n",
-                        opts.adaptive_params.base_blend,
-                        opts.adaptive_params.grid_suppress,
-                        opts.adaptive_params.range_sigma);
-            std::printf("              Pass 2: residual wavelet injection"
-                        " (%d scales)\n",
-                        rp.num_scales);
-        }
-    } else if (opts.fusion == Options::FusionMode::frequency) {
-        // Wire shared thresholds and noise profile
-        auto fp = opts.freq_params;
-        fp.lo_threshold = opts.adaptive_params.lo_threshold;
-        fp.hi_threshold = opts.adaptive_params.hi_threshold;
-        if (noise_profile_loaded)
-            fp.noise_aware = &noise_aware;
-
-        mono = raw_mono::bayer_to_mono_frequency(buf, fp);
-        if (opts.verbose) {
-            std::printf("  Fusion:     frequency (scales=%d, rb_base=%.2f,"
-                        " lo=%.2f, hi=%.2f%s)\n",
-                        fp.num_scales,
-                        fp.rb_base,
-                        fp.lo_threshold,
-                        fp.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::native) {
         auto np = opts.native_params;
@@ -651,14 +425,8 @@ int run_pipeline(Options opts)
         if (noise_profile_loaded)
             np.noise_aware = &noise_aware;
 
-        {
-            auto result = raw_mono::bayer_to_mono_native(buf, np);
-            mono = std::move(result.mono);
-            filter_rgb_ref = std::move(result.rgb);
-        }
-        raw_mono::chroma_denoise_rgb(filter_rgb_ref);
-        filter_interactive = true;
-        apply_gain_deferred = true;
+        result = raw_mono::bayer_to_mono_native(buf, np);
+        raw_mono::chroma_denoise_rgb(result.rgb);
 
         if (opts.verbose) {
             std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f,"
@@ -684,12 +452,69 @@ int run_pipeline(Options opts)
                         np.zipper_threshold,
                         np.zipper_iters);
         }
+    } else if (opts.fusion == Options::FusionMode::direct_notch) {
+        auto dnp = opts.direct_notch_params;
+        dnp.lo_threshold = opts.adaptive_params.lo_threshold;
+        dnp.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            dnp.noise_aware = &noise_aware;
+
+        result = raw_mono::bayer_to_mono_direct_notch(buf, dnp);
+        if (opts.verbose) {
+            std::printf("  Fusion:     direct-notch (scales=%d, lo=%.2f,"
+                        " hi=%.2f%s)\n",
+                        dnp.num_scales,
+                        dnp.lo_threshold,
+                        dnp.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
+    } else if (opts.fusion == Options::FusionMode::residual) {
+        auto rp = opts.residual_params;
+        rp.adaptive = opts.adaptive_params;
+        if (noise_profile_loaded)
+            rp.adaptive.noise_aware = &noise_aware;
+
+        result = raw_mono::bayer_to_mono_residual(buf, rp);
+        if (opts.verbose) {
+            std::printf("  Fusion:     residual (strength=%.2f, scales=%d,"
+                        " lo=%.2f, hi=%.2f%s)\n",
+                        rp.strength,
+                        rp.num_scales,
+                        opts.adaptive_params.lo_threshold,
+                        opts.adaptive_params.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+            std::printf("              Pass 1: adaptive (base=%.2f, gs=%.2f,"
+                        " rs=%.3f)\n",
+                        opts.adaptive_params.base_blend,
+                        opts.adaptive_params.grid_suppress,
+                        opts.adaptive_params.range_sigma);
+            std::printf("              Pass 2: residual wavelet injection"
+                        " (%d scales)\n",
+                        rp.num_scales);
+        }
+    } else if (opts.fusion == Options::FusionMode::frequency) {
+        auto fp = opts.freq_params;
+        fp.lo_threshold = opts.adaptive_params.lo_threshold;
+        fp.hi_threshold = opts.adaptive_params.hi_threshold;
+        if (noise_profile_loaded)
+            fp.noise_aware = &noise_aware;
+
+        result = raw_mono::bayer_to_mono_frequency(buf, fp);
+        if (opts.verbose) {
+            std::printf("  Fusion:     frequency (scales=%d, rb_base=%.2f,"
+                        " lo=%.2f, hi=%.2f%s)\n",
+                        fp.num_scales,
+                        fp.rb_base,
+                        fp.lo_threshold,
+                        fp.hi_threshold,
+                        noise_profile_loaded ? ", noise-aware" : "");
+        }
     } else if (opts.fusion == Options::FusionMode::adaptive) {
         auto ap = opts.adaptive_params;
         if (noise_profile_loaded)
             ap.noise_aware = &noise_aware;
 
-        mono = raw_mono::bayer_to_mono_adaptive(buf, ap);
+        result = raw_mono::bayer_to_mono_adaptive(buf, ap);
         if (opts.verbose) {
             std::printf("  Fusion:     adaptive (base=%.2f, gs=%.2f,"
                         " rs=%.3f, lo=%.2f, hi=%.2f%s)\n",
@@ -701,12 +526,12 @@ int run_pipeline(Options opts)
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     } else {
-        mono = raw_mono::bayer_to_mono(buf,
-                                       opts.anti_grid,
-                                       opts.anti_grid_kernel,
-                                       opts.ag_centre_w,
-                                       opts.ag_same_w,
-                                       opts.ag_cross_w);
+        result = raw_mono::bayer_to_mono(buf,
+                                         opts.anti_grid,
+                                         opts.anti_grid_kernel,
+                                         opts.ag_centre_w,
+                                         opts.ag_same_w,
+                                         opts.ag_cross_w);
         if (opts.verbose) {
             std::printf("  Fusion:     direct (anti-grid=%.2f, kernel=%d, "
                         "weights=%.2f,%.2f,%.2f)\n",
@@ -715,13 +540,17 @@ int run_pipeline(Options opts)
         }
     }
 
+    auto& mono = result.mono;
+
     if (opts.verbose) {
         std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
                     mono.width, mono.height, opts.output_bits,
                     opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
     }
 
-    // ── Post-fusion denoise ──
+    // ── Shared post-fusion path ──
+
+    // Denoise
     if (opts.denoise) {
         raw_mono::DenoiseParams dp;
         dp.mode = opts.denoise_mode;
@@ -749,21 +578,24 @@ int run_pipeline(Options opts)
         }
     }
 
-    // ── Post-denoise: save neutral mono and apply colour filter gain map ──
-    // Deferred from per-mode blocks so that filter_neutral_mono is denoised
-    // and the gain map is derived from chroma-denoised RGB.
-    if (filter_interactive)
+    // Save neutral mono and apply colour filter gain map.
+    // For all modes with RGB: filter_neutral_mono gets the denoised mono
+    // before gain map application, enabling interactive filter switching.
+    const bool has_rgb = result.has_rgb();
+    raw_mono::MonoImage filter_neutral_mono;
+    if (has_rgb)
         filter_neutral_mono = mono;
 
-    if (apply_gain_deferred && !(filter_weights[0] == filter_weights[1]
-                             && filter_weights[1] == filter_weights[2])) {
-        raw_mono::apply_direct_gain_map(mono, filter_rgb_ref, filter_weights);
+    if (has_rgb && !(filter_weights[0] == filter_weights[1]
+                  && filter_weights[1] == filter_weights[2])) {
+        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
     }
 
-    // ── Capture sharpening ──
+    // Capture sharpening
     if (opts.sharpen) {
         raw_mono::CaptureSharpParams sp;
-        sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : auto_sigma;
+        sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma
+                      : (auto_sigma > 0.0f ? auto_sigma : 0.5f);
         sp.iterations = opts.sharpen_iterations;
         sp.damping    = opts.sharpen_damping;
         sp.range_sigma = opts.sharpen_range_sigma;
@@ -781,16 +613,7 @@ int run_pipeline(Options opts)
 
     // ── Compute DNG BaselineExposure ──
     // Auto-component: compensate for WB gain inflation of white_level.
-    // After normalisation, white_level is scaled by max_gain, but the
-    // average luminance pixel is scaled by a luminance-weighted average
-    // of the per-channel gains.  The difference makes the image appear
-    // darker than expected in readers that don't auto-expose.
-    //
-    // We use Rec.709 luminance weights (R=0.2126, G=0.7152, B=0.0722)
-    // to approximate how the native demosaic combines channels.  This
-    // is more accurate than a simple arithmetic mean of channel gains,
-    // because green dominates luminance (~71%) and typically has the
-    // lowest WB gain.
+    // For libraw: wb_applied==false → eff[]={1,1,1,1} → auto_baseline=0.
     float auto_baseline = 0.0f;
     {
         float eff[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -812,16 +635,12 @@ int run_pipeline(Options opts)
                 eff[c] = wb[c] / divisor;
         }
 
-        // Gain-map modes apply the filter post-fusion, so filter weights
-        // don't inflate the Bayer white_level and shouldn't affect baseline.
         if (!uses_gain_map) {
             for (int c = 0; c < 4; ++c)
                 eff[c] *= filter_weights[c];
         }
 
         float max_g = *std::max_element(eff, eff + 4);
-        // Luminance-weighted average: eff[0]=R, eff[1]=G, eff[2]=B, eff[3]=G2
-        // G and G2 have the same spectral response, average them for the G weight.
         float avg_g = 0.2126f * eff[0]
                     + 0.7152f * 0.5f * (eff[1] + eff[3])
                     + 0.0722f * eff[2];
@@ -841,20 +660,22 @@ int run_pipeline(Options opts)
         auto disp_params = raw_mono::compute_display_params(mono, opts);
         raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
         raw_mono::MaskList masks;
+        int orientation = (opts.fusion == Options::FusionMode::libraw)
+                        ? 1 : img.orientation;
         float ev_offset = raw_mono::show_preview_interactive(
-            mono, disp_params, "raw-mono preview", img.orientation,
+            mono, disp_params, "raw-mono preview", orientation,
             opts.input_path, init_hist, &opts, &masks,
-            filter_interactive ? &filter_rgb_ref : nullptr,
-            filter_interactive ? &filter_neutral_mono : nullptr);
+            has_rgb ? &result.rgb : nullptr,
+            has_rgb ? &filter_neutral_mono : nullptr);
 
         // Re-apply filter at full resolution using user's channel weights
-        if (filter_interactive) {
+        if (has_rgb) {
             const float* uw = disp_params.user.filter_weights;
             bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
             if (!is_neutral || disp_params.user.filter_strength != 1.0f) {
                 mono = filter_neutral_mono;
                 if (!is_neutral) {
-                    raw_mono::apply_direct_gain_map(mono, filter_rgb_ref,
+                    raw_mono::apply_direct_gain_map(mono, result.rgb,
                                                     uw,
                                                     disp_params.user.filter_strength);
                 }

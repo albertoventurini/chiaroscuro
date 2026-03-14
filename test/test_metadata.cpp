@@ -75,7 +75,7 @@ static void test_copy_exif_from_raw()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f).mono;
 
     raw_mono::write_dng(tmp_dng, mono, img);
 
@@ -116,7 +116,7 @@ static void test_exif_preserves_dng_structure()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f).mono;
 
     raw_mono::write_dng(tmp_dng, mono, img);
     raw_mono::copy_exif(TEST_RAW_FILE, tmp_dng);
@@ -161,7 +161,7 @@ static void test_exif_no_makernote()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f).mono;
 
     raw_mono::write_dng(tmp_dng, mono, img);
     raw_mono::copy_exif(TEST_RAW_FILE, tmp_dng);
@@ -185,7 +185,7 @@ static void test_copy_exif_jpeg()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f).mono;
 
     // Tone-map and write JPEG
     raw_mono::apply_tone_curve(mono, raw_mono::preset_standard.curve);
@@ -240,7 +240,7 @@ static void test_jpeg_exif_no_makernote()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f).mono;
 
     raw_mono::apply_tone_curve(mono, raw_mono::preset_standard.curve);
     raw_mono::apply_srgb_gamma(mono);

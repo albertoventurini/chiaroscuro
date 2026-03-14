@@ -5,12 +5,12 @@
 
 namespace raw_mono {
 
-MonoImage bayer_to_mono(const ProcessingBuffer& buf,
-                        float strength,
-                        int   kernel_size,
-                        float centre_w,
-                        float same_w,
-                        float cross_w)
+DemosaicResult bayer_to_mono(const ProcessingBuffer& buf,
+                             float strength,
+                             int   kernel_size,
+                             float centre_w,
+                             float same_w,
+                             float cross_w)
 {
     MonoImage out;
     out.width       = buf.width;
@@ -24,7 +24,7 @@ MonoImage bayer_to_mono(const ProcessingBuffer& buf,
     if (strength <= 0.0f) {
         for (size_t i = 0; i < buf.data.size(); ++i)
             out.data[i] = buf.data[i];
-        return out;
+        return {std::move(out), {}};
     }
 
     // Anti-grid filter: CFA-aware weighted average blended with direct
@@ -78,7 +78,7 @@ MonoImage bayer_to_mono(const ProcessingBuffer& buf,
         }
     }
 
-    return out;
+    return {std::move(out), {}};
 }
 
 // ── Level 2: Adaptive grid suppression ────────────────────────────────
@@ -89,8 +89,8 @@ static float smoothstep(float lo, float hi, float x)
     return t * t * (3.0f - 2.0f * t);
 }
 
-MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
-                                 const AdaptiveFusionParams& params)
+DemosaicResult bayer_to_mono_adaptive(const ProcessingBuffer& buf,
+                                      const AdaptiveFusionParams& params)
 {
     MonoImage out;
     out.width       = buf.width;
@@ -276,7 +276,7 @@ MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
         }
     }
 
-    return out;
+    return {std::move(out), {}};
 }
 
 } // namespace raw_mono

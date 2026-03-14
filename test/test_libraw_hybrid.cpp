@@ -149,7 +149,7 @@ static void test_hybrid_wavelet_neutral_identity()
     // No Bayer filter applied (neutral is identity)
 
     raw_mono::HybridWaveletParams params;
-    auto mono_none = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf, params);
+    auto res_none = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf, params);
 
     // Now with explicit neutral Bayer filter (should be a no-op)
     auto img2 = raw_mono::load_raw(TEST_RAW_FILE);
@@ -158,16 +158,16 @@ static void test_hybrid_wavelet_neutral_identity()
     raw_mono::normalise_channels(buf2, img2.cam_mul);
     raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
 
-    auto mono_neutral = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf2, params);
+    auto res_neutral = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf2, params);
 
-    ASSERT(mono_none.width == mono_neutral.width);
-    ASSERT(mono_none.height == mono_neutral.height);
-    ASSERT(mono_none.white_level == mono_neutral.white_level);
+    ASSERT(res_none.mono.width == res_neutral.mono.width);
+    ASSERT(res_none.mono.height == res_neutral.mono.height);
+    ASSERT(res_none.mono.white_level == res_neutral.mono.white_level);
 
     // Mono output should be identical (neutral Bayer filter is no-op)
     float max_err = 0.0f;
-    for (size_t i = 0; i < mono_none.data.size(); ++i) {
-        float err = std::fabs(mono_none.data[i] - mono_neutral.data[i]);
+    for (size_t i = 0; i < res_none.mono.data.size(); ++i) {
+        float err = std::fabs(res_none.mono.data[i] - res_neutral.mono.data[i]);
         if (err > max_err) max_err = err;
     }
     std::printf("[max_err=%.6f] ", max_err);
@@ -185,8 +185,10 @@ static void test_hybrid_wavelet_red_filter_valid()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
     raw_mono::HybridWaveletParams params;
-    auto mono = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf, params,
-                                                raw_mono::filter_red.weights);
+    auto result = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf, params);
+    auto mono = result.mono;
+    // Apply red filter as gain map (previously done inside the function)
+    raw_mono::apply_direct_gain_map(mono, result.rgb, raw_mono::filter_red.weights);
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -206,11 +208,11 @@ static void test_hybrid_wavelet_red_filter_valid()
     raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
 
     raw_mono::HybridWaveletParams params2;
-    auto mono_neutral = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf2, params2);
+    auto res_neutral = raw_mono::libraw_hybrid_wavelet(TEST_RAW_FILE, buf2, params2);
 
     double sum_diff = 0.0;
     for (size_t i = 0; i < mono.data.size(); ++i)
-        sum_diff += std::fabs(mono.data[i] - mono_neutral.data[i]);
+        sum_diff += std::fabs(mono.data[i] - res_neutral.mono.data[i]);
     double mean_diff = sum_diff / mono.data.size();
     std::printf("[mean_diff=%.2f] ", mean_diff);
 
@@ -228,13 +230,13 @@ static void test_neutral_diff_smaller_than_filtered()
     // Neutral buf (no filter)
     auto buf_neutral = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf_neutral, img.cam_mul);
-    auto direct_neutral = raw_mono::bayer_to_mono(buf_neutral, 0.0f);
+    auto direct_neutral = raw_mono::bayer_to_mono(buf_neutral, 0.0f).mono;
 
     // Filtered buf (red filter in Bayer domain)
     auto buf_filtered = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf_filtered, img.cam_mul);
     raw_mono::apply_colour_filter(buf_filtered, raw_mono::filter_red.weights);
-    auto direct_filtered = raw_mono::bayer_to_mono(buf_filtered, 0.0f);
+    auto direct_filtered = raw_mono::bayer_to_mono(buf_filtered, 0.0f).mono;
 
     // LibRaw ref: equal-weight for neutral, red-weight for filtered
     auto rgb = raw_mono::libraw_demosaic(TEST_RAW_FILE, true).rgb;

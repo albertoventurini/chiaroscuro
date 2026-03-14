@@ -25,8 +25,8 @@ struct FreqFusionParams {
     const NoiseAwareParams* noise_aware = nullptr;  // optional noise weighting
 };
 
-MonoImage bayer_to_mono_frequency(const ProcessingBuffer& buf,
-                                  const FreqFusionParams& params = {});
+DemosaicResult bayer_to_mono_frequency(const ProcessingBuffer& buf,
+                                       const FreqFusionParams& params = {});
 
 } // namespace raw_mono
 

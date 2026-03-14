@@ -9,8 +9,8 @@ namespace raw_mono {
 
 // ── Public API ───────────────────────────────────────────────────────
 
-MonoImage bayer_to_mono_residual(const ProcessingBuffer& buf,
-                                  const ResidualFusionParams& params)
+DemosaicResult bayer_to_mono_residual(const ProcessingBuffer& buf,
+                                      const ResidualFusionParams& params)
 {
     const int W = buf.width;
     const int H = buf.height;
@@ -18,8 +18,8 @@ MonoImage bayer_to_mono_residual(const ProcessingBuffer& buf,
 
     // ── Pass 1: Compute direct and adaptive ──
 
-    MonoImage direct = bayer_to_mono(buf, /*strength=*/0.0f);
-    MonoImage adaptive = bayer_to_mono_adaptive(buf, params.adaptive);
+    MonoImage direct = bayer_to_mono(buf, /*strength=*/0.0f).mono;
+    MonoImage adaptive = bayer_to_mono_adaptive(buf, params.adaptive).mono;
 
     // ── Colour-strength alpha map ──
 
@@ -110,7 +110,7 @@ MonoImage bayer_to_mono_residual(const ProcessingBuffer& buf,
         out.data[i] = std::clamp(out.data[i], 0.0f, out.white_level);
     }
 
-    return out;
+    return {std::move(out), {}};
 }
 
 } // namespace raw_mono

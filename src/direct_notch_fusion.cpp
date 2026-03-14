@@ -7,15 +7,15 @@
 
 namespace raw_mono {
 
-MonoImage bayer_to_mono_direct_notch(const ProcessingBuffer& buf,
-                                     const DirectNotchParams& params)
+DemosaicResult bayer_to_mono_direct_notch(const ProcessingBuffer& buf,
+                                          const DirectNotchParams& params)
 {
     const int W = buf.width;
     const int H = buf.height;
     const size_t npix = static_cast<size_t>(W) * H;
 
     // Step 1: Direct readout (strength=0 → no anti-grid, pure sensor values)
-    MonoImage direct = bayer_to_mono(buf, /*strength=*/0.0f);
+    MonoImage direct = bayer_to_mono(buf, /*strength=*/0.0f).mono;
 
     // Step 2: Alpha map (colour-strength [0,1])
     std::vector<float> alpha(npix);
@@ -81,7 +81,7 @@ MonoImage bayer_to_mono_direct_notch(const ProcessingBuffer& buf,
     for (size_t i = 0; i < npix; ++i)
         output[i] = std::clamp(output[i], 0.0f, out.white_level);
     out.data = std::move(output);
-    return out;
+    return {std::move(out), {}};
 }
 
 } // namespace raw_mono

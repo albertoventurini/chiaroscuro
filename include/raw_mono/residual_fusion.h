@@ -30,8 +30,8 @@ struct ResidualFusionParams {
     float epsilon         = 1e-6f; // Numerical stability
 };
 
-MonoImage bayer_to_mono_residual(const ProcessingBuffer& buf,
-                                 const ResidualFusionParams& params = {});
+DemosaicResult bayer_to_mono_residual(const ProcessingBuffer& buf,
+                                      const ResidualFusionParams& params = {});
 
 } // namespace raw_mono
 

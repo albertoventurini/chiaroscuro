@@ -78,7 +78,7 @@ static void test_neutral_matches_direct()
     // All channels equal → alpha=0 everywhere → output = direct readout.
     auto buf = make_uniform_buf(32, 500.0f, 500.0f, 500.0f, 500.0f);
 
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     for (size_t i = 0; i < result.data.size(); ++i)
         ASSERT(std::fabs(result.data[i] - 500.0f) < 1.0f);
@@ -94,8 +94,8 @@ static void test_wavelet_perfect_reconstruction()
     // readout because: raw scale1 + scales 2+ + lowpass = original.
     auto buf = make_uniform_buf(32, 700.0f, 700.0f, 700.0f, 700.0f);
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     ASSERT(result.width == direct.width);
     ASSERT(result.height == direct.height);
@@ -117,7 +117,7 @@ static void test_output_metadata()
     auto buf = make_uniform_buf(20, 700.0f, 500.0f, 300.0f, 500.0f);
     buf.white_level = 3841.0f;
 
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     ASSERT(result.width == buf.width);
     ASSERT(result.height == buf.height);
@@ -134,7 +134,7 @@ static void test_output_clamping()
     auto buf = make_uniform_buf(16, 4000.0f, 4000.0f, 4000.0f, 4000.0f);
     buf.white_level = 4095.0f;
 
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     for (float v : result.data) {
         ASSERT(v >= 0.0f);
@@ -154,7 +154,7 @@ static void test_scale_auto_clamp()
     raw_mono::DirectNotchParams params;
     params.num_scales = 5;
 
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf, params);
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf, params).mono;
     ASSERT(result.width == 16);
     ASSERT(result.height == 16);
 
@@ -172,8 +172,8 @@ static void test_coloured_grid_suppression()
     // Direct readout has a strong grid; direct-notch should suppress it.
     auto buf = make_uniform_buf(32, 1200.0f, 600.0f, 300.0f, 600.0f);
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     // Measure 2x2 block variation in the interior
     int r0 = 14, c0 = 14;
@@ -231,7 +231,7 @@ static void test_midfreq_detail_preserved()
             buf.data[r * sz + c] = base + lum_mod;
         }
 
-    auto result = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto result = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     // Measure sinusoidal amplitude in a central row (avoid borders)
     int mid_r = sz / 2;
@@ -295,7 +295,7 @@ static void test_direct_notch_real_file()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
-    auto mono = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto mono = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -318,7 +318,7 @@ static void test_direct_notch_real_file_red_filter()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
-    auto mono = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto mono = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -344,9 +344,9 @@ static void test_direct_notch_vs_adaptive_gradient()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
     raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
 
-    auto notch = raw_mono::bayer_to_mono_direct_notch(buf);
+    auto notch = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     // Compute sum of absolute horizontal gradients as a sharpness proxy
     double adap_grad = 0.0, notch_grad = 0.0;

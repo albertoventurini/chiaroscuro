@@ -82,7 +82,7 @@ static void test_identity_reconstruction()
     params.rb_base = 1.0f;  // all weights = 1.0
     params.num_scales = 4;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -113,7 +113,7 @@ static void test_uniform_neutral_identity()
     params.rb_base = 0.0f;  // doesn't matter: alpha=0 → all weights 1.0
     params.num_scales = 4;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     for (size_t i = 0; i < buf.data.size(); ++i)
         ASSERT(std::fabs(mono.data[i] - 500.0f) < 0.01f);
@@ -134,7 +134,7 @@ static void test_grid_suppression_coloured()
     params.rb_base = 0.0f;  // maximum grid suppression
     params.num_scales = 4;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     // Compute input variation in an interior 2×2 block
     int r0 = 14, c0 = 14;
@@ -171,7 +171,7 @@ static void test_rb_base_1_preserves_grid()
     params.rb_base = 1.0f;
     params.num_scales = 4;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     float max_err = 0.0f;
     for (size_t i = 0; i < buf.data.size(); ++i) {
@@ -214,7 +214,7 @@ static void test_neutral_preserves_detail()
     params.rb_base = 0.0f;  // max suppression — but alpha=0 so shouldn't matter
     params.num_scales = 4;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     // Output should closely match input (alpha=0, all weights 1.0)
     float max_err = 0.0f;
@@ -264,7 +264,7 @@ static void test_mixed_scene()
     params.rb_base = 0.0f;
     params.num_scales = 4;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     // Neutral region (left, interior): output ≈ input (500)
     for (int r = 4; r < sz - 4; ++r)
@@ -302,7 +302,7 @@ static void test_scale_count_2()
     raw_mono::FreqFusionParams params;
     params.num_scales = 2;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
     ASSERT(mono.width == 16);
     ASSERT(mono.height == 16);
     ASSERT(mono.data.size() == 256);
@@ -320,7 +320,7 @@ static void test_scale_count_6()
     raw_mono::FreqFusionParams params;
     params.num_scales = 6;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
     ASSERT(mono.width == 128);
     ASSERT(mono.height == 128);
 
@@ -341,7 +341,7 @@ static void test_scale_auto_clamp()
     raw_mono::FreqFusionParams params;
     params.num_scales = 6;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
     ASSERT(mono.width == 8);
     ASSERT(mono.height == 8);
 
@@ -359,7 +359,7 @@ static void test_output_metadata()
     buf.white_level = 3841.0f;
 
     raw_mono::FreqFusionParams params;
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -378,7 +378,7 @@ static void test_non_negative_output()
     raw_mono::FreqFusionParams params;
     params.rb_base = 0.0f;
 
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     // The algorithm doesn't clamp explicitly, but with valid input
     // the output should be non-negative.
@@ -408,7 +408,7 @@ static void test_freq_fusion_real_file()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
     raw_mono::FreqFusionParams params;
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -432,7 +432,7 @@ static void test_freq_fusion_real_file_red_filter()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
     raw_mono::FreqFusionParams params;
-    auto mono = raw_mono::bayer_to_mono_frequency(buf, params);
+    auto mono = raw_mono::bayer_to_mono_frequency(buf, params).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);

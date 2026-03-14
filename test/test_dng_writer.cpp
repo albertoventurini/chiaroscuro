@@ -338,7 +338,7 @@ static void test_full_pipeline_to_dng()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
-    auto mono = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.3f).mono;
 
     raw_mono::write_dng(tmp_path, mono, img);
 

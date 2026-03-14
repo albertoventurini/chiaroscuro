@@ -149,7 +149,7 @@ static void test_coloured_grid_suppression()
     // Strongly coloured: R=1200, G=600, B=300 → big grid in direct readout
     auto buf = make_uniform_buf(32, 1200.0f, 600.0f, 300.0f, 600.0f);
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
     auto result = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Measure 2x2 block variation in the interior
@@ -501,7 +501,7 @@ static void test_native_vs_adaptive_gradient()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
     raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
     auto native = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Compute sum of absolute horizontal gradients as a sharpness proxy

@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_BAYER_TO_MONO_H
 #define RAW_MONO_BAYER_TO_MONO_H
 
+#include <cstdint>
 #include <vector>
 
 #include "raw_mono/noise_profile.h"
@@ -14,6 +15,20 @@ struct MonoImage {
     int width  = 0;
     int height = 0;
     float white_level = 0.0f;
+};
+
+// RGB intermediate from demosaicing (LibRaw or native).
+struct DemosaicRgbImage {
+    std::vector<uint16_t> data;  // RGB interleaved: [i*3+0]=R, [i*3+1]=G, [i*3+2]=B
+    int width = 0;
+    int height = 0;
+};
+
+// Combined result from any fusion/demosaic function.
+struct DemosaicResult {
+    MonoImage mono;
+    DemosaicRgbImage rgb;
+    bool has_rgb() const { return !rgb.data.empty(); }
 };
 
 // ── Stage 7: Bayer-to-mono conversion ───────────────────────────────────
@@ -36,12 +51,12 @@ struct MonoImage {
 //   centre_w      Kernel weight for the centre pixel.       Default 0.50.
 //   same_w        Kernel weight for same-channel neighbours. Default 0.15.
 //   cross_w       Kernel weight for cross-channel neighbours. Default 0.05.
-MonoImage bayer_to_mono(const ProcessingBuffer& buf,
-                        float strength    = 0.0f,
-                        int   kernel_size = 3,
-                        float centre_w    = 0.50f,
-                        float same_w      = 0.15f,
-                        float cross_w     = 0.05f);
+DemosaicResult bayer_to_mono(const ProcessingBuffer& buf,
+                             float strength    = 0.0f,
+                             int   kernel_size = 3,
+                             float centre_w    = 0.50f,
+                             float same_w      = 0.15f,
+                             float cross_w     = 0.05f);
 
 // ── Stage 7 Level 2: Adaptive grid suppression ───────────────────────
 // Suppress the Bayer-pattern grid artifact using edge-directed cross-
@@ -85,8 +100,8 @@ struct AdaptiveFusionParams {
     const NoiseAwareParams* noise_aware = nullptr;  // null = use fixed lo/hi
 };
 
-MonoImage bayer_to_mono_adaptive(const ProcessingBuffer& buf,
-                                 const AdaptiveFusionParams& params = {});
+DemosaicResult bayer_to_mono_adaptive(const ProcessingBuffer& buf,
+                                      const AdaptiveFusionParams& params = {});
 
 } // namespace raw_mono
 

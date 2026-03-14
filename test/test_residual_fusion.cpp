@@ -80,12 +80,12 @@ static void test_strength_zero_matches_adaptive()
     auto buf = make_uniform_buf(32, 1000.0f, 800.0f, 600.0f, 800.0f);
 
     raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
 
     raw_mono::ResidualFusionParams rp;
     rp.adaptive = ap;
     rp.strength = 0.0f;
-    auto residual = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto residual = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     ASSERT(residual.width == adaptive.width);
     ASSERT(residual.height == adaptive.height);
@@ -256,7 +256,7 @@ static void test_neutral_residual_near_zero()
     auto buf = make_uniform_buf(32, 500.0f, 500.0f, 500.0f, 500.0f);
 
     raw_mono::ResidualFusionParams rp;
-    auto result = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto result = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     for (size_t i = 0; i < result.data.size(); ++i)
         ASSERT(std::fabs(result.data[i] - 500.0f) < 1.0f);
@@ -272,7 +272,7 @@ static void test_output_clamping()
     buf.white_level = 4095.0f;
 
     raw_mono::ResidualFusionParams rp;
-    auto result = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto result = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     for (float v : result.data) {
         ASSERT(v >= 0.0f);
@@ -292,7 +292,7 @@ static void test_scale_auto_clamp()
     raw_mono::ResidualFusionParams rp;
     rp.num_scales = 5;
 
-    auto result = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto result = raw_mono::bayer_to_mono_residual(buf, rp).mono;
     ASSERT(result.width == 16);
     ASSERT(result.height == 16);
 
@@ -310,7 +310,7 @@ static void test_output_metadata()
     buf.white_level = 3841.0f;
 
     raw_mono::ResidualFusionParams rp;
-    auto result = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto result = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     ASSERT(result.width == buf.width);
     ASSERT(result.height == buf.height);
@@ -355,13 +355,13 @@ static void test_midfreq_detail_recovery()
 
     // Adaptive fusion
     raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
 
     // Residual fusion with full strength
     raw_mono::ResidualFusionParams rp;
     rp.adaptive = ap;
     rp.strength = 1.0f;
-    auto residual = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto residual = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     // Measure sinusoidal amplitude in the interior (avoid borders).
     // Use a horizontal scan in a central row.
@@ -399,12 +399,12 @@ static void test_coloured_grid_suppression()
 
     // Adaptive fusion
     raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
 
     // Residual fusion
     raw_mono::ResidualFusionParams rp;
     rp.adaptive = ap;
-    auto residual = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto residual = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     // Measure 2×2 block variation in the interior
     int r0 = 14, c0 = 14;
@@ -447,7 +447,7 @@ static void test_residual_fusion_real_file()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
     raw_mono::ResidualFusionParams rp;
-    auto mono = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto mono = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -471,7 +471,7 @@ static void test_residual_fusion_real_file_red_filter()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
     raw_mono::ResidualFusionParams rp;
-    auto mono = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto mono = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -492,11 +492,11 @@ static void test_residual_vs_adaptive_sharpness()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
     raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
 
     raw_mono::ResidualFusionParams rp;
     rp.adaptive = ap;
-    auto residual = raw_mono::bayer_to_mono_residual(buf, rp);
+    auto residual = raw_mono::bayer_to_mono_residual(buf, rp).mono;
 
     // Compute sum of absolute horizontal gradients as a sharpness proxy
     double adap_grad = 0.0, resid_grad = 0.0;

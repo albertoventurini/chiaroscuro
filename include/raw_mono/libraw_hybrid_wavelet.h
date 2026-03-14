@@ -32,14 +32,11 @@ struct HybridWaveletParams {
 //   - Coloured areas: scale 1 is notch-filtered (removes CB)
 //   - Scales 2+: always pass through (genuine detail at lower frequencies)
 //
-// filter_weights: {R, G, B} colour filter weights applied during RGB→mono
-// desaturation (post-demosaic). nullptr = Rec.709 luminance weights.
-MonoImage libraw_hybrid_wavelet(const char* raw_path,
-                        const ProcessingBuffer& buf,
-                        const HybridWaveletParams& params = {},
-                        const float* filter_weights = nullptr,
-                        DemosaicRgbImage* rgb_out = nullptr,
-                        MonoImage* neutral_out = nullptr);
+// Returns DemosaicResult with mono (neutral Rec.709 desaturation) and rgb.
+// Colour filter gain map is applied by the caller in the shared post-fusion path.
+DemosaicResult libraw_hybrid_wavelet(const char* raw_path,
+                                     const ProcessingBuffer& buf,
+                                     const HybridWaveletParams& params = {});
 
 } // namespace raw_mono
 

@@ -371,7 +371,8 @@ void test_ahd_native_wrapper()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
-    auto rgb = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+    auto result = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
+    auto& rgb = result.rgb;
 
     ASSERT(rgb.width == buf.width);
     ASSERT(rgb.height == buf.height);
@@ -392,8 +393,8 @@ void test_ahd_smoother_than_amaze()
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
-    auto ahd = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-    auto amaze = raw_mono::amaze_demosaic_native(buf);
+    auto ahd = raw_mono::ahd_demosaic_native(buf, img.cam_xyz).rgb;
+    auto amaze = raw_mono::amaze_demosaic_native(buf).rgb;
 
     // Measure high-frequency energy (sum of squared Laplacian)
     // over green channel in interior

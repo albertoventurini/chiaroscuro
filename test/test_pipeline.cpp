@@ -593,7 +593,7 @@ static void test_all_filters_have_positive_weights()
 static void test_bayer_to_mono_direct_copies_data()
 {
     auto buf = make_test_buffer();
-    auto mono = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.0f).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -612,7 +612,7 @@ static void test_bayer_to_mono_uniform_unchanged()
     for (float& v : buf.data)
         v = 500.0f;
 
-    auto mono = raw_mono::bayer_to_mono(buf, 1.0f);
+    auto mono = raw_mono::bayer_to_mono(buf, 1.0f).mono;
 
     for (size_t i = 0; i < mono.data.size(); ++i)
         ASSERT(std::fabs(mono.data[i] - 500.0f) < 0.01f);
@@ -625,8 +625,8 @@ static void test_bayer_to_mono_filter_reduces_variation()
     // pixel variation within a local neighbourhood.
     auto buf = make_test_buffer();
 
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f);
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f).mono;
 
     // Compute range (max-min) of the centre 2x2 block (rows 1-2, cols 1-2)
     // which is fully interior and thus gets the full kernel.
@@ -653,9 +653,9 @@ static void test_bayer_to_mono_strength_blend()
 {
     auto buf = make_test_buffer();
 
-    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f);
-    auto half     = raw_mono::bayer_to_mono(buf, 0.5f);
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f).mono;
+    auto half     = raw_mono::bayer_to_mono(buf, 0.5f).mono;
 
     // strength=0.5 should produce the midpoint between direct and filtered.
     for (size_t i = 0; i < buf.data.size(); ++i) {
@@ -669,7 +669,7 @@ static void test_bayer_to_mono_white_level_preserved()
     auto buf = make_test_buffer();
     float orig_wl = buf.white_level;
 
-    auto mono = raw_mono::bayer_to_mono(buf, 0.5f);
+    auto mono = raw_mono::bayer_to_mono(buf, 0.5f).mono;
     ASSERT(mono.white_level == orig_wl);
 }
 
@@ -702,8 +702,8 @@ static void test_bayer_to_mono_5x5_kernel()
 
     auto buf = raw_mono::subtract_black(img);
 
-    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f, 5);
-    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f, 5);
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f, 5).mono;
+    auto filtered = raw_mono::bayer_to_mono(buf, 1.0f, 5).mono;
 
     ASSERT(direct.width == 8);
     ASSERT(filtered.width == 8);
@@ -727,7 +727,7 @@ static void test_bayer_to_mono_5x5_kernel()
 
     // 5×5 kernel should have same-channel neighbours, producing different
     // filtering than 3×3.  Verify they're not identical.
-    auto filtered3 = raw_mono::bayer_to_mono(buf, 1.0f, 3);
+    auto filtered3 = raw_mono::bayer_to_mono(buf, 1.0f, 3).mono;
     bool any_diff = false;
     for (size_t i = 0; i < filtered.data.size(); ++i) {
         if (std::fabs(filtered.data[i] - filtered3.data[i]) > 0.01f) {
@@ -745,7 +745,7 @@ static void test_bayer_to_mono_5x5_kernel()
 static void test_adaptive_dimensions_and_white_level()
 {
     auto buf = make_test_buffer();
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
 
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
@@ -760,7 +760,7 @@ static void test_adaptive_uniform_unchanged()
     for (float& v : buf.data)
         v = 500.0f;
 
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
 
     for (size_t i = 0; i < mono.data.size(); ++i)
         ASSERT(std::fabs(mono.data[i] - 500.0f) < 1.0f);
@@ -785,7 +785,7 @@ static void test_adaptive_neutral_averages()
     for (float& v : buf.data)
         v = 1000.0f;
 
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
 
     // Interior pixels (rows 3-6, cols 3-6) should be ≈ 1000.
     for (int r = 3; r <= 6; ++r)
@@ -820,8 +820,8 @@ static void test_adaptive_coloured_suppresses_grid()
             }
         }
 
-    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf);
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf).mono;
 
     // Compare variation in a 2×2 interior block — adaptive should reduce
     // the range (grid suppression blends cross-channel values).
@@ -848,7 +848,7 @@ static void test_adaptive_border_is_direct()
 {
     // Border pixels (within window_radius of edge) should be direct readout.
     auto buf = make_test_buffer();
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
 
     // On a 4×4 buffer with window_radius=3, ALL pixels are border pixels,
     // so ALL should equal the input (direct readout).
@@ -887,8 +887,8 @@ static void test_adaptive_neutral_no_colour_blend()
     raw_mono::AdaptiveFusionParams params;
     params.base_blend = 0.0f;  // disable base grid suppression
 
-    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, params);
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f).mono;
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, params).mono;
 
     // Interior pixels should be identical to direct readout.
     for (int r = 2; r < 12; ++r)
@@ -922,10 +922,10 @@ static void test_adaptive_base_blend_reduces_grid()
             }
         }
 
-    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto direct   = raw_mono::bayer_to_mono(buf, 0.0f).mono;
     raw_mono::AdaptiveFusionParams params;
     params.base_blend = 0.15f;  // explicitly test base blend feature
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, params);
+    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, params).mono;
 
     // Compare variation in a 2×2 interior block — adaptive should have
     // less pixel-to-pixel variation (grid suppressed by base blend).
@@ -977,7 +977,7 @@ static void test_adaptive_all_blending_off_is_direct()
     params.base_blend    = 0.0f;  // disable base grid suppression
     params.grid_suppress = 0.0f;  // disable colour grid suppression
 
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf, params);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf, params).mono;
 
     // Every pixel should equal the input (direct readout).
     for (size_t i = 0; i < buf.data.size(); ++i)
@@ -992,7 +992,7 @@ static void test_adaptive_non_negative_output()
     buf.data[0] = 0.0f;
     buf.data[3] = 1.0f;
 
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
 
     for (size_t i = 0; i < mono.data.size(); ++i)
         ASSERT(mono.data[i] >= 0.0f);
@@ -1030,10 +1030,10 @@ static void test_range_sigma_zero_matches_baseline()
     // Baseline: manually set range_sigma=0 and compute with plain averaging.
     raw_mono::AdaptiveFusionParams params_off;
     params_off.range_sigma = 0.0f;
-    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off).mono;
 
     // Verify it matches a second run (deterministic bypass).
-    auto result_off2 = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+    auto result_off2 = raw_mono::bayer_to_mono_adaptive(buf, params_off).mono;
     for (size_t i = 0; i < result_off.data.size(); ++i)
         ASSERT(result_off.data[i] == result_off2.data[i]);
 }
@@ -1065,11 +1065,11 @@ static void test_range_sigma_uniform_no_effect()
 
     raw_mono::AdaptiveFusionParams params_on;
     params_on.range_sigma = 0.03f;
-    auto result_on = raw_mono::bayer_to_mono_adaptive(buf, params_on);
+    auto result_on = raw_mono::bayer_to_mono_adaptive(buf, params_on).mono;
 
     raw_mono::AdaptiveFusionParams params_off;
     params_off.range_sigma = 0.0f;
-    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off).mono;
 
     // Uniform per-channel → all cross-channel neighbors in each direction
     // have the same value → range weights are equal → weighted average
@@ -1113,11 +1113,11 @@ static void test_range_sigma_preserves_edge()
 
     raw_mono::AdaptiveFusionParams params_on;
     params_on.range_sigma = 0.03f;
-    auto result_on = raw_mono::bayer_to_mono_adaptive(buf, params_on);
+    auto result_on = raw_mono::bayer_to_mono_adaptive(buf, params_on).mono;
 
     raw_mono::AdaptiveFusionParams params_off;
     params_off.range_sigma = 0.0f;
-    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off).mono;
 
     // The corner pixel (4,4) is bright-side; (4,5) is dark-side.
     // Range weighting should produce a larger step (better preserved
@@ -1163,11 +1163,11 @@ static void test_range_sigma_large_near_original()
 
     raw_mono::AdaptiveFusionParams params_large;
     params_large.range_sigma = 1.0f;
-    auto result_large = raw_mono::bayer_to_mono_adaptive(buf, params_large);
+    auto result_large = raw_mono::bayer_to_mono_adaptive(buf, params_large).mono;
 
     raw_mono::AdaptiveFusionParams params_off;
     params_off.range_sigma = 0.0f;
-    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off);
+    auto result_off = raw_mono::bayer_to_mono_adaptive(buf, params_off).mono;
 
     // Should be very close (within 1.0 of white_level=4095).
     for (size_t i = 0; i < result_large.data.size(); ++i)
@@ -1395,7 +1395,7 @@ static void test_noise_aware_uses_dynamic_thresholds()
     fixed_params.base_blend = 0.0f;
     fixed_params.grid_suppress = 0.5f;
 
-    auto fixed_result = raw_mono::bayer_to_mono_adaptive(buf, fixed_params);
+    auto fixed_result = raw_mono::bayer_to_mono_adaptive(buf, fixed_params).mono;
 
     // Noise-aware: set high noise so threshold > 0.08 → no blending
     raw_mono::NoiseAwareParams na;
@@ -1411,7 +1411,7 @@ static void test_noise_aware_uses_dynamic_thresholds()
     noise_params.grid_suppress = 0.5f;
     noise_params.noise_aware = &na;
 
-    auto noise_result = raw_mono::bayer_to_mono_adaptive(buf, noise_params);
+    auto noise_result = raw_mono::bayer_to_mono_adaptive(buf, noise_params).mono;
 
     // Compare: noise-aware should preserve more of the original values
     // (less blending) at interior pixels because the threshold is higher.
@@ -1463,8 +1463,8 @@ static void test_noise_aware_null_is_fixed()
     raw_mono::AdaptiveFusionParams params;
     params.noise_aware = nullptr;
 
-    auto result1 = raw_mono::bayer_to_mono_adaptive(buf, params);
-    auto result2 = raw_mono::bayer_to_mono_adaptive(buf);  // default
+    auto result1 = raw_mono::bayer_to_mono_adaptive(buf, params).mono;
+    auto result2 = raw_mono::bayer_to_mono_adaptive(buf).mono;  // default
 
     for (size_t i = 0; i < result1.data.size(); ++i)
         ASSERT(std::fabs(result1.data[i] - result2.data[i]) < 0.01f);
@@ -1935,7 +1935,7 @@ static void test_bayer_to_mono_real_file()
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
     // Direct readout.
-    auto direct = raw_mono::bayer_to_mono(buf, 0.0f);
+    auto direct = raw_mono::bayer_to_mono(buf, 0.0f).mono;
     ASSERT(direct.width == buf.width);
     ASSERT(direct.height == buf.height);
     ASSERT(direct.data.size() == buf.data.size());
@@ -1949,7 +1949,7 @@ static void test_bayer_to_mono_real_file()
     ASSERT(fmax > 0.0f);
 
     // With anti-grid filter (strength=0.3, the recommended default).
-    auto filtered = raw_mono::bayer_to_mono(buf, 0.3f);
+    auto filtered = raw_mono::bayer_to_mono(buf, 0.3f).mono;
     ASSERT(filtered.width == buf.width);
     ASSERT(filtered.height == buf.height);
 
@@ -1968,7 +1968,7 @@ static void test_adaptive_real_file()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
     ASSERT(mono.data.size() == buf.data.size());
@@ -1994,7 +1994,7 @@ static void test_adaptive_real_file_red_filter()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
 
-    auto mono = raw_mono::bayer_to_mono_adaptive(buf);
+    auto mono = raw_mono::bayer_to_mono_adaptive(buf).mono;
     ASSERT(mono.width == buf.width);
     ASSERT(mono.height == buf.height);
 

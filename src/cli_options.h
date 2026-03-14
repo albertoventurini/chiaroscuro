@@ -124,4 +124,13 @@ struct Options {
     // Verbosity
     bool  verbose             = false;
     bool  quiet               = false;
+
+    // Whether the fusion mode produces demosaiced RGB for gain-map filtering.
+    bool mode_has_rgb() const {
+        return fusion == FusionMode::libraw
+            || fusion == FusionMode::libraw_hybrid_wavelet
+            || fusion == FusionMode::amaze_native
+            || fusion == FusionMode::ahd_native
+            || fusion == FusionMode::native;
+    }
 };

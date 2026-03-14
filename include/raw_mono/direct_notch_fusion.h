@@ -33,8 +33,8 @@ struct DirectNotchParams {
     const NoiseAwareParams* noise_aware = nullptr;  // Noise-aware alpha map
 };
 
-MonoImage bayer_to_mono_direct_notch(const ProcessingBuffer& buf,
-                                     const DirectNotchParams& params = {});
+DemosaicResult bayer_to_mono_direct_notch(const ProcessingBuffer& buf,
+                                          const DirectNotchParams& params = {});
 
 } // namespace raw_mono
 

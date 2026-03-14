@@ -1,5 +1,30 @@
 # Development Log
 
+## 2026-03-14 — Unified all fusion modes to return DemosaicResult
+
+Refactored all 10 fusion functions to return `DemosaicResult{mono, rgb}`.
+Previously used 3 different return types (`MonoImage`, `DemosaicResult`,
+`DemosaicRgbImage`), forcing `pipeline_runner.cpp` to maintain a separate
+early-return code path for libraw and per-mode flag variables.
+
+Key changes:
+- Moved `DemosaicRgbImage` and `DemosaicResult` from `demosaic_common.h` to
+  `bayer_to_mono.h` (where `MonoImage` lives). Added `has_rgb()` helper.
+- `amaze_demosaic_native()` and `ahd_demosaic_native()` now call
+  `desaturate_rgb()` internally and return `DemosaicResult`.
+- `libraw_hybrid_wavelet()` returns `DemosaicResult` instead of `MonoImage`
+  with output-pointer params; filter_weights param removed (caller applies
+  gain map in the shared post-fusion path).
+- `pipeline_runner.cpp`: eliminated the libraw early-return block (~140 lines)
+  and per-mode flags. One shared post-fusion path handles denoise, gain map,
+  sharpen, baseline, and output for all modes.
+- `mode_has_rgb()` helper on `Options` replaces hard-coded mode lists.
+
+**Behavior change:** amaze/ahd gain-map ordering changed from before-denoise
+to after-denoise (matching native/libraw-hybrid-wavelet). More correct — denoise
+sees the unmodified signal. Also added `chroma_denoise_rgb()` for amaze/ahd RGB
+(was missing before), producing cleaner gain maps.
+
 ## 2026-03-14 — libraw-blend fusion mode: abandoned
 
 Attempted a simple fusion mode: alpha-blend raw direct readout with LibRaw

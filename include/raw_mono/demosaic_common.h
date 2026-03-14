@@ -9,19 +9,6 @@
 
 namespace raw_mono {
 
-// RGB intermediate from demosaicing (LibRaw or native).
-struct DemosaicRgbImage {
-    std::vector<uint16_t> data;  // RGB interleaved: [i*3+0]=R, [i*3+1]=G, [i*3+2]=B
-    int width = 0;
-    int height = 0;
-};
-
-// Combined result from any demosaic that produces both mono + RGB.
-struct DemosaicResult {
-    MonoImage mono;
-    DemosaicRgbImage rgb;
-};
-
 // Apply a colour filter to a MonoImage via direct (unsmoothed) gain map.
 // Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
 // RGB, applies strength exponent, then multiplies. No guided filter, no
@@ -59,13 +46,15 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb);
 // AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses clean-room AMaZE operating on the in-memory buffer, so virtual
 // colour filters applied in the Bayer domain are visible to the demosaicer.
-DemosaicRgbImage amaze_demosaic_native(const ProcessingBuffer& buf);
+// Returns DemosaicResult with mono (Rec.709 desaturation) and rgb.
+DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf);
 
 // AHD demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses native AHD operating on the in-memory buffer with CIELab homogeneity.
 // cam_xyz is needed for CIELab conversion (may be nullptr for luma-only).
-DemosaicRgbImage ahd_demosaic_native(const ProcessingBuffer& buf,
-                                     const float cam_xyz[4][3]);
+// Returns DemosaicResult with mono (Rec.709 desaturation) and rgb.
+DemosaicResult ahd_demosaic_native(const ProcessingBuffer& buf,
+                                   const float cam_xyz[4][3]);
 
 } // namespace raw_mono
 

@@ -14,8 +14,8 @@ using detail::compute_alpha_map;
 
 // ── Public API ───────────────────────────────────────────────────────
 
-MonoImage bayer_to_mono_frequency(const ProcessingBuffer& buf,
-                                  const FreqFusionParams& params)
+DemosaicResult bayer_to_mono_frequency(const ProcessingBuffer& buf,
+                                       const FreqFusionParams& params)
 {
     const int width  = buf.width;
     const int height = buf.height;
@@ -150,7 +150,7 @@ MonoImage bayer_to_mono_frequency(const ProcessingBuffer& buf,
     out.white_level = buf.white_level;
     out.data        = std::move(output);
 
-    return out;
+    return {std::move(out), {}};
 }
 
 } // namespace raw_mono
