@@ -432,28 +432,6 @@ void ensure_alpha_texture(PreviewGPU& gpu, int w, int h) {
     gpu.alpha_h = h;
 }
 
-void ensure_intermediates(PreviewGPU& gpu, int w, int h) {
-    if (gpu.intermediate_w == w && gpu.intermediate_h == h
-        && gpu.intermediate[0] && gpu.intermediate[1])
-        return;
-
-    for (int i = 0; i < 2; ++i) {
-        if (gpu.intermediate[i])
-            SDL_ReleaseGPUTexture(gpu.device, gpu.intermediate[i]);
-        SDL_GPUTextureCreateInfo info = {};
-        info.type = SDL_GPU_TEXTURETYPE_2D;
-        info.format = gpu.swapchain_format;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        info.width = w;
-        info.height = h;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        gpu.intermediate[i] = SDL_CreateGPUTexture(gpu.device, &info);
-    }
-    gpu.intermediate_w = w;
-    gpu.intermediate_h = h;
-}
-
 void ensure_clarity_textures(PreviewGPU& gpu) {
     if (gpu.toned_texture) return;  // already allocated
 
@@ -599,12 +577,6 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) 
 
     SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
     SDL_EndGPUComputePass(cp);
-}
-
-void dispatch_clarity(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
-                      float gain, float sigma) {
-    dispatch_tone_pass(gpu, cmd, gain);
-    dispatch_blur_passes(gpu, cmd, sigma, gpu.toned_texture, gpu.blur_a, gpu.blur_b);
 }
 
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {

@@ -124,9 +124,6 @@ void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer);
 // Ensure alpha array texture matches the given dimensions (viewport-res).
 void ensure_alpha_texture(PreviewGPU& gpu, int w, int h);
 
-// Ensure ping-pong intermediate textures match the given dimensions.
-void ensure_intermediates(PreviewGPU& gpu, int w, int h);
-
 // Ensure clarity compute textures are allocated (lazy — only on first use).
 void ensure_clarity_textures(PreviewGPU& gpu);
 
@@ -135,11 +132,6 @@ void ensure_structure_textures(PreviewGPU& gpu);
 
 // Dispatch tone mapping compute pass only (scene + LUT -> toned_texture).
 void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain);
-
-// Dispatch tone mapping + 3-pass box blur (convenience wrapper).
-// Writes toned_texture (pre-gamma toned) and blur_b (blurred).
-void dispatch_clarity(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
-                      float gain, float sigma);
 
 // Dispatch blur passes only (using existing toned_texture as source).
 // Writes result to dst_b via dst_a/dst_b ping-pong.
