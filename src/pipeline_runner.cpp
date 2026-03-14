@@ -44,16 +44,60 @@ static std::string make_output_path(const char* input, const char* suffix,
     return out;
 }
 
+// Rotate a MonoImage to display orientation based on EXIF Orientation tag.
+// Returns the image unchanged for orientation 1 (normal).
+static raw_mono::MonoImage rotate_to_orientation(raw_mono::MonoImage&& src,
+                                                  int orientation)
+{
+    if (orientation <= 1 || orientation > 8)
+        return std::move(src);
+
+    const int W = src.width;
+    const int H = src.height;
+    const size_t N = static_cast<size_t>(W) * H;
+
+    raw_mono::MonoImage dst;
+    dst.white_level = src.white_level;
+
+    // Orientations 5-8 swap width/height
+    bool swaps = (orientation >= 5);
+    dst.width  = swaps ? H : W;
+    dst.height = swaps ? W : H;
+    dst.data.resize(N);
+
+    const int dW = dst.width;
+    for (int r = 0; r < H; ++r) {
+        for (int c = 0; c < W; ++c) {
+            int dr, dc;
+            switch (orientation) {
+            case 2: dr = r;          dc = W - 1 - c; break; // flip horizontal
+            case 3: dr = H - 1 - r;  dc = W - 1 - c; break; // rotate 180
+            case 4: dr = H - 1 - r;  dc = c;         break; // flip vertical
+            case 5: dr = c;          dc = r;          break; // transpose
+            case 6: dr = c;          dc = H - 1 - r;  break; // rotate 90 CW
+            case 7: dr = W - 1 - c;  dc = H - 1 - r;  break; // transverse
+            case 8: dr = W - 1 - c;  dc = r;          break; // rotate 90 CCW
+            default: dr = r; dc = c; break;
+            }
+            dst.data[static_cast<size_t>(dr) * dW + dc] =
+                src.data[static_cast<size_t>(r) * W + c];
+        }
+    }
+
+    return dst;
+}
+
 // JPEG pipeline: display processing → JPEG
 // If sidecar is loaded, apply the current snapshot's UserParams + masks.
-// Apply display chain (with optional masks) and write JPEG.
-// dp/masks are the final processing state. mono is consumed (overwritten).
+// Apply display chain (with optional masks), rotate to display orientation,
+// and write JPEG. dp/masks are the final processing state. mono is consumed.
 static void write_jpeg_with_masks(raw_mono::MonoImage& mono,
                                   raw_mono::DisplayParams& dp,
                                   raw_mono::MaskList& masks,
                                   const char* out_path,
                                   const char* src_path,
-                                  int jpeg_quality)
+                                  int jpeg_quality,
+                                  int orientation)
 {
     if (masks.has_active_masks()) {
         raw_mono::MonoImage output;
@@ -68,6 +112,7 @@ static void write_jpeg_with_masks(raw_mono::MonoImage& mono,
     }
     if (!dp.user.crop.is_full())
         mono = raw_mono::crop_image(mono, dp.user.crop);
+    mono = rotate_to_orientation(std::move(mono), orientation);
     raw_mono::write_jpeg(out_path, mono, jpeg_quality);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
@@ -77,6 +122,7 @@ static void write_jpeg_from_sidecar(raw_mono::MonoImage& mono,
                                     const Options& opts,
                                     const char* out_path,
                                     const char* src_path,
+                                    int orientation,
                                     const SidecarData* sidecar = nullptr)
 {
     auto dp = raw_mono::compute_display_params(mono, opts);
@@ -111,7 +157,8 @@ static void write_jpeg_from_sidecar(raw_mono::MonoImage& mono,
             masks.masks.push_back(std::move(m));
         }
     }
-    write_jpeg_with_masks(mono, dp, masks, out_path, src_path, opts.jpeg_quality);
+    write_jpeg_with_masks(mono, dp, masks, out_path, src_path,
+                          opts.jpeg_quality, orientation);
 }
 
 int run_pipeline(Options opts)
@@ -652,8 +699,7 @@ int run_pipeline(Options opts)
         auto disp_params = raw_mono::compute_display_params(mono, opts);
         raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
         raw_mono::MaskList masks;
-        int orientation = (opts.fusion == Options::FusionMode::libraw)
-                        ? 1 : img.orientation;
+        int orientation = img.orientation;
         float ev_offset = raw_mono::show_preview_interactive(
             mono, disp_params, "raw-mono preview", orientation,
             opts.input_path, init_hist, &opts, &masks,
@@ -677,7 +723,8 @@ int run_pipeline(Options opts)
         try {
             if (opts.output_jpeg) {
                 write_jpeg_with_masks(mono, disp_params, masks, out_path.c_str(),
-                                      opts.input_path, opts.jpeg_quality);
+                                      opts.input_path, opts.jpeg_quality,
+                                      img.orientation);
             } else {
                 if (!disp_params.user.crop.is_full())
                     mono = raw_mono::crop_image(mono, disp_params.user.crop);
@@ -694,7 +741,8 @@ int run_pipeline(Options opts)
         try {
             if (opts.output_jpeg) {
                 write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
-                                        opts.input_path, &sidecar);
+                                        opts.input_path, img.orientation,
+                                        &sidecar);
             } else {
                 // Apply crop from sidecar if loaded
                 if (sidecar.loaded && sidecar.history.current >= 0) {

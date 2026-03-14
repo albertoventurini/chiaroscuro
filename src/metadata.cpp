@@ -150,6 +150,9 @@ void copy_exif_jpeg(const char* src_path, const char* dst_path)
         dst_exif[key] = tag.value();
     }
 
+    // Pixels are already rotated to display orientation — override tag
+    dst_exif["Exif.Image.Orientation"] = uint16_t(1);
+
     // Set Software tag (libjpeg doesn't write one)
     dst_exif["Exif.Image.Software"] = "raw-mono";
 

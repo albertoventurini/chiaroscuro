@@ -6,10 +6,10 @@
 namespace raw_mono {
 
 // Demosaic via LibRaw -- returns mono + full RGB image.
-// preserve_orientation: if true, set user_flip=0 (no EXIF rotation) so the
-// output dimensions match the raw sensor dimensions.
+// Pixels are in raw sensor order (no EXIF rotation) by default, matching
+// the ProcessingBuffer layout used by all other fusion modes.
 DemosaicResult libraw_demosaic(const char* raw_path,
-                               bool preserve_orientation = false);
+                               bool preserve_orientation = true);
 
 } // namespace raw_mono
 
