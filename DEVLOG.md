@@ -1,5 +1,39 @@
 # Development Log
 
+## 2026-03-14 — libraw-blend fusion mode: abandoned
+
+Attempted a simple fusion mode: alpha-blend raw direct readout with LibRaw
+demosaiced luminance, using the existing alpha map (colour strength) to gate
+between the two.  The idea was to get the direct-readout benefit (raw sensor
+fidelity in neutral areas) with LibRaw's mature demosaic as the reference.
+
+**Problem:** the diff between our buffer pipeline and LibRaw's output carries
+noise and processing-path mismatch, not just interpolation error.  Unlike the
+native demosaic (where direct readout and demosaic ref come from the same
+buffer), here they come from two independent processing paths with different
+WB application, black subtraction, etc.
+
+Attempts to clean up the diff:
+1. **Notch filter on diff** — only targets (π,π) checkerboard frequency, noise
+   at other frequencies persists.  Shadow noise still visible.
+2. **À-trous blur (remove scale 1)** — removes highest-freq noise but scale 2+
+   noise still visible in shadows.
+3. **Soft-thresholding (BayesShrink on diff)** — clean results but too
+   aggressive: threshold eats genuine detail along with noise.  Output is
+   nearly identical to plain libraw (no detail advantage).
+4. **Texture gate (local variance of ref)** — correctly injects diff in textured
+   areas, suppresses in flat areas.  But edges are "textured" too, and the diff
+   at high-contrast edges carries zipper artifacts.
+5. **Two-scale texture/edge discrimination** (fine-to-coarse energy ratio) —
+   combined with texture gate to distinguish fine texture (inject) from edges
+   (suppress).  Metrics improve but visual quality still not satisfactory.
+
+**Conclusion:** the alpha-blend approach needs the same multi-scale, edge-aware
+processing that the native demosaic already provides.  Each artifact fix reveals
+the next one.  The "simple blend" concept doesn't work because the simplicity IS
+the limitation — you can't get clean results from two misaligned processing paths
+without the kind of sophisticated filtering the native pipeline already does.
+
 ## 2026-03-13 — Colour filter gain map: noise vs halo trade-off
 
 The direct gain map (gain = filtered_lum / neutral_lum from demosaiced RGB)
