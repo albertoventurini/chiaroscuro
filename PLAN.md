@@ -197,21 +197,10 @@ readout (still used as baseline).
 Removed. Was an à trous wavelet decomposition with spatially-adaptive channel
 weighting. Superseded by native demosaicing.
 
-#### Direct-Source Wavelet Notch Fusion (implemented)
+#### Direct-Source Wavelet Notch Fusion (removed)
 
-Single-pass fusion: decompose the direct readout into wavelet scales,
-notch-filter scale 1 (where the Bayer grid has a clean alternating pattern
-the notch is mathematically designed to remove), alpha-modulate to preserve
-detail in neutral areas, and reassemble.  No adaptive fusion needed.
-See `src/direct_notch_fusion.cpp` and `doc/TASK_DIRECT_NOTCH_FUSION.md`.
-
-Note: the notch filter's gradual roll-off attenuates some real detail along
-with the grid in coloured areas (~37% gradient reduction vs adaptive on test
-images).  Evaluate with `compare_images.py` to assess cb/hf vs sharpness
-tradeoff for specific images.
-
-CLI: `--fusion direct-notch`.
-Shared: `--noise-profile`.
+Removed. Was a single-pass wavelet notch filter on scale 1 to suppress Bayer
+grid artifacts. Superseded by native demosaicing.
 
 #### Native Monochrome Demosaic
 
@@ -354,7 +343,7 @@ CONVERSION:
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: libraw-hybrid-wavelet (default) |
-                             native | direct-notch |
+                             native |
                              libraw | ahd-native | amaze-native
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
@@ -392,7 +381,6 @@ raw_monochrome/
 │   ├── defect.h/.cpp        # Stage 2: Hot/dead pixel correction
 │   ├── pipeline.h/.cpp      # Stages 3-7: The processing pipeline
 │   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (direct readout)
-│   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
 │   ├── amaze_demosaic.h/.cpp # Clean-room AMaZE demosaicing (buffer-based)
 │   ├── ahd_demosaic.h/.cpp  # Native AHD demosaicing (buffer-based)

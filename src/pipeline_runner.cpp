@@ -11,7 +11,7 @@
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/bayer_to_mono.h"
-#include "raw_mono/direct_notch_fusion.h"
+
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
 #include "raw_mono/libraw_hybrid_wavelet.h"
@@ -344,8 +344,7 @@ int run_pipeline(Options opts)
     }
 
     // ── Noise profile lookup ──
-    if (opts.noise_profile && (opts.fusion == Options::FusionMode::direct_notch
-                              || opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
+    if (opts.noise_profile && (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::native)) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
@@ -483,20 +482,6 @@ int run_pipeline(Options opts)
                         np.zipper_strength,
                         np.zipper_threshold,
                         np.zipper_iters);
-        }
-    } else if (opts.fusion == Options::FusionMode::direct_notch) {
-        auto dnp = opts.direct_notch_params;
-        if (noise_profile_loaded)
-            dnp.noise_aware = &noise_aware;
-
-        result = raw_mono::bayer_to_mono_direct_notch(buf, dnp);
-        if (opts.verbose) {
-            std::printf("  Fusion:     direct-notch (scales=%d, lo=%.2f,"
-                        " hi=%.2f%s)\n",
-                        dnp.num_scales,
-                        dnp.lo_threshold,
-                        dnp.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
         }
     }
 

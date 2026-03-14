@@ -104,7 +104,7 @@ static void print_help(const char* prog)
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: native (default) |\n"
 "                               libraw-hybrid-wavelet | ahd-native |\n"
-"                               amaze-native | direct-notch | libraw\n"
+"                               amaze-native | libraw\n"
 "  --hybrid-strength <f>       Hybrid wavelet: detail injection 0-2 (default: 1.0)\n"
 "  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
@@ -366,9 +366,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--fusion") {
             const char* val = next_arg(argc, argv, i, "--fusion");
             if (!val) return false;
-            if (std::strcmp(val, "direct-notch") == 0)
-                opts.fusion = Options::FusionMode::direct_notch;
-            else if (std::strcmp(val, "libraw") == 0)
+            if (std::strcmp(val, "libraw") == 0)
                 opts.fusion = Options::FusionMode::libraw;
             else if (std::strcmp(val, "libraw-hybrid-wavelet") == 0)
                 opts.fusion = Options::FusionMode::libraw_hybrid_wavelet;
@@ -380,7 +378,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::native;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: direct-notch, libraw,"
+                             " (use: libraw,"
                              " libraw-hybrid-wavelet, amaze-native,"
                              " ahd-native, native).\n", val);
                 return false;

@@ -36,7 +36,6 @@ add_executable(raw-mono
     src/auto_exposure.cpp
     src/noise_profile.cpp
     src/wavelet_utils.cpp
-    src/direct_notch_fusion.cpp
     src/native_demosaic.cpp
     src/demosaic_common.cpp
     src/libraw_desat.cpp
@@ -269,33 +268,6 @@ target_include_directories(test_noise_profile PRIVATE
 
 add_test(NAME noise_profile COMMAND test_noise_profile)
 
-add_executable(test_direct_notch_fusion
-    test/test_direct_notch_fusion.cpp
-    src/direct_notch_fusion.cpp
-    src/wavelet_utils.cpp
-    src/raw_import.cpp
-    src/pipeline.cpp
-    src/bayer_to_mono.cpp
-    src/noise_profile.cpp
-)
-
-target_include_directories(test_direct_notch_fusion PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/src
-)
-
-target_link_libraries(test_direct_notch_fusion PRIVATE
-    PkgConfig::LIBRAW
-)
-
-if(TEST_RAW_FILE)
-    target_compile_definitions(test_direct_notch_fusion PRIVATE
-        TEST_RAW_FILE="${TEST_RAW_FILE}"
-    )
-endif()
-
-add_test(NAME direct_notch_fusion COMMAND test_direct_notch_fusion)
-set_tests_properties(direct_notch_fusion PROPERTIES LABELS "slow")
 
 add_executable(test_libraw_hybrid
     test/test_libraw_hybrid.cpp

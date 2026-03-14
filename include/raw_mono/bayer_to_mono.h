@@ -38,7 +38,7 @@ struct DemosaicResult {
 // as a baseline by other fusion modes.
 DemosaicResult bayer_to_mono(const ProcessingBuffer& buf);
 
-// Noise-aware threshold parameters used by direct_notch, hybrid_wavelet, etc.
+// Noise-aware threshold parameters used by hybrid_wavelet, native, etc.
 struct NoiseAwareParams {
     NoiseCoeffs coeffs;              // from match_noise_profile()
     float raw_white_level = 0.0f;   // buf.white_level BEFORE WB/filter gains

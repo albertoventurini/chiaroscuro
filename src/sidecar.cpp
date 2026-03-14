@@ -43,7 +43,6 @@ static raw_mono::NormMethod parse_norm_method(const std::string& s) {
 
 static const char* fusion_mode_str(Options::FusionMode m) {
     switch (m) {
-    case Options::FusionMode::direct_notch:          return "direct-notch";
     case Options::FusionMode::libraw:                return "libraw";
     case Options::FusionMode::libraw_hybrid_wavelet: return "libraw-hybrid-wavelet";
     case Options::FusionMode::amaze_native:          return "amaze-native";
@@ -54,7 +53,6 @@ static const char* fusion_mode_str(Options::FusionMode m) {
 }
 
 static Options::FusionMode parse_fusion_mode(const std::string& s) {
-    if (s == "direct-notch")          return Options::FusionMode::direct_notch;
     if (s == "libraw")                return Options::FusionMode::libraw;
     if (s == "libraw-hybrid-wavelet") return Options::FusionMode::libraw_hybrid_wavelet;
     if (s == "amaze-native")          return Options::FusionMode::amaze_native;
