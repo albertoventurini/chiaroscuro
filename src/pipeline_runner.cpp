@@ -422,32 +422,24 @@ int run_pipeline(Options opts)
     } else if (opts.fusion == Options::FusionMode::native) {
         auto np = opts.native_params;
         np.cam_xyz = img.cam_xyz;
-        if (noise_profile_loaded)
-            np.noise_aware = &noise_aware;
 
         result = raw_mono::bayer_to_mono_native(buf, np);
         raw_mono::chroma_denoise_rgb(result.rgb);
 
         if (opts.verbose) {
-            std::printf("  Fusion:     native (lo=%.2f, hi=%.2f, arthresh=%.2f,"
-                        " notch=%.2f, lum=%.3f/%.3f, refine=%d%s%s%s)\n",
-                        np.lo_threshold,
-                        np.hi_threshold,
+            std::printf("  Fusion:     native (arthresh=%.2f,"
+                        " lum=%.3f/%.3f, refine=%d%s)\n",
                         np.arthresh,
-                        np.notch_strength,
                         np.lum_weight_r,
                         np.lum_weight_b,
                         np.refine_iters,
-                        noise_profile_loaded ? ", noise-aware" : "",
-                        np.nyquist_refine ? ", nyquist" : "",
                         np.xtalk_correct ? ", xtalk-correct" : "");
             std::printf("              cd_sharp=%.2f, edge_gamma=%.2f,"
-                        " lpf_spread=%.2f, nyq_thresh=%.2f,"
+                        " lpf_spread=%.2f,"
                         " zipper=%.2f/%.4f/%d\n",
                         np.cd_sharpness,
                         np.edge_gamma,
                         np.lpf_spread,
-                        np.nyquist_thresh,
                         np.zipper_strength,
                         np.zipper_threshold,
                         np.zipper_iters);

@@ -1044,79 +1044,32 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Phase 4: Luminance Assembly
     // ═══════════════════════════════════════════════════════════════════
 
-    std::vector<float> alpha_map(N, 0.0f);
-    detail::compute_alpha_map(buf, alpha_map.data(),
-                              params.lo_threshold, params.hi_threshold,
-                              params.eps, params.noise_aware);
-
     MonoImage out;
     out.width = W;
     out.height = H;
     out.white_level = buf.white_level;
     out.data.resize(N);
 
-    // 4a: Compute L_demosaic into out.data, and diff = cfa - L_demosaic
-    // Luminance weights — default Rec.709, overridable via params.
+    // Compute L_demosaic = G - w_R*(G-R) - w_B*(G-B) into out.data
     const float w_R = params.lum_weight_r;
     const float w_B = params.lum_weight_b;
 
-    std::vector<float> diff(N);
-
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             size_t i = idx(r, c, W);
-            float L_demosaic = G_est[i] - w_R * dGR[i] - w_B * dGB[i];
-            out.data[i] = L_demosaic;
-            diff[i] = cfa[i] - L_demosaic;
-        }
-    }
-
-    // 4b: Notch-filter the difference to suppress checkerboard at (pi,pi)
-    if (params.notch_strength > 0.0f) {
-        std::vector<float> tmp(N);
-        if (params.notch_strength < 1.0f) {
-            std::vector<float> diff_raw(diff);  // save unfiltered for blending
-            detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
-            float s = params.notch_strength;
-            #pragma omp parallel for schedule(static)
-            for (size_t i = 0; i < N; ++i)
-                diff[i] = s * diff[i] + (1.0f - s) * diff_raw[i];
-        } else {
-            detail::notch_filter_3tap(diff.data(), diff.data(), tmp.data(), W, H);
-        }
-    }
-
-    // 4c: Blend — apply Nyquist refinement to alpha, then combine
-    #pragma omp parallel for schedule(static)
-    for (int r = 0; r < H; ++r) {
-        for (int c = 0; c < W; ++c) {
-            size_t i = idx(r, c, W);
-            float alpha = alpha_map[i];
-
-            // Phase 5 (optional): Nyquist refinement
-            if (params.nyquist_refine && !is_green(cfa_lut[r & 1][c & 1])
-                && r >= BORDER && r < H - BORDER && c >= BORDER && c < W - BORDER) {
-                float cddiff_sq = sqr(vcd[i] - hcd[i]);
-                float local_var = sqr(vcd[i]) + sqr(hcd[i]) + eps;
-                if (cddiff_sq > params.nyquist_thresh * local_var)
-                    alpha *= params.nyquist_reduction;
-            }
-
-            float L = out.data[i] + (1.0f - alpha) * diff[i];
+            float L = G_est[i] - w_R * dGR[i] - w_B * dGB[i];
             out.data[i] = std::clamp(L, 0.0f, buf.white_level);
         }
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // Phase 4d: Zipper correction (post-blend)
+    // Phase 4b: Zipper correction
     // ═══════════════════════════════════════════════════════════════════
     // Suppress sawtooth/zipper along high-contrast edges caused by
-    // inconsistent H/V direction selection in Phase 2.  Operates on the
-    // final blended image so the correction isn't diluted by the alpha
-    // blend.  Uses a 1-2-1 lowpass along the minor axis of detected
-    // edges — this dampens alternation while preserving monotonic
-    // gradients and step edges.
+    // inconsistent H/V direction selection in Phase 2.  Uses a 1-2-1
+    // lowpass along the minor axis of detected edges — this dampens
+    // alternation while preserving monotonic gradients and step edges.
     if (params.zipper_strength > 0.0f && params.zipper_iters > 0) {
         const float z_thr = params.zipper_threshold * buf.white_level;
         const int iters = std::clamp(params.zipper_iters, 1, 5);

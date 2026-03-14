@@ -116,7 +116,6 @@ static void print_help(const char* prog)
 "  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
 "  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
 "  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
-"  --notch-strength <f>          Notch filter blend 0-1 (default: 1.0, native mode)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
 "  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
 "  --arthresh <f>                Ratio threshold for HA fallback (default: 0.8185)\n"
@@ -129,7 +128,6 @@ static void print_help(const char* prog)
 "                               0=bilinear, 1=cubic)\n"
 "  --edge-gamma <f>             Edge-weight exponent 0.1-3.0 (default: 1.0,\n"
 "                               >1=sharper, <1=smoother)\n"
-"  --nyquist-thresh <f>         Nyquist detection threshold 0-2 (default: 0.5)\n"
 "  --lpf-spread <f>             LPF kernel spread 0-3 (default: 1.0)\n"
 "  --zipper-strength <f>        Zipper correction 0-1 (default: 1.0, native mode)\n"
 "  --zipper-threshold <f>       Zipper edge threshold 0-0.1 (default: 0.01)\n"
@@ -420,7 +418,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --fusion-lo must be >= 0.\n");
                 return false;
             }
-            opts.native_params.lo_threshold = opts.adaptive_params.lo_threshold;
             continue;
         }
         if (arg == "--fusion-hi") {
@@ -432,7 +429,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --fusion-hi must be >= 0.\n");
                 return false;
             }
-            opts.native_params.hi_threshold = opts.adaptive_params.hi_threshold;
             continue;
         }
         if (arg == "--freq-scales") {
@@ -551,18 +547,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             }
             continue;
         }
-        if (arg == "--notch-strength") {
-            const char* val = next_arg(argc, argv, i, "--notch-strength");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.native_params.notch_strength = std::strtof(val, &end);
-            if (end == val || opts.native_params.notch_strength < 0.0f
-                           || opts.native_params.notch_strength > 1.0f) {
-                std::fprintf(stderr, "Error: --notch-strength must be 0.0-1.0.\n");
-                return false;
-            }
-            continue;
-        }
         if (arg == "--lum-weights") {
             const char* val = next_arg(argc, argv, i, "--lum-weights");
             if (!val) return false;
@@ -666,18 +650,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (end == val || opts.native_params.edge_gamma < 0.1f
                            || opts.native_params.edge_gamma > 3.0f) {
                 std::fprintf(stderr, "Error: --edge-gamma must be 0.1-3.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--nyquist-thresh") {
-            const char* val = next_arg(argc, argv, i, "--nyquist-thresh");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.native_params.nyquist_thresh = std::strtof(val, &end);
-            if (end == val || opts.native_params.nyquist_thresh < 0.0f
-                           || opts.native_params.nyquist_thresh > 2.0f) {
-                std::fprintf(stderr, "Error: --nyquist-thresh must be 0.0-2.0.\n");
                 return false;
             }
             continue;

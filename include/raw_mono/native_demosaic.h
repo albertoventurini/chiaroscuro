@@ -15,12 +15,11 @@ namespace raw_mono {
 // discrimination) and AMaZE (variance-based direction selection,
 // adaptive ratio/HA fallback), redesigned for monochrome-only output.
 //
-// Five phases:
+// Four phases:
 //   1. Directional analysis (4-direction: H/V/D+/D-)
 //   2. Green channel interpolation (RCD ratio + AMaZE HA fallback)
 //   3. Colour difference interpolation (2D edge-directed)
-//   4. Luminance assembly (noise-optimal weights + alpha blend)
-//   5. Nyquist texture refinement (optional)
+//   4. Luminance assembly (noise-optimal weights) + zipper correction
 //
 // See doc/TASK_NATIVE_MONO_DEMOSAIC.md for the full algorithm.
 
@@ -48,20 +47,11 @@ struct NativeDemosaicParams {
     float edge_gamma        = 1.0f;    // edge-weight exponent (>1=sharper, <1=smoother)
 
     // Phase 4: luminance assembly
-    float lo_threshold      = 0.0206f; // alpha map: neutral below this
-    float hi_threshold      = 0.4358f; // alpha map: fully coloured above this
     float lum_weight_r      = 0.1095f; // luminance R weight (green implicit: 1-R-B)
     float lum_weight_b      = 0.0310f; // luminance B weight
-    float notch_strength    = 1.0f;    // notch filter blend: 0=off, 1=full filter
     float zipper_strength   = 1.0f;    // zipper correction: 0=off, 1=full correction
     float zipper_threshold  = 0.01f;   // edge gradient threshold (fraction of white_level)
     int   zipper_iters      = 1;       // zipper correction iterations (1-5, each halves residual)
-    const NoiseAwareParams* noise_aware = nullptr;  // noise-adaptive alpha + weights
-
-    // Phase 5: Nyquist refinement (optional)
-    bool  nyquist_refine    = false;   // enable Nyquist texture handling
-    float nyquist_reduction = 0.3f;    // correction reduction at Nyquist pixels
-    float nyquist_thresh    = 0.5f;    // Nyquist detection threshold (vcd-hcd divergence)
 };
 
 DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,

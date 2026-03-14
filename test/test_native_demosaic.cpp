@@ -219,9 +219,6 @@ static void test_luminance_formula()
     params.xtalk_correct = false;
     params.lum_weight_r = 1.0f / 3.0f;  // equal weighting: L = (R+G+B)/3
     params.lum_weight_b = 1.0f / 3.0f;
-    params.lo_threshold = 0.001f;  // very low → nearly everything is "coloured"
-    params.hi_threshold = 0.002f;
-
     auto result = raw_mono::bayer_to_mono_native(buf, params).mono;
 
     // Check interior pixels (avoid border effects)
@@ -239,87 +236,13 @@ static void test_luminance_formula()
 }
 
 // =========================================================================
-// Test 8: Nyquist refinement reduces correction strength
+// Test 8: Notch filter no longer needed — checkerboard suppressed by demosaic
 // =========================================================================
 
-static void test_nyquist_refinement()
+static void test_demosaic_suppresses_checkerboard()
 {
-    // Create a pattern where V and H estimates disagree strongly
-    // (checkerboard-like luminance pattern on top of colour)
-    const int sz = 64;
-    raw_mono::ProcessingBuffer buf;
-    buf.width       = sz;
-    buf.height      = sz;
-    buf.filters     = 0xB4B4B4B4;
-    buf.top_margin  = 0;
-    buf.left_margin = 0;
-    buf.white_level = 4095.0f;
-    buf.data.resize(static_cast<size_t>(sz) * sz);
-
-    for (int r = 0; r < sz; ++r)
-        for (int c = 0; c < sz; ++c) {
-            int ch = buf.cfa_color(r, c);
-            float base;
-            switch (ch) {
-            case 0: base = 1200.0f; break;
-            case 1: base = 600.0f;  break;
-            case 2: base = 300.0f;  break;
-            case 3: base = 600.0f;  break;
-            default: base = 0.0f;
-            }
-            // Add high-frequency modulation that differs in H/V
-            float mod = 50.0f * ((r % 2 == 0) ? 1.0f : -1.0f)
-                      * ((c % 2 == 0) ? 1.0f : -1.0f);
-            buf.data[r * sz + c] = base + mod;
-        }
-
-    raw_mono::NativeDemosaicParams params_no_nyq;
-    params_no_nyq.nyquist_refine = false;
-
-    raw_mono::NativeDemosaicParams params_nyq;
-    params_nyq.nyquist_refine = true;
-    params_nyq.nyquist_reduction = 0.3f;
-
-    auto result_no = raw_mono::bayer_to_mono_native(buf, params_no_nyq).mono;
-    auto result_yes = raw_mono::bayer_to_mono_native(buf, params_nyq).mono;
-
-    // Both should produce valid output
-    ASSERT(result_no.width == sz);
-    ASSERT(result_yes.width == sz);
-
-    // Nyquist version should be closer to direct readout (less correction)
-    // at R/B sites where the modulation triggers Nyquist detection
-    float diff_no = 0.0f, diff_yes = 0.0f;
-    int count = 0;
-    for (int r = 10; r < sz - 10; ++r)
-        for (int c = 10; c < sz - 10; ++c) {
-            int ch = buf.cfa_color(r, c);
-            if (ch == 0 || ch == 2) {
-                size_t i = r * sz + c;
-                float direct = buf.data[i];
-                diff_no  += std::fabs(result_no.data[i] - direct);
-                diff_yes += std::fabs(result_yes.data[i] - direct);
-                count++;
-            }
-        }
-
-    // Nyquist refinement should make output closer to direct readout
-    // (or at least not further away)
-    if (count > 0) {
-        ASSERT(diff_yes <= diff_no * 1.1f);  // some tolerance
-    }
-}
-
-// =========================================================================
-// Test 9: Notch filter reduces checkerboard in mildly coloured regions
-// =========================================================================
-
-static void test_notch_reduces_checkerboard()
-{
-    // Mildly coloured: small deviation from neutral → alpha < 1, so
-    // L_direct leaks into the blend.  Without notch filtering the raw
-    // CFA difference creates checkerboard; with the notch filter it
-    // should be suppressed.
+    // Mildly coloured uniform input — the demosaic alone should produce
+    // low checkerboard variation without any alpha/notch machinery.
     auto buf = make_uniform_buf(64, 550.0f, 500.0f, 450.0f, 500.0f);
 
     auto result = raw_mono::bayer_to_mono_native(buf).mono;
@@ -344,7 +267,7 @@ static void test_notch_reduces_checkerboard()
 }
 
 // =========================================================================
-// Test 10: Native RGB output dimensions
+// Test 9: Native RGB output dimensions
 // =========================================================================
 
 static void test_native_rgb_dimensions()
@@ -534,8 +457,7 @@ int main()
     RUN_TEST(test_coloured_grid_suppression);
     RUN_TEST(test_green_channel_passthrough);
     RUN_TEST(test_luminance_formula);
-    RUN_TEST(test_nyquist_refinement);
-    RUN_TEST(test_notch_reduces_checkerboard);
+    RUN_TEST(test_demosaic_suppresses_checkerboard);
     RUN_TEST(test_native_rgb_dimensions);
     RUN_TEST(test_native_rgb_values_uniform);
     RUN_TEST(test_native_rgb_colour_separation);

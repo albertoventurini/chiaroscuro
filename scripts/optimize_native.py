@@ -161,9 +161,6 @@ class NativeOptimizer:
         # Suggest parameters
         arthresh = trial.suggest_float("arthresh", 0.3, 1.5)
         homo_eps = trial.suggest_float("homo_eps", 0.02, 0.3)
-        fusion_lo = trial.suggest_float("fusion_lo", 0.01, 0.15)
-        fusion_hi = trial.suggest_float("fusion_hi", 0.10, 0.50)
-        notch_strength = trial.suggest_float("notch_strength", 0.0, 1.0)
         lum_weight_r = trial.suggest_float("lum_weight_r", 0.10, 0.40)
         lum_weight_b = trial.suggest_float("lum_weight_b", 0.02, 0.20)
         xtalk_correct = trial.suggest_categorical("xtalk_correct", [True, False])
@@ -172,7 +169,6 @@ class NativeOptimizer:
         refine_iters = trial.suggest_int("refine_iters", 0, 3)
         cd_sharpness = trial.suggest_float("cd_sharpness", 0.0, 2.0)
         edge_gamma = trial.suggest_float("edge_gamma", 0.3, 2.5)
-        nyquist_thresh = trial.suggest_float("nyquist_thresh", 0.1, 1.5)
         lpf_spread = trial.suggest_float("lpf_spread", 0.2, 2.0)
         zipper_strength = trial.suggest_float("zipper_strength", 0.0, 1.0)
         zipper_threshold = trial.suggest_float("zipper_threshold", 0.001, 0.05)
@@ -186,16 +182,12 @@ class NativeOptimizer:
         extra = [
             "--arthresh", f"{arthresh:.4f}",
             "--homo-eps", f"{homo_eps:.4f}",
-            "--fusion-lo", f"{fusion_lo:.4f}",
-            "--fusion-hi", f"{fusion_hi:.4f}",
-            "--notch-strength", f"{notch_strength:.4f}",
             "--lum-weights", f"{lum_weight_r:.4f},{lum_weight_b:.4f}",
             "--refine-iters", str(refine_iters),
             "--xtalk-strength", f"{xtalk_strength:.4f}",
             "--xtalk-edge-thresh", f"{xtalk_edge_thresh:.4f}",
             "--cd-sharpness", f"{cd_sharpness:.4f}",
             "--edge-gamma", f"{edge_gamma:.4f}",
-            "--nyquist-thresh", f"{nyquist_thresh:.4f}",
             "--lpf-spread", f"{lpf_spread:.4f}",
             "--zipper-strength", f"{zipper_strength:.4f}",
             "--zipper-threshold", f"{zipper_threshold:.4f}",
@@ -299,7 +291,7 @@ def main():
     print(f"Work directory: {work_dir}")
 
     # Set up sampler
-    n_params = 18  # number of suggested parameters in __call__
+    n_params = 14  # number of suggested parameters in __call__
     if args.sampler == "cmaes":
         n_startup = args.n_startup_trials if args.n_startup_trials is not None else 5 * n_params
         sampler = optuna.samplers.CmaEsSampler(
@@ -363,16 +355,12 @@ def main():
         f"--fusion native",
         f"--arthresh {p['arthresh']:.4f}",
         f"--homo-eps {p['homo_eps']:.4f}",
-        f"--fusion-lo {p['fusion_lo']:.4f}",
-        f"--fusion-hi {p['fusion_hi']:.4f}",
-        f"--notch-strength {p['notch_strength']:.4f}",
         f"--lum-weights {p['lum_weight_r']:.4f},{p['lum_weight_b']:.4f}",
         f"--refine-iters {p['refine_iters']}",
         f"--xtalk-strength {p['xtalk_strength']:.4f}",
         f"--xtalk-edge-thresh {p['xtalk_edge_thresh']:.4f}",
         f"--cd-sharpness {p['cd_sharpness']:.4f}",
         f"--edge-gamma {p['edge_gamma']:.4f}",
-        f"--nyquist-thresh {p['nyquist_thresh']:.4f}",
         f"--lpf-spread {p['lpf_spread']:.4f}",
         f"--zipper-strength {p['zipper_strength']:.4f}",
         f"--zipper-threshold {p['zipper_threshold']:.4f}",
