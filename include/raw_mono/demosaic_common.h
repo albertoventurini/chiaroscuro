@@ -22,7 +22,15 @@ void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
 // No-op if strength == 1.0. Strength 0.0 resets all gains to 1.0.
 void apply_gain_strength(std::vector<float>& gain, float strength);
 
-// Desaturate RGB to mono.
+// Desaturate interleaved float RGB to mono.
+// rgb_data: interleaved [R,G,B,...] floats in range [0, white_level].
+// channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.
+// nullptr = Rec.709 luminance weights.
+MonoImage desaturate_float(const float* rgb_data, int width, int height,
+                           float white_level,
+                           const float* channel_weights = nullptr);
+
+// Desaturate uint16 RGB to mono.
 // channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.
 // nullptr = Rec.709 luminance weights.
 MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,

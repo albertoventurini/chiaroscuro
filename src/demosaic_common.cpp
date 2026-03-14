@@ -24,7 +24,11 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level);
 
-    // Convert float RGB → uint16 RGB (DemosaicRgbImage format)
+    // Desaturate directly from float RGB (no quantisation round-trip)
+    auto mono = desaturate_float(result.rgb.data(), result.width, result.height,
+                                 buf.white_level);
+
+    // Convert float RGB → uint16 RGB (needed for gain maps, chroma denoise)
     DemosaicRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
@@ -34,7 +38,6 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
         rgb.data[i] = static_cast<uint16_t>(
             std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
 
-    auto mono = desaturate_rgb(rgb);
     return {std::move(mono), std::move(rgb)};
 }
 
@@ -107,8 +110,9 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
     }
 }
 
-MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
-                         const float* channel_weights)
+MonoImage desaturate_float(const float* rgb_data, int width, int height,
+                           float white_level,
+                           const float* channel_weights)
 {
     // Default: Rec.709 luminance weights
     float wr = 0.2126f, wg = 0.7152f, wb = 0.0722f;
@@ -122,25 +126,32 @@ MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
         }
     }
 
-    const int w = rgb.width;
-    const int h = rgb.height;
-    const size_t n = static_cast<size_t>(w) * h;
-    const auto* pixels = rgb.data.data();
+    const size_t n = static_cast<size_t>(width) * height;
 
     MonoImage mono;
-    mono.width  = w;
-    mono.height = h;
-    mono.white_level = 65535.0f;
+    mono.width  = width;
+    mono.height = height;
+    mono.white_level = white_level;
     mono.data.resize(n);
 
-    for (size_t i = 0; i < n; ++i) {
-        float r = static_cast<float>(pixels[i * 3 + 0]);
-        float g = static_cast<float>(pixels[i * 3 + 1]);
-        float b = static_cast<float>(pixels[i * 3 + 2]);
-        mono.data[i] = wr * r + wg * g + wb * b;
-    }
+    for (size_t i = 0; i < n; ++i)
+        mono.data[i] = wr * rgb_data[i * 3]
+                      + wg * rgb_data[i * 3 + 1]
+                      + wb * rgb_data[i * 3 + 2];
 
     return mono;
+}
+
+MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
+                         const float* channel_weights)
+{
+    const size_t n = static_cast<size_t>(rgb.width) * rgb.height * 3;
+    std::vector<float> frgb(n);
+    for (size_t i = 0; i < n; ++i)
+        frgb[i] = static_cast<float>(rgb.data[i]);
+
+    return desaturate_float(frgb.data(), rgb.width, rgb.height,
+                            65535.0f, channel_weights);
 }
 
 std::vector<float> compute_colour_gain_map(
