@@ -186,11 +186,13 @@ Direct pixel passthrough — each normalised/weighted pixel is already a luminan
 estimate. Used internally as a baseline by other fusion modes. See
 `bayer_to_mono()` in `src/bayer_to_mono.cpp`.
 
-#### Adaptive Local Fusion (implemented)
+#### Adaptive Local Fusion (internal utility)
 
 Edge-directed cross-channel blending adapted to local colour content. Uses 2×2
 Bayer cell colour metric, smoothstep transition, and edge-directed cross-channel
 neighbours. Includes noise-aware thresholds when a noise profile is available.
+Not user-facing — used internally as Pass 1 of residual fusion. Threshold
+parameters (`lo_threshold`, `hi_threshold`) are shared by multiple modes.
 See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 
 | Parameter | Default | Description |
@@ -201,9 +203,8 @@ See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
 | `lo_threshold` | 0.05 | colour_strength below this → base blend only |
 | `hi_threshold` | 0.20 | colour_strength above this → full suppression |
 
-CLI: `--fusion adaptive`, `--base-blend`, `--grid-suppress`,
-`--range-sigma`, `--fusion-lo`, `--fusion-hi`, `--noise-sigma <n>`,
-`--no-noise-profile`.
+CLI: `--base-blend`, `--grid-suppress`, `--range-sigma`, `--fusion-lo`,
+`--fusion-hi`, `--noise-sigma <n>`, `--no-noise-profile`.
 
 #### Level 3 — Frequency-Domain Fusion (implemented)
 
@@ -387,9 +388,8 @@ CONVERSION:
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: libraw-hybrid-wavelet (default) |
-                             native | adaptive | direct | frequency |
-                             residual | direct-notch | libraw |
-                             ahd-native | amaze-native
+                             native | frequency | residual | direct-notch |
+                             libraw | ahd-native | amaze-native
   --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
   --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --residual-strength <f>    Residual fusion: recovery strength 0-1 (default: 1.0)
@@ -398,7 +398,7 @@ CONVERSION:
 
 NOISE:
   --noise-profile <path>     Explicit path to noiseprofiles.json
-  --no-noise-profile         Disable noise-aware adaptive fusion thresholds
+  --no-noise-profile         Disable noise-aware fusion thresholds
   --noise-sigma <n>          Noise threshold factor (default: 3.0, range 1-6)
   --noise-eq <strength>      Noise equalisation 0.0-1.0 (default: 1.0)
   --no-noise-eq              Disable noise equalisation
@@ -503,13 +503,9 @@ raw_monochrome/
 These are the features that make this tool genuinely superior. Each one exploits
 information that conventional colour-then-desaturate pipelines discard.
 
-- [x] **Stage 7 Level 2: Adaptive local fusion** — the single biggest quality
-  jump. Neutral areas: average all 4 Bayer samples per 2×2 block for ~2×
-  noise reduction (better than a native mono sensor). Coloured edges:
-  edge-directed interpolation to suppress grid artifacts while preserving
-  detail. See §3.7 Level 2 for algorithm. CLI: `--fusion adaptive`.
-  Now includes noise-aware thresholds: when a noise profile is available,
-  replaces fixed lo/hi with per-pixel noise-derived thresholds.
+- [x] **Stage 7 Level 2: Adaptive local fusion** — edge-directed cross-channel
+  blending. Now an internal utility (Pass 1 of residual fusion), no longer a
+  user-facing `--fusion` mode. See §3.7 Level 2 for algorithm.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
   pixels. When one channel saturates, unclipped channels at adjacent positions
   still have valid luminance measurements. Unique advantage: neither native

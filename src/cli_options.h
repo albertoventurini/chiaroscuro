@@ -34,7 +34,7 @@ struct Options {
 
     // Fusion mode
     enum class FusionMode {
-        adaptive, frequency, residual, direct_notch,
+        frequency, residual, direct_notch,
         // LibRaw demosaic (delegates to LibRaw's internal algorithm)
         libraw, libraw_hybrid_wavelet,
         // Native clean-room AMaZE (buffer-based, sees colour filter)

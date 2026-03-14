@@ -346,8 +346,7 @@ int run_pipeline(Options opts)
     }
 
     // ── Noise profile lookup ──
-    if (opts.noise_profile && (opts.fusion == Options::FusionMode::adaptive
-                              || opts.fusion == Options::FusionMode::frequency
+    if (opts.noise_profile && (opts.fusion == Options::FusionMode::frequency
                               || opts.fusion == Options::FusionMode::residual
                               || opts.fusion == Options::FusionMode::direct_notch
                               || opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
@@ -546,22 +545,6 @@ int run_pipeline(Options opts)
                         fp.rb_base,
                         fp.lo_threshold,
                         fp.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
-        }
-    } else if (opts.fusion == Options::FusionMode::adaptive) {
-        auto ap = opts.adaptive_params;
-        if (noise_profile_loaded)
-            ap.noise_aware = &noise_aware;
-
-        result = raw_mono::bayer_to_mono_adaptive(buf, ap);
-        if (opts.verbose) {
-            std::printf("  Fusion:     adaptive (base=%.2f, gs=%.2f,"
-                        " rs=%.3f, lo=%.2f, hi=%.2f%s)\n",
-                        ap.base_blend,
-                        ap.grid_suppress,
-                        ap.range_sigma,
-                        ap.lo_threshold,
-                        ap.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     }

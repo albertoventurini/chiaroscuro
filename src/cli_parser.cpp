@@ -104,18 +104,17 @@ static void print_help(const char* prog)
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: libraw-hybrid-wavelet (default) |\n"
 "                               ahd-native | amaze-native | native |\n"
-"                               adaptive | frequency | residual |\n"
-"                               direct-notch | libraw\n"
+"                               frequency | residual | direct-notch | libraw\n"
 "  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
 "  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
 "  --residual-strength <f>     Residual fusion: recovery strength 0-1 (default: 1.0)\n"
 "  --residual-scales <N>       Residual fusion: wavelet scales (default: 3, 2-5)\n"
 "  --hybrid-strength <f>       Hybrid wavelet: detail injection 0-2 (default: 1.0)\n"
 "  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
-"  --fusion-lo <f>              Adaptive: neutral threshold (default: 0.05)\n"
-"  --fusion-hi <f>              Adaptive: coloured threshold (default: 0.20)\n"
-"  --grid-suppress <f>          Adaptive: colour grid suppression 0-1 (default: 0.5)\n"
-"  --range-sigma <f>            Adaptive: bilateral range sigma 0-1 (default: 0.01)\n"
+"  --fusion-lo <f>              Fusion: neutral threshold (default: 0.05)\n"
+"  --fusion-hi <f>              Fusion: coloured threshold (default: 0.20)\n"
+"  --grid-suppress <f>          Fusion: colour grid suppression 0-1 (default: 0.5)\n"
+"  --range-sigma <f>            Fusion: bilateral range sigma 0-1 (default: 0.01)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
 "  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
 "  --arthresh <f>                Ratio threshold for HA fallback (default: 0.8185)\n"
@@ -375,9 +374,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--fusion") {
             const char* val = next_arg(argc, argv, i, "--fusion");
             if (!val) return false;
-            if (std::strcmp(val, "adaptive") == 0)
-                opts.fusion = Options::FusionMode::adaptive;
-            else if (std::strcmp(val, "frequency") == 0)
+            if (std::strcmp(val, "frequency") == 0)
                 opts.fusion = Options::FusionMode::frequency;
             else if (std::strcmp(val, "residual") == 0)
                 opts.fusion = Options::FusionMode::residual;
@@ -395,7 +392,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::native;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: adaptive, frequency, residual, direct-notch,"
+                             " (use: frequency, residual, direct-notch,"
                              " libraw, libraw-hybrid-wavelet,"
                              " amaze-native, ahd-native, native).\n", val);
                 return false;
