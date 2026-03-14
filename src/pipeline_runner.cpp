@@ -11,7 +11,6 @@
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/bayer_to_mono.h"
-#include "raw_mono/freq_fusion.h"
 #include "raw_mono/direct_notch_fusion.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
@@ -345,8 +344,7 @@ int run_pipeline(Options opts)
     }
 
     // ── Noise profile lookup ──
-    if (opts.noise_profile && (opts.fusion == Options::FusionMode::frequency
-                              || opts.fusion == Options::FusionMode::direct_notch
+    if (opts.noise_profile && (opts.fusion == Options::FusionMode::direct_notch
                               || opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
                               || opts.fusion == Options::FusionMode::native)) {
         auto np = raw_mono::match_noise_profile(
@@ -430,8 +428,6 @@ int run_pipeline(Options opts)
         }
     } else if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
         auto hwp = opts.hybrid_wavelet_params;
-        hwp.lo_threshold = opts.adaptive_params.lo_threshold;
-        hwp.hi_threshold = opts.adaptive_params.hi_threshold;
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
         try {
@@ -490,8 +486,6 @@ int run_pipeline(Options opts)
         }
     } else if (opts.fusion == Options::FusionMode::direct_notch) {
         auto dnp = opts.direct_notch_params;
-        dnp.lo_threshold = opts.adaptive_params.lo_threshold;
-        dnp.hi_threshold = opts.adaptive_params.hi_threshold;
         if (noise_profile_loaded)
             dnp.noise_aware = &noise_aware;
 
@@ -502,23 +496,6 @@ int run_pipeline(Options opts)
                         dnp.num_scales,
                         dnp.lo_threshold,
                         dnp.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
-        }
-    } else if (opts.fusion == Options::FusionMode::frequency) {
-        auto fp = opts.freq_params;
-        fp.lo_threshold = opts.adaptive_params.lo_threshold;
-        fp.hi_threshold = opts.adaptive_params.hi_threshold;
-        if (noise_profile_loaded)
-            fp.noise_aware = &noise_aware;
-
-        result = raw_mono::bayer_to_mono_frequency(buf, fp);
-        if (opts.verbose) {
-            std::printf("  Fusion:     frequency (scales=%d, rb_base=%.2f,"
-                        " lo=%.2f, hi=%.2f%s)\n",
-                        fp.num_scales,
-                        fp.rb_base,
-                        fp.lo_threshold,
-                        fp.hi_threshold,
                         noise_profile_loaded ? ", noise-aware" : "");
         }
     }

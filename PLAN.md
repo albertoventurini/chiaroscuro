@@ -186,38 +186,16 @@ Direct pixel passthrough — each normalised/weighted pixel is already a luminan
 estimate. Used internally as a baseline by other fusion modes. See
 `bayer_to_mono()` in `src/bayer_to_mono.cpp`.
 
-#### Adaptive Local Fusion (internal utility)
+#### Adaptive Local Fusion (removed)
 
-Edge-directed cross-channel blending adapted to local colour content. Uses 2×2
-Bayer cell colour metric, smoothstep transition, and edge-directed cross-channel
-neighbours. Includes noise-aware thresholds when a noise profile is available.
-Not user-facing — used as a test/comparison utility. Threshold
-parameters (`lo_threshold`, `hi_threshold`) are shared by multiple modes.
-See `src/bayer_to_mono.cpp` and `doc/BAYER_TO_MONO_RESEARCH.md`.
+Removed. Was an internal utility for edge-directed cross-channel blending.
+Superseded by native demosaicing. See `src/bayer_to_mono.cpp` for direct
+readout (still used as baseline).
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `base_blend` | 0.0 | Always-on base grid suppression (0–1) |
-| `grid_suppress` | 0.5 | Additional cross-channel blend for coloured areas (0–1) |
-| `range_sigma` | 0.01 | Bilateral range sigma as fraction of white_level (0=off) |
-| `lo_threshold` | 0.05 | colour_strength below this → base blend only |
-| `hi_threshold` | 0.20 | colour_strength above this → full suppression |
+#### Frequency-Domain Fusion (removed)
 
-CLI: `--base-blend`, `--grid-suppress`, `--range-sigma`, `--fusion-lo`,
-`--fusion-hi`, `--noise-sigma <n>`, `--no-noise-profile`.
-
-#### Level 3 — Frequency-Domain Fusion (implemented)
-
-À trous wavelet decomposition with spatially-adaptive channel weighting.  Low
-frequencies: all channels averaged (noise reduction).  High frequencies in
-coloured areas: green dominant (grid suppressed).  High frequencies in neutral
-areas: all channels full weight (max detail).  Uses the same 2×2 Bayer cell
-colour-strength metric as Level 2 for spatial adaptivity.  Optional noise-aware
-mode derives per-channel weights from noise variance.  See `src/freq_fusion.cpp`
-and `doc/TASK_FREQUENCY_FUSION.md` for the full design.
-
-CLI: `--fusion frequency`, `--freq-scales <N>`, `--freq-detail <f>`.
-Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+Removed. Was an à trous wavelet decomposition with spatially-adaptive channel
+weighting. Superseded by native demosaicing.
 
 #### Direct-Source Wavelet Notch Fusion (implemented)
 
@@ -233,7 +211,7 @@ images).  Evaluate with `compare_images.py` to assess cb/hf vs sharpness
 tradeoff for specific images.
 
 CLI: `--fusion direct-notch`.
-Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+Shared: `--noise-profile`.
 
 #### Native Monochrome Demosaic
 
@@ -261,7 +239,7 @@ Border = 5 pixels.  Pass-based processing.  No LibRaw demosaic dependency.
 See `doc/TASK_NATIVE_MONO_DEMOSAIC.md` for full algorithm specification.
 
 CLI: `--fusion native`.
-Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+Shared: `--noise-profile`.
 
 
 ## 4. Output: Linear Monochrome DNG (implemented)
@@ -376,10 +354,8 @@ CONVERSION:
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
   --fusion <mode>            Bayer-to-mono: libraw-hybrid-wavelet (default) |
-                             native | frequency | direct-notch |
+                             native | direct-notch |
                              libraw | ahd-native | amaze-native
-  --freq-scales <N>          Frequency fusion: wavelet scales (default: 4, 2-6)
-  --freq-detail <f>          Frequency fusion: R/B fine detail 0-1 (default: 0.25)
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
 NOISE:
@@ -415,8 +391,7 @@ raw_monochrome/
 │   ├── raw_import.h/.cpp    # Stage 1: LibRaw wrapper
 │   ├── defect.h/.cpp        # Stage 2: Hot/dead pixel correction
 │   ├── pipeline.h/.cpp      # Stages 3-7: The processing pipeline
-│   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (L1/L2)
-│   ├── freq_fusion.h/.cpp  # Stage 7 Level 3: Frequency-domain fusion
+│   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (direct readout)
 │   ├── direct_notch_fusion.h/.cpp # Stage 7: Direct-source wavelet notch fusion
 │   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
 │   ├── amaze_demosaic.h/.cpp # Clean-room AMaZE demosaicing (buffer-based)
@@ -481,16 +456,15 @@ raw_monochrome/
 - [x] JPEG pipeline: local contrast / clarity (large-radius USM)
 - [x] Noise profile parser (darktable noiseprofiles.json, maker+model match, ISO interpolation)
 - [x] Stage 5.5: Per-channel noise variance equalisation
-- [x] Stage 7 Level 2: Noise-aware adaptive fusion thresholds
+- [x] ~~Stage 7 Level 2: Noise-aware adaptive fusion thresholds~~ — removed (adaptive fusion removed)
 
 ### Priority 1 — Core Quality (Information Extraction)
 
 These are the features that make this tool genuinely superior. Each one exploits
 information that conventional colour-then-desaturate pipelines discard.
 
-- [x] **Stage 7 Level 2: Adaptive local fusion** — edge-directed cross-channel
-  blending. Now an internal utility used in tests/comparisons, no longer a
-  user-facing `--fusion` mode. See §3.7 Level 2 for algorithm.
+- [x] ~~**Stage 7 Level 2: Adaptive local fusion**~~ — **removed.** Was
+  edge-directed cross-channel blending. Superseded by native demosaicing.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
   pixels. When one channel saturates, unclipped channels at adjacent positions
   still have valid luminance measurements. Unique advantage: neither native
@@ -512,30 +486,12 @@ information that conventional colour-then-desaturate pipelines discard.
   cannot be extracted from a 3×3 matrix. See `doc/TASK_LUMINANCE_WEIGHTS.md`
   for the full analysis and `doc/TASK_LUMINANCE_FILTER.md` for the implementation
   spec.
-- [ ] **Noise-variance-weighted Bayer-to-mono fusion** — in the adaptive fusion
-  (Stage 7 Level 2), all pixels currently contribute equally to the fused
-  output. Instead, weight each pixel's contribution by its inverse noise
-  variance: a red pixel at high ISO with 2× WB gain carries much more noise
-  than a green pixel and should contribute proportionally less. The per-channel
-  Poisson-Gaussian noise model (`var = a*signal + b`) is already available from
-  darktable's noise profiles and the WB effective gains. At each 2×2 cell,
-  compute per-channel weight `w[ch] = 1 / (a[ch]*signal + b[ch]) / gain[ch]²`,
-  normalise, and use in the cross-channel blend. Sensor+ISO specific;
-  leverages existing noise profile infrastructure. Biggest impact at high ISO
-  where channel noise disparity is largest. See `doc/TASK_NOISE_WEIGHTED_FUSION.md`
-  for detailed design.
-- [ ] **Adaptive fusion tuning (Avenue 1)** — incremental improvements to the
-  existing adaptive fusion inner loop to recover mid-frequency detail lost
-  during cross-channel blending. Five sub-tasks: ~~(A) Hamilton-Adams Laplacian
-  correction~~ (tested, reduces sharpness — Laplacian pushes cross_avg toward
-  val_c, weakening the blend), ~~(B) gradient-modulated blend strength~~ (tested,
-  reintroduces grid at edges — grid and edge detail are inseparable at blend
-  site), (C) diagonal cross-channel interpolation directions, ~~(D) bilateral
-  range weighting~~ (implemented, default `range_sigma=0.01`; Cauchy range
-  weights on cross-channel neighbors reject cross-edge outliers while passing
-  grid-level residuals), (E) capture sharpening via Richardson-Lucy
-  deconvolution as a post-fusion step. See DEVLOG.md for A+B+D findings.
-  See `doc/TASK_ADAPTIVE_FUSION_TUNING.md` for detailed design.
+- ~~**Noise-variance-weighted Bayer-to-mono fusion**~~ — **removed.** Depended on
+  adaptive fusion (Stage 7 Level 2), which has been removed. Noise-optimal
+  channel weights are incorporated into native demosaicing instead.
+- ~~**Adaptive fusion tuning (Avenue 1)**~~ — **removed.** Adaptive fusion
+  has been removed; superseded by native demosaicing. Sub-task (E) capture
+  sharpening was implemented independently (see capture sharpening items).
 - [x] ~~**Wavelet-scale-selective residual fusion**~~ — removed. Superseded by
   native demosaicing. Implementation and tests deleted.
 - [x] **Native monochrome demosaicing** — CFA-aware, edge-directed demosaicing
@@ -555,13 +511,12 @@ information that conventional colour-then-desaturate pipelines discard.
   values via alpha blending.  The wavelet decomposes noise-floor signal and the
   blur smears edges, making the result marginally softer than plain native.
 - [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
-  for Bayer-to-mono fusion with a higher quality ceiling than adaptive. Five
-  sub-tasks: (A) guided filter fusion (transfer edges from direct readout to
-  adaptive output), ~~(B) residual correction~~ (superseded by wavelet-scale-
-  selective residual fusion above), (C) frequency-domain notch filter
-  (surgically remove chrominance at modulation frequencies), (D) LMMSE
-  luminance estimation (statistically optimal linear fusion), (E) green-channel
-  detail injection (exploit 2× green sampling density). See
+  for Bayer-to-mono fusion. Remaining sub-tasks: ~~(A) guided filter fusion~~
+  (depended on adaptive fusion, removed), ~~(B) residual correction~~
+  (superseded by wavelet-scale-selective residual fusion), (C) frequency-domain
+  notch filter (surgically remove chrominance at modulation frequencies),
+  (D) LMMSE luminance estimation (statistically optimal linear fusion),
+  (E) green-channel detail injection (exploit 2× green sampling density). See
   `doc/TASK_ADVANCED_FUSION.md` for detailed design.
 
 ### Priority 2 — Upstream Refinements
@@ -576,7 +531,7 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   scale 1 only in coloured areas (alpha-modulated), passes scales 2+ and
   neutral areas untouched. See `src/libraw_hybrid_wavelet.cpp`.
   CLI: `--fusion libraw-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
-  Shared: `--fusion-lo`, `--fusion-hi`, `--noise-profile`.
+  Shared: `--noise-profile`.
 - [x] **Native AHD demosaicing** — AHD (Hirakawa & Parks 2005) on ProcessingBuffer
   with CIELab homogeneity-directed selection. CLI: `--fusion ahd-native`.
   See `src/ahd_demosaic.{h,cpp}`, `doc/TASK_NATIVE_AHD.md`.
@@ -585,7 +540,7 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   CLI: `--fusion amaze-native`.
   See `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
 - [ ] Row/column banding correction
-- [x] Stage 7 Level 3: Frequency-domain fusion
+- [x] ~~Stage 7 Level 3: Frequency-domain fusion~~ — **removed.** Superseded by native demosaicing.
 - [x] **Colour filter strength slider** — power-curve exponent on the gain map
   (`gain = pow(raw_gain, strength)`). Range 1–3, default 1.0, no numeric readout. UI-only (not CLI).
   Applies to gain-map fusion modes. Deferred blur during drag.
@@ -641,14 +596,8 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   See DEVLOG 2026-02-14 and `doc/TASK_IDD_BM3D.md`.
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
-- [ ] Sensor-specific adaptive fusion tuning — the adaptive fusion parameters
-  (`lo_threshold`, `hi_threshold`, `grid_suppress`, `base_blend`) are currently
-  generic. Different sensors produce different amounts of Bayer grid artifact
-  depending on CFA dye separation characteristics. Per-sensor tuning from
-  calibration images (neutral grey card, colour checker, high-contrast edges
-  at multiple ISOs) could optimise these thresholds. Lower priority than the
-  ColorMatrix and noise-weighted approaches above because those are
-  physics-based and automatic, while this requires manual calibration.
+- ~~Sensor-specific adaptive fusion tuning~~ — **removed.** Adaptive fusion
+  has been removed; native demosaicing does not use these parameters.
 
 ### Priority 3 — JPEG Pipeline & Convenience
 

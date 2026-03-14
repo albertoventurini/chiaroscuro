@@ -329,37 +329,31 @@ static void test_direct_notch_real_file_red_filter()
     }
 }
 
-static void test_direct_notch_vs_adaptive_gradient()
+static void test_direct_notch_vs_direct_gradient()
 {
-    // Compare gradient magnitude between direct-notch and adaptive.
-    // The notch filter on scale 1 attenuates Nyquist-frequency content
-    // in coloured areas (grid + finest detail), so direct-notch may have
-    // lower raw gradient sum.  This is expected — see the "Potential
-    // limitation" section in doc/TASK_DIRECT_NOTCH_FUSION.md.
-    // We just verify the output is reasonable (> 50% of adaptive).
+    // Compare gradient magnitude between direct-notch and direct readout.
+    // Direct-notch should preserve reasonable detail (> 50% of direct).
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
-    raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
-
+    auto direct = raw_mono::bayer_to_mono(buf).mono;
     auto notch = raw_mono::bayer_to_mono_direct_notch(buf).mono;
 
     // Compute sum of absolute horizontal gradients as a sharpness proxy
-    double adap_grad = 0.0, notch_grad = 0.0;
-    int W = adaptive.width, H = adaptive.height;
+    double direct_grad = 0.0, notch_grad = 0.0;
+    int W = direct.width, H = direct.height;
     for (int r = 0; r < H; ++r)
         for (int c = 1; c < W; ++c) {
             size_t idx = static_cast<size_t>(r) * W + c;
-            adap_grad  += std::fabs(adaptive.data[idx] - adaptive.data[idx - 1]);
-            notch_grad += std::fabs(notch.data[idx] - notch.data[idx - 1]);
+            direct_grad += std::fabs(direct.data[idx] - direct.data[idx - 1]);
+            notch_grad  += std::fabs(notch.data[idx] - notch.data[idx - 1]);
         }
 
-    // Sanity check: output should have at least 50% of adaptive's gradient
-    ASSERT(notch_grad >= adap_grad * 0.50);
+    // Sanity check: output should have at least 50% of direct's gradient
+    ASSERT(notch_grad >= direct_grad * 0.50);
 }
 
 #endif // TEST_RAW_FILE
@@ -384,7 +378,7 @@ int main()
     std::printf("\nIntegration tests — direct notch fusion (file: %s):\n", TEST_RAW_FILE);
     RUN_TEST(test_direct_notch_real_file);
     RUN_TEST(test_direct_notch_real_file_red_filter);
-    RUN_TEST(test_direct_notch_vs_adaptive_gradient);
+    RUN_TEST(test_direct_notch_vs_direct_gradient);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

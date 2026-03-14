@@ -415,7 +415,7 @@ static void test_native_rgb_real_file()
     ASSERT(sum_b / npix > 0.0);
 }
 
-static void test_native_vs_adaptive_gradient()
+static void test_native_vs_direct_gradient()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     raw_mono::linearise(img);
@@ -423,22 +423,21 @@ static void test_native_vs_adaptive_gradient()
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
 
-    raw_mono::AdaptiveFusionParams ap;
-    auto adaptive = raw_mono::bayer_to_mono_adaptive(buf, ap).mono;
+    auto direct = raw_mono::bayer_to_mono(buf).mono;
     auto native = raw_mono::bayer_to_mono_native(buf).mono;
 
     // Compute sum of absolute horizontal gradients as a sharpness proxy
-    double adap_grad = 0.0, native_grad = 0.0;
-    int w = adaptive.width, h = adaptive.height;
+    double direct_grad = 0.0, native_grad = 0.0;
+    int w = direct.width, h = direct.height;
     for (int r = 0; r < h; ++r)
         for (int c = 1; c < w; ++c) {
             size_t i = static_cast<size_t>(r) * w + c;
-            adap_grad   += std::fabs(adaptive.data[i] - adaptive.data[i - 1]);
+            direct_grad += std::fabs(direct.data[i] - direct.data[i - 1]);
             native_grad += std::fabs(native.data[i] - native.data[i - 1]);
         }
 
-    // Native should have reasonable sharpness (at least 40% of adaptive)
-    ASSERT(native_grad >= adap_grad * 0.40);
+    // Native should have reasonable sharpness (at least 40% of direct)
+    ASSERT(native_grad >= direct_grad * 0.40);
 }
 
 #endif // TEST_RAW_FILE
@@ -467,7 +466,7 @@ int main()
     RUN_TEST(test_native_real_file);
     RUN_TEST(test_native_real_file_red_filter);
     RUN_TEST(test_native_rgb_real_file);
-    RUN_TEST(test_native_vs_adaptive_gradient);
+    RUN_TEST(test_native_vs_direct_gradient);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

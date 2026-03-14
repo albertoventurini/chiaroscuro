@@ -38,50 +38,13 @@ struct DemosaicResult {
 // as a baseline by other fusion modes.
 DemosaicResult bayer_to_mono(const ProcessingBuffer& buf);
 
-// ── Stage 7 Level 2: Adaptive grid suppression ───────────────────────
-// Suppress the Bayer-pattern grid artifact using edge-directed cross-
-// channel blending, with intensity adapted to local colour content.
-//
-// Two layers of grid suppression:
-//   1. Base blend (base_blend): always-on edge-directed cross-channel
-//      average that suppresses the base Bayer grid (small inter-channel
-//      residuals present even after WB normalisation).
-//   2. Colour blend (grid_suppress): additional suppression ramped up
-//      in coloured areas where the grid is stronger.
-//
-// Effective blend = base_blend + (1 - base_blend) * alpha * grid_suppress
-//   where alpha = smoothstep(lo, hi, colour_strength).
-//
-// Edge-directed weighting (same-channel gradients at distance 2) ensures
-// blending follows edges rather than crossing them, preserving detail.
-//
-// Colour metric: max fractional deviation of R/G/B values in the local
-// 2×2 Bayer cell from their mean.  Using the 2×2 cell (not a large
-// window) ensures that sharp edges in neutral scenes are NOT mistaken
-// for colour.
-//
-// Border pixels (within 2 pixels of image edge) use direct readout.
-// Noise-aware threshold parameters.  When provided to bayer_to_mono_adaptive,
-// replaces the fixed lo_threshold with a per-pixel noise-derived threshold.
+// Noise-aware threshold parameters used by direct_notch, hybrid_wavelet, etc.
 struct NoiseAwareParams {
     NoiseCoeffs coeffs;              // from match_noise_profile()
     float raw_white_level = 0.0f;   // buf.white_level BEFORE WB/filter gains
     float eff_gain[4] = {1,1,1,1};  // wb_gain[ch] * filter_weight[ch]
     float sigma_factor = 3.0f;      // threshold = sigma_factor * noise_sigma
 };
-
-struct AdaptiveFusionParams {
-    float lo_threshold   = 0.05f;  // colour_strength below → base blend only
-    float hi_threshold   = 0.20f;  // colour_strength above → full suppression
-    float grid_suppress  = 0.5f;   // Additional cross-channel blend for colour (0–1)
-    float base_blend     = 0.0f;   // Always-on base grid suppression (0–1)
-    float epsilon        = 1e-6f;  // Numerical stability term
-    float range_sigma    = 0.01f;  // Bilateral range sigma (fraction of white_level). 0 = disabled.
-    const NoiseAwareParams* noise_aware = nullptr;  // null = use fixed lo/hi
-};
-
-DemosaicResult bayer_to_mono_adaptive(const ProcessingBuffer& buf,
-                                      const AdaptiveFusionParams& params = {});
 
 } // namespace raw_mono
 

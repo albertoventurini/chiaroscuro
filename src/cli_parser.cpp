@@ -102,17 +102,11 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
-"  --fusion <mode>              Bayer-to-mono: libraw-hybrid-wavelet (default) |\n"
-"                               ahd-native | amaze-native | native |\n"
-"                               frequency | direct-notch | libraw\n"
-"  --freq-scales <N>           Frequency fusion: wavelet scales (default: 4, 2-6)\n"
-"  --freq-detail <f>           Frequency fusion: R/B fine detail 0-1 (default: 0.25)\n"
+"  --fusion <mode>              Bayer-to-mono: native (default) |\n"
+"                               libraw-hybrid-wavelet | ahd-native |\n"
+"                               amaze-native | direct-notch | libraw\n"
 "  --hybrid-strength <f>       Hybrid wavelet: detail injection 0-2 (default: 1.0)\n"
 "  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
-"  --fusion-lo <f>              Fusion: neutral threshold (default: 0.05)\n"
-"  --fusion-hi <f>              Fusion: coloured threshold (default: 0.20)\n"
-"  --grid-suppress <f>          Fusion: colour grid suppression 0-1 (default: 0.5)\n"
-"  --range-sigma <f>            Fusion: bilateral range sigma 0-1 (default: 0.01)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
 "  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
 "  --arthresh <f>                Ratio threshold for HA fallback (default: 0.8185)\n"
@@ -372,9 +366,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--fusion") {
             const char* val = next_arg(argc, argv, i, "--fusion");
             if (!val) return false;
-            if (std::strcmp(val, "frequency") == 0)
-                opts.fusion = Options::FusionMode::frequency;
-            else if (std::strcmp(val, "direct-notch") == 0)
+            if (std::strcmp(val, "direct-notch") == 0)
                 opts.fusion = Options::FusionMode::direct_notch;
             else if (std::strcmp(val, "libraw") == 0)
                 opts.fusion = Options::FusionMode::libraw;
@@ -388,92 +380,12 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::native;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: frequency, direct-notch,"
-                             " libraw, libraw-hybrid-wavelet,"
-                             " amaze-native, ahd-native, native).\n", val);
+                             " (use: direct-notch, libraw,"
+                             " libraw-hybrid-wavelet, amaze-native,"
+                             " ahd-native, native).\n", val);
                 return false;
             }
             opts.cli_set.insert("fusion");
-            continue;
-        }
-        if (arg == "--fusion-lo") {
-            const char* val = next_arg(argc, argv, i, "--fusion-lo");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.adaptive_params.lo_threshold = std::strtof(val, &end);
-            if (end == val || opts.adaptive_params.lo_threshold < 0.0f) {
-                std::fprintf(stderr, "Error: --fusion-lo must be >= 0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--fusion-hi") {
-            const char* val = next_arg(argc, argv, i, "--fusion-hi");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.adaptive_params.hi_threshold = std::strtof(val, &end);
-            if (end == val || opts.adaptive_params.hi_threshold < 0.0f) {
-                std::fprintf(stderr, "Error: --fusion-hi must be >= 0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--freq-scales") {
-            const char* val = next_arg(argc, argv, i, "--freq-scales");
-            if (!val) return false;
-            opts.freq_params.num_scales = std::atoi(val);
-            if (opts.freq_params.num_scales < 2 || opts.freq_params.num_scales > 6) {
-                std::fprintf(stderr, "Error: --freq-scales must be 2-6.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--freq-detail") {
-            const char* val = next_arg(argc, argv, i, "--freq-detail");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.freq_params.rb_base = std::strtof(val, &end);
-            if (end == val || opts.freq_params.rb_base < 0.0f
-                           || opts.freq_params.rb_base > 1.0f) {
-                std::fprintf(stderr, "Error: --freq-detail must be 0.0-1.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--base-blend") {
-            const char* val = next_arg(argc, argv, i, "--base-blend");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.adaptive_params.base_blend = std::strtof(val, &end);
-            if (end == val || opts.adaptive_params.base_blend < 0.0f
-                           || opts.adaptive_params.base_blend > 1.0f) {
-                std::fprintf(stderr, "Error: --base-blend must be 0.0-1.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--grid-suppress") {
-            const char* val = next_arg(argc, argv, i, "--grid-suppress");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.adaptive_params.grid_suppress = std::strtof(val, &end);
-            if (end == val || opts.adaptive_params.grid_suppress < 0.0f
-                           || opts.adaptive_params.grid_suppress > 1.0f) {
-                std::fprintf(stderr, "Error: --grid-suppress must be 0.0-1.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--range-sigma") {
-            const char* val = next_arg(argc, argv, i, "--range-sigma");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.adaptive_params.range_sigma = std::strtof(val, &end);
-            if (end == val || opts.adaptive_params.range_sigma < 0.0f
-                           || opts.adaptive_params.range_sigma > 1.0f) {
-                std::fprintf(stderr, "Error: --range-sigma must be 0.0-1.0.\n");
-                return false;
-            }
             continue;
         }
         if (arg == "--hybrid-strength") {
