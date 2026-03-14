@@ -209,6 +209,11 @@ float show_preview_interactive(const MonoImage& scene,
     state.filter_interactive = (rgb_ref != nullptr && neutral_mono != nullptr);
     state.current_filter = (opts && opts->filter) ? std::string(opts->filter->name) : "neutral";
     state.dp.user.filter_name = state.current_filter;
+    if (opts && opts->filter) {
+        state.dp.user.filter_weights[0] = opts->filter->weights[0];
+        state.dp.user.filter_weights[1] = opts->filter->weights[1];
+        state.dp.user.filter_weights[2] = opts->filter->weights[2];
+    }
 
     // Initialize edit history from sidecar or fresh
     if (initial_history && !initial_history->entries.empty()) {
@@ -222,12 +227,15 @@ float show_preview_interactive(const MonoImage& scene,
 
     // Mutable copy for filter recomputation (gain-map modes only)
     MonoImage filtered_scene = scene;
-    // Track which filter is baked into filtered_scene.
-    // Start with the pipeline filter (what opts->filter produced).
-    std::string applied_filter = (opts && opts->filter)
-        ? std::string(opts->filter->name) : "neutral";
+    // Track which filter weights are baked into filtered_scene.
+    float applied_weights[3] = {1.0f, 1.0f, 1.0f};
     float applied_strength = 1.0f;
-    std::vector<float> cached_smooth_gain;  // smooth gain at strength=1 for current filter
+    if (opts && opts->filter) {
+        applied_weights[0] = opts->filter->weights[0];
+        applied_weights[1] = opts->filter->weights[1];
+        applied_weights[2] = opts->filter->weights[2];
+    }
+    std::vector<float> cached_smooth_gain;  // smooth gain at strength=1 for current weights
 
     MonoImage working;
     SDL_GPUTexture* active_texture = gpu.texture;
@@ -267,61 +275,68 @@ float show_preview_interactive(const MonoImage& scene,
 
         // 1. Reprocess if dirty (debounced: max ~20 fps)
         {
-            // Filter change detection: recompute filtered_scene if user changed filter or strength
-            if (state.filter_interactive
-                && (state.dp.user.filter_name != applied_filter
-                    || state.dp.user.filter_strength != applied_strength)) {
-                bool filter_name_changed = (state.dp.user.filter_name != applied_filter);
+            // Filter change detection: recompute filtered_scene if user changed weights or strength
+            {
+                const float* uw = state.dp.user.filter_weights;
+                bool weights_changed = state.filter_interactive
+                    && (uw[0] != applied_weights[0]
+                     || uw[1] != applied_weights[1]
+                     || uw[2] != applied_weights[2]
+                     || state.dp.user.filter_strength != applied_strength);
 
-                auto* fw = find_filter(state.dp.user.filter_name);
-                bool is_neutral = !fw || (fw->weights[0] == fw->weights[1]
-                                       && fw->weights[1] == fw->weights[2]);
+                if (weights_changed) {
+                    bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
 
-                // Compute smooth gain if needed: on filter name change, or if
-                // cache is empty (e.g. startup from sidecar with non-default strength).
-                if (filter_name_changed || (cached_smooth_gain.empty() && !is_neutral)) {
-                    SDL_SetCursor(wait_cursor);
-                    SDL_PumpEvents();
-                    if (!is_neutral) {
-                        cached_smooth_gain = compute_direct_gain(
-                            *state.rgb_ref, fw->weights);
-                    } else {
-                        cached_smooth_gain.clear();
+                    // Recompute smooth gain if weights changed (not just strength)
+                    bool need_gain_recompute = (uw[0] != applied_weights[0]
+                                             || uw[1] != applied_weights[1]
+                                             || uw[2] != applied_weights[2]);
+                    if (need_gain_recompute || (cached_smooth_gain.empty() && !is_neutral)) {
+                        SDL_SetCursor(wait_cursor);
+                        SDL_PumpEvents();
+                        if (!is_neutral) {
+                            cached_smooth_gain = compute_direct_gain(
+                                *state.rgb_ref, uw);
+                        } else {
+                            cached_smooth_gain.clear();
+                        }
                     }
-                }
 
-                // Apply cached gain with current strength
-                if (!cached_smooth_gain.empty()) {
-                    apply_cached_gain(filtered_scene, *state.neutral_mono,
-                                      cached_smooth_gain,
-                                      state.dp.user.filter_strength);
-                } else {
-                    filtered_scene = *state.neutral_mono;
-                }
+                    // Apply cached gain with current strength
+                    if (!cached_smooth_gain.empty()) {
+                        apply_cached_gain(filtered_scene, *state.neutral_mono,
+                                          cached_smooth_gain,
+                                          state.dp.user.filter_strength);
+                    } else {
+                        filtered_scene = *state.neutral_mono;
+                    }
 
-                // Rebuild quarter-res preview_scene
-                {
-                    std::vector<float> half_buf(half_w * half_h);
-                    downsample_2x(filtered_scene.data.data(), half_buf.data(),
-                                  filtered_scene.width, filtered_scene.height,
-                                  half_w, half_h);
-                    downsample_2x(half_buf.data(), preview_scene.data.data(),
-                                  half_w, half_h, gpu.quarter_w, gpu.quarter_h);
-                }
-                applied_filter = state.dp.user.filter_name;
-                applied_strength = state.dp.user.filter_strength;
-                state.current_filter = applied_filter;
-                // Force full reprocess + texture re-upload
-                state.dirty = true;
-                state.hist_dirty = true;
-                SDL_SetCursor(SDL_GetDefaultCursor());
-                if (filter_name_changed) {
-                    gpu_chain_active = false;  // filter name change: full re-upload
-                } else if (gpu_chain_active) {
-                    // Strength-only change: re-upload scene texture directly,
-                    // keep gpu_chain_active true so compute dispatch sees a soft
-                    // change (lut_dirty → ToneOnly) — avoids expensive blur passes.
-                    upload_texture(gpu, filtered_scene.data.data(), false);
+                    // Rebuild quarter-res preview_scene
+                    {
+                        std::vector<float> half_buf(half_w * half_h);
+                        downsample_2x(filtered_scene.data.data(), half_buf.data(),
+                                      filtered_scene.width, filtered_scene.height,
+                                      half_w, half_h);
+                        downsample_2x(half_buf.data(), preview_scene.data.data(),
+                                      half_w, half_h, gpu.quarter_w, gpu.quarter_h);
+                    }
+                    applied_weights[0] = uw[0];
+                    applied_weights[1] = uw[1];
+                    applied_weights[2] = uw[2];
+                    applied_strength = state.dp.user.filter_strength;
+                    state.current_filter = state.dp.user.filter_name;
+                    // Force full reprocess + texture re-upload
+                    state.dirty = true;
+                    state.hist_dirty = true;
+                    SDL_SetCursor(SDL_GetDefaultCursor());
+                    if (need_gain_recompute) {
+                        gpu_chain_active = false;  // weights change: full re-upload
+                    } else if (gpu_chain_active) {
+                        // Strength-only change: re-upload scene texture directly,
+                        // keep gpu_chain_active true so compute dispatch sees a soft
+                        // change (lut_dirty → ToneOnly) — avoids expensive blur passes.
+                        upload_texture(gpu, filtered_scene.data.data(), false);
+                    }
                 }
             }
 

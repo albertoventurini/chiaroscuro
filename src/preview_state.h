@@ -309,7 +309,7 @@ void draw_mask_overlays(SharedState& s, const ViewState& view,
 
 // Section drawing functions (extracted from draw_controls, called by layout).
 void draw_histogram_curve_section(SharedState& s);
-void draw_filter_section(SharedState& s, float slider_w);
+void draw_filter_section(SharedState& s, float slider_w, bool& any_active);
 void draw_preset_section(SharedState& s, float slider_w);
 void draw_basic_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_tone_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);

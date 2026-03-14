@@ -193,7 +193,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"clarity_radius",  up.clarity_radius},
         {"structure",       structure_to_json(up.structure)},
         {"filter_name",     up.filter_name},
-        {"filter_strength", up.filter_strength}
+        {"filter_strength", up.filter_strength},
+        {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}}
     };
     if (!up.crop.is_full()) {
         j["crop"] = {
@@ -221,6 +222,20 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("structure"))     up.structure       = structure_from_json(j["structure"]);
     if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
     if (j.contains("filter_strength")) up.filter_strength = j["filter_strength"].get<float>();
+    if (j.contains("filter_weights") && j["filter_weights"].is_array()
+        && j["filter_weights"].size() >= 3) {
+        up.filter_weights[0] = j["filter_weights"][0].get<float>();
+        up.filter_weights[1] = j["filter_weights"][1].get<float>();
+        up.filter_weights[2] = j["filter_weights"][2].get<float>();
+    } else {
+        // Legacy sidecar without weights: derive from preset name
+        auto* f = raw_mono::find_filter(up.filter_name);
+        if (f) {
+            up.filter_weights[0] = f->weights[0];
+            up.filter_weights[1] = f->weights[1];
+            up.filter_weights[2] = f->weights[2];
+        }
+    }
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];
         if (c.contains("left"))   up.crop.left   = c["left"].get<float>();
