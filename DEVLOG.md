@@ -1,5 +1,17 @@
 # Development Log
 
+## 2026-03-15 — Wire Open/Export toolbar buttons to SDL3 file dialogs
+
+New module `src/file_dialogs.h/.cpp` wraps SDL3 async file dialogs using two
+registered custom event types. Toolbar flags (`open_file_requested`,
+`export_requested`) now trigger native open/save dialogs. Dialog results arrive
+as SDL user events, consumed in the main loop to set `pending_open`/`pending_export`.
+- Open: saves current sidecar, releases GPU textures, loads new RAW, re-inits
+  all per-image state via extracted `init_image_state` lambda (avoids duplicating
+  the 80-line init block).
+- Export: calls `write_jpeg_with_masks()` with a default path derived from input.
+- Cancel: no-op (callback doesn't push event when filelist is null).
+
 ## 2026-03-15 — Empty-state UI: launch with no file
 
 Restructured `show_ui()` to own the full SDL/ImGui main loop (previously

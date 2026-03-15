@@ -24,6 +24,7 @@
 #include "preview_crop.h"
 #include "preview_theme.h"
 #include "compute_dispatch.h"
+#include "file_dialogs.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -1197,6 +1198,7 @@ int show_ui(Options& opts, const char* initial_path)
         std::fprintf(stderr, "Preview: SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    init_file_dialog_events();
 
     SDL_Window* window = SDL_CreateWindow(
         "raw-mono", 1280, 720,
@@ -1284,7 +1286,8 @@ int show_ui(Options& opts, const char* initial_path)
         }
     }
 
-    if (image) {
+    // Lambda to initialize all per-image state after a successful load + GPU init.
+    auto init_image_state = [&](const char* file_path) {
         auto& pi = *image;
         DisplayParams& dp = pi.display_params;
 
@@ -1297,8 +1300,8 @@ int show_ui(Options& opts, const char* initial_path)
         std::memset(state->hist, 0, sizeof(state->hist));
 
         // Sidecar state
-        if (initial_path)
-            state->sidecar_input_path = initial_path;
+        if (file_path)
+            state->sidecar_input_path = file_path;
         state->sidecar_opts = &pi.opts;
         state->current_preset = (pi.opts.preset_name) ? pi.opts.preset_name : "standard";
 
@@ -1362,11 +1365,27 @@ int show_ui(Options& opts, const char* initial_path)
         view.reset();
 
         active_texture = gpu.texture;
-    }
+
+        // Reset GPU display chain state
+        gpu_chain_active = false;
+        dc = {};
+        mc = {};
+        mc.overlay_idx = -1;
+        overlay_spare_mask_idx = -1;
+        prev_lut_dirty = true;
+        deferred_compute = false;
+    };
+
+    if (image)
+        init_image_state(initial_path);
 
     ImGuiContext* main_ctx = ImGui::GetCurrentContext();
     ViewportRect viewport;
     SDL_Cursor* wait_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
+
+    std::string pending_open;
+    std::string pending_export;
+    bool open_loading = false;
 
     bool running = true;
     bool panning = false;
@@ -1376,6 +1395,62 @@ int show_ui(Options& opts, const char* initial_path)
     // ── Main loop ──
     while (running) {
         uint64_t frame_start = SDL_GetTicks();
+
+        // ── Handle pending file open (two-phase) ──
+        // Phase 1: render one frame with the loading overlay visible.
+        // Phase 2: do the synchronous load (overlay stays on screen).
+        if (!pending_open.empty() && !open_loading) {
+            open_loading = true;
+            needs_render = true;
+            // Fall through to render the overlay frame
+        } else if (!pending_open.empty() && open_loading) {
+            // Save current sidecar before switching
+            if (image && state->sidecar_save_pending
+                && !state->sidecar_input_path.empty() && state->sidecar_opts) {
+                save_sidecar(state->sidecar_input_path.c_str(),
+                             *state->sidecar_opts, state->history,
+                             state->current_preset.c_str(),
+                             state->current_filter.c_str());
+            }
+            // Release old textures
+            if (image) { release_image_textures(gpu); image.reset(); }
+
+            // Load new file
+            try {
+                image = std::make_unique<ProcessedImage>(
+                    load_and_process(pending_open.c_str(), opts));
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "Error: %s\n", e.what());
+            }
+            if (image && !init_gpu_textures(gpu, image->mono.width, image->mono.height)) {
+                std::fprintf(stderr, "Error: GPU texture init failed.\n");
+                image.reset();
+            }
+            if (image) {
+                init_image_state(pending_open.c_str());
+            } else {
+                state = std::make_unique<SharedState>(SharedState{empty_dp});
+                state->has_image = false;
+            }
+            pending_open.clear();
+            open_loading = false;
+            needs_render = true;
+            continue;
+        }
+
+        // ── Handle pending JPEG export ──
+        if (!pending_export.empty() && image) {
+            SDL_SetCursor(wait_cursor);
+            SDL_PumpEvents();
+            write_jpeg_with_masks(filtered_scene, image->display_params,
+                                  state->masks, pending_export.c_str(),
+                                  state->sidecar_input_path.c_str(),
+                                  image->opts.jpeg_quality,
+                                  image->orientation());
+            pending_export.clear();
+            SDL_SetCursor(SDL_GetDefaultCursor());
+            needs_render = true;
+        }
 
         // ── Reprocess if dirty (image-dependent) ──
         if (image && state->dirty) {
@@ -1766,8 +1841,8 @@ int show_ui(Options& opts, const char* initial_path)
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                needs_render = true;
                 if (image) {
-                    needs_render = true;
                     if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
                         && state->crop_mode) {
                         float btn_x = ev.button.x;
@@ -1841,8 +1916,8 @@ int show_ui(Options& opts, const char* initial_path)
                 break;
 
             case SDL_EVENT_MOUSE_BUTTON_UP:
+                needs_render = true;
                 if (image) {
-                    needs_render = true;
                     if (ev.button.button == SDL_BUTTON_LEFT) {
                         if (state->crop_drag_edge >= 0 || state->crop_drag_interior) {
                             state->crop_drag_edge = -1;
@@ -1902,6 +1977,21 @@ int show_ui(Options& opts, const char* initial_path)
                 }
                 break;
             }
+
+            default: {
+                bool is_open = false, is_export = false;
+                char* path = consume_file_dialog_event(ev, is_open, is_export);
+                if (is_open || is_export) {
+                    SDL_SetCursor(SDL_GetDefaultCursor());
+                    if (path) {
+                        if (is_open)   pending_open = path;
+                        if (is_export) pending_export = path;
+                        SDL_free(path);
+                        needs_render = true;
+                    }
+                }
+                break;
+            }
             }
         }
 
@@ -1945,6 +2035,23 @@ int show_ui(Options& opts, const char* initial_path)
         int scene_h = image ? filtered_scene.height : 0;
         viewport = draw_layout(*state, scene_w, scene_h);
         state->viewport = viewport;
+
+        // Handle toolbar file actions
+        if (state->open_file_requested) {
+            state->open_file_requested = false;
+            trigger_open_dialog(window);
+        }
+        if (state->export_requested && image) {
+            state->export_requested = false;
+            std::string default_path;
+            if (!state->sidecar_input_path.empty())
+                default_path = make_output_path(
+                    state->sidecar_input_path.c_str(), "", ".jpg");
+            trigger_export_dialog(window,
+                default_path.empty() ? nullptr : default_path.c_str());
+            if (file_dialog_pending())
+                SDL_SetCursor(wait_cursor);
+        }
 
         if (image) {
             DisplayParams& dp = image->display_params;
@@ -2042,6 +2149,13 @@ int show_ui(Options& opts, const char* initial_path)
                     ImGui::EndTooltip();
                 }
             }
+        }
+
+        // Loading overlay: grey out window while dialog is open or file is loading
+        if (file_dialog_pending() || open_loading) {
+            ImDrawList* fg = ImGui::GetForegroundDrawList();
+            fg->AddRectFilled(ImVec2(0, 0), io.DisplaySize,
+                              IM_COL32(0, 0, 0, 90));
         }
 
         ImGui::Render();

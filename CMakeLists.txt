@@ -65,6 +65,7 @@ add_executable(raw-mono
     src/preview_layout.cpp
     src/preview_crop.cpp
     src/display_processing.cpp
+    src/file_dialogs.cpp
 )
 
 target_include_directories(raw-mono PRIVATE
@@ -719,5 +720,15 @@ if(SDL3_FOUND)
         target_link_libraries(test_crop_viewport PRIVATE OpenMP::OpenMP_CXX)
     endif()
     add_test(NAME crop_viewport COMMAND test_crop_viewport)
+
+    add_executable(test_file_dialogs
+        test/test_file_dialogs.cpp
+        src/file_dialogs.cpp
+    )
+    target_include_directories(test_file_dialogs PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_link_libraries(test_file_dialogs PRIVATE PkgConfig::SDL3)
+    add_test(NAME file_dialogs COMMAND test_file_dialogs)
 endif()
 
