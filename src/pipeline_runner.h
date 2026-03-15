@@ -2,6 +2,7 @@
 
 #include "cli_options.h"
 #include "edit_history.h"
+#include "mask.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/raw_image.h"
@@ -43,3 +44,14 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
                            const char* src_path,
                            int jpeg_quality,
                            int orientation);
+
+// Unified export: re-apply filter at full resolution, write JPEG or DNG.
+// Works for interactive, exit, and headless export paths.
+void export_image(ProcessedImage& pi,
+                  raw_mono::MaskList& masks,
+                  const char* out_path,
+                  const char* src_path,
+                  bool jpeg,
+                  int jpeg_quality,
+                  raw_mono::ClipMode clip,
+                  int output_bits);

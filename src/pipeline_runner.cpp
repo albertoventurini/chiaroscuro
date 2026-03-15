@@ -113,48 +113,88 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
 
-// Build DisplayParams + MaskList from sidecar and write JPEG (--no-gui path).
-static void write_jpeg_from_sidecar(raw_mono::MonoImage& mono,
-                                    const Options& opts,
-                                    const char* out_path,
-                                    const char* src_path,
-                                    int orientation,
-                                    const SidecarData* sidecar = nullptr)
+// ─────────────────────────────────────────────────────────────────────────────
+// export_image(): unified export — re-apply filter, write JPEG or DNG.
+// ─────────────────────────────────────────────────────────────────────────────
+
+void export_image(ProcessedImage& pi,
+                  raw_mono::MaskList& masks,
+                  const char* out_path,
+                  const char* src_path,
+                  bool jpeg,
+                  int jpeg_quality,
+                  raw_mono::ClipMode clip,
+                  int output_bits)
 {
-    auto dp = raw_mono::compute_display_params(mono, opts);
-    raw_mono::MaskList masks;
-    if (sidecar && sidecar->loaded && sidecar->history.current >= 0) {
-        auto& snap = sidecar->history.entries[sidecar->history.current].snapshot;
-        // Apply sidecar UserParams, respecting CLI overrides
-        if (!opts.has_manual_exposure)
-            dp.user.ev = snap.params.ev;
-        if (!opts.has_manual_contrast)
-            dp.user.contrast = snap.params.contrast;
-        if (!opts.has_manual_clarity) {
-            dp.user.clarity = snap.params.clarity;
-            dp.user.clarity_enabled = snap.params.clarity_enabled;
-            dp.user.clarity_radius = snap.params.clarity_radius;
-        }
-        dp.user.base_curve = snap.params.base_curve;
-        dp.user.parametric = snap.params.parametric;
-        dp.user.crop = snap.params.crop;
-        // Rebuild masks from sidecar snapshot
-        for (auto& ms : snap.masks) {
-            raw_mono::Mask m;
-            m.name = ms.name;
-            m.enabled = ms.enabled;
-            m.inverted = ms.inverted;
-            m.combine = ms.combine;
-            m.shapes = ms.shapes;
-            m.adjustments = ms.adjustments;
-            m.blur = ms.blur;
-            m.feathering = ms.feathering;
-            m.alpha_dirty = true;
-            masks.masks.push_back(std::move(m));
+    // Re-apply filter at full resolution from neutral + RGB gain map
+    if (pi.has_rgb) {
+        const float* uw = pi.display_params.user.filter_weights;
+        bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
+        if (!is_neutral || pi.display_params.user.filter_strength != 1.0f) {
+            pi.mono = pi.filter_neutral;
+            if (!is_neutral) {
+                raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
+                                                uw,
+                                                pi.display_params.user.filter_strength);
+            }
         }
     }
-    write_jpeg_with_masks(mono, dp, masks, out_path, src_path,
-                          opts.jpeg_quality, orientation);
+
+    if (jpeg) {
+        write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path,
+                              src_path, jpeg_quality, pi.orientation());
+    } else {
+        if (!pi.display_params.user.crop.is_full())
+            pi.mono = raw_mono::crop_image(pi.mono, pi.display_params.user.crop);
+        raw_mono::RawImage img;
+        img.make = pi.metadata.make;
+        img.model = pi.metadata.model;
+        img.timestamp = pi.metadata.timestamp;
+        img.orientation = pi.metadata.orientation;
+        float be = pi.baseline_exposure + pi.display_params.user.ev;
+        raw_mono::write_dng(out_path, pi.mono, img, clip, output_bits, be);
+        raw_mono::copy_exif(src_path, out_path);
+    }
+}
+
+// Helper: rebuild MaskList from a sidecar snapshot.
+static raw_mono::MaskList masks_from_snapshot(
+    const raw_mono::EditSnapshot& snap)
+{
+    raw_mono::MaskList masks;
+    for (auto& ms : snap.masks) {
+        raw_mono::Mask m;
+        m.name = ms.name;
+        m.enabled = ms.enabled;
+        m.inverted = ms.inverted;
+        m.combine = ms.combine;
+        m.shapes = ms.shapes;
+        m.adjustments = ms.adjustments;
+        m.blur = ms.blur;
+        m.feathering = ms.feathering;
+        m.alpha_dirty = true;
+        masks.masks.push_back(std::move(m));
+    }
+    return masks;
+}
+
+// Apply sidecar edits to display_params, respecting CLI overrides.
+static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
+                                     const raw_mono::EditSnapshot& snap,
+                                     const Options& opts)
+{
+    if (!opts.has_manual_exposure)
+        dp.user.ev = snap.params.ev;
+    if (!opts.has_manual_contrast)
+        dp.user.contrast = snap.params.contrast;
+    if (!opts.has_manual_clarity) {
+        dp.user.clarity = snap.params.clarity;
+        dp.user.clarity_enabled = snap.params.clarity_enabled;
+        dp.user.clarity_radius = snap.params.clarity_radius;
+    }
+    dp.user.base_curve = snap.params.base_curve;
+    dp.user.parametric = snap.params.parametric;
+    dp.user.crop = snap.params.crop;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -617,34 +657,18 @@ int run_headless_export(Options opts)
         out_path = make_output_path(opts.input_path, opts.suffix, ext);
     }
 
-    // ── Write output ──
+    // ── Apply sidecar edits and write output ──
+    raw_mono::MaskList masks;
+    if (!pi.history.entries.empty() && pi.history.current >= 0) {
+        auto& snap = pi.history.entries[pi.history.current].snapshot;
+        apply_sidecar_to_display(pi.display_params, snap, pi.opts);
+        masks = masks_from_snapshot(snap);
+    }
+
     try {
-        if (opts.output_jpeg) {
-            // Build SidecarData from the history already loaded in load_and_process
-            SidecarData sidecar;
-            if (!pi.history.entries.empty()) {
-                sidecar.loaded = true;
-                sidecar.history = pi.history;
-            }
-            write_jpeg_from_sidecar(pi.mono, pi.opts, out_path.c_str(),
-                                    opts.input_path, pi.orientation(),
-                                    &sidecar);
-        } else {
-            // Apply crop from sidecar if loaded
-            if (pi.history.current >= 0 && !pi.history.entries.empty()) {
-                auto& snap = pi.history.entries[pi.history.current].snapshot;
-                if (!snap.params.crop.is_full())
-                    pi.mono = raw_mono::crop_image(pi.mono, snap.params.crop);
-            }
-            raw_mono::RawImage img;
-            img.make = pi.metadata.make;
-            img.model = pi.metadata.model;
-            img.timestamp = pi.metadata.timestamp;
-            img.orientation = pi.metadata.orientation;
-            raw_mono::write_dng(out_path.c_str(), pi.mono, img,
-                                opts.clip, opts.output_bits, pi.baseline_exposure);
-            raw_mono::copy_exif(opts.input_path, out_path.c_str());
-        }
+        export_image(pi, masks, out_path.c_str(), opts.input_path,
+                     opts.output_jpeg, opts.jpeg_quality,
+                     opts.clip, opts.output_bits);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Error writing output: %s\n", e.what());
         return 1;

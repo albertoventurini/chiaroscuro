@@ -1,5 +1,18 @@
 # Development Log
 
+## 2026-03-15 — Extract shared `export_image()`, fix UI export resolution bug
+
+Three export sites (UI export, exit export, headless export) duplicated
+gain-map re-application + write logic. The UI export path used `filtered_scene`
+(the display-pipeline working copy) instead of recomputing at full resolution
+from `filter_neutral` + RGB gain map.
+
+Extracted `export_image()` in `pipeline_runner.cpp` that all three paths now
+call. Also extracted `masks_from_snapshot()` and `apply_sidecar_to_display()`
+helpers to eliminate duplication. Removed dead `write_jpeg_from_sidecar()`.
+Integration test in `test/test_export.cpp` covers JPEG, DNG, and filter
+re-application.
+
 ## 2026-03-15 — Wire Open/Export toolbar buttons to SDL3 file dialogs
 
 New module `src/file_dialogs.h/.cpp` wraps SDL3 async file dialogs using two

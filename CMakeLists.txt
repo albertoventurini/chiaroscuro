@@ -732,3 +732,69 @@ if(SDL3_FOUND)
     add_test(NAME file_dialogs COMMAND test_file_dialogs)
 endif()
 
+add_executable(test_export
+    test/test_export.cpp
+    src/pipeline_runner.cpp
+    src/cli_parser.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/dng_writer.cpp
+    src/metadata.cpp
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
+    src/bilateral_blur.cpp
+    src/capture_sharpen.cpp
+    src/auto_radius.cpp
+    src/jpeg_pipeline.cpp
+    src/auto_exposure.cpp
+    src/noise_profile.cpp
+    src/wavelet_utils.cpp
+    src/native_demosaic.cpp
+    src/demosaic_common.cpp
+    src/libraw_desat.cpp
+    src/libraw_hybrid_wavelet.cpp
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/edit_history.cpp
+    src/sidecar.cpp
+    src/mask.cpp
+    src/mask_composite.cpp
+    src/display_processing.cpp
+)
+
+target_include_directories(test_export PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_export PRIVATE
+    PkgConfig::LIBRAW
+    PkgConfig::LIBTIFF
+    PkgConfig::EXIV2
+    PkgConfig::LIBJPEG
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_export PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_export PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME export COMMAND test_export)
+set_tests_properties(export PROPERTIES LABELS "slow")
+

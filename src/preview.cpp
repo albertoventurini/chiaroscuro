@@ -1,8 +1,6 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/filters.h"
-#include "raw_mono/dng_writer.h"
-#include "raw_mono/metadata.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pipeline_runner.h"
@@ -1442,11 +1440,10 @@ int show_ui(Options& opts, const char* initial_path)
         if (!pending_export.empty() && image) {
             SDL_SetCursor(wait_cursor);
             SDL_PumpEvents();
-            write_jpeg_with_masks(filtered_scene, image->display_params,
-                                  state->masks, pending_export.c_str(),
-                                  state->sidecar_input_path.c_str(),
-                                  image->opts.jpeg_quality,
-                                  image->orientation());
+            export_image(*image, state->masks, pending_export.c_str(),
+                         state->sidecar_input_path.c_str(),
+                         true, image->opts.jpeg_quality,
+                         image->opts.clip, image->opts.output_bits);
             pending_export.clear();
             SDL_SetCursor(SDL_GetDefaultCursor());
             needs_render = true;
@@ -2374,7 +2371,6 @@ int show_ui(Options& opts, const char* initial_path)
     // ── Export on exit (only if image was loaded) ──
     if (image && initial_path) {
         auto& pi = *image;
-        float ev_offset = pi.display_params.user.ev;
 
         std::string out_path;
         if (opts.output_path) {
@@ -2384,38 +2380,10 @@ int show_ui(Options& opts, const char* initial_path)
             out_path = make_output_path(initial_path, opts.suffix, ext);
         }
 
-        // Re-apply filter at full resolution
-        if (pi.has_rgb) {
-            const float* uw = pi.display_params.user.filter_weights;
-            bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-            if (!is_neutral || pi.display_params.user.filter_strength != 1.0f) {
-                pi.mono = pi.filter_neutral;
-                if (!is_neutral) {
-                    apply_direct_gain_map(pi.mono, pi.rgb,
-                                          uw,
-                                          pi.display_params.user.filter_strength);
-                }
-            }
-        }
-
         try {
-            if (opts.output_jpeg) {
-                write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path.c_str(),
-                                      initial_path, opts.jpeg_quality,
-                                      pi.orientation());
-            } else {
-                if (!pi.display_params.user.crop.is_full())
-                    pi.mono = crop_image(pi.mono, pi.display_params.user.crop);
-                raw_mono::RawImage img;
-                img.make = pi.metadata.make;
-                img.model = pi.metadata.model;
-                img.timestamp = pi.metadata.timestamp;
-                img.orientation = pi.metadata.orientation;
-                write_dng(out_path.c_str(), pi.mono, img,
-                          opts.clip, opts.output_bits,
-                          pi.baseline_exposure + ev_offset);
-                copy_exif(initial_path, out_path.c_str());
-            }
+            export_image(pi, masks, out_path.c_str(), initial_path,
+                         opts.output_jpeg, opts.jpeg_quality,
+                         opts.clip, opts.output_bits);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error writing output: %s\n", e.what());
             return 1;
