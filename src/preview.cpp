@@ -1978,6 +1978,13 @@ int show_ui(Options& opts, const char* initial_path)
                 break;
             }
 
+            case SDL_EVENT_DROP_FILE:
+                if (!file_dialog_pending()) {
+                    pending_open = ev.drop.data;
+                    needs_render = true;
+                }
+                break;
+
             default: {
                 bool is_open = false, is_export = false;
                 char* path = consume_file_dialog_event(ev, is_open, is_export);
