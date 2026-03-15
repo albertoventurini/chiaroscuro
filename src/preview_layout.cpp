@@ -57,17 +57,13 @@ ViewportRect draw_layout(SharedState& s, int scene_w, int scene_h)
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open file");
     ImGui::SameLine();
 
-    // Export button — disabled when no image
-    if (!s.has_image) ImGui::BeginDisabled();
-    if (ImGui::Button(ICON_FA_FILE_EXPORT "##export")) {
-        s.export_requested = true;
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Export JPEG");
-    if (!s.has_image) ImGui::EndDisabled();
-    ImGui::SameLine();
-
     if (s.has_image) {
+        // Export button
+        if (ImGui::Button(ICON_FA_FILE_EXPORT "##export")) {
+            s.export_requested = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Export JPEG");
+        ImGui::SameLine();
         ImGui::TextDisabled("|");
         ImGui::SameLine();
 
