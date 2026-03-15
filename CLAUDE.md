@@ -2,24 +2,34 @@
 
 ## Mission
 
-raw-mono exists to build a specialised monochrome development workflow that
-extracts every last bit of information from Bayer sensor data in order to produce
-superior monochrome images. The core insight: conventional tools demosaic for
-colour fidelity, interpolate 2/3 of each pixel, then throw away the result when
-desaturating — discarding real sensor data and spectral overlap in the process.
-By treating every Bayer pixel as a direct luminance sample and fusing them
-intelligently, we can surpass what any general-purpose RAW developer (darktable,
-RawTherapee, Lightroom) achieves for monochrome.
+raw-mono is a dedicated black-and-white photo editor built from the ground up for
+monochrome photography. It combines a high-quality RAW processing pipeline with
+a purpose-built UI/UX designed for full artistic expression through the B&W
+medium.
 
-**This is non-negotiable.** Every design decision, every feature priority, every
-algorithm choice must be evaluated against: *does this use more of the sensor's
-information, or produce a better monochrome image?* Upstream quality (stages 1–7:
-RAW → MonoImage) always takes priority over downstream convenience (JPEG pipeline,
-presets, batch processing), because upstream is where the information advantage
-lives.
+**Two pillars:**
 
-**Important.** In this project we prefer solid solutions based on fundamentals
-rather than band-aids.
+1. **Superior image quality.** The pipeline is built on a strong RGB foundation:
+   best-in-class demosaicing and denoising (algorithmic and ML-based) produce a
+   clean, full-resolution linear RGB image from Bayer sensor data. This RGB
+   intermediate feeds a monochrome-optimised channel mixer, virtual colour
+   filters, and tonal controls — giving the photographer precise control over
+   how colour information maps to grey tones, without the compromises of
+   general-purpose tools that treat B&W as an afterthought.
+
+2. **Superior editing experience.** General-purpose RAW editors (darktable,
+   Lightroom, RawTherapee) bury B&W conversion in a desaturation checkbox.
+   raw-mono puts monochrome front and centre: every control, every preset,
+   every visual feedback element is designed for a photographer thinking in
+   tones, contrast, and luminance — not colour.
+
+**Guiding principles:**
+- Image quality decisions are evaluated against: *does this produce a better
+  monochrome image?* Upstream quality (RAW → RGB → mono) takes priority over
+  downstream convenience.
+- UI/UX decisions are evaluated against: *does this help the photographer
+  express their artistic intent in B&W?*
+- Prefer solid solutions based on fundamentals rather than band-aids.
 
 ## Plan File
 - **Always read `PLAN.md` before starting any implementation task.** It contains the full pipeline design, algorithms, API details, and references.
@@ -33,7 +43,7 @@ rather than band-aids.
 
 ## Architecture Principle: Independent Tasks
 - All implementation tasks in the roadmap (PLAN.md §8) are independent unless an explicit dependency is noted.
-- Two tracks exist: "upstream" (stages 1–7, RAW → MonoImage) and "JPEG pipeline" (scene-referred and display-referred processing → JPEG). They can be mixed and matched freely.
+- Two tracks exist: "upstream" (stages 1–7, RAW → linear RGB → mono) and "display pipeline" (tone mapping, creative controls, output). They can be mixed and matched freely.
 - Never assume a task must wait for another. If a module needs a utility (e.g. clarity needs Gaussian blur), that dependency is noted in the task — but no other ordering is imposed.
 
 ## Documentation (`doc/`)
@@ -58,7 +68,9 @@ rather than band-aids.
 - Free functions preferred over classes where state isn't needed (e.g. `load_raw()`).
 - Key data types:
   - `RawImage` — output of stage 1 (RAW import), holds raw Bayer data + camera metadata.
-  - `ProcessingBuffer` — working copy used by pipeline stages 3–7. Holds float pixel data, dimensions, CFA pattern, and white level.
+  - `ProcessingBuffer` — working copy used by pipeline stages 3–5 (Bayer domain). Holds float pixel data, dimensions, CFA pattern, and white level.
+  - `DemosaicRgbImage` — demosaiced linear RGB at full resolution. Primary intermediate produced by all demosaic modes (native, AMaZE, AHD, CNN, LibRaw). Feeds the channel mixer and colour filter.
+  - `MonoImage` — single-channel monochrome image produced by channel mixing the RGB intermediate.
   - `UserParams` — user-editable processing parameters (filter, exposure, tone, etc.). Serialised to sidecar files for edit persistence.
   - `DisplayParams` — full display pipeline state (includes `UserParams` plus non-serialised display options).
 - Preview window (`src/preview*.cpp`, `src/display_processing.cpp`): SDL3 + ImGui real-time preview with GPU-accelerated rendering, parameter controls, mask editing, and edit history.

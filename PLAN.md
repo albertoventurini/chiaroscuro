@@ -1,81 +1,81 @@
 # Raw Monochrome — Project Plan
 
-A specialised monochrome RAW processor that converts Bayer sensor data directly to
-a luminance-optimised monochrome Linear DNG, bypassing colour demosaicing entirely.
+A dedicated black-and-white photo editor with a high-quality RAW processing
+pipeline and a purpose-built UI/UX for full artistic expression through the
+monochrome medium.
 
 ## 1. Problem Statement
 
-When photographers convert colour RAW files to black-and-white using conventional
-tools (darktable, Lightroom, RawTherapee), the pipeline is:
+General-purpose RAW editors treat black-and-white as an afterthought: a
+desaturation checkbox buried in a colour-oriented workflow. The photographer
+loses on two fronts:
 
-```
-Bayer mosaic → colour demosaic → RGB image → desaturate to grayscale
-```
+1. **Image quality.** The conventional pipeline — demosaic for colour, then
+   desaturate — is not optimised for monochrome. Demosaicing tuned for colour
+   fidelity does not necessarily produce optimal luminance detail. A pipeline
+   aware that the final output is monochrome can make better choices at every
+   stage: joint demosaic+denoise, noise-optimal channel weighting, and
+   monochrome-aware sharpening.
 
-This is suboptimal for monochrome because:
+2. **Editing experience.** B&W photography is its own art form with a rich
+   tradition (zone system, colour filters, film stocks, dodging & burning).
+   Existing tools force the photographer to think in colour first and convert
+   later, rather than providing controls designed from the ground up for tonal
+   expression.
 
-1. **Demosaicing is optimised for colour fidelity, not luminance fidelity.**
-   Standard algorithms (AMaZE, RCD, etc.) minimise *colour* artifacts (false colour,
-   zipper patterns). They don't optimise for *luminance* detail.
-
-2. **Interpolation dilutes real data.** Each Bayer pixel measured one channel; the
-   other two are interpolated guesses. Desaturating afterwards averages real sensor
-   data with interpolated data — reducing effective resolution.
-
-3. **Spectral overlap is discarded.** The R, G, B colour filters have significantly
-   overlapping spectral responses. Colour processors *subtract* this overlap to get
-   clean colour separation. But that overlap is pure luminance information — a
-   monochrome processor can *keep* it, yielding better shadow detail and dynamic
-   range.
-
-**Our approach:** treat every Bayer pixel as a direct luminance sample (after
-per-channel gain normalisation), producing a single-channel monochrome image at
-full sensor resolution with no colour interpolation artifacts.
+**Our approach:** build a complete black-and-white editor on a strong RGB
+foundation. High-quality demosaicing and denoising (algorithmic and ML-based)
+produce a clean linear RGB intermediate. A monochrome-optimised channel mixer,
+virtual colour filters, and tonal controls then give the photographer precise
+artistic control over how scene colours map to grey tones — all within a UI
+designed exclusively for B&W work.
 
 
 ## 2. Architecture Overview
 
-The tool is a focused **monochrome pre-processor**. It does the minimum processing
-that must happen before channel mixing (the destructive step), then outputs a
-Linear DNG that can be developed further in darktable or any DNG-compatible tool.
+A complete black-and-white RAW editor with two main stages: an upstream pipeline
+that produces a high-quality linear RGB intermediate from Bayer sensor data, and
+a display/output pipeline that gives the photographer full artistic control over
+the monochrome conversion.
 
 ```
   Camera RAW (.CR3, .NEF, .ARW, .RAF, .DNG, ...)
                 │
                 ▼
   ┌─────────────────────────────────────┐
-  │  raw-mono (this tool)               │
+  │  Upstream (RAW → linear RGB)        │
   │                                     │
   │  1. RAW import        (LibRaw)      │
   │  2. Defect correction               │
   │  3. Black level subtraction         │
   │  4. Linearisation                   │
   │  5. Channel normalisation           │
-  │  6. Virtual colour filter           │
-  │  7. Bayer → Mono conversion         │
+  │  6. Demosaic + denoise              │
+  │     (native / AMaZE / AHD / CNN)    │
+  │  7. Capture sharpening              │
   │                                     │
-  │  Output: Linear Monochrome DNG      │
+  │  Result: linear RGB at full res     │
   └─────────────────────────────────────┘
                 │
                 ▼
   ┌─────────────────────────────────────┐
-  │  darktable / RawTherapee / etc.     │
+  │  Monochrome conversion & editing    │
   │                                     │
-  │  Recognises monochrome DNG →        │
-  │  disables demosaic, WB modules      │
+  │  • Channel mixer / colour filter    │
+  │  • Exposure & tone curve            │
+  │  • Clarity / structure              │
+  │  • Local adjustments (masks)        │
+  │  • Film presets                     │
   │                                     │
-  │  User applies:                      │
-  │  • Exposure adjustment              │
-  │  • Tone mapping (filmic/sigmoid)    │
-  │  • Local contrast / clarity         │
-  │  • Noise reduction                  │
-  │  • Sharpening                       │
-  │  • Film grain (optional)            │
-  │  • Export                           │
+  │  Output: DNG / JPEG / TIFF          │
   └─────────────────────────────────────┘
                 │
                 ▼
-          Final TIFF / JPEG
+  ┌─────────────────────────────────────┐
+  │  Interactive preview (SDL3 + ImGui) │
+  │  GPU-accelerated, real-time         │
+  │  Purpose-built B&W editing UI       │
+  └─────────────────────────────────────┘
 ```
 
 
@@ -408,7 +408,8 @@ raw_monochrome/
     ├── TASK_PNP_ADMM_BM3D.md      # Task: PnP-ADMM joint denoise+deblur with BM3D
     ├── TASK_IDD_BM3D.md           # Task: IDD-BM3D joint denoise+deblur (BM3D frames)
     ├── TASK_NATIVE_MONO_DEMOSAIC.md # Task: Native monochrome demosaicing (RCD/AMaZE-inspired)
-    └── TASK_CLEANROOM_AMAZE.md    # Task: Clean-room AMaZE demosaicing
+    ├── TASK_CLEANROOM_AMAZE.md    # Task: Clean-room AMaZE demosaicing
+    └── TASK_DENOISE_SHARPEN_UI.md # Task: Denoise & capture sharpen UI controls
 ```
 
 
@@ -582,6 +583,10 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   Iterative hard-threshold shrinkage erodes fine texture that the Fourier
   update cannot restore. RL deconvolution remains the better approach.
   See DEVLOG 2026-02-14 and `doc/TASK_IDD_BM3D.md`.
+- [ ] **Denoise & capture sharpen UI controls** — interactive preview sliders
+  for wavelet denoise (strength 0–2) and RL capture sharpen (sigma, iterations,
+  noise mask). Upstream linear operations, global-only (not per-mask). Deferred
+  recomputation on slider release. See `doc/TASK_DENOISE_SHARPEN_UI.md`.
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - ~~Sensor-specific adaptive fusion tuning~~ — **removed.** Adaptive fusion
