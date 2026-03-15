@@ -32,6 +32,6 @@ int main(int argc, char* argv[])
         return run_headless_export(opts);
     }
 
-    // GUI mode — file always provided from CLI for now
+    // GUI mode — opens empty state if no file given
     return raw_mono::show_ui(opts, opts.input_path);
 }

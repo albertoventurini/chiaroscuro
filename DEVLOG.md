@@ -1,5 +1,20 @@
 # Development Log
 
+## 2026-03-15 — Empty-state UI: launch with no file
+
+Restructured `show_ui()` to own the full SDL/ImGui main loop (previously
+delegated to `show_preview_interactive()`). The window now opens with an empty
+state when no file is given. Key changes:
+- `SharedState` gains `has_image` flag; `draw_layout()` takes `int scene_w, scene_h`
+  instead of `const MonoImage&`.
+- All image-dependent UI (toolbar zoom/crop/mask buttons, left history panel,
+  right controls panel) is guarded by `has_image`.
+- Empty state shows a centered panel with app name, subtitle, disabled Open File
+  button, and drag-and-drop hint.
+- GPU init split: `init_gpu_device()` runs unconditionally, `init_gpu_textures()`
+  only when an image is loaded.
+- `show_preview_interactive()` still exists but is no longer called from `show_ui()`.
+
 ## 2026-03-14 — Unified all fusion modes to return DemosaicResult
 
 Refactored all 10 fusion functions to return `DemosaicResult{mono, rgb}`.

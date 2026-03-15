@@ -138,6 +138,7 @@ struct ViewportRect {
 // Shared state for controls.
 struct SharedState {
     DisplayParams& dp;
+    bool has_image = false;  // true when an image is loaded
     bool dirty = true;
     bool curve_lut_dirty = true;
     bool hist_dirty = true;
