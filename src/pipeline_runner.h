@@ -4,6 +4,7 @@
 #include "edit_history.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/demosaic_common.h"
+#include "raw_mono/raw_image.h"
 
 #include <string>
 
@@ -17,9 +18,11 @@ struct ProcessedImage {
     raw_mono::EditHistory history;
     Options opts;                  // copy with stable pointers
     std::string preset_name_storage;
-    int orientation = 1;
+    raw_mono::RawImageMetadata metadata;
     float baseline_exposure = 0.0f;
     bool has_rgb = false;
+
+    int orientation() const { return metadata.orientation; }
 };
 
 // Run the full RAW-to-mono pipeline, returning all intermediates.

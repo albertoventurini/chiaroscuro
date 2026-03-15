@@ -3,7 +3,6 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
-#include "raw_mono/raw_import.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pipeline_runner.h"
@@ -1211,7 +1210,7 @@ int show_ui(Options& opts, const char* initial_path)
     MaskList masks;
     float ev_offset = show_preview_interactive(
         pi.mono, pi.display_params, "raw-mono",
-        pi.orientation,
+        pi.orientation(),
         initial_path, init_hist, &pi.opts, &masks,
         pi.has_rgb ? &pi.rgb : nullptr,
         pi.has_rgb ? &pi.filter_neutral : nullptr);
@@ -1243,12 +1242,15 @@ int show_ui(Options& opts, const char* initial_path)
         if (opts.output_jpeg) {
             write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path.c_str(),
                                   initial_path, opts.jpeg_quality,
-                                  pi.orientation);
+                                  pi.orientation());
         } else {
             if (!pi.display_params.user.crop.is_full())
                 pi.mono = crop_image(pi.mono, pi.display_params.user.crop);
-            // Re-load RawImage for DNG metadata (TODO: store in ProcessedImage)
-            raw_mono::RawImage img = raw_mono::load_raw(initial_path);
+            raw_mono::RawImage img;
+            img.make = pi.metadata.make;
+            img.model = pi.metadata.model;
+            img.timestamp = pi.metadata.timestamp;
+            img.orientation = pi.metadata.orientation;
             write_dng(out_path.c_str(), pi.mono, img,
                       opts.clip, opts.output_bits,
                       pi.baseline_exposure + ev_offset);

@@ -187,7 +187,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     // ── Load RAW ──
     raw_mono::RawImage img = raw_mono::load_raw(path);
 
-    out.orientation = img.orientation;
+    out.metadata = raw_mono::RawImageMetadata::from(img);
 
     if (!opts.quiet) {
         std::printf("Input:  %s (%s %s, %dx%d)\n",
@@ -627,7 +627,7 @@ int run_headless_export(Options opts)
                 sidecar.history = pi.history;
             }
             write_jpeg_from_sidecar(pi.mono, pi.opts, out_path.c_str(),
-                                    opts.input_path, pi.orientation,
+                                    opts.input_path, pi.orientation(),
                                     &sidecar);
         } else {
             // Apply crop from sidecar if loaded
@@ -636,8 +636,11 @@ int run_headless_export(Options opts)
                 if (!snap.params.crop.is_full())
                     pi.mono = raw_mono::crop_image(pi.mono, snap.params.crop);
             }
-            // Re-load RawImage for DNG metadata (TODO: store in ProcessedImage)
-            raw_mono::RawImage img = raw_mono::load_raw(opts.input_path);
+            raw_mono::RawImage img;
+            img.make = pi.metadata.make;
+            img.model = pi.metadata.model;
+            img.timestamp = pi.metadata.timestamp;
+            img.orientation = pi.metadata.orientation;
             raw_mono::write_dng(out_path.c_str(), pi.mono, img,
                                 opts.clip, opts.output_bits, pi.baseline_exposure);
             raw_mono::copy_exif(opts.input_path, out_path.c_str());

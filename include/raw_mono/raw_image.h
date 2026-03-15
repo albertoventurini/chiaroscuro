@@ -57,6 +57,20 @@ struct RawImage {
     int cfa_color(int row, int col) const;
 };
 
+// Lightweight metadata subset of RawImage for output stages that don't
+// need pixel data (e.g. DNG writing, EXIF copy).
+struct RawImageMetadata {
+    std::string make;
+    std::string model;
+    time_t timestamp    = 0;
+    int    orientation  = 1;
+
+    // Populate from a full RawImage.
+    static RawImageMetadata from(const RawImage& img) {
+        return {img.make, img.model, img.timestamp, img.orientation};
+    }
+};
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_RAW_IMAGE_H
