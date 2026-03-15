@@ -31,6 +31,10 @@ float show_preview_interactive(const MonoImage& scene,
                                const DemosaicRgbImage* rgb_ref = nullptr,
                                const MonoImage* neutral_mono = nullptr);
 
+// Top-level UI entry point: create window, load file, run interactive loop.
+// initial_path may be nullptr (no image loaded yet — future open-file UI).
+int show_ui(Options& opts, const char* initial_path);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_PREVIEW_H

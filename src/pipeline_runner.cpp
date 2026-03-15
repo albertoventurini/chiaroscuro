@@ -24,14 +24,13 @@
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/auto_exposure.h"
-#include "raw_mono/preview.h"
 #include "display_processing.h"
 #include "edit_history.h"
 #include "mask_composite.h"
 
 // Build auto output path: replace extension with suffix + ext
-static std::string make_output_path(const char* input, const char* suffix,
-                                    const char* ext = ".dng")
+std::string make_output_path(const char* input, const char* suffix,
+                             const char* ext)
 {
     std::string out(input);
     auto dot = out.rfind('.');
@@ -86,16 +85,15 @@ static raw_mono::MonoImage rotate_to_orientation(raw_mono::MonoImage&& src,
 }
 
 // JPEG pipeline: display processing → JPEG
-// If sidecar is loaded, apply the current snapshot's UserParams + masks.
 // Apply display chain (with optional masks), rotate to display orientation,
 // and write JPEG. dp/masks are the final processing state. mono is consumed.
-static void write_jpeg_with_masks(raw_mono::MonoImage& mono,
-                                  raw_mono::DisplayParams& dp,
-                                  raw_mono::MaskList& masks,
-                                  const char* out_path,
-                                  const char* src_path,
-                                  int jpeg_quality,
-                                  int orientation)
+void write_jpeg_with_masks(raw_mono::MonoImage& mono,
+                           raw_mono::DisplayParams& dp,
+                           raw_mono::MaskList& masks,
+                           const char* out_path,
+                           const char* src_path,
+                           int jpeg_quality,
+                           int orientation)
 {
     if (masks.has_active_masks()) {
         raw_mono::MonoImage output;
@@ -159,44 +157,41 @@ static void write_jpeg_from_sidecar(raw_mono::MonoImage& mono,
                           opts.jpeg_quality, orientation);
 }
 
-int run_pipeline(Options opts)
+// ─────────────────────────────────────────────────────────────────────────────
+// load_and_process(): full RAW-to-mono pipeline, returns all intermediates.
+// ─────────────────────────────────────────────────────────────────────────────
+
+ProcessedImage load_and_process(const char* path, const Options& base_opts)
 {
+    ProcessedImage out;
+    out.opts = base_opts;
+    Options& opts = out.opts;
+
+    // Stabilise input_path pointer into the Options copy
+    // (base_opts.input_path may point into argv, which is fine for the
+    //  caller's lifetime, but we need opts.input_path to stay valid inside
+    //  ProcessedImage.  The simplest approach: just keep the original pointer,
+    //  since it comes from argv and outlives everything.  But also accept
+    //  the explicit `path` arg as authoritative.)
+    opts.input_path = path;
+
     // ── Load sidecar ──
     SidecarData sidecar;
-    if (!opts.no_sidecar && opts.input_path)
-        sidecar = load_sidecar(opts.input_path, opts);
-    // Re-point preset_name to the stable storage (load_sidecar's local
-    // was destroyed by return-by-value, so the pointer set inside would dangle).
-    if (!sidecar.preset_name_storage.empty())
-        opts.preset_name = sidecar.preset_name_storage.c_str();
+    if (!opts.no_sidecar)
+        sidecar = load_sidecar(path, opts);
+    if (!sidecar.preset_name_storage.empty()) {
+        out.preset_name_storage = sidecar.preset_name_storage;
+        opts.preset_name = out.preset_name_storage.c_str();
+    }
 
     // ── Load RAW ──
-    raw_mono::RawImage img;
-    try {
-        img = raw_mono::load_raw(opts.input_path);
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "Error: %s\n", e.what());
-        return 1;
-    }
+    raw_mono::RawImage img = raw_mono::load_raw(path);
 
-    // --info: print metadata and exit
-    if (opts.info_only) {
-        print_info(img);
-        return 0;
-    }
-
-    // ── Determine output path ──
-    std::string out_path;
-    if (opts.output_path) {
-        out_path = opts.output_path;
-    } else {
-        const char* ext = opts.output_jpeg ? ".jpg" : ".dng";
-        out_path = make_output_path(opts.input_path, opts.suffix, ext);
-    }
+    out.orientation = img.orientation;
 
     if (!opts.quiet) {
         std::printf("Input:  %s (%s %s, %dx%d)\n",
-                    opts.input_path, img.make.c_str(), img.model.c_str(),
+                    path, img.make.c_str(), img.model.c_str(),
                     img.width, img.height);
     }
 
@@ -209,7 +204,6 @@ int run_pipeline(Options opts)
     const bool uses_gain_map = opts.mode_has_rgb();
 
     // ── Pre-fusion stages (3–6): only for non-libraw modes ──
-    // LibRaw handles black sub, WB, demosaic internally.
     raw_mono::ProcessingBuffer buf;
     float raw_white_level = 0.0f;
     const float* wb = nullptr;
@@ -220,12 +214,12 @@ int run_pipeline(Options opts)
 
     if (opts.fusion != Options::FusionMode::libraw) {
 
-    // Stage 4: Linearisation (before black subtraction — see PLAN.md)
+    // Stage 4: Linearisation
     raw_mono::linearise(img);
 
     // Stage 3: Black level subtraction
     buf = raw_mono::subtract_black(img);
-    raw_white_level = buf.white_level;  // before WB/filter gains
+    raw_white_level = buf.white_level;
 
     if (opts.verbose) {
         std::printf("  Black sub:  levels R=%.0f G=%.0f B=%.0f G2=%.0f,"
@@ -264,8 +258,6 @@ int run_pipeline(Options opts)
     }
 
     // Stage 5.5: Per-channel noise equalisation
-    // Applied after WB normalisation, before colour filter.
-    // Uses WB gains only (not filter weights).
     if (opts.noise_profile && opts.noise_eq > 0.0f && wb_applied) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
@@ -276,7 +268,6 @@ int run_pipeline(Options opts)
             neq.raw_white_level = raw_white_level;
             neq.strength = opts.noise_eq;
 
-            // WB gains only (not filter weights)
             float divisor = 1.0f;
             switch (opts.norm_method) {
             case raw_mono::NormMethod::min_gain:
@@ -295,7 +286,6 @@ int run_pipeline(Options opts)
             raw_mono::equalise_channel_noise(buf, neq);
 
             if (opts.verbose) {
-                // Show attenuation factors for user info
                 auto cfa_to_rgb = [](int cfa) { return (cfa == 3) ? 1 : cfa; };
                 float sigma[4];
                 for (int c = 0; c < 4; ++c) {
@@ -325,9 +315,6 @@ int run_pipeline(Options opts)
     }
 
     // Apply colour filter in the Bayer domain.
-    // Modes that produce demosaiced RGB skip this: they keep buf unfiltered
-    // and apply the filter effect post-fusion as a guided gain map on the
-    // mono image. This avoids CFA-frequency spatial modulation artefacts.
     if (!uses_gain_map)
         raw_mono::apply_colour_filter(buf, filter_weights);
 
@@ -355,9 +342,6 @@ int run_pipeline(Options opts)
             noise_aware.raw_white_level = raw_white_level;
             noise_aware.sigma_factor = opts.noise_sigma;
 
-            // Compute effective gains: wb_gain[ch] * filter_weight[ch]
-            // For hybrid modes, buf is neutral (no filter), so eff_gain
-            // reflects WB only — the gain map is applied post-fusion.
             float wb_gain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             if (wb && wb_applied) {
                 float divisor = 1.0f;
@@ -402,7 +386,7 @@ int run_pipeline(Options opts)
         std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
     }
 
-    // Auto-radius estimation (needs CFA structure, must run before fusion)
+    // Auto-radius estimation
     if (opts.sharpen && opts.sharpen_sigma <= 0.0f) {
         auto_sigma = raw_mono::estimate_psf_sigma(buf);
         if (opts.verbose)
@@ -415,13 +399,8 @@ int run_pipeline(Options opts)
     raw_mono::DemosaicResult result;
 
     if (opts.fusion == Options::FusionMode::libraw) {
-        try {
-            result = raw_mono::libraw_demosaic(opts.input_path);
-            raw_mono::chroma_denoise_rgb(result.rgb);
-        } catch (const std::exception& e) {
-            std::fprintf(stderr, "Error: %s\n", e.what());
-            return 1;
-        }
+        result = raw_mono::libraw_demosaic(path);
+        raw_mono::chroma_denoise_rgb(result.rgb);
         if (opts.verbose) {
             std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
         }
@@ -429,13 +408,8 @@ int run_pipeline(Options opts)
         auto hwp = opts.hybrid_wavelet_params;
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
-        try {
-            result = raw_mono::libraw_hybrid_wavelet(opts.input_path, buf, hwp);
-            raw_mono::chroma_denoise_rgb(result.rgb);
-        } catch (const std::exception& e) {
-            std::fprintf(stderr, "Error: %s\n", e.what());
-            return 1;
-        }
+        result = raw_mono::libraw_hybrid_wavelet(path, buf, hwp);
+        raw_mono::chroma_denoise_rgb(result.rgb);
         if (opts.verbose) {
             std::printf("  Fusion:     libraw-hybrid-wavelet (strength=%.2f,"
                         " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
@@ -524,14 +498,11 @@ int run_pipeline(Options opts)
     }
 
     // Save neutral mono and apply colour filter gain map.
-    // For all modes with RGB: filter_neutral_mono gets the denoised mono
-    // before gain map application, enabling interactive filter switching.
-    const bool has_rgb = result.has_rgb();
-    raw_mono::MonoImage filter_neutral_mono;
-    if (has_rgb)
-        filter_neutral_mono = mono;
+    out.has_rgb = result.has_rgb();
+    if (out.has_rgb)
+        out.filter_neutral = mono;
 
-    if (has_rgb && !(filter_weights[0] == filter_weights[1]
+    if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
                   && filter_weights[1] == filter_weights[2])) {
         raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
     }
@@ -557,8 +528,6 @@ int run_pipeline(Options opts)
     }
 
     // ── Compute DNG BaselineExposure ──
-    // Auto-component: compensate for WB gain inflation of white_level.
-    // For libraw: wb_applied==false → eff[]={1,1,1,1} → auto_baseline=0.
     float auto_baseline = 0.0f;
     {
         float eff[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -593,77 +562,89 @@ int run_pipeline(Options opts)
             auto_baseline = std::log2f(max_g / avg_g);
     }
 
-    float baseline_exp = auto_baseline + opts.baseline_exposure;
+    out.baseline_exposure = auto_baseline + opts.baseline_exposure;
 
     if (opts.verbose) {
         std::printf("  Baseline:   auto=%.2f + user=%.2f = %.2f EV\n",
-                    auto_baseline, opts.baseline_exposure, baseline_exp);
+                    auto_baseline, opts.baseline_exposure, out.baseline_exposure);
     }
 
-    // ── Output ──
-    if (!opts.no_gui) {
-        auto disp_params = raw_mono::compute_display_params(mono, opts);
-        raw_mono::EditHistory* init_hist = sidecar.loaded ? &sidecar.history : nullptr;
-        raw_mono::MaskList masks;
-        int orientation = img.orientation;
-        float ev_offset = raw_mono::show_preview_interactive(
-            mono, disp_params, "raw-mono preview", orientation,
-            opts.input_path, init_hist, &opts, &masks,
-            has_rgb ? &result.rgb : nullptr,
-            has_rgb ? &filter_neutral_mono : nullptr);
+    // Move results into output struct
+    out.mono = std::move(mono);
+    out.rgb = std::move(result.rgb);
+    out.display_params = raw_mono::compute_display_params(out.mono, opts);
 
-        // Re-apply filter at full resolution using user's channel weights
-        if (has_rgb) {
-            const float* uw = disp_params.user.filter_weights;
-            bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-            if (!is_neutral || disp_params.user.filter_strength != 1.0f) {
-                mono = filter_neutral_mono;
-                if (!is_neutral) {
-                    raw_mono::apply_direct_gain_map(mono, result.rgb,
-                                                    uw,
-                                                    disp_params.user.filter_strength);
-                }
-            }
-        }
+    // Edit history from sidecar
+    if (sidecar.loaded)
+        out.history = std::move(sidecar.history);
 
+    return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// run_headless_export(): headless pipeline — load, process, write output.
+// ─────────────────────────────────────────────────────────────────────────────
+
+int run_headless_export(Options opts)
+{
+    // --info requires special handling (load RAW only for metadata)
+    if (opts.info_only) {
+        raw_mono::RawImage img;
         try {
-            if (opts.output_jpeg) {
-                write_jpeg_with_masks(mono, disp_params, masks, out_path.c_str(),
-                                      opts.input_path, opts.jpeg_quality,
-                                      img.orientation);
-            } else {
-                if (!disp_params.user.crop.is_full())
-                    mono = raw_mono::crop_image(mono, disp_params.user.crop);
-                raw_mono::write_dng(out_path.c_str(), mono, img,
-                                    opts.clip, opts.output_bits,
-                                    baseline_exp + ev_offset);
-                raw_mono::copy_exif(opts.input_path, out_path.c_str());
-            }
+            img = raw_mono::load_raw(opts.input_path);
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "Error writing output: %s\n", e.what());
+            std::fprintf(stderr, "Error: %s\n", e.what());
             return 1;
         }
+        print_info(img);
+        return 0;
+    }
+
+    ProcessedImage pi;
+    try {
+        pi = load_and_process(opts.input_path, opts);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error: %s\n", e.what());
+        return 1;
+    }
+
+    // ── Determine output path ──
+    std::string out_path;
+    if (opts.output_path) {
+        out_path = opts.output_path;
     } else {
-        try {
-            if (opts.output_jpeg) {
-                write_jpeg_from_sidecar(mono, opts, out_path.c_str(),
-                                        opts.input_path, img.orientation,
-                                        &sidecar);
-            } else {
-                // Apply crop from sidecar if loaded
-                if (sidecar.loaded && sidecar.history.current >= 0) {
-                    auto& snap = sidecar.history.entries[sidecar.history.current].snapshot;
-                    if (!snap.params.crop.is_full())
-                        mono = raw_mono::crop_image(mono, snap.params.crop);
-                }
-                raw_mono::write_dng(out_path.c_str(), mono, img,
-                                    opts.clip, opts.output_bits, baseline_exp);
-                raw_mono::copy_exif(opts.input_path, out_path.c_str());
+        const char* ext = opts.output_jpeg ? ".jpg" : ".dng";
+        out_path = make_output_path(opts.input_path, opts.suffix, ext);
+    }
+
+    // ── Write output ──
+    try {
+        if (opts.output_jpeg) {
+            // Build SidecarData from the history already loaded in load_and_process
+            SidecarData sidecar;
+            if (!pi.history.entries.empty()) {
+                sidecar.loaded = true;
+                sidecar.history = pi.history;
             }
-        } catch (const std::exception& e) {
-            std::fprintf(stderr, "Error writing output: %s\n", e.what());
-            return 1;
+            write_jpeg_from_sidecar(pi.mono, pi.opts, out_path.c_str(),
+                                    opts.input_path, pi.orientation,
+                                    &sidecar);
+        } else {
+            // Apply crop from sidecar if loaded
+            if (pi.history.current >= 0 && !pi.history.entries.empty()) {
+                auto& snap = pi.history.entries[pi.history.current].snapshot;
+                if (!snap.params.crop.is_full())
+                    pi.mono = raw_mono::crop_image(pi.mono, snap.params.crop);
+            }
+            // Re-load RawImage for DNG metadata (TODO: store in ProcessedImage)
+            raw_mono::RawImage img = raw_mono::load_raw(opts.input_path);
+            raw_mono::write_dng(out_path.c_str(), pi.mono, img,
+                                opts.clip, opts.output_bits, pi.baseline_exposure);
+            raw_mono::copy_exif(opts.input_path, out_path.c_str());
         }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error writing output: %s\n", e.what());
+        return 1;
     }
 
     if (!opts.quiet) {

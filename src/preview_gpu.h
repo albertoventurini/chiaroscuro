@@ -112,6 +112,18 @@ SDL_GPUShader* create_shader(SDL_GPUDevice* device, SDL_GPUShaderStage stage,
 // Claims the window for the GPU device.  Returns false on failure.
 bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene);
 
+// Phase 1: create device, shaders, pipeline, vertex buffer, samplers, LUT atlas,
+// compute pipelines — everything that is independent of image dimensions.
+bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window);
+
+// Phase 2: create image-dependent textures (full-res + quarter-res + initial alpha).
+// Requires init_gpu_device() to have succeeded first.
+bool init_gpu_textures(PreviewGPU& gpu, int width, int height);
+
+// Release only image-dependent textures (full-res, quarter-res, clarity,
+// structure, alpha, intermediates).  Device/pipeline/samplers survive.
+void release_image_textures(PreviewGPU& gpu);
+
 // Upload pixel data to the full-res or quarter-res texture.
 void upload_texture(PreviewGPU& gpu, const float* data, bool small);
 

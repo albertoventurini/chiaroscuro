@@ -1,5 +1,42 @@
 #pragma once
 
 #include "cli_options.h"
+#include "edit_history.h"
+#include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/demosaic_common.h"
 
-int run_pipeline(Options opts);
+#include <string>
+
+// Result of the full RAW-to-mono pipeline (stages 1-7 + post-fusion).
+// Used by both headless export and interactive preview.
+struct ProcessedImage {
+    raw_mono::MonoImage mono;
+    raw_mono::DemosaicRgbImage rgb;
+    raw_mono::MonoImage filter_neutral;
+    raw_mono::DisplayParams display_params;
+    raw_mono::EditHistory history;
+    Options opts;                  // copy with stable pointers
+    std::string preset_name_storage;
+    int orientation = 1;
+    float baseline_exposure = 0.0f;
+    bool has_rgb = false;
+};
+
+// Run the full RAW-to-mono pipeline, returning all intermediates.
+ProcessedImage load_and_process(const char* path, const Options& base_opts);
+
+// Headless export: load_and_process() + write output file.
+int run_headless_export(Options opts);
+
+// Build auto output path: replace extension with suffix + ext.
+std::string make_output_path(const char* input, const char* suffix,
+                             const char* ext = ".dng");
+
+// JPEG pipeline: display processing + masks + orientation + write.
+void write_jpeg_with_masks(raw_mono::MonoImage& mono,
+                           raw_mono::DisplayParams& dp,
+                           raw_mono::MaskList& masks,
+                           const char* out_path,
+                           const char* src_path,
+                           int jpeg_quality,
+                           int orientation);

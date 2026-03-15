@@ -1,8 +1,12 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/filters.h"
+#include "raw_mono/dng_writer.h"
+#include "raw_mono/metadata.h"
+#include "raw_mono/raw_import.h"
 #include "display_processing.h"
 #include "mask_composite.h"
+#include "pipeline_runner.h"
 #include "pyramid.h"
 #include "sidecar.h"
 
@@ -1186,6 +1190,81 @@ float show_preview_interactive(const MonoImage& scene,
 
 }
 
+int show_ui(Options& opts, const char* initial_path)
+{
+    if (!initial_path) {
+        std::fprintf(stderr, "Error: no input file (open-file UI not yet implemented).\n");
+        return 1;
+    }
+
+    // ── Load and process the image ──
+    ProcessedImage pi;
+    try {
+        pi = load_and_process(initial_path, opts);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error: %s\n", e.what());
+        return 1;
+    }
+
+    // ── Run interactive preview ──
+    EditHistory* init_hist = !pi.history.entries.empty() ? &pi.history : nullptr;
+    MaskList masks;
+    float ev_offset = show_preview_interactive(
+        pi.mono, pi.display_params, "raw-mono",
+        pi.orientation,
+        initial_path, init_hist, &pi.opts, &masks,
+        pi.has_rgb ? &pi.rgb : nullptr,
+        pi.has_rgb ? &pi.filter_neutral : nullptr);
+
+    // ── Export on exit ──
+    std::string out_path;
+    if (opts.output_path) {
+        out_path = opts.output_path;
+    } else {
+        const char* ext = opts.output_jpeg ? ".jpg" : ".dng";
+        out_path = make_output_path(initial_path, opts.suffix, ext);
+    }
+
+    // Re-apply filter at full resolution using user's channel weights
+    if (pi.has_rgb) {
+        const float* uw = pi.display_params.user.filter_weights;
+        bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
+        if (!is_neutral || pi.display_params.user.filter_strength != 1.0f) {
+            pi.mono = pi.filter_neutral;
+            if (!is_neutral) {
+                apply_direct_gain_map(pi.mono, pi.rgb,
+                                      uw,
+                                      pi.display_params.user.filter_strength);
+            }
+        }
+    }
+
+    try {
+        if (opts.output_jpeg) {
+            write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path.c_str(),
+                                  initial_path, opts.jpeg_quality,
+                                  pi.orientation);
+        } else {
+            if (!pi.display_params.user.crop.is_full())
+                pi.mono = crop_image(pi.mono, pi.display_params.user.crop);
+            // Re-load RawImage for DNG metadata (TODO: store in ProcessedImage)
+            raw_mono::RawImage img = raw_mono::load_raw(initial_path);
+            write_dng(out_path.c_str(), pi.mono, img,
+                      opts.clip, opts.output_bits,
+                      pi.baseline_exposure + ev_offset);
+            copy_exif(initial_path, out_path.c_str());
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error writing output: %s\n", e.what());
+        return 1;
+    }
+
+    if (!opts.quiet)
+        std::printf("Output: %s\n", out_path.c_str());
+
+    return 0;
+}
+
 } // namespace raw_mono
 
 #else // !HAS_PREVIEW
@@ -1201,6 +1280,12 @@ float show_preview_interactive(const MonoImage&, DisplayParams&, const char*, in
 {
     std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
     return 0.0f;
+}
+
+int show_ui(Options&, const char*)
+{
+    std::fprintf(stderr, "Preview: not available (built without SDL3).\n");
+    return 1;
 }
 
 } // namespace raw_mono

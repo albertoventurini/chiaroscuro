@@ -73,7 +73,7 @@ SDL_GPUShader* create_shader(SDL_GPUDevice* device,
     return SDL_CreateGPUShader(device, &info);
 }
 
-bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
+bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
     gpu.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, nullptr);
     if (!gpu.device) {
         std::fprintf(stderr, "Preview: SDL_CreateGPUDevice failed: %s\n",
@@ -155,55 +155,6 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
         return false;
     }
 
-    // --- Full-res texture + transfer buffer ---
-    gpu.full_w = scene.width;
-    gpu.full_h = scene.height;
-    gpu.tex_bytes = static_cast<size_t>(scene.width) * scene.height * sizeof(float);
-
-    SDL_GPUTextureCreateInfo tex_info = {};
-    tex_info.type = SDL_GPU_TEXTURETYPE_2D;
-    tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-    tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    tex_info.width = scene.width;
-    tex_info.height = scene.height;
-    tex_info.layer_count_or_depth = 1;
-    tex_info.num_levels = 1;
-
-    gpu.texture = SDL_CreateGPUTexture(gpu.device, &tex_info);
-    if (!gpu.texture) {
-        std::fprintf(stderr, "Preview: texture creation failed: %s\n",
-                     SDL_GetError());
-        cleanup_gpu(gpu, window);
-        return false;
-    }
-
-    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
-    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    tbuf_info.size = static_cast<Uint32>(gpu.tex_bytes);
-    gpu.reup_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
-
-    // --- Quarter-res texture + transfer buffer ---
-    int half_w = (scene.width + 1) / 2;
-    int half_h = (scene.height + 1) / 2;
-    gpu.quarter_w = (half_w + 1) / 2;
-    gpu.quarter_h = (half_h + 1) / 2;
-    gpu.small_tex_bytes = static_cast<size_t>(gpu.quarter_w) * gpu.quarter_h * sizeof(float);
-
-    SDL_GPUTextureCreateInfo small_tex_info = {};
-    small_tex_info.type = SDL_GPU_TEXTURETYPE_2D;
-    small_tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-    small_tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    small_tex_info.width = gpu.quarter_w;
-    small_tex_info.height = gpu.quarter_h;
-    small_tex_info.layer_count_or_depth = 1;
-    small_tex_info.num_levels = 1;
-    gpu.small_texture = SDL_CreateGPUTexture(gpu.device, &small_tex_info);
-
-    SDL_GPUTransferBufferCreateInfo small_tbuf_info = {};
-    small_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    small_tbuf_info.size = static_cast<Uint32>(gpu.small_tex_bytes);
-    gpu.small_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &small_tbuf_info);
-
     // --- Vertex buffer ---
     static constexpr float quad_verts[] = {
         -1.0f, -1.0f,
@@ -267,9 +218,6 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
     // LUT sampler: linear filtering for smooth interpolation
     gpu.lut_sampler = SDL_CreateGPUSampler(gpu.device, &samp_info);
 
-    // --- Alpha array texture (initially scene-res, resized to viewport-res on first frame) ---
-    ensure_alpha_texture(gpu, scene.width, scene.height);
-
     // Alpha sampler: linear filtering (smooth upscale from viewport-res), clamp-to-edge
     SDL_GPUSamplerCreateInfo alpha_samp_info = {};
     alpha_samp_info.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -315,6 +263,110 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
         }
     }
 
+    return true;
+}
+
+bool init_gpu_textures(PreviewGPU& gpu, int width, int height) {
+    // --- Full-res texture + transfer buffer ---
+    gpu.full_w = width;
+    gpu.full_h = height;
+    gpu.tex_bytes = static_cast<size_t>(width) * height * sizeof(float);
+
+    SDL_GPUTextureCreateInfo tex_info = {};
+    tex_info.type = SDL_GPU_TEXTURETYPE_2D;
+    tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tex_info.width = width;
+    tex_info.height = height;
+    tex_info.layer_count_or_depth = 1;
+    tex_info.num_levels = 1;
+
+    gpu.texture = SDL_CreateGPUTexture(gpu.device, &tex_info);
+    if (!gpu.texture) {
+        std::fprintf(stderr, "Preview: texture creation failed: %s\n",
+                     SDL_GetError());
+        return false;
+    }
+
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(gpu.tex_bytes);
+    gpu.reup_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
+
+    // --- Quarter-res texture + transfer buffer ---
+    int half_w = (width + 1) / 2;
+    int half_h = (height + 1) / 2;
+    gpu.quarter_w = (half_w + 1) / 2;
+    gpu.quarter_h = (half_h + 1) / 2;
+    gpu.small_tex_bytes = static_cast<size_t>(gpu.quarter_w) * gpu.quarter_h * sizeof(float);
+
+    SDL_GPUTextureCreateInfo small_tex_info = {};
+    small_tex_info.type = SDL_GPU_TEXTURETYPE_2D;
+    small_tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    small_tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    small_tex_info.width = gpu.quarter_w;
+    small_tex_info.height = gpu.quarter_h;
+    small_tex_info.layer_count_or_depth = 1;
+    small_tex_info.num_levels = 1;
+    gpu.small_texture = SDL_CreateGPUTexture(gpu.device, &small_tex_info);
+
+    SDL_GPUTransferBufferCreateInfo small_tbuf_info = {};
+    small_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    small_tbuf_info.size = static_cast<Uint32>(gpu.small_tex_bytes);
+    gpu.small_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &small_tbuf_info);
+
+    // --- Alpha array texture (initially image-res, resized to viewport-res on first frame) ---
+    ensure_alpha_texture(gpu, width, height);
+
+    return true;
+}
+
+void release_image_textures(PreviewGPU& gpu) {
+    if (!gpu.device) return;
+
+    // Clarity/structure compute textures
+    if (gpu.structure_blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b); gpu.structure_blur_b = nullptr; }
+    if (gpu.structure_blur_a) { SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_a); gpu.structure_blur_a = nullptr; }
+    if (gpu.blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b); gpu.blur_b = nullptr; }
+    if (gpu.blur_a) { SDL_ReleaseGPUTexture(gpu.device, gpu.blur_a); gpu.blur_a = nullptr; }
+    if (gpu.toned_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.toned_texture); gpu.toned_texture = nullptr; }
+
+    // Ping-pong intermediates
+    for (int i = 0; i < 2; ++i) {
+        if (gpu.intermediate[i]) { SDL_ReleaseGPUTexture(gpu.device, gpu.intermediate[i]); gpu.intermediate[i] = nullptr; }
+    }
+    gpu.intermediate_w = 0;
+    gpu.intermediate_h = 0;
+
+    // Alpha array texture + transfer buffer
+    if (gpu.alpha_tbuf) { SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.alpha_tbuf); gpu.alpha_tbuf = nullptr; }
+    if (gpu.alpha_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.alpha_texture); gpu.alpha_texture = nullptr; }
+    gpu.alpha_w = 0;
+    gpu.alpha_h = 0;
+
+    // Quarter-res
+    if (gpu.small_tbuf) { SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.small_tbuf); gpu.small_tbuf = nullptr; }
+    if (gpu.small_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.small_texture); gpu.small_texture = nullptr; }
+
+    // Full-res
+    if (gpu.reup_tbuf) { SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.reup_tbuf); gpu.reup_tbuf = nullptr; }
+    if (gpu.texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.texture); gpu.texture = nullptr; }
+
+    gpu.full_w = 0;
+    gpu.full_h = 0;
+    gpu.quarter_w = 0;
+    gpu.quarter_h = 0;
+    gpu.tex_bytes = 0;
+    gpu.small_tex_bytes = 0;
+}
+
+bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene) {
+    if (!init_gpu_device(gpu, window))
+        return false;
+    if (!init_gpu_textures(gpu, scene.width, scene.height)) {
+        cleanup_gpu(gpu, window);
+        return false;
+    }
     return true;
 }
 
