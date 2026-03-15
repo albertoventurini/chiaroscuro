@@ -201,6 +201,10 @@ struct SharedState {
     bool toolbar_100_zoom = false;
     bool toolbar_zoom_in = false;
     bool toolbar_zoom_out = false;
+
+    // Toolbar file actions (consumed by main loop)
+    bool open_file_requested = false;
+    bool export_requested = false;
 };
 
 // --- Inline helper functions ---

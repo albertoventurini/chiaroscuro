@@ -50,7 +50,27 @@ ViewportRect draw_layout(SharedState& s, int scene_w, int scene_h)
                  | ImGuiWindowFlags_NoScrollWithMouse
                  | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
+    // Open button — always active
+    if (ImGui::Button(ICON_FA_FOLDER_OPEN "##open_file")) {
+        s.open_file_requested = true;
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open file");
+    ImGui::SameLine();
+
+    // Export button — disabled when no image
+    if (!s.has_image) ImGui::BeginDisabled();
+    if (ImGui::Button(ICON_FA_FILE_EXPORT "##export")) {
+        s.export_requested = true;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Export JPEG");
+    if (!s.has_image) ImGui::EndDisabled();
+    ImGui::SameLine();
+
     if (s.has_image) {
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+
         // Zoom controls
         if (ImGui::Button("Fit")) {
             s.toolbar_fit_zoom = true;
@@ -114,9 +134,6 @@ ViewportRect draw_layout(SharedState& s, int scene_w, int scene_h)
             if (was_active) ImGui::PopStyleColor(2);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mask mode (M)");
         }
-    } else {
-        // Empty state: just show app name
-        ImGui::TextDisabled("raw-mono");
     }
 
     ImGui::End();
@@ -321,14 +338,14 @@ ViewportRect draw_layout(SharedState& s, int scene_w, int scene_h)
         ImGui::Spacing();
         ImGui::Spacing();
 
-        // Non-functional Open File button (centered, disabled)
+        // Open File button (centered)
         {
             const char* btn_label = "Open File...";
             float bw = ImGui::CalcTextSize(btn_label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
             ImGui::SetCursorPosX((avail_w - bw) * 0.5f);
-            ImGui::BeginDisabled();
-            ImGui::Button(btn_label);
-            ImGui::EndDisabled();
+            if (ImGui::Button(btn_label)) {
+                s.open_file_requested = true;
+            }
         }
 
         ImGui::Spacing();
