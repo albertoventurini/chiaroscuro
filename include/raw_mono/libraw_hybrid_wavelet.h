@@ -38,6 +38,12 @@ DemosaicResult libraw_hybrid_wavelet(const char* raw_path,
                                      const ProcessingBuffer& buf,
                                      const HybridWaveletParams& params = {});
 
+// Hybrid wavelet mono assembly from RGB + Bayer buffer.
+// Exposed for the post-denoise/sharpen pipeline reorder path.
+MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
+                                  const ProcessingBuffer& buf,
+                                  const HybridWaveletParams& params = {});
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_LIBRAW_HYBRID_WAVELET_H

@@ -64,10 +64,19 @@ struct RawImageMetadata {
     std::string model;
     time_t timestamp    = 0;
     int    orientation  = 1;
+    float  iso          = 0.0f;
+    float  white_level  = 0.0f;
 
     // Populate from a full RawImage.
     static RawImageMetadata from(const RawImage& img) {
-        return {img.make, img.model, img.timestamp, img.orientation};
+        RawImageMetadata m;
+        m.make = img.make;
+        m.model = img.model;
+        m.timestamp = img.timestamp;
+        m.orientation = img.orientation;
+        m.iso = img.iso;
+        m.white_level = img.white_level;
+        return m;
     }
 };
 

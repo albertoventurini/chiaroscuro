@@ -12,7 +12,6 @@
 #include "wavelet_utils.h"
 
 namespace raw_mono {
-namespace {
 
 MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
                                          const ProcessingBuffer& buf,
@@ -123,8 +122,6 @@ MonoImage hybrid_wavelet_from_rgb(const DemosaicRgbImage& rgb,
 
     return result;
 }
-
-} // anonymous namespace
 
 DemosaicResult libraw_hybrid_wavelet(const char* raw_path,
                                      const ProcessingBuffer& buf,

@@ -437,6 +437,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     // ── Stage 7: Fusion dispatch — all modes return DemosaicResult ──
     raw_mono::DemosaicResult result;
+    raw_mono::HybridWaveletParams hwp;  // kept in scope for post-fusion path
 
     if (opts.fusion == Options::FusionMode::libraw) {
         result = raw_mono::libraw_demosaic(path);
@@ -445,7 +446,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
             std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
         }
     } else if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
-        auto hwp = opts.hybrid_wavelet_params;
+        hwp = opts.hybrid_wavelet_params;
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
         result = raw_mono::libraw_hybrid_wavelet(path, buf, hwp);
@@ -499,18 +500,21 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     }
 
-    auto& mono = result.mono;
-
     if (opts.verbose) {
         std::printf("  Output:     %dx%d, %d-bit, clip=%s\n",
-                    mono.width, mono.height, opts.output_bits,
+                    result.rgb.width, result.rgb.height, opts.output_bits,
                     opts.clip == raw_mono::ClipMode::clamp ? "clamp" : "scale");
     }
 
-    // ── Shared post-fusion path ──
+    // ── Shared post-fusion path (RGB domain) ──
 
-    // Denoise
-    if (opts.denoise) {
+    // A. Cache base RGB (post-chroma-denoise, pre-pipeline-denoise/sharpen)
+    out.has_rgb = result.has_rgb();
+    if (out.has_rgb)
+        out.base_rgb = result.rgb;  // deep copy
+
+    // B. Denoise RGB
+    if (opts.denoise && out.has_rgb) {
         raw_mono::DenoiseParams dp;
         dp.mode = opts.denoise_mode;
         dp.sigma = opts.denoise_sigma;
@@ -527,28 +531,18 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
         else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
         if (!opts.quiet) {
-            std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
+            std::printf("  Denoise:    %s RGB (strength=%.2f, sigma=%s)\n",
                         mode_str, dp.strength,
                         dp.sigma > 0 ? "explicit" : "auto");
         }
-        mono = raw_mono::denoise(mono, dp);
+        raw_mono::denoise_rgb(result.rgb, dp);
         if (opts.verbose) {
             std::printf("  Denoise:    complete\n");
         }
     }
 
-    // Save neutral mono and apply colour filter gain map.
-    out.has_rgb = result.has_rgb();
-    if (out.has_rgb)
-        out.filter_neutral = mono;
-
-    if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
-                  && filter_weights[1] == filter_weights[2])) {
-        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
-    }
-
-    // Capture sharpening
-    if (opts.sharpen) {
+    // C. Capture sharpen RGB
+    if (opts.sharpen && out.has_rgb) {
         raw_mono::CaptureSharpParams sp;
         sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma
                       : (auto_sigma > 0.0f ? auto_sigma : 0.5f);
@@ -560,11 +554,30 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         sp.iso             = img.iso;
         sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
         if (!opts.quiet)
-            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
+            std::printf("  Sharpen:    RL deconv RGB (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
                         sp.sigma, sp.iterations, sp.damping,
                         sp.noise_mask ? ", mask=on" : "",
                         sp.range_sigma > 0 ? ", bilateral=on" : "");
-        raw_mono::capture_sharpen(mono, sp);
+        raw_mono::capture_sharpen_rgb(result.rgb, sp);
+    }
+
+    // D. Desaturate effective RGB → mono
+    raw_mono::MonoImage mono;
+    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
+        // Preserve hybrid-wavelet quality: run specialized mono assembly
+        // on the effective (denoised+sharpened) RGB
+        mono = raw_mono::hybrid_wavelet_from_rgb(result.rgb, buf, hwp);
+    } else {
+        mono = raw_mono::desaturate_rgb(result.rgb);
+    }
+
+    // E. Save neutral mono and apply colour filter gain map (from effective RGB)
+    if (out.has_rgb)
+        out.filter_neutral = mono;
+
+    if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
+                  && filter_weights[1] == filter_weights[2])) {
+        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
     }
 
     // ── Compute DNG BaselineExposure ──

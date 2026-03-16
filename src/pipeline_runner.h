@@ -13,7 +13,8 @@
 // Used by both headless export and interactive preview.
 struct ProcessedImage {
     raw_mono::MonoImage mono;
-    raw_mono::DemosaicRgbImage rgb;
+    raw_mono::DemosaicRgbImage rgb;          // effective (denoised+sharpened) RGB
+    raw_mono::DemosaicRgbImage base_rgb;     // original RGB (for future UI re-processing)
     raw_mono::MonoImage filter_neutral;
     raw_mono::DisplayParams display_params;
     raw_mono::EditHistory history;
