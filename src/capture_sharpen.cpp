@@ -198,4 +198,74 @@ void capture_sharpen(MonoImage& img, const CaptureSharpParams& params)
     }
 }
 
+void capture_sharpen_rgb(DemosaicRgbImage& rgb, const CaptureSharpParams& params)
+{
+    if (params.sigma <= 0.0f || params.iterations <= 0)
+        return;
+
+    const int w = rgb.width;
+    const int h = rgb.height;
+    const size_t n = static_cast<size_t>(w) * h;
+    const float wl = rgb.white_level;
+
+    // 1. Compute luminance from RGB for the shared blend mask
+    std::vector<float> lum(n);
+    constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i)
+        lum[i] = kr * rgb.data[i * 3 + 0]
+               + kg * rgb.data[i * 3 + 1]
+               + kb * rgb.data[i * 3 + 2];
+
+    // 2. Compute shared blend mask from luminance
+    std::vector<float> blend;
+    if (params.noise_mask) {
+        blend.resize(n);
+        float threshold = sharpen_threshold(params.iso, params.bits_per_sample);
+        compute_blend_mask(lum.data(), blend.data(), w, h, wl, threshold);
+        if (params.verbose) {
+            float bmin = blend[0], bmax = blend[0], bsum = 0.0f;
+            for (size_t i = 0; i < n; ++i) {
+                bmin = std::min(bmin, blend[i]);
+                bmax = std::max(bmax, blend[i]);
+                bsum += blend[i];
+            }
+            std::printf("  Sharpen RGB mask: min=%.3f mean=%.3f max=%.3f\n",
+                        bmin, bsum / n, bmax);
+        }
+    }
+
+    // 3. Sharpen each channel independently, then blend with shared mask
+    for (int ch = 0; ch < 3; ++ch) {
+        // Extract channel to MonoImage
+        MonoImage chan;
+        chan.width = w;
+        chan.height = h;
+        chan.white_level = wl;
+        chan.data.resize(n);
+        for (size_t i = 0; i < n; ++i)
+            chan.data[i] = rgb.data[i * 3 + ch];
+
+        // Save original for blend
+        std::vector<float> original(chan.data.begin(), chan.data.end());
+
+        // Run RL without per-channel mask (we use shared lum mask)
+        CaptureSharpParams ch_params = params;
+        ch_params.noise_mask = false;
+        ch_params.verbose = (ch == 0) && params.verbose;  // only log once
+        capture_sharpen(chan, ch_params);
+
+        // 4. Blend with shared luminance mask
+        if (!blend.empty()) {
+            #pragma omp parallel for schedule(static)
+            for (size_t i = 0; i < n; ++i)
+                rgb.data[i * 3 + ch] = original[i]
+                    + blend[i] * (chan.data[i] - original[i]);
+        } else {
+            for (size_t i = 0; i < n; ++i)
+                rgb.data[i * 3 + ch] = chan.data[i];
+        }
+    }
+}
+
 } // namespace raw_mono

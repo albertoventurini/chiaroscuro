@@ -9,6 +9,10 @@
 #include <cmath>
 #include <vector>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace raw_mono {
 
 // ── Sigma estimation ─────────────────────────────────────────────────────
@@ -209,6 +213,62 @@ MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params)
         out.data[i] = std::clamp(out.data[i], 0.0f, out.white_level);
 
     return out;
+}
+
+// ── RGB denoise in YCbCr space ────────────────────────────────────────────
+
+void denoise_rgb(DemosaicRgbImage& rgb, const DenoiseParams& params)
+{
+    if (params.strength <= 0.0f)
+        return;
+
+    const int w = rgb.width;
+    const int h = rgb.height;
+    const size_t n = static_cast<size_t>(w) * h;
+    const float wl = rgb.white_level;
+
+    // Rec.709 luminance weights
+    constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
+    constexpr float offset = 32768.0f;
+
+    // Convert RGB → Y/Cb/Cr
+    MonoImage y_img, cb, cr;
+    y_img.width = cb.width = cr.width = w;
+    y_img.height = cb.height = cr.height = h;
+    y_img.white_level = cb.white_level = cr.white_level = wl;
+    y_img.data.resize(n);
+    cb.data.resize(n);
+    cr.data.resize(n);
+
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        float r = rgb.data[i * 3 + 0];
+        float g = rgb.data[i * 3 + 1];
+        float b = rgb.data[i * 3 + 2];
+        float y = kr * r + kg * g + kb * b;
+        y_img.data[i] = y;
+        cb.data[i] = std::clamp((b - y) + offset, 0.0f, wl);
+        cr.data[i] = std::clamp((r - y) + offset, 0.0f, wl);
+    }
+
+    // Denoise all channels with uniform strength
+    y_img = denoise(y_img, params);
+    cb = denoise(cb, params);
+    cr = denoise(cr, params);
+
+    // Reconstruct RGB
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        float y  = y_img.data[i];
+        float cb_val = cb.data[i] - offset;
+        float cr_val = cr.data[i] - offset;
+        float r = cr_val + y;
+        float b = cb_val + y;
+        float g = (y - kr * r - kb * b) / kg;
+        rgb.data[i * 3 + 0] = std::clamp(r, 0.0f, wl);
+        rgb.data[i * 3 + 1] = std::clamp(g, 0.0f, wl);
+        rgb.data[i * 3 + 2] = std::clamp(b, 0.0f, wl);
+    }
 }
 
 } // namespace raw_mono

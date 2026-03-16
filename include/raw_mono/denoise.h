@@ -46,6 +46,12 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params = {});
 // Denoise using BM3D directly (legacy API, still available).
 MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params = {});
 
+// Denoise a DemosaicRgbImage in-place in YCbCr space with uniform strength.
+// Converts RGB→YCbCr, denoises all three channels with the same strength
+// (uniform thresholding avoids color halos at edges), reconstructs RGB.
+// No-op if strength <= 0.
+void denoise_rgb(DemosaicRgbImage& rgb, const DenoiseParams& params = {});
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_DENOISE_H

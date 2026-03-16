@@ -28,6 +28,12 @@ struct CaptureSharpParams {
 // Richardson-Lucy deconvolution. No-op when sigma <= 0 or iterations <= 0.
 void capture_sharpen(MonoImage& img, const CaptureSharpParams& params = {});
 
+// Per-channel RL capture sharpening on RGB with shared luminance blend mask.
+// Computes blend mask from luminance, then sharpens each R/G/B channel
+// independently using capture_sharpen() with the shared mask for blending.
+// No-op when sigma <= 0 or iterations <= 0.
+void capture_sharpen_rgb(DemosaicRgbImage& rgb, const CaptureSharpParams& params = {});
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_CAPTURE_SHARPEN_H
