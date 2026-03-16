@@ -441,7 +441,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     if (opts.fusion == Options::FusionMode::libraw) {
         result = raw_mono::libraw_demosaic(path);
-        raw_mono::chroma_denoise_rgb(result.rgb);
+
         if (opts.verbose) {
             std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
         }
@@ -450,7 +450,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         if (noise_profile_loaded)
             hwp.noise_aware = &noise_aware;
         result = raw_mono::libraw_hybrid_wavelet(path, buf, hwp);
-        raw_mono::chroma_denoise_rgb(result.rgb);
+
         if (opts.verbose) {
             std::printf("  Fusion:     libraw-hybrid-wavelet (strength=%.2f,"
                         " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
@@ -463,13 +463,13 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
         result = raw_mono::amaze_demosaic_native(buf);
-        raw_mono::chroma_denoise_rgb(result.rgb);
+
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
         }
     } else if (opts.fusion == Options::FusionMode::ahd_native) {
         result = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-        raw_mono::chroma_denoise_rgb(result.rgb);
+
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
         }
@@ -478,7 +478,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         np.cam_xyz = img.cam_xyz;
 
         result = raw_mono::bayer_to_mono_native(buf, np);
-        raw_mono::chroma_denoise_rgb(result.rgb);
+
 
         if (opts.verbose) {
             std::printf("  Fusion:     native (arthresh=%.2f,"
