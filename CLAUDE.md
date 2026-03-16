@@ -74,7 +74,7 @@ medium.
   - `UserParams` — user-editable processing parameters (filter, exposure, tone, etc.). Serialised to sidecar files for edit persistence.
   - `DisplayParams` — full display pipeline state (includes `UserParams` plus non-serialised display options).
 - Preview window (`src/preview*.cpp`, `src/display_processing.cpp`): SDL3 + ImGui real-time preview with GPU-accelerated rendering, parameter controls, mask editing, and edit history.
-- Edit history (`src/edit_history.cpp`) + sidecar files (`src/sidecar.cpp`): named snapshots of `UserParams`, persisted as JSON `.rawmono` files alongside the source RAW.
+- Edit history (`src/edit_history.cpp`) + sidecar files (`src/sidecar.cpp`): named snapshots of `UserParams`, persisted as JSON files alongside the source RAW.
 - Masks (`src/mask.cpp`, `src/mask_composite.cpp`): gradient, radial, and luminance selection mask shapes for local adjustments. Shape data uses `std::variant<LinearGradientParams, RadialGradientParams, LuminanceSelectionParams>`.
 - CLI parsing split into `src/cli_parser.cpp`, `src/cli_options.h`; pipeline orchestration in `src/pipeline_runner.cpp`.
 

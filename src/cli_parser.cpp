@@ -50,14 +50,6 @@ static const char* next_arg(int argc, char* argv[], int& i, const char* opt)
 
 // ── Usage / help ─────────────────────────────────────────────────────────
 
-void print_usage(const char* prog)
-{
-    std::fprintf(stderr,
-        "Usage: %s [OPTIONS] <input-file>\n"
-        "Try '%s --help' for more information.\n",
-        prog, prog);
-}
-
 static void print_help(const char* prog)
 {
     std::printf(
