@@ -538,10 +538,13 @@ Further upstream improvements. Lower urgency but still benefit core quality.
 - [x] **Pre-output noise reduction** — Multi-backend denoiser with shared sigma
   estimation (noise profile or MAD fallback). Three modes: a-trous wavelet +
   BayesShrink (default, fast), NLM with integral-image acceleration, BM3D
-  (slow, highest quality). CLI: `--denoise`, `--denoise-mode wavelet|nlm|bm3d`,
-  `--nlm-patch`, `--nlm-search`. See `src/denoise.cpp`, `src/denoise_wavelet.cpp`,
-  `src/denoise_nlm.cpp`.
-- [x] Capture sharpening (Richardson-Lucy deconvolution on linear MonoImage; `src/capture_sharpen.cpp`, `--capture-sharpen`)
+  (slow, highest quality). Now operates in RGB domain (`denoise_rgb()`) before
+  desaturation — eliminates gain map mismatch. CLI: `--denoise`,
+  `--denoise-mode wavelet|nlm|bm3d`, `--nlm-patch`, `--nlm-search`.
+  See `src/denoise.cpp`, `src/denoise_wavelet.cpp`, `src/denoise_nlm.cpp`.
+- [x] Capture sharpening — Richardson-Lucy deconvolution, now per-channel RGB
+  with shared luminance blend mask (`capture_sharpen_rgb()`). Operates before
+  desaturation. See `src/capture_sharpen.cpp`, `--capture-sharpen`.
 - [x] **Capture sharpening optimisation & improvements** — OpenMP threading
   on blur passes and RL per-pixel loops, buffer reuse across RL iterations,
   mirror elimination from interior pixels, convergence early-exit, noise-aware
@@ -583,6 +586,12 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   Iterative hard-threshold shrinkage erodes fine texture that the Fourier
   update cannot restore. RL deconvolution remains the better approach.
   See DEVLOG 2026-02-14 and `doc/TASK_IDD_BM3D.md`.
+- [x] **Move denoise & capture sharpen to RGB domain** — Pipeline reordered:
+  demosaic → chroma_denoise → denoise_rgb → capture_sharpen_rgb → desaturate
+  → filter. `DemosaicRgbImage` converted from uint16 to float (zero precision
+  loss). `base_rgb` cached in `ProcessedImage` for future UI re-processing.
+  Filter changes now cheap (no re-sharpen needed).
+  See `src/pipeline_runner.cpp`, `src/denoise.cpp`, `src/capture_sharpen.cpp`.
 - [ ] **Denoise & capture sharpen UI controls** — interactive preview sliders
   for wavelet denoise (strength 0–2) and RL capture sharpen (sigma, iterations,
   noise mask). Upstream linear operations, global-only (not per-mask). Deferred

@@ -1,5 +1,22 @@
 # Development Log
 
+## 2026-03-16 — Move denoise & capture sharpen to RGB domain
+
+Pipeline reordered: demosaic → chroma_denoise → denoise_rgb → capture_sharpen_rgb
+→ desaturate → filter. `DemosaicRgbImage` converted from uint16_t to float
+(eliminates quantization loss in float-native demosaic modes like AMaZE/native).
+
+Key design decisions:
+- `denoise_rgb()` uses uniform strength across Y/Cb/Cr channels (not split
+  Y/chroma) to avoid color halos at edges — same rationale as `chroma_denoise_rgb`.
+- `capture_sharpen_rgb()` sharpens R/G/B independently but uses a shared
+  luminance-derived blend mask — prevents color shifts in noisy areas while
+  allowing per-channel RL deconvolution (PSF is optical, same for all wavelengths).
+- Hybrid-wavelet path calls `hybrid_wavelet_from_rgb()` on the effective
+  (denoised+sharpened) RGB rather than the original, preserving the quality benefit.
+- `base_rgb` cached in ProcessedImage for future UI re-processing without
+  re-running the full pipeline.
+
 ## 2026-03-15 — Extract shared `export_image()`, fix UI export resolution bug
 
 Three export sites (UI export, exit export, headless export) duplicated
