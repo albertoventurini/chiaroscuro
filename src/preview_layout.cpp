@@ -19,16 +19,16 @@ namespace raw_mono {
 static constexpr float HISTORY_COLLAPSED_W = 32.0f;
 
 // Forward declarations for section drawing functions (in preview_widgets.cpp)
-void draw_histogram_curve_section(SharedState& s);
-void draw_filter_section(SharedState& s, float slider_w, bool& any_active);
-void draw_preset_section(SharedState& s, float slider_w);
-void draw_basic_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_tone_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_effects_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_reset_button(SharedState& s, bool mask_mode, MaskAdjustments* ma);
-void draw_history_panel(SharedState& s);
+void draw_histogram_curve_section(DrawState& s);
+void draw_filter_section(DrawState& s, float slider_w, bool& any_active);
+void draw_preset_section(DrawState& s, float slider_w);
+void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma);
+void draw_history_panel(DrawState& s);
 
-ViewportRect draw_layout(SharedState& s, int scene_w, int scene_h)
+ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
 {
     ImGuiIO& io = ImGui::GetIO();
     float win_w = io.DisplaySize.x;

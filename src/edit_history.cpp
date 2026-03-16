@@ -130,7 +130,7 @@ void EditHistory::delete_snapshot(int index) {
 
 // --- Capture / Restore ---
 
-EditSnapshot capture_snapshot(const SharedState& s) {
+EditSnapshot capture_snapshot(const DrawState& s) {
     EditSnapshot snap;
     snap.params = s.dp.user;
 
@@ -149,7 +149,7 @@ EditSnapshot capture_snapshot(const SharedState& s) {
     return snap;
 }
 
-void restore_snapshot(SharedState& s, const EditSnapshot& snap) {
+void restore_snapshot(DrawState& s, const EditSnapshot& snap) {
     s.dp.user = snap.params;
     s.current_filter = snap.params.filter_name;
 

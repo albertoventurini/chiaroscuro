@@ -10,7 +10,7 @@
 
 namespace raw_mono {
 
-void draw_mask_panel(SharedState& s)
+void draw_mask_panel(DrawState& s)
 {
     ImGui::Separator();
     ImGui::Text("Masks");
@@ -306,7 +306,7 @@ void draw_mask_panel(SharedState& s)
     }
 }
 
-void draw_mask_overlays(SharedState& s, const ViewState& view,
+void draw_mask_overlays(DrawState& s, const ViewState& view,
                         const MonoImage* scene, bool gpu_chain_active)
 {
     ImDrawList* draw_list = ImGui::GetForegroundDrawList();

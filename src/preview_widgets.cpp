@@ -258,7 +258,7 @@ static CurveCanvasResult draw_curve_canvas(
 
 // --- Section drawing functions ---
 
-void draw_history_panel(SharedState& s)
+void draw_history_panel(DrawState& s)
 {
     // Scrollable numbered list
     float line_h = ImGui::GetTextLineHeightWithSpacing();
@@ -340,7 +340,7 @@ void draw_history_panel(SharedState& s)
     }
 }
 
-void draw_histogram_curve_section(SharedState& s)
+void draw_histogram_curve_section(DrawState& s)
 {
     // Rebuild curve LUTs if needed
     if (s.curve_lut_dirty) {
@@ -375,7 +375,7 @@ void draw_histogram_curve_section(SharedState& s)
         s.last_active_control = "Tone Curve";
 }
 
-void draw_filter_section(SharedState& s, float slider_w, bool& any_active)
+void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
 {
     if (s.filter_interactive) {
         // Combo label: show preset name or "Custom"
@@ -449,7 +449,7 @@ void draw_filter_section(SharedState& s, float slider_w, bool& any_active)
     }
 }
 
-void draw_preset_section(SharedState& s, float slider_w)
+void draw_preset_section(DrawState& s, float slider_w)
 {
     static const char* preset_labels[raw_mono::num_presets];
     static bool labels_init = false;
@@ -497,7 +497,7 @@ void draw_preset_section(SharedState& s, float slider_w)
     }
 }
 
-void draw_basic_section(SharedState& s, float slider_w, bool mask_mode,
+void draw_basic_section(DrawState& s, float slider_w, bool mask_mode,
                         MaskAdjustments* ma, const std::string& mask_name,
                         bool& any_active)
 {
@@ -532,7 +532,7 @@ void draw_basic_section(SharedState& s, float slider_w, bool mask_mode,
     any_active |= ImGui::IsItemActive();
 }
 
-void draw_tone_section(SharedState& s, float slider_w, bool mask_mode,
+void draw_tone_section(DrawState& s, float slider_w, bool mask_mode,
                        MaskAdjustments* ma, const std::string& mask_name,
                        bool& any_active)
 {
@@ -557,7 +557,7 @@ void draw_tone_section(SharedState& s, float slider_w, bool mask_mode,
     }
 }
 
-void draw_effects_section(SharedState& s, float slider_w, bool mask_mode,
+void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
                           MaskAdjustments* ma, const std::string& mask_name,
                           bool& any_active)
 {
@@ -610,7 +610,7 @@ void draw_effects_section(SharedState& s, float slider_w, bool mask_mode,
     }
 }
 
-void draw_reset_button(SharedState& s, bool mask_mode, MaskAdjustments* ma)
+void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma)
 {
     if (ImGui::Button("Reset")) {
         if (mask_mode && ma) {

@@ -242,9 +242,9 @@ static void test_sidecar_crop_restore_cycle() {
     raw_mono::DisplayParams dp;
     assert(dp.user.crop.is_full()); // fresh dp has no crop
 
-    // Create SharedState and restore from loaded history
+    // Create DrawState and restore from loaded history
     // (mirrors preview.cpp lines 274-277)
-    raw_mono::SharedState state{dp};
+    raw_mono::DrawState state{dp};
     state.history = std::move(sd.history);
     if (state.history.current >= 0)
         restore_snapshot(state, state.history.entries[state.history.current].snapshot);
@@ -270,7 +270,7 @@ static void test_sidecar_crop_aspect_roundtrip() {
 
     // Simulate the live UI path
     raw_mono::DisplayParams dp;
-    raw_mono::SharedState state{dp};
+    raw_mono::DrawState state{dp};
 
     // Initial snapshot (no crop)
     state.history.push(capture_snapshot(state), "Initial");
@@ -295,7 +295,7 @@ static void test_sidecar_crop_aspect_roundtrip() {
     raw_mono::DisplayParams dp2;
     assert(dp2.user.crop_aspect == 0);  // defaults to Free
 
-    raw_mono::SharedState state2{dp2};
+    raw_mono::DrawState state2{dp2};
     state2.history = std::move(sd.history);
     if (state2.history.current >= 0)
         restore_snapshot(state2, state2.history.entries[state2.history.current].snapshot);
@@ -307,7 +307,7 @@ static void test_sidecar_crop_aspect_roundtrip() {
 
     // Also verify Free aspect (0) is NOT written to sidecar JSON
     raw_mono::DisplayParams dp3;
-    raw_mono::SharedState state3{dp3};
+    raw_mono::DrawState state3{dp3};
     dp3.user.crop = {0.1f, 0.2f, 0.9f, 0.8f};
     dp3.user.crop_aspect = 0;
     state3.history.push(capture_snapshot(state3), "Crop Free");

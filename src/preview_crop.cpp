@@ -29,7 +29,7 @@ static float aspect_ratio(int selection, int img_w, int img_h) {
     }
 }
 
-void draw_crop_panel(SharedState& s, float slider_w, int img_w, int img_h)
+void draw_crop_panel(DrawState& s, float slider_w, int img_w, int img_h)
 {
     ImGui::Text("Crop");
     ImGui::Separator();
@@ -95,7 +95,7 @@ void draw_crop_panel(SharedState& s, float slider_w, int img_w, int img_h)
     }
 }
 
-void draw_crop_overlay(SharedState& s, const ViewState& view)
+void draw_crop_overlay(DrawState& s, const ViewState& view)
 {
     auto& c = s.dp.user.crop;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -175,7 +175,7 @@ void draw_crop_overlay(SharedState& s, const ViewState& view)
     dl->PopClipRect();
 }
 
-int hit_test_crop_handle(const SharedState& s, const ViewState& view,
+int hit_test_crop_handle(const DrawState& s, const ViewState& view,
                          float mouse_x, float mouse_y)
 {
     auto& c = s.dp.user.crop;
@@ -205,7 +205,7 @@ int hit_test_crop_handle(const SharedState& s, const ViewState& view,
     return -1;
 }
 
-bool point_inside_crop(const SharedState& s, const ViewState& view,
+bool point_inside_crop(const DrawState& s, const ViewState& view,
                        float mouse_x, float mouse_y)
 {
     auto& c = s.dp.user.crop;
@@ -217,7 +217,7 @@ bool point_inside_crop(const SharedState& s, const ViewState& view,
     return mouse_x >= sx0 && mouse_x <= sx1 && mouse_y >= sy0 && mouse_y <= sy1;
 }
 
-void apply_crop_drag(SharedState& s, const ViewState& view,
+void apply_crop_drag(DrawState& s, const ViewState& view,
                      float mouse_x, float mouse_y)
 {
     // Convert mouse position to normalised image coordinates

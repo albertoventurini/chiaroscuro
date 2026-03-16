@@ -136,7 +136,7 @@ struct ViewportRect {
 };
 
 // Shared state for controls.
-struct SharedState {
+struct DrawState {
     DisplayParams& dp;
     bool has_image = false;  // true when an image is loaded
     bool dirty = true;
@@ -304,22 +304,22 @@ inline int value_to_region(float x)
 // --- Function declarations (implemented in separate .cpp files) ---
 
 // Draw the mask panel (mask list, shape controls, create/delete).
-void draw_mask_panel(SharedState& s);
+void draw_mask_panel(DrawState& s);
 
 // Draw mask overlay and gradient guide lines on the image viewport.
 // When gpu_chain_active=true, alpha overlay is rendered by the GPU shader.
-void draw_mask_overlays(SharedState& s, const ViewState& view,
+void draw_mask_overlays(DrawState& s, const ViewState& view,
                         const MonoImage* scene = nullptr,
                         bool gpu_chain_active = false);
 
 // Section drawing functions (extracted from draw_controls, called by layout).
-void draw_histogram_curve_section(SharedState& s);
-void draw_filter_section(SharedState& s, float slider_w, bool& any_active);
-void draw_preset_section(SharedState& s, float slider_w);
-void draw_basic_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_tone_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_effects_section(SharedState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_reset_button(SharedState& s, bool mask_mode, MaskAdjustments* ma);
-void draw_history_panel(SharedState& s);
+void draw_histogram_curve_section(DrawState& s);
+void draw_filter_section(DrawState& s, float slider_w, bool& any_active);
+void draw_preset_section(DrawState& s, float slider_w);
+void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma);
+void draw_history_panel(DrawState& s);
 
 } // namespace raw_mono

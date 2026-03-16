@@ -1,0 +1,79 @@
+#pragma once
+
+#if HAS_PREVIEW
+
+#include "preview_state.h"
+#include "preview_gpu.h"
+#include "pipeline_runner.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace raw_mono {
+
+static constexpr int GPU_LUT_SIZE = 1024;
+static constexpr int GPU_LUT_ROWS = 5;
+
+struct EngineState {
+    // Infrastructure
+    SDL_Window* window = nullptr;
+    PreviewGPU gpu = {};
+    SDL_Cursor* wait_cursor = nullptr;
+    ImGuiContext* main_ctx = nullptr;
+
+    // Image + draw state
+    std::unique_ptr<ProcessedImage> image;
+    DisplayParams empty_dp;
+    std::unique_ptr<DrawState> ds;
+
+    // Per-image pixel buffers
+    ViewState view = {};
+    MonoImage filtered_scene;
+    MonoImage preview_scene;
+    MonoImage working;
+
+    // Filter cache
+    std::vector<float> cached_smooth_gain;
+    float applied_weights[3] = {1.0f, 1.0f, 1.0f};
+    float applied_strength = 1.0f;
+
+    // Dimensions
+    int half_w = 0, half_h = 0;
+
+    // GPU display chain
+    float lut_atlas[GPU_LUT_SIZE * GPU_LUT_ROWS] = {};
+    bool gpu_chain_active = false;
+    DisplayChainParams dc = {};
+    MaskChainParams mc = {};
+    int overlay_spare_mask_idx = -1;
+    SDL_GPUTexture* active_texture = nullptr;
+
+    // GPU change tracking
+    float prev_compute_gain = -1.0f;
+    float prev_clarity_radius = -1.0f;
+    float prev_structure_radius = -1.0f;
+    bool prev_lut_dirty = true;
+    bool prev_need_clarity = false;
+    bool prev_need_structure = false;
+    bool deferred_compute = false;
+
+    // File dialog + loading
+    std::string pending_open;
+    std::string pending_export;
+    bool open_loading = false;
+
+    // Loop control
+    bool running = true;
+    bool panning = false;
+    bool needs_render = true;
+    bool prev_crop_mode = false;
+    uint64_t last_process_time = 0;
+
+    // Export state (copied from ds->masks at cleanup)
+    MaskList masks;
+};
+
+} // namespace raw_mono
+
+#endif // HAS_PREVIEW

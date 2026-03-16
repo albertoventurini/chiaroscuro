@@ -8,7 +8,7 @@
 
 namespace raw_mono {
 
-struct SharedState;  // forward
+struct DrawState;  // forward
 
 // Snapshot of mask state (excludes UI-only fields: alpha, alpha_dirty,
 // show_overlay, selected_shape).
@@ -67,9 +67,9 @@ struct EditHistory {
 };
 
 // Capture live state into a snapshot.
-EditSnapshot capture_snapshot(const SharedState& s);
+EditSnapshot capture_snapshot(const DrawState& s);
 
 // Restore a snapshot into live state (sets all dirty flags).
-void restore_snapshot(SharedState& s, const EditSnapshot& snap);
+void restore_snapshot(DrawState& s, const EditSnapshot& snap);
 
 } // namespace raw_mono

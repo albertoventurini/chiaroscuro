@@ -67,7 +67,7 @@ static void test_snapshot_equality_filter() {
 // (d) EditHistory filter undo/redo
 static void test_history_filter_undo_redo() {
     raw_mono::DisplayParams dp;
-    raw_mono::SharedState state{dp};
+    raw_mono::DrawState state{dp};
     state.filter_interactive = true;
     state.current_filter = "neutral";
 
