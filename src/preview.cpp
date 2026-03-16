@@ -202,6 +202,10 @@ static bool handle_pending_open(EngineState& es, Options& opts)
         return false; // Fall through to render the overlay frame
     }
     if (!es.pending_open.empty() && es.open_loading) {
+        // Ensure the loading overlay frame is visible on screen before blocking
+        SDL_WaitForGPUIdle(es.gpu.device);
+        SDL_PumpEvents();
+
         // Save current sidecar before switching
         if (es.image && es.ds->sidecar_save_pending
             && !es.ds->sidecar_input_path.empty() && es.ds->sidecar_opts) {
@@ -966,6 +970,36 @@ static void build_imgui_frame(EngineState& es)
         ImDrawList* fg = ImGui::GetForegroundDrawList();
         fg->AddRectFilled(ImVec2(0, 0), io.DisplaySize,
                           IM_COL32(0, 0, 0, 90));
+
+        if (es.open_loading && !es.pending_open.empty()) {
+            // Extract filename from full path
+            auto slash = es.pending_open.find_last_of('/');
+            const char* fname = (slash != std::string::npos)
+                ? es.pending_open.c_str() + slash + 1
+                : es.pending_open.c_str();
+
+            // Draw directly on the foreground draw list so it's above everything
+            const char* label = "Processing...";
+            ImFont* font = ImGui::GetFont();
+            float font_size = ImGui::GetFontSize();
+            float pad = font_size;
+            ImVec2 fname_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, fname);
+            ImVec2 label_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, label);
+            float box_w = std::max(fname_size.x, label_size.x) + pad * 2;
+            float box_h = fname_size.y + label_size.y + font_size * 0.5f + pad * 2;
+            float box_x = (io.DisplaySize.x - box_w) * 0.5f;
+            float box_y = (io.DisplaySize.y - box_h) * 0.5f;
+
+            fg->AddRectFilled(ImVec2(box_x, box_y),
+                              ImVec2(box_x + box_w, box_y + box_h),
+                              IM_COL32(30, 30, 30, 220), 6.0f);
+            fg->AddText(ImVec2(box_x + (box_w - fname_size.x) * 0.5f,
+                               box_y + pad),
+                        IM_COL32(255, 255, 255, 255), fname);
+            fg->AddText(ImVec2(box_x + (box_w - label_size.x) * 0.5f,
+                               box_y + pad + fname_size.y + font_size * 0.5f),
+                        IM_COL32(160, 160, 160, 255), label);
+        }
     }
 
     ImGui::Render();
