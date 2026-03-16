@@ -74,29 +74,22 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
         cr.data[i] = std::clamp((r - y) + offset, 0.0f, wl);
     }
 
-    // Denoise all channels uniformly. Split Y/chroma strengths create worse
-    // halos: smooth Cr + sharp Y → R = Y_sharp + Cr_halo, exaggerating edge
-    // artifacts in the gain ratio. Uniform smoothing partially cancels in the
-    // ratio since both numerator and denominator are smoothed at the same scale.
-    // strength=2 balances noise reduction vs halo severity.
+    // Denoise chroma only (Cb, Cr). Y is preserved to maintain luminance
+    // sharpness — mono is derived from this RGB after the pipeline reorder.
+    // The old approach denoised Y too for gain map smoothness, but that
+    // destroyed detail in the final mono.
     DenoiseParams dp;
     dp.mode = DenoiseMode::wavelet;
     dp.sigma = 0.0f;
     dp.strength = 1.5f;
 
-    MonoImage y_img;
-    y_img.width = w;
-    y_img.height = h;
-    y_img.white_level = wl;
-    y_img.data = std::move(y_chan);
-    y_img = denoise(y_img, dp);
     cb = denoise(cb, dp);
     cr = denoise(cr, dp);
 
-    // Reconstruct RGB from denoised Y + denoised Cb/Cr
+    // Reconstruct RGB from original Y + denoised Cb/Cr
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
-        float y  = y_img.data[i];
+        float y  = y_chan[i];
         float cb_val = cb.data[i] - offset;  // B - Y (denoised)
         float cr_val = cr.data[i] - offset;  // R - Y (denoised)
         float r = cr_val + y;
