@@ -19,9 +19,10 @@ struct MonoImage {
 
 // RGB intermediate from demosaicing (LibRaw or native).
 struct DemosaicRgbImage {
-    std::vector<uint16_t> data;  // RGB interleaved: [i*3+0]=R, [i*3+1]=G, [i*3+2]=B
+    std::vector<float> data;  // RGB interleaved: [i*3+0]=R, [i*3+1]=G, [i*3+2]=B
     int width = 0;
     int height = 0;
+    float white_level = 65535.0f;
 };
 
 // Combined result from any fusion/demosaic function.

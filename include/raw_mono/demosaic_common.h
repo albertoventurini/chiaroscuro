@@ -30,7 +30,7 @@ MonoImage desaturate_float(const float* rgb_data, int width, int height,
                            float white_level,
                            const float* channel_weights = nullptr);
 
-// Desaturate uint16 RGB to mono.
+// Desaturate float RGB to mono.
 // channel_weights: {R, G, B} (3 elements), normalised internally so sum=1.
 // nullptr = Rec.709 luminance weights.
 MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,

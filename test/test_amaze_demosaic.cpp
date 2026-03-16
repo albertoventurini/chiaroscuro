@@ -444,8 +444,7 @@ void test_native_amaze_desaturate()
     demosaic_rgb.data.resize(rgb.rgb.size());
     float scale = 65535.0f / buf.white_level;
     for (size_t i = 0; i < rgb.rgb.size(); ++i)
-        demosaic_rgb.data[i] = static_cast<uint16_t>(
-            std::clamp(std::roundf(rgb.rgb[i] * scale), 0.0f, 65535.0f));
+        demosaic_rgb.data[i] = std::clamp(rgb.rgb[i] * scale, 0.0f, 65535.0f);
 
     auto mono = raw_mono::desaturate_rgb(demosaic_rgb);
     ASSERT(mono.width == buf.width);

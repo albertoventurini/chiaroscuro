@@ -28,15 +28,14 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
     auto mono = desaturate_float(result.rgb.data(), result.width, result.height,
                                  buf.white_level);
 
-    // Convert float RGB → uint16 RGB (needed for gain maps, chroma denoise)
+    // Convert float RGB to 0-65535 range for DemosaicRgbImage
     DemosaicRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
     rgb.data.resize(result.rgb.size());
     const float scale = 65535.0f / buf.white_level;
     for (size_t i = 0; i < result.rgb.size(); ++i)
-        rgb.data[i] = static_cast<uint16_t>(
-            std::clamp(std::roundf(result.rgb[i] * scale), 0.0f, 65535.0f));
+        rgb.data[i] = std::clamp(result.rgb[i] * scale, 0.0f, 65535.0f);
 
     return {std::move(mono), std::move(rgb)};
 }
@@ -66,9 +65,9 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
-        float r = static_cast<float>(rgb.data[i * 3 + 0]);
-        float g = static_cast<float>(rgb.data[i * 3 + 1]);
-        float b = static_cast<float>(rgb.data[i * 3 + 2]);
+        float r = rgb.data[i * 3 + 0];
+        float g = rgb.data[i * 3 + 1];
+        float b = rgb.data[i * 3 + 2];
         float y = kr * r + kg * g + kb * b;
         y_chan[i] = y;
         cb.data[i] = std::clamp((b - y) + offset, 0.0f, wl);
@@ -104,9 +103,9 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
         float b = cb_val + y;
         // G from Y = kr*R + kg*G + kb*B → G = (Y - kr*R - kb*B) / kg
         float g = (y - kr * r - kb * b) / kg;
-        rgb.data[i * 3 + 0] = static_cast<uint16_t>(std::clamp(std::roundf(r), 0.0f, wl));
-        rgb.data[i * 3 + 1] = static_cast<uint16_t>(std::clamp(std::roundf(g), 0.0f, wl));
-        rgb.data[i * 3 + 2] = static_cast<uint16_t>(std::clamp(std::roundf(b), 0.0f, wl));
+        rgb.data[i * 3 + 0] = std::clamp(r, 0.0f, wl);
+        rgb.data[i * 3 + 1] = std::clamp(g, 0.0f, wl);
+        rgb.data[i * 3 + 2] = std::clamp(b, 0.0f, wl);
     }
 }
 
@@ -145,13 +144,8 @@ MonoImage desaturate_float(const float* rgb_data, int width, int height,
 MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
                          const float* channel_weights)
 {
-    const size_t n = static_cast<size_t>(rgb.width) * rgb.height * 3;
-    std::vector<float> frgb(n);
-    for (size_t i = 0; i < n; ++i)
-        frgb[i] = static_cast<float>(rgb.data[i]);
-
-    return desaturate_float(frgb.data(), rgb.width, rgb.height,
-                            65535.0f, channel_weights);
+    return desaturate_float(rgb.data.data(), rgb.width, rgb.height,
+                            rgb.white_level, channel_weights);
 }
 
 std::vector<float> compute_colour_gain_map(
@@ -182,9 +176,9 @@ std::vector<float> compute_colour_gain_map(
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
-        float r = static_cast<float>(pixels[i * 3 + 0]);
-        float g = static_cast<float>(pixels[i * 3 + 1]);
-        float b = static_cast<float>(pixels[i * 3 + 2]);
+        float r = pixels[i * 3 + 0];
+        float g = pixels[i * 3 + 1];
+        float b = pixels[i * 3 + 2];
 
         float l_filtered = wr * r + wg * g + wb * b;
         float l_neutral  = nr * r + ng * g + nb * b;
@@ -239,11 +233,13 @@ DemosaicResult ahd_demosaic_native(const ProcessingBuffer& buf,
         buf.filters, buf.top_margin, buf.left_margin,
         buf.white_level, cam_xyz);
 
-    // AHD now operates in uint16 internally and outputs [0, 65535] directly
+    // AHD operates in uint16 internally — convert to float at boundary
     DemosaicRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
-    rgb.data = std::move(result.rgb);
+    rgb.data.resize(result.rgb.size());
+    for (size_t i = 0; i < result.rgb.size(); ++i)
+        rgb.data[i] = static_cast<float>(result.rgb[i]);
 
     auto mono = desaturate_rgb(rgb);
     return {std::move(mono), std::move(rgb)};

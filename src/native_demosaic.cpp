@@ -1031,12 +1031,9 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             float r = G_est[i] - dGR[i];  // R = G - (G-R) = G - dGR
             float g = G_est[i];
             float b = G_est[i] - dGB[i];  // B = G - (G-B) = G - dGB
-            rgb_out.data[i * 3 + 0] = static_cast<uint16_t>(
-                std::clamp(std::roundf(r * scale), 0.0f, 65535.0f));
-            rgb_out.data[i * 3 + 1] = static_cast<uint16_t>(
-                std::clamp(std::roundf(g * scale), 0.0f, 65535.0f));
-            rgb_out.data[i * 3 + 2] = static_cast<uint16_t>(
-                std::clamp(std::roundf(b * scale), 0.0f, 65535.0f));
+            rgb_out.data[i * 3 + 0] = std::clamp(r * scale, 0.0f, 65535.0f);
+            rgb_out.data[i * 3 + 1] = std::clamp(g * scale, 0.0f, 65535.0f);
+            rgb_out.data[i * 3 + 2] = std::clamp(b * scale, 0.0f, 65535.0f);
         }
     }
 

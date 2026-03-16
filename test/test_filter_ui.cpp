@@ -162,9 +162,9 @@ static void test_gain_map_neutral() {
     rgb.height = H;
     rgb.data.resize(N * 3);
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 32768;  // R
-        rgb.data[i * 3 + 1] = 32768;  // G
-        rgb.data[i * 3 + 2] = 32768;  // B
+        rgb.data[i * 3 + 0] = 32768.0f;  // R
+        rgb.data[i * 3 + 1] = 32768.0f;  // G
+        rgb.data[i * 3 + 2] = 32768.0f;  // B
     }
 
     // Neutral weights: mono should be unchanged
@@ -179,9 +179,9 @@ static void test_gain_map_neutral() {
     // Red filter weights: should change mono values
     // Use an RGB where channels differ so filter actually has an effect
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 50000;  // R high
-        rgb.data[i * 3 + 1] = 20000;  // G low
-        rgb.data[i * 3 + 2] = 10000;  // B very low
+        rgb.data[i * 3 + 0] = 50000.0f;  // R high
+        rgb.data[i * 3 + 1] = 20000.0f;  // G low
+        rgb.data[i * 3 + 2] = 10000.0f;  // B very low
     }
     raw_mono::MonoImage mono_red = mono;
     float red_w[3] = {1.0f, 0.0f, 0.0f};
@@ -216,9 +216,9 @@ static void test_direct_gain_map_neutral() {
     rgb.height = H;
     rgb.data.resize(N * 3);
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 32768;
-        rgb.data[i * 3 + 1] = 32768;
-        rgb.data[i * 3 + 2] = 32768;
+        rgb.data[i * 3 + 0] = 32768.0f;
+        rgb.data[i * 3 + 1] = 32768.0f;
+        rgb.data[i * 3 + 2] = 32768.0f;
     }
 
     // Neutral weights: mono should be unchanged
@@ -232,9 +232,9 @@ static void test_direct_gain_map_neutral() {
 
     // Red filter with coloured RGB: should change mono values
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 50000;
-        rgb.data[i * 3 + 1] = 20000;
-        rgb.data[i * 3 + 2] = 10000;
+        rgb.data[i * 3 + 0] = 50000.0f;
+        rgb.data[i * 3 + 1] = 20000.0f;
+        rgb.data[i * 3 + 2] = 10000.0f;
     }
     raw_mono::MonoImage mono_red = mono;
     float red_w[3] = {1.0f, 0.0f, 0.0f};
@@ -268,9 +268,9 @@ static void test_direct_gain_map_strength_zero() {
     rgb.height = H;
     rgb.data.resize(N * 3);
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 50000;
-        rgb.data[i * 3 + 1] = 20000;
-        rgb.data[i * 3 + 2] = 10000;
+        rgb.data[i * 3 + 0] = 50000.0f;
+        rgb.data[i * 3 + 1] = 20000.0f;
+        rgb.data[i * 3 + 2] = 10000.0f;
     }
 
     float red_w[3] = {1.0f, 0.0f, 0.0f};
@@ -299,9 +299,9 @@ static void test_direct_gain_map_strength_exponent() {
     rgb.height = H;
     rgb.data.resize(N * 3);
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 50000;
-        rgb.data[i * 3 + 1] = 20000;
-        rgb.data[i * 3 + 2] = 10000;
+        rgb.data[i * 3 + 0] = 50000.0f;
+        rgb.data[i * 3 + 1] = 20000.0f;
+        rgb.data[i * 3 + 2] = 10000.0f;
     }
 
     float red_w[3] = {1.0f, 0.0f, 0.0f};
@@ -328,9 +328,9 @@ static void test_chroma_denoise_preserves_neutral_gain() {
     rgb.height = H;
     rgb.data.resize(N * 3);
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 30000;
-        rgb.data[i * 3 + 1] = 30000;
-        rgb.data[i * 3 + 2] = 30000;
+        rgb.data[i * 3 + 0] = 30000.0f;
+        rgb.data[i * 3 + 1] = 30000.0f;
+        rgb.data[i * 3 + 2] = 30000.0f;
     }
 
     raw_mono::chroma_denoise_rgb(rgb);
@@ -353,9 +353,9 @@ static void test_chroma_denoise_preserves_luminance() {
     rgb.data.resize(N * 3);
     // Create RGB with known luminance (varying across image)
     for (int i = 0; i < N; ++i) {
-        rgb.data[i * 3 + 0] = 40000;  // R
-        rgb.data[i * 3 + 1] = 25000;  // G
-        rgb.data[i * 3 + 2] = 15000;  // B
+        rgb.data[i * 3 + 0] = 40000.0f;  // R
+        rgb.data[i * 3 + 1] = 25000.0f;  // G
+        rgb.data[i * 3 + 2] = 15000.0f;  // B
     }
 
     // Compute mean luminance before
@@ -396,9 +396,9 @@ static void test_chroma_denoise_reduces_gain_noise() {
         float r = 35000.0f, g = 25000.0f, b = 15000.0f;
         // Add chroma noise (random offset to R and B, opposite to preserve ~lum)
         float noise = static_cast<float>(std::rand() % 4000) - 2000.0f;
-        rgb_noisy.data[i * 3 + 0] = static_cast<uint16_t>(std::clamp(r + noise, 0.0f, 65535.0f));
-        rgb_noisy.data[i * 3 + 1] = static_cast<uint16_t>(g);
-        rgb_noisy.data[i * 3 + 2] = static_cast<uint16_t>(std::clamp(b - noise * 0.3f, 0.0f, 65535.0f));
+        rgb_noisy.data[i * 3 + 0] = std::clamp(r + noise, 0.0f, 65535.0f);
+        rgb_noisy.data[i * 3 + 1] = g;
+        rgb_noisy.data[i * 3 + 2] = std::clamp(b - noise * 0.3f, 0.0f, 65535.0f);
     }
 
     // Compute gain map variance before chroma denoise

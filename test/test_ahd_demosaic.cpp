@@ -378,11 +378,11 @@ void test_ahd_native_wrapper()
     ASSERT(rgb.height == buf.height);
     ASSERT(static_cast<int>(rgb.data.size()) == 3 * buf.width * buf.height);
 
-    // Check reasonable uint16 values
-    uint64_t sum = 0;
+    // Check reasonable float values
+    double sum = 0.0;
     for (size_t i = 0; i < rgb.data.size(); i += 97)
-        sum += static_cast<uint64_t>(rgb.data[i]);
-    ASSERT(sum > 0);
+        sum += static_cast<double>(rgb.data[i]);
+    ASSERT(sum > 0.0);
 }
 
 // Test 13: AHD is smoother than AMaZE (key design property)

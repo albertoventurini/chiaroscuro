@@ -1,7 +1,6 @@
 #include "raw_mono/libraw_desat.h"
 
 #include <cstdint>
-#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -59,7 +58,9 @@ DemosaicResult libraw_demosaic(const char* raw_path, bool preserve_orientation)
     rgb.height = img->height;
     const size_t n = static_cast<size_t>(rgb.width) * rgb.height * 3;
     rgb.data.resize(n);
-    std::memcpy(rgb.data.data(), img->data, n * sizeof(uint16_t));
+    const uint16_t* src = reinterpret_cast<const uint16_t*>(img->data);
+    for (size_t i = 0; i < n; ++i)
+        rgb.data[i] = static_cast<float>(src[i]);
 
     LibRaw::dcraw_clear_mem(img);
     raw.recycle();
