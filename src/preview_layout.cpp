@@ -293,10 +293,11 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
     vp.w = right_start - left_start;
     vp.h = content_h;
 
-    // --- Empty state panel (no image loaded) ---
-    if (!s.has_image) {
-        float panel_w = 320.0f;
-        float panel_h = 160.0f;
+    // --- Empty state panel (no image loaded, not during async load) ---
+    if (!s.has_image && !s.is_loading) {
+        float scale = 1.5f;
+        float panel_w = 320.0f * scale;
+        float panel_h = 90.0f * scale;
         float px = vp.x + (vp.w - panel_w) * 0.5f;
         float py = vp.y + (vp.h - panel_h) * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(px, py));
@@ -307,32 +308,19 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
                      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
                      | ImGuiWindowFlags_NoCollapse
                      | ImGuiWindowFlags_NoBringToFrontOnFocus);
+        ImGui::SetWindowFontScale(scale);
 
-        // Center content
         float avail_w = ImGui::GetContentRegionAvail().x;
+        float avail_h = ImGui::GetContentRegionAvail().y;
 
-        // "raw-mono" title
-        {
-            const char* title = "raw-mono";
-            ImGui::PushFont(nullptr);  // default font
-            float tw = ImGui::CalcTextSize(title).x;
-            ImGui::SetCursorPosX((avail_w - tw) * 0.5f);
-            ImGui::TextDisabled("%s", title);
-            ImGui::PopFont();
-        }
+        // Measure content height: button + spacing + hint text
+        float btn_h = ImGui::GetFrameHeight();
+        float spacing = ImGui::GetStyle().ItemSpacing.y;
+        float hint_h = ImGui::GetTextLineHeight();
+        float content_h = btn_h + spacing + hint_h;
 
-        ImGui::Spacing();
-
-        // Subtitle
-        {
-            const char* sub = "Open a RAW file to begin editing";
-            float sw = ImGui::CalcTextSize(sub).x;
-            ImGui::SetCursorPosX((avail_w - sw) * 0.5f);
-            ImGui::TextDisabled("%s", sub);
-        }
-
-        ImGui::Spacing();
-        ImGui::Spacing();
+        // Vertically center
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (avail_h - content_h) * 0.5f);
 
         // Open File button (centered)
         {
@@ -344,8 +332,6 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             }
         }
 
-        ImGui::Spacing();
-
         // Drag-and-drop hint
         {
             const char* hint = "or drag and drop a file";
@@ -354,6 +340,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             ImGui::TextDisabled("%s", hint);
         }
 
+        ImGui::SetWindowFontScale(1.0f);
         ImGui::End();
         ImGui::PopStyleColor();
     }

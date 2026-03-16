@@ -138,7 +138,8 @@ struct ViewportRect {
 // Shared state for controls.
 struct DrawState {
     DisplayParams& dp;
-    bool has_image = false;  // true when an image is loaded
+    bool has_image = false;   // true when an image is loaded
+    bool is_loading = false;   // true while async file load is in progress
     bool dirty = true;
     bool curve_lut_dirty = true;
     bool hist_dirty = true;

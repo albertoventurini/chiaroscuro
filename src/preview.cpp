@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
+#include <future>
 #include <memory>
 #include <variant>
 
@@ -196,15 +198,11 @@ static void init_image_state(EngineState& es, const char* file_path)
 // Two-phase file open. Returns true if caller should continue (skip rest of loop).
 static bool handle_pending_open(EngineState& es, Options& opts)
 {
+    static std::future<ProcessedImage> open_future;
+
+    // Phase 1: kick off background load
     if (!es.pending_open.empty() && !es.open_loading) {
         es.open_loading = true;
-        es.needs_render = true;
-        return false; // Fall through to render the overlay frame
-    }
-    if (!es.pending_open.empty() && es.open_loading) {
-        // Ensure the loading overlay frame is visible on screen before blocking
-        SDL_WaitForGPUIdle(es.gpu.device);
-        SDL_PumpEvents();
 
         // Save current sidecar before switching
         if (es.image && es.ds->sidecar_save_pending
@@ -217,13 +215,32 @@ static bool handle_pending_open(EngineState& es, Options& opts)
         // Release old textures
         if (es.image) { release_image_textures(es.gpu); es.image.reset(); }
 
-        // Load new file
+        // Launch async load
+        std::string path = es.pending_open;  // copy for lambda
+        open_future = std::async(std::launch::async, [path, &opts]() {
+            return load_and_process(path.c_str(), opts);
+        });
+
+        es.needs_render = true;
+        return false;  // fall through to render overlay
+    }
+
+    // Phase 2: poll — keep rendering animated overlay
+    if (es.open_loading && open_future.valid()) {
+        if (open_future.wait_for(std::chrono::milliseconds(0))
+                != std::future_status::ready) {
+            es.needs_render = true;  // keep animating
+            return false;
+        }
+
+        // Future ready — harvest result on main thread
         try {
-            es.image = std::make_unique<ProcessedImage>(
-                load_and_process(es.pending_open.c_str(), opts));
+            es.image = std::make_unique<ProcessedImage>(open_future.get());
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
         }
+
+        // GPU init + UI state setup (must be on main thread)
         if (es.image && !init_gpu_textures(es.gpu, es.image->mono.width, es.image->mono.height)) {
             std::fprintf(stderr, "Error: GPU texture init failed.\n");
             es.image.reset();
@@ -239,6 +256,7 @@ static bool handle_pending_open(EngineState& es, Options& opts)
         es.needs_render = true;
         return true;
     }
+
     return false;
 }
 
@@ -847,6 +865,7 @@ static void build_imgui_frame(EngineState& es)
 
     int scene_w = es.image ? es.filtered_scene.width : 0;
     int scene_h = es.image ? es.filtered_scene.height : 0;
+    es.ds->is_loading = es.open_loading;
     ViewportRect viewport = draw_layout(*es.ds, scene_w, scene_h);
     es.ds->viewport = viewport;
 
@@ -979,25 +998,34 @@ static void build_imgui_frame(EngineState& es)
                 : es.pending_open.c_str();
 
             // Draw directly on the foreground draw list so it's above everything
-            const char* label = "Processing...";
+            // Animate dots: "Processing", "Processing.", "Processing..", "Processing..."
+            int dot_count = (int)(ImGui::GetTime() / 0.4) % 4;
+            char label[20];
+            std::snprintf(label, sizeof(label), "Processing%.*s", dot_count, "...");
+            // Size the box for the widest variant so it doesn't jiggle
+            const char* label_max = "Processing...";
             ImFont* font = ImGui::GetFont();
-            float font_size = ImGui::GetFontSize();
-            float pad = font_size;
-            ImVec2 fname_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, fname);
-            ImVec2 label_size = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, label);
+            float base_size = ImGui::GetFontSize();
+            float fname_font_size = base_size * 1.5f;
+            float label_font_size = base_size * 1.3f;
+            float pad = fname_font_size;
+            ImVec2 fname_size = font->CalcTextSizeA(fname_font_size, FLT_MAX, 0.0f, fname);
+            ImVec2 label_size = font->CalcTextSizeA(label_font_size, FLT_MAX, 0.0f, label_max);
             float box_w = std::max(fname_size.x, label_size.x) + pad * 2;
-            float box_h = fname_size.y + label_size.y + font_size * 0.5f + pad * 2;
+            float box_h = fname_size.y + label_size.y + base_size * 0.5f + pad * 2;
             float box_x = (io.DisplaySize.x - box_w) * 0.5f;
             float box_y = (io.DisplaySize.y - box_h) * 0.5f;
 
             fg->AddRectFilled(ImVec2(box_x, box_y),
                               ImVec2(box_x + box_w, box_y + box_h),
                               IM_COL32(30, 30, 30, 220), 6.0f);
-            fg->AddText(ImVec2(box_x + (box_w - fname_size.x) * 0.5f,
+            fg->AddText(font, fname_font_size,
+                        ImVec2(box_x + (box_w - fname_size.x) * 0.5f,
                                box_y + pad),
                         IM_COL32(255, 255, 255, 255), fname);
-            fg->AddText(ImVec2(box_x + (box_w - label_size.x) * 0.5f,
-                               box_y + pad + fname_size.y + font_size * 0.5f),
+            fg->AddText(font, label_font_size,
+                        ImVec2(box_x + (box_w - label_size.x) * 0.5f,
+                               box_y + pad + fname_size.y + base_size * 0.5f),
                         IM_COL32(160, 160, 160, 255), label);
         }
     }
