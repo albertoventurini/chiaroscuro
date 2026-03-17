@@ -508,12 +508,29 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     // ── Shared post-fusion path (RGB domain) ──
 
-    // A. Cache base RGB (post-chroma-denoise, pre-pipeline-denoise/sharpen)
     out.has_rgb = result.has_rgb();
+
+    // A. Cache base RGB BEFORE chroma denoise (unmodified demosaic output)
     if (out.has_rgb)
         out.base_rgb = result.rgb;  // deep copy
 
-    // B. Denoise RGB
+    // B. Chroma denoise RGB in-place (for gain map; matches main pipeline)
+    if (out.has_rgb)
+        raw_mono::chroma_denoise_rgb(result.rgb);
+
+    // C. Compute desaturation weights based on fusion mode
+    const float* desat_weights = nullptr;  // nullptr = Rec.709 default
+    float native_weights[3];
+    if (opts.fusion == Options::FusionMode::native) {
+        native_weights[0] = opts.native_params.lum_weight_r;
+        native_weights[1] = 1.0f - opts.native_params.lum_weight_r
+                                 - opts.native_params.lum_weight_b;
+        native_weights[2] = opts.native_params.lum_weight_b;
+        desat_weights = native_weights;
+    }
+
+    // D. RGB-domain denoise/sharpen (when requested)
+    bool rgb_processed = false;
     if (opts.denoise && out.has_rgb) {
         raw_mono::DenoiseParams dp;
         dp.mode = opts.denoise_mode;
@@ -536,12 +553,12 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                         dp.sigma > 0 ? "explicit" : "auto");
         }
         raw_mono::denoise_rgb(result.rgb, dp);
+        rgb_processed = true;
         if (opts.verbose) {
             std::printf("  Denoise:    complete\n");
         }
     }
 
-    // C. Capture sharpen RGB
     if (opts.sharpen && out.has_rgb) {
         raw_mono::CaptureSharpParams sp;
         sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma
@@ -559,19 +576,30 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                         sp.noise_mask ? ", mask=on" : "",
                         sp.range_sigma > 0 ? ", bilateral=on" : "");
         raw_mono::capture_sharpen_rgb(result.rgb, sp);
+        rgb_processed = true;
     }
 
-    // D. Desaturate effective RGB → mono
+    // E. Derive mono — always desaturate from RGB
+    //    - With denoise/sharpen: desaturate from processed result.rgb
+    //    - Without: desaturate from base_rgb (unclamped, sensor range →
+    //      bit-identical to native mono assembly for native demosaic)
     raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
-        // Preserve hybrid-wavelet quality: run specialized mono assembly
-        // on the effective (denoised+sharpened) RGB
-        mono = raw_mono::hybrid_wavelet_from_rgb(result.rgb, buf, hwp);
+    if (rgb_processed) {
+        if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
+            mono = raw_mono::hybrid_wavelet_from_rgb(result.rgb, buf, hwp);
+        } else {
+            mono = raw_mono::desaturate_rgb(result.rgb, desat_weights);
+        }
+    } else if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
+        mono = std::move(result.mono);
     } else {
-        mono = raw_mono::desaturate_rgb(result.rgb);
+        mono = raw_mono::desaturate_rgb(out.base_rgb, desat_weights);
     }
 
-    // E. Save neutral mono and apply colour filter gain map (from effective RGB)
+
+
+    // F. Save neutral mono and apply colour filter gain map
+    //    (gain map always from chroma-denoised result.rgb, matching main)
     if (out.has_rgb)
         out.filter_neutral = mono;
 

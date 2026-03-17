@@ -1024,22 +1024,96 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     rgb_out.width = W;
     rgb_out.height = H;
     rgb_out.data.resize(static_cast<size_t>(N) * 3);
+    rgb_out.white_level = buf.white_level;
     {
-        const float scale = 65535.0f / buf.white_level;
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < N; ++i) {
             float r = G_est[i] - dGR[i];  // R = G - (G-R) = G - dGR
             float g = G_est[i];
             float b = G_est[i] - dGB[i];  // B = G - (G-B) = G - dGB
-            rgb_out.data[i * 3 + 0] = std::clamp(r * scale, 0.0f, 65535.0f);
-            rgb_out.data[i * 3 + 1] = std::clamp(g * scale, 0.0f, 65535.0f);
-            rgb_out.data[i * 3 + 2] = std::clamp(b * scale, 0.0f, 65535.0f);
+            rgb_out.data[i * 3 + 0] = r;  // unclamped, sensor range
+            rgb_out.data[i * 3 + 1] = g;
+            rgb_out.data[i * 3 + 2] = b;
         }
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // Phase 4: Luminance Assembly
+    // Phase 4: Zipper correction (RGB domain)
     // ═══════════════════════════════════════════════════════════════════
+    // Suppress sawtooth/zipper along high-contrast edges caused by
+    // inconsistent H/V direction selection in Phase 2.  Uses a 1-2-1
+    // lowpass along the minor axis of detected edges — this dampens
+    // alternation while preserving monotonic gradients and step edges.
+    // Applied to all RGB channels so both the luminance output and the
+    // colour gain map are zipper-free.  Edge detection uses G (highest
+    // weight, best-resolved channel).
+    if (params.zipper_strength > 0.0f && params.zipper_iters > 0) {
+        const float z_thr = params.zipper_threshold * buf.white_level;
+        const int iters = std::clamp(params.zipper_iters, 1, 5);
+        const float wr = params.lum_weight_r;
+        const float wg = 1.0f - params.lum_weight_r - params.lum_weight_b;
+        const float wb = params.lum_weight_b;
+
+        // Helper: luminance from interleaved RGB at pixel index p
+        auto lum = [&](const std::vector<float>& src, size_t p) {
+            return wr * src[p * 3] + wg * src[p * 3 + 1] + wb * src[p * 3 + 2];
+        };
+
+        for (int it = 0; it < iters; ++it) {
+            const std::vector<float> rgb_src(rgb_out.data);  // fresh read-only copy
+
+            #pragma omp parallel for schedule(static)
+            for (int r = 2; r < H - 2; ++r) {
+                for (int c = 2; c < W - 2; ++c) {
+                    size_t i = idx(r, c, W);
+                    // Edge detection from luminance (same weights as mono assembly)
+                    float Lc = lum(rgb_src, i);
+                    float Ln = lum(rgb_src, idx(r-1, c, W));
+                    float Ls = lum(rgb_src, idx(r+1, c, W));
+                    float Lw = lum(rgb_src, idx(r, c-1, W));
+                    float Le = lum(rgb_src, idx(r, c+1, W));
+
+                    float gx = std::abs(Le - Lw);
+                    float gy = std::abs(Ls - Ln);
+
+                    bool vert_correct = false, horiz_correct = false;
+
+                    if (gx > z_thr && gx > gy) {
+                        // Vertical edge: check vertical extremum (sawtooth along rows)
+                        if ((Lc - Ln) * (Lc - Ls) > 0.0f)
+                            vert_correct = true;
+                    } else if (gy > z_thr && gy > gx) {
+                        // Horizontal edge: check horizontal extremum
+                        if ((Lc - Lw) * (Lc - Le) > 0.0f)
+                            horiz_correct = true;
+                    }
+
+                    if (vert_correct) {
+                        for (int ch = 0; ch < 3; ++ch) {
+                            float Cc = rgb_src[i * 3 + ch];
+                            float Cn = rgb_src[idx(r-1, c, W) * 3 + ch];
+                            float Cs = rgb_src[idx(r+1, c, W) * 3 + ch];
+                            float sm = 0.25f * Cn + 0.5f * Cc + 0.25f * Cs;
+                            rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (sm - Cc);
+                        }
+                    } else if (horiz_correct) {
+                        for (int ch = 0; ch < 3; ++ch) {
+                            float Cc = rgb_src[i * 3 + ch];
+                            float Cw = rgb_src[idx(r, c-1, W) * 3 + ch];
+                            float Ce = rgb_src[idx(r, c+1, W) * 3 + ch];
+                            float sm = 0.25f * Cw + 0.5f * Cc + 0.25f * Ce;
+                            rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (sm - Cc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // Phase 4b: Luminance Assembly
+    // ═══════════════════════════════════════════════════════════════════
+    // Desaturate from zipper-corrected RGB using native weights.
 
     MonoImage out;
     out.width = W;
@@ -1047,69 +1121,18 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     out.white_level = buf.white_level;
     out.data.resize(N);
 
-    // Compute L_demosaic = G - w_R*(G-R) - w_B*(G-B) into out.data
     const float w_R = params.lum_weight_r;
+    const float w_G = 1.0f - params.lum_weight_r - params.lum_weight_b;
     const float w_B = params.lum_weight_b;
 
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
         for (int c = 0; c < W; ++c) {
             size_t i = idx(r, c, W);
-            float L = G_est[i] - w_R * dGR[i] - w_B * dGB[i];
+            float L = w_R * rgb_out.data[i * 3 + 0]
+                    + w_G * rgb_out.data[i * 3 + 1]
+                    + w_B * rgb_out.data[i * 3 + 2];
             out.data[i] = std::clamp(L, 0.0f, buf.white_level);
-        }
-    }
-
-    // ═══════════════════════════════════════════════════════════════════
-    // Phase 4b: Zipper correction
-    // ═══════════════════════════════════════════════════════════════════
-    // Suppress sawtooth/zipper along high-contrast edges caused by
-    // inconsistent H/V direction selection in Phase 2.  Uses a 1-2-1
-    // lowpass along the minor axis of detected edges — this dampens
-    // alternation while preserving monotonic gradients and step edges.
-    if (params.zipper_strength > 0.0f && params.zipper_iters > 0) {
-        const float z_thr = params.zipper_threshold * buf.white_level;
-        const int iters = std::clamp(params.zipper_iters, 1, 5);
-
-        for (int it = 0; it < iters; ++it) {
-            const std::vector<float> L_src(out.data);  // fresh read-only copy each iteration
-
-            #pragma omp parallel for schedule(static)
-            for (int r = 2; r < H - 2; ++r) {
-                for (int c = 2; c < W - 2; ++c) {
-                    size_t i = idx(r, c, W);
-                    float Lc = L_src[i];
-                    float Ln = L_src[idx(r-1, c, W)];
-                    float Ls = L_src[idx(r+1, c, W)];
-                    float Lw = L_src[idx(r, c-1, W)];
-                    float Le = L_src[idx(r, c+1, W)];
-
-                    float gx = std::abs(Le - Lw);
-                    float gy = std::abs(Ls - Ln);
-
-                    float smoothed = Lc;
-                    bool do_correct = false;
-
-                    if (gx > z_thr && gx > gy) {
-                        // Vertical edge: check vertical extremum (sawtooth along rows)
-                        if ((Lc - Ln) * (Lc - Ls) > 0.0f) {
-                            smoothed = 0.25f * Ln + 0.5f * Lc + 0.25f * Ls;
-                            do_correct = true;
-                        }
-                    } else if (gy > z_thr && gy > gx) {
-                        // Horizontal edge: check horizontal extremum
-                        if ((Lc - Lw) * (Lc - Le) > 0.0f) {
-                            smoothed = 0.25f * Lw + 0.5f * Lc + 0.25f * Le;
-                            do_correct = true;
-                        }
-                    }
-
-                    if (do_correct) {
-                        float L_new = Lc + params.zipper_strength * (smoothed - Lc);
-                        out.data[i] = std::clamp(L_new, 0.0f, buf.white_level);
-                    }
-                }
-            }
         }
     }
 

@@ -28,14 +28,12 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
     auto mono = desaturate_float(result.rgb.data(), result.width, result.height,
                                  buf.white_level);
 
-    // Convert float RGB to 0-65535 range for DemosaicRgbImage
+    // Keep float RGB at sensor range (no scaling — matches native demosaic)
     DemosaicRgbImage rgb;
     rgb.width = result.width;
     rgb.height = result.height;
-    rgb.data.resize(result.rgb.size());
-    const float scale = 65535.0f / buf.white_level;
-    for (size_t i = 0; i < result.rgb.size(); ++i)
-        rgb.data[i] = std::clamp(result.rgb[i] * scale, 0.0f, 65535.0f);
+    rgb.white_level = buf.white_level;
+    rgb.data = std::move(result.rgb);
 
     return {std::move(mono), std::move(rgb)};
 }
@@ -50,18 +48,17 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
     constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
 
     // Convert RGB → Y/Cb/Cr  (Cb = B-Y, Cr = R-Y)
-    // Offset Cb/Cr by 32768 to make non-negative for the wavelet denoiser
-    constexpr float offset = 32768.0f;
-    constexpr float wl = 65535.0f;
+    // Offset Cb/Cr by wl/2 to make non-negative for the wavelet denoiser
+    const float wl = rgb.white_level;
+    const float offset = wl / 2.0f;
 
-    MonoImage cb, cr;
-    cb.width = cr.width = w;
-    cb.height = cr.height = h;
-    cb.white_level = cr.white_level = wl;
+    MonoImage y_img, cb, cr;
+    y_img.width = cb.width = cr.width = w;
+    y_img.height = cb.height = cr.height = h;
+    y_img.white_level = cb.white_level = cr.white_level = wl;
+    y_img.data.resize(n);
     cb.data.resize(n);
     cr.data.resize(n);
-
-    std::vector<float> y_chan(n);
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
@@ -69,27 +66,28 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
         float g = rgb.data[i * 3 + 1];
         float b = rgb.data[i * 3 + 2];
         float y = kr * r + kg * g + kb * b;
-        y_chan[i] = y;
+        y_img.data[i] = y;
         cb.data[i] = std::clamp((b - y) + offset, 0.0f, wl);
         cr.data[i] = std::clamp((r - y) + offset, 0.0f, wl);
     }
 
-    // Denoise chroma only (Cb, Cr). Y is preserved to maintain luminance
-    // sharpness — mono is derived from this RGB after the pipeline reorder.
-    // The old approach denoised Y too for gain map smoothness, but that
-    // destroyed detail in the final mono.
+    // Denoise all channels uniformly. Split Y/chroma strengths create worse
+    // halos: smooth Cr + sharp Y → R = Y_sharp + Cr_halo, exaggerating edge
+    // artifacts in the gain ratio. Uniform smoothing partially cancels in the
+    // ratio since both numerator and denominator are smoothed at the same scale.
     DenoiseParams dp;
     dp.mode = DenoiseMode::wavelet;
     dp.sigma = 0.0f;
     dp.strength = 1.5f;
 
+    y_img = denoise(y_img, dp);
     cb = denoise(cb, dp);
     cr = denoise(cr, dp);
 
-    // Reconstruct RGB from original Y + denoised Cb/Cr
+    // Reconstruct RGB from denoised Y + denoised Cb/Cr
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
-        float y  = y_chan[i];
+        float y  = y_img.data[i];
         float cb_val = cb.data[i] - offset;  // B - Y (denoised)
         float cr_val = cr.data[i] - offset;  // R - Y (denoised)
         float r = cr_val + y;

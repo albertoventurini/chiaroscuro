@@ -229,7 +229,7 @@ void denoise_rgb(DemosaicRgbImage& rgb, const DenoiseParams& params)
 
     // Rec.709 luminance weights
     constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
-    constexpr float offset = 32768.0f;
+    const float offset = wl / 2.0f;
 
     // Convert RGB → Y/Cb/Cr
     MonoImage y_img, cb, cr;
