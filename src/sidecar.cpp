@@ -185,6 +185,7 @@ static raw_mono::SplitToneZone split_tone_zone_from_json(const json& j) {
 
 static json split_tone_to_json(const raw_mono::SplitToneParams& st) {
     return {
+        {"global",     split_tone_zone_to_json(st.global)},
         {"shadows",    split_tone_zone_to_json(st.shadows)},
         {"darks",      split_tone_zone_to_json(st.darks)},
         {"lights",     split_tone_zone_to_json(st.lights)},
@@ -195,6 +196,7 @@ static json split_tone_to_json(const raw_mono::SplitToneParams& st) {
 static raw_mono::SplitToneParams split_tone_from_json(const json& j) {
     raw_mono::SplitToneParams st;
     if (!j.is_object()) return st;
+    if (j.contains("global"))     st.global     = split_tone_zone_from_json(j["global"]);
     if (j.contains("shadows"))    st.shadows    = split_tone_zone_from_json(j["shadows"]);
     if (j.contains("darks"))      st.darks      = split_tone_zone_from_json(j["darks"]);
     if (j.contains("lights"))     st.lights     = split_tone_zone_from_json(j["lights"]);

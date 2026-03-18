@@ -664,13 +664,13 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
                              MaskAdjustments* ma, const std::string& mask_name,
                              bool& any_active)
 {
-    static const char* zone_labels[] = { "Shadows", "Darks", "Lights", "Highlights" };
+    static const char* zone_labels[] = { "Global", "Shadows", "Darks", "Lights", "Highlights" };
 
     SplitToneParams* st = (mask_mode && ma) ? &ma->split_tone : &s.dp.user.split_tone;
     std::string ctrl_name = (mask_mode && ma)
-        ? mask_name + " Split Tone" : std::string("Split Tone");
+        ? mask_name + " Toning" : std::string("Toning");
 
-    for (int z = 0; z < 4; ++z) {
+    for (int z = 0; z < 5; ++z) {
         ImGui::PushID(z + 3000);
         auto& zone = st->zone(z);
 

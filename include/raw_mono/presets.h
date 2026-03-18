@@ -52,18 +52,20 @@ struct SplitToneZone {
 };
 
 struct SplitToneParams {
+    SplitToneZone global;      // flat weight across entire range
     SplitToneZone shadows;     // display-space zone centre ~0.10
     SplitToneZone darks;       // ~0.30
     SplitToneZone lights;      // ~0.60
     SplitToneZone highlights;  // ~0.85
 
     bool is_active() const {
-        return shadows.saturation > 0 || darks.saturation > 0
+        return global.saturation > 0
+            || shadows.saturation > 0 || darks.saturation > 0
             || lights.saturation > 0 || highlights.saturation > 0;
     }
 
-    const SplitToneZone& zone(int i) const { return (&shadows)[i]; }
-    SplitToneZone& zone(int i) { return (&shadows)[i]; }
+    const SplitToneZone& zone(int i) const { return (&global)[i]; }
+    SplitToneZone& zone(int i) { return (&global)[i]; }
 };
 
 // ── Structure (mid-frequency micro-contrast) ────────────────────────────

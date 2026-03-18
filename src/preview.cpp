@@ -1280,13 +1280,13 @@ static void render_gpu_frame(EngineState& es)
             }
         }
 
-        // Populate split tone UBO: global (zones 0-3) + per-mask (zones 4-19)
+        // Populate toning UBO: global (zones 0-4) + per-mask (zones 5-24)
         std::memset(&es.st, 0, sizeof(es.st));
-        for (int z = 0; z < 4; ++z) {
+        for (int z = 0; z < 5; ++z) {
             es.st.zones[z][0] = es.ds->dp.user.split_tone.zone(z).hue / 360.0f;
             es.st.zones[z][1] = es.ds->dp.user.split_tone.zone(z).saturation;
         }
-        // Per-mask split tone zones + any_mask_st flag
+        // Per-mask toning zones + any_mask_st flag
         es.mc.any_mask_st = 0.0f;
         {
             int slot = 0;
@@ -1296,8 +1296,8 @@ static void render_gpu_frame(EngineState& es)
                     continue;
                 if (mask.adjustments.split_tone.is_active()) {
                     es.mc.any_mask_st = 1.0f;
-                    int base = 4 + slot * 4;
-                    for (int z = 0; z < 4; ++z) {
+                    int base = 5 + slot * 5;
+                    for (int z = 0; z < 5; ++z) {
                         es.st.zones[base + z][0] = mask.adjustments.split_tone.zone(z).hue / 360.0f;
                         es.st.zones[base + z][1] = mask.adjustments.split_tone.zone(z).saturation;
                     }

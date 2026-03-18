@@ -31,7 +31,7 @@ static bool operator==(const ParametricAdjust& a, const ParametricAdjust& b) {
 }
 
 static bool operator==(const SplitToneParams& a, const SplitToneParams& b) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (a.zone(i).hue != b.zone(i).hue
          || a.zone(i).saturation != b.zone(i).saturation)
             return false;

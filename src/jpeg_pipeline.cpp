@@ -330,12 +330,17 @@ void apply_split_tone_rgb(float v, const SplitToneParams& st,
 
     float sx = 0.0f, sy = 0.0f, sw = 0.0f;
 
-    for (int z = 0; z < 4; ++z) {
+    for (int z = 0; z < 5; ++z) {
         float sat = st.zone(z).saturation;
         if (sat <= 0.0f) continue;
-        float dist = std::fabs(v - centres[z]) / hw;
-        if (dist >= 1.0f) continue;
-        float weight = 0.5f * (1.0f + std::cos(pi * dist)) * sat;
+        float weight;
+        if (z == 0) {
+            weight = sat;  // global: flat weight
+        } else {
+            float dist = std::fabs(v - centres[z - 1]) / hw;
+            if (dist >= 1.0f) continue;
+            weight = 0.5f * (1.0f + std::cos(pi * dist)) * sat;
+        }
         float hue_rad = st.zone(z).hue / 360.0f * two_pi;
         sx += weight * std::cos(hue_rad);
         sy += weight * std::sin(hue_rad);

@@ -247,7 +247,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             if (StyledSection("Effects", false)) {
                 draw_effects_section(s, slider_w, mask_mode, ma, mask_name, any_active);
             }
-            if (StyledSection("Split Toning", false)) {
+            if (StyledSection("Toning", false)) {
                 draw_split_tone_section(s, slider_w, mask_mode, ma, mask_name, any_active);
             }
             draw_reset_button(s, mask_mode, ma);
@@ -271,7 +271,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             if (StyledSection("Effects", false)) {
                 draw_effects_section(s, slider_w, false, nullptr, "", any_active);
             }
-            if (StyledSection("Split Toning", false)) {
+            if (StyledSection("Toning", false)) {
                 draw_split_tone_section(s, slider_w, false, nullptr, "", any_active);
             }
             draw_reset_button(s, false, nullptr);

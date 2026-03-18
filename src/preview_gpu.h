@@ -57,12 +57,12 @@ struct MaskChainParams {
 };
 static_assert(sizeof(MaskChainParams) == 80, "MaskChainParams must match std140");
 
-// Split tone uniform data for GPU-side colour tinting.
-// [0-3] = global zones, [4-7] = mask 0, [8-11] = mask 1, [12-15] = mask 2, [16-19] = mask 3
+// Toning uniform data for GPU-side colour tinting.
+// [0-4] = global (global+4 per-zone), [5-9] = mask 0, [10-14] = mask 1, [15-19] = mask 2, [20-24] = mask 3
 struct SplitToneUBO {
-    float zones[20][4];  // [i] = { hue (0-1), saturation, pad, pad }
+    float zones[25][4];  // [i] = { hue (0-1), saturation, pad, pad }
 };
-static_assert(sizeof(SplitToneUBO) == 320, "SplitToneUBO must be 320 bytes");
+static_assert(sizeof(SplitToneUBO) == 400, "SplitToneUBO must be 400 bytes");
 
 // GPU resource bundle for the preview window.
 struct PreviewGPU {

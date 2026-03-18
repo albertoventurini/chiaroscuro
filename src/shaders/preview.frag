@@ -32,7 +32,7 @@ layout(set = 3, binding = 2) uniform MaskChain {
 };
 
 layout(set = 3, binding = 3) uniform SplitTone {
-    vec4 st_zones[20];  // [0-3]=global, [4-7]=mask0, [8-11]=mask1, ...
+    vec4 st_zones[25];  // [0-4]=global(global+4 per-zone), [5-9]=mask0, [10-14]=mask1, ...
 };
 
 vec3 hsv_to_rgb(float h, float s, float v) {
@@ -56,12 +56,17 @@ vec3 apply_split_tone_at(float v, int base) {
     vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
     float hw = 0.25;
 
-    for (int z = 0; z < 4; z++) {
+    for (int z = 0; z < 5; z++) {
         float sat = st_zones[base + z].y;
         if (sat <= 0.0) continue;
-        float dist = abs(v - centres[z]) / hw;
-        if (dist >= 1.0) continue;
-        float weight = 0.5 * (1.0 + cos(3.14159265 * dist)) * sat;
+        float weight;
+        if (z == 0) {
+            weight = sat;  // global: flat weight
+        } else {
+            float dist = abs(v - centres[z - 1]) / hw;
+            if (dist >= 1.0) continue;
+            weight = 0.5 * (1.0 + cos(3.14159265 * dist)) * sat;
+        }
         float hue_rad = st_zones[base + z].x * 6.28318530;
         sx += weight * cos(hue_rad);
         sy += weight * sin(hue_rad);
@@ -153,7 +158,7 @@ void main() {
             for (int i = 0; i < mask_count; i++) {
                 float a = texture(alpha_array, vec3(texcoord, float(i))).r;
                 float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
-                int st_base = (mask_gains[i].y > 0.5) ? (4 + i * 4) : 0;
+                int st_base = (mask_gains[i].y > 0.5) ? (5 + i * 5) : 0;
                 vec3 mask_rgb = apply_split_tone_at(mv, st_base);
                 rgb_result += a * (mask_rgb - global_rgb);
             }
