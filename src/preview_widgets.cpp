@@ -482,7 +482,6 @@ void draw_preset_section(DrawState& s, float slider_w)
                 s.dp.user.clarity_enabled = (p.clarity != 0.0f);
                 s.dp.user.clarity_radius = p.clarity_radius;
                 s.dp.user.structure = p.structure;
-                s.dp.user.split_tone = p.split_tone;
                 s.dp.black_point = p.black_point;
                 s.dp.white_point = p.white_point;
                 s.dirty = true;
