@@ -154,9 +154,6 @@ struct DrawState {
     float base_lut[CURVE_LUT_SIZE];
     float hist[HIST_BINS];
 
-    ToneCurve original_curve;
-    ParametricAdjust original_parametric;
-    float original_contrast;
 
     // Masks
     MaskList masks;
@@ -321,7 +318,6 @@ void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjust
 void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma);
 void draw_history_panel(DrawState& s);
 
 } // namespace raw_mono

@@ -116,9 +116,6 @@ static void init_image_state(EngineState& es, const char* file_path)
     // Recreate DrawState bound to image's display params
     es.ds = std::make_unique<DrawState>(DrawState{dp});
     es.ds->has_image = true;
-    es.ds->original_curve = dp.user.base_curve;
-    es.ds->original_parametric = dp.user.parametric;
-    es.ds->original_contrast = dp.user.contrast;
     std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
 
     // Sidecar state

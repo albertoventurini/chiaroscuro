@@ -667,7 +667,7 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
 
     SplitToneParams* st = (mask_mode && ma) ? &ma->split_tone : &s.dp.user.split_tone;
     std::string ctrl_name = (mask_mode && ma)
-        ? mask_name + " Toning" : std::string("Toning");
+        ? mask_name + " Color Tint" : std::string("Color Tint");
 
     for (int z = 0; z < 5; ++z) {
         ImGui::PushID(z + 3000);
@@ -693,25 +693,6 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
 
         ImGui::Spacing();
         ImGui::PopID();
-    }
-}
-
-void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma)
-{
-    if (ImGui::Button("Reset")) {
-        if (mask_mode && ma) {
-            *ma = MaskAdjustments{};
-        } else {
-            s.dp.user.base_curve = s.original_curve;
-            s.dp.user.parametric = s.original_parametric;
-            s.dp.user.contrast = s.original_contrast;
-            s.dp.user.ev = 0.0f;
-        }
-        s.dirty = true;
-        s.curve_lut_dirty = true;
-        s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Reset");
-        s.sidecar_save_pending = true;
     }
 }
 
