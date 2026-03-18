@@ -389,6 +389,18 @@ static void reprocess_if_dirty(EngineState& es)
           || es.ds->dp.user.sharpen_mask != es.applied_sharpen_mask);
 
         if ((sharpen_params_changed || es.sharpen_stale) && !es.ds->interacting) {
+            // If only sharpen params changed (not upstream), rebuild filtered_scene
+            // from filter cache to remove previously baked-in sharpening
+            if (sharpen_params_changed && !es.sharpen_stale) {
+                if (!es.cached_smooth_gain.empty()) {
+                    apply_cached_gain(es.filtered_scene, effective_neutral,
+                                      es.cached_smooth_gain,
+                                      es.ds->dp.user.filter_strength);
+                } else {
+                    es.filtered_scene = effective_neutral;
+                }
+            }
+
             float sig = es.ds->dp.user.sharpen_sigma;
             if (sig > 0.0f) {
                 SDL_SetCursor(es.wait_cursor);
