@@ -504,6 +504,7 @@ static void reprocess_if_dirty(EngineState& es)
                                       dp.user.contrast + mask.adjustments.contrast);
 
                 es.mc.gains[ai].gain = es.dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
+                es.mc.gains[ai].has_split_tone = mask.adjustments.split_tone.is_active() ? 1.0f : 0.0f;
 
                 bool was_dirty = mask.alpha_dirty;
                 generate_mask_alpha(mask, alpha_w, alpha_h, &scene_ref);
@@ -1279,12 +1280,30 @@ static void render_gpu_frame(EngineState& es)
             }
         }
 
-        // Populate split tone UBO from user params
+        // Populate split tone UBO: global (zones 0-3) + per-mask (zones 4-19)
+        std::memset(&es.st, 0, sizeof(es.st));
         for (int z = 0; z < 4; ++z) {
             es.st.zones[z][0] = es.ds->dp.user.split_tone.zone(z).hue / 360.0f;
             es.st.zones[z][1] = es.ds->dp.user.split_tone.zone(z).saturation;
-            es.st.zones[z][2] = 0.0f;
-            es.st.zones[z][3] = 0.0f;
+        }
+        // Per-mask split tone zones + any_mask_st flag
+        es.mc.any_mask_st = 0.0f;
+        {
+            int slot = 0;
+            for (auto& mask : es.ds->masks.masks) {
+                if (slot >= es.mc.mask_count) break;
+                if (!mask.enabled || mask.shapes.empty() || mask.adjustments.is_zero())
+                    continue;
+                if (mask.adjustments.split_tone.is_active()) {
+                    es.mc.any_mask_st = 1.0f;
+                    int base = 4 + slot * 4;
+                    for (int z = 0; z < 4; ++z) {
+                        es.st.zones[base + z][0] = mask.adjustments.split_tone.zone(z).hue / 360.0f;
+                        es.st.zones[base + z][1] = mask.adjustments.split_tone.zone(z).saturation;
+                    }
+                }
+                slot++;
+            }
         }
 
         SDL_PushGPUFragmentUniformData(cmd, 0, &zh, sizeof(zh));

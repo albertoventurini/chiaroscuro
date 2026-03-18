@@ -16,29 +16,6 @@ static bool operator==(const StructureParams& a, const StructureParams& b) {
         && a.radius == b.radius;
 }
 
-static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
-    return a.ev_offset == b.ev_offset
-        && a.parametric[0] == b.parametric[0]
-        && a.parametric[1] == b.parametric[1]
-        && a.parametric[2] == b.parametric[2]
-        && a.parametric[3] == b.parametric[3]
-        && a.contrast == b.contrast
-        && a.clarity == b.clarity
-        && a.clarity_radius == b.clarity_radius
-        && a.structure == b.structure;
-}
-
-static bool operator==(const MaskSnapshot& a, const MaskSnapshot& b) {
-    return a.name == b.name
-        && a.enabled == b.enabled
-        && a.inverted == b.inverted
-        && a.combine == b.combine
-        && a.shapes == b.shapes
-        && a.adjustments == b.adjustments
-        && a.blur == b.blur
-        && a.feathering == b.feathering;
-}
-
 static bool operator==(const ToneCurve& a, const ToneCurve& b) {
     if (a.num_points != b.num_points) return false;
     for (int i = 0; i < a.num_points; ++i) {
@@ -60,6 +37,30 @@ static bool operator==(const SplitToneParams& a, const SplitToneParams& b) {
             return false;
     }
     return true;
+}
+
+static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
+    return a.ev_offset == b.ev_offset
+        && a.parametric[0] == b.parametric[0]
+        && a.parametric[1] == b.parametric[1]
+        && a.parametric[2] == b.parametric[2]
+        && a.parametric[3] == b.parametric[3]
+        && a.contrast == b.contrast
+        && a.clarity == b.clarity
+        && a.clarity_radius == b.clarity_radius
+        && a.structure == b.structure
+        && a.split_tone == b.split_tone;
+}
+
+static bool operator==(const MaskSnapshot& a, const MaskSnapshot& b) {
+    return a.name == b.name
+        && a.enabled == b.enabled
+        && a.inverted == b.inverted
+        && a.combine == b.combine
+        && a.shapes == b.shapes
+        && a.adjustments == b.adjustments
+        && a.blur == b.blur
+        && a.feathering == b.feathering;
 }
 
 static bool operator==(const CropRect& a, const CropRect& b) {

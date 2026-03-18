@@ -84,6 +84,81 @@ static raw_mono::MonoImage rotate_to_orientation(raw_mono::MonoImage&& src,
     return dst;
 }
 
+// Check if any mask in the list has per-mask split tone.
+static bool any_mask_has_split_tone(const raw_mono::MaskList& masks) {
+    for (auto& m : masks.masks)
+        if (m.enabled && !m.shapes.empty() && m.adjustments.split_tone.is_active())
+            return true;
+    return false;
+}
+
+// Crop an RGB image using normalised crop rect.
+static raw_mono::RgbImage crop_rgb_image(const raw_mono::RgbImage& src,
+                                          const raw_mono::CropRect& crop)
+{
+    if (crop.is_full()) return src;
+
+    int x0 = std::clamp(static_cast<int>(crop.left   * src.width),  0, src.width);
+    int y0 = std::clamp(static_cast<int>(crop.top    * src.height), 0, src.height);
+    int x1 = std::clamp(static_cast<int>(crop.right  * src.width),  0, src.width);
+    int y1 = std::clamp(static_cast<int>(crop.bottom * src.height), 0, src.height);
+
+    int cw = std::max(x1 - x0, 1);
+    int ch = std::max(y1 - y0, 1);
+
+    raw_mono::RgbImage dst;
+    dst.width = cw;
+    dst.height = ch;
+    dst.data.resize(static_cast<size_t>(cw) * ch * 3);
+
+    for (int y = 0; y < ch; ++y) {
+        const float* sr = src.data.data() + (static_cast<size_t>(y + y0) * src.width + x0) * 3;
+        float* dr = dst.data.data() + static_cast<size_t>(y) * cw * 3;
+        std::copy(sr, sr + cw * 3, dr);
+    }
+    return dst;
+}
+
+// Rotate an RGB image to display orientation.
+static raw_mono::RgbImage rotate_rgb_to_orientation(raw_mono::RgbImage&& src,
+                                                     int orientation)
+{
+    if (orientation <= 1 || orientation > 8)
+        return std::move(src);
+
+    const int W = src.width;
+    const int H = src.height;
+
+    raw_mono::RgbImage dst;
+    bool swaps = (orientation >= 5);
+    dst.width  = swaps ? H : W;
+    dst.height = swaps ? W : H;
+    dst.data.resize(static_cast<size_t>(dst.width) * dst.height * 3);
+
+    const int dW = dst.width;
+    for (int r = 0; r < H; ++r) {
+        for (int c = 0; c < W; ++c) {
+            int dr, dc;
+            switch (orientation) {
+            case 2: dr = r;          dc = W - 1 - c;  break;
+            case 3: dr = H - 1 - r;  dc = W - 1 - c;  break;
+            case 4: dr = H - 1 - r;  dc = c;          break;
+            case 5: dr = c;          dc = r;           break;
+            case 6: dr = c;          dc = H - 1 - r;   break;
+            case 7: dr = W - 1 - c;  dc = H - 1 - r;   break;
+            case 8: dr = W - 1 - c;  dc = r;           break;
+            default: dr = r; dc = c; break;
+            }
+            size_t si = (static_cast<size_t>(r) * W + c) * 3;
+            size_t di = (static_cast<size_t>(dr) * dW + dc) * 3;
+            dst.data[di + 0] = src.data[si + 0];
+            dst.data[di + 1] = src.data[si + 1];
+            dst.data[di + 2] = src.data[si + 2];
+        }
+    }
+    return dst;
+}
+
 // JPEG pipeline: display processing → JPEG
 // Apply display chain (with optional masks), rotate to display orientation,
 // and write JPEG. dp/masks are the final processing state. mono is consumed.
@@ -95,6 +170,18 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
                            int jpeg_quality,
                            int orientation)
 {
+    // Per-mask split tone → use RGB compositing path
+    if (masks.has_active_masks() && any_mask_has_split_tone(masks)) {
+        auto rgb = raw_mono::apply_display_chain_masked_rgb(mono, dp, masks);
+        if (!dp.user.crop.is_full())
+            rgb = crop_rgb_image(rgb, dp.user.crop);
+        rgb = rotate_rgb_to_orientation(std::move(rgb), orientation);
+        raw_mono::write_jpeg_rgb(out_path, rgb, jpeg_quality);
+        raw_mono::copy_exif_jpeg(src_path, out_path);
+        return;
+    }
+
+    // Mono path (existing)
     if (masks.has_active_masks()) {
         raw_mono::MonoImage output;
         output.width = mono.width;

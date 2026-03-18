@@ -660,13 +660,19 @@ void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
     if (s.dp.user.sharpen_sigma <= 0.0f) ImGui::EndDisabled();
 }
 
-void draw_split_tone_section(DrawState& s, float slider_w, bool& any_active)
+void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
+                             MaskAdjustments* ma, const std::string& mask_name,
+                             bool& any_active)
 {
     static const char* zone_labels[] = { "Shadows", "Darks", "Lights", "Highlights" };
 
+    SplitToneParams* st = (mask_mode && ma) ? &ma->split_tone : &s.dp.user.split_tone;
+    std::string ctrl_name = (mask_mode && ma)
+        ? mask_name + " Split Tone" : std::string("Split Tone");
+
     for (int z = 0; z < 4; ++z) {
         ImGui::PushID(z + 3000);
-        auto& zone = s.dp.user.split_tone.zone(z);
+        auto& zone = st->zone(z);
 
         ImGui::Text("%s", zone_labels[z]);
 
@@ -675,7 +681,7 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool& any_active)
             s.dirty = true;
             s.render_dirty = true;
         }
-        if (ImGui::IsItemActive()) s.last_active_control = "Split Tone";
+        if (ImGui::IsItemActive()) s.last_active_control = ctrl_name;
         any_active |= ImGui::IsItemActive();
 
         ImGui::SetNextItemWidth(slider_w);
@@ -683,7 +689,7 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool& any_active)
             s.dirty = true;
             s.render_dirty = true;
         }
-        if (ImGui::IsItemActive()) s.last_active_control = "Split Tone";
+        if (ImGui::IsItemActive()) s.last_active_control = ctrl_name;
         any_active |= ImGui::IsItemActive();
 
         ImGui::Spacing();

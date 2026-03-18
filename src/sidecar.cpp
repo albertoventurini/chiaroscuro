@@ -338,7 +338,7 @@ static raw_mono::Shape shape_from_json(const json& j) {
 }
 
 static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
-    return {
+    json j = {
         {"ev_offset",      ma.ev_offset},
         {"parametric",     parametric_to_json(ma.parametric)},
         {"contrast",       ma.contrast},
@@ -346,6 +346,9 @@ static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
         {"clarity_radius", ma.clarity_radius},
         {"structure",      structure_to_json(ma.structure)}
     };
+    if (ma.split_tone.is_active())
+        j["split_tone"] = split_tone_to_json(ma.split_tone);
+    return j;
 }
 
 static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
@@ -356,6 +359,7 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_radius")) ma.clarity_radius  = j["clarity_radius"].get<float>();
     if (j.contains("structure"))      ma.structure       = structure_from_json(j["structure"]);
+    if (j.contains("split_tone"))     ma.split_tone      = split_tone_from_json(j["split_tone"]);
     return ma;
 }
 

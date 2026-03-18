@@ -5,6 +5,12 @@
 
 namespace raw_mono {
 
+// Simple interleaved RGB image for split-tone export.
+struct RgbImage {
+    std::vector<float> data;  // interleaved R,G,B, size = w*h*3
+    int width = 0, height = 0;
+};
+
 // Apply display chain with per-mask adjustments blended via alpha maps.
 // scene: read-only source.  output: written with final result.
 // If no active masks, falls back to plain apply_display_chain.
@@ -12,5 +18,11 @@ void apply_display_chain_masked(const MonoImage& scene,
                                 MonoImage& output,
                                 const DisplayParams& dp,
                                 MaskList& masks);
+
+// RGB-aware masked compositing for per-mask split tone on export.
+// Returns RGB image with split tone baked in.
+RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
+                                        const DisplayParams& dp,
+                                        MaskList& masks);
 
 } // namespace raw_mono

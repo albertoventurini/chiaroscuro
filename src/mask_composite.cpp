@@ -68,4 +68,85 @@ void apply_display_chain_masked(const MonoImage& scene,
     }
 }
 
+RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
+                                        const DisplayParams& dp,
+                                        MaskList& masks)
+{
+    // Global mono result
+    MonoImage global_mono = scene;
+    apply_display_chain(global_mono, dp);
+
+    int npx = global_mono.width * global_mono.height;
+
+    // Start with global mono → global RGB (using global split tone)
+    RgbImage output;
+    output.width = global_mono.width;
+    output.height = global_mono.height;
+    output.data.resize(static_cast<size_t>(npx) * 3);
+
+    const auto& global_st = dp.user.split_tone;
+    #pragma omp parallel for schedule(static)
+    for (int i = 0; i < npx; ++i) {
+        float v = std::clamp(global_mono.data[i], 0.0f, 1.0f);
+        apply_split_tone_rgb(v, global_st,
+                             output.data[i * 3 + 0],
+                             output.data[i * 3 + 1],
+                             output.data[i * 3 + 2]);
+    }
+
+    // Save global RGB for delta blending
+    std::vector<float> global_rgb(output.data.begin(), output.data.end());
+
+    for (auto& mask : masks.masks) {
+        if (!mask.enabled || mask.shapes.empty() || mask.adjustments.is_zero())
+            continue;
+
+        // Ensure alpha at scene resolution
+        SceneRef ref{scene.data.data(), scene.width, scene.height,
+                     scene.white_level};
+        generate_mask_alpha(mask, scene.width, scene.height, &ref);
+
+        // Build per-mask display params
+        DisplayParams mask_dp = dp;
+        mask_dp.user.ev += mask.adjustments.ev_offset;
+        for (int r = 0; r < NUM_REGIONS; ++r)
+            mask_dp.user.parametric[r] += mask.adjustments.parametric[r];
+        mask_dp.user.contrast += mask.adjustments.contrast;
+        mask_dp.user.clarity  += mask.adjustments.clarity;
+        if (mask.adjustments.clarity_radius != 60.0f)
+            mask_dp.user.clarity_radius = mask.adjustments.clarity_radius;
+        mask_dp.user.structure.global += mask.adjustments.structure.global;
+        for (int z = 0; z < 4; ++z)
+            mask_dp.user.structure[z] += mask.adjustments.structure[z];
+        if (mask.adjustments.structure.radius != 10.0f)
+            mask_dp.user.structure.radius = mask.adjustments.structure.radius;
+
+        // Process mask mono
+        MonoImage mask_result = scene;
+        apply_display_chain(mask_result, mask_dp);
+
+        // Choose split tone: per-mask if active, else global
+        const auto& mask_st = mask.adjustments.split_tone.is_active()
+            ? mask.adjustments.split_tone : global_st;
+
+        // Additive delta blend in RGB space
+        const float* alpha = mask.alpha.data();
+        #pragma omp parallel for schedule(static)
+        for (int i = 0; i < npx; ++i) {
+            float a = alpha[i];
+            float v = std::clamp(mask_result.data[i], 0.0f, 1.0f);
+            float mr, mg, mb;
+            apply_split_tone_rgb(v, mask_st, mr, mg, mb);
+            output.data[i * 3 + 0] = std::clamp(
+                output.data[i * 3 + 0] + a * (mr - global_rgb[i * 3 + 0]), 0.0f, 1.0f);
+            output.data[i * 3 + 1] = std::clamp(
+                output.data[i * 3 + 1] + a * (mg - global_rgb[i * 3 + 1]), 0.0f, 1.0f);
+            output.data[i * 3 + 2] = std::clamp(
+                output.data[i * 3 + 2] + a * (mb - global_rgb[i * 3 + 2]), 0.0f, 1.0f);
+        }
+    }
+
+    return output;
+}
+
 } // namespace raw_mono

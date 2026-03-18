@@ -73,6 +73,12 @@ void apply_split_tone_rgb(float v, const SplitToneParams& st,
 void write_jpeg(const char* path, const MonoImage& img, int quality = 92,
                 const SplitToneParams* split_tone = nullptr);
 
+// Forward declaration for RgbImage (defined in mask_composite.h)
+struct RgbImage;
+
+// Write an interleaved float RGB image as JPEG.
+void write_jpeg_rgb(const char* path, const RgbImage& img, int quality = 92);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_JPEG_PIPELINE_H

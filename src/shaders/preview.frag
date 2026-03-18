@@ -27,12 +27,12 @@ layout(set = 3, binding = 2) uniform MaskChain {
     int mask_count;
     int use_prev;
     int overlay_idx;
-    float _mc_pad;
-    vec4 mask_gains[4];   // .x = gain per mask
+    float any_mask_st;   // >0.5 = at least one mask uses per-mask split tone
+    vec4 mask_gains[4];  // .x = gain, .y = has_split_tone (>0.5)
 };
 
 layout(set = 3, binding = 3) uniform SplitTone {
-    vec4 st_zones[4];  // .x = hue (0-1), .y = saturation, .zw = padding
+    vec4 st_zones[20];  // [0-3]=global, [4-7]=mask0, [8-11]=mask1, ...
 };
 
 vec3 hsv_to_rgb(float h, float s, float v) {
@@ -51,18 +51,18 @@ vec3 hsv_to_rgb(float h, float s, float v) {
     return vec3(v, p, q);
 }
 
-vec3 apply_split_tone(float v) {
+vec3 apply_split_tone_at(float v, int base) {
     float sx = 0.0, sy = 0.0, sw = 0.0;
     vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
     float hw = 0.25;
 
     for (int z = 0; z < 4; z++) {
-        float sat = st_zones[z].y;
+        float sat = st_zones[base + z].y;
         if (sat <= 0.0) continue;
         float dist = abs(v - centres[z]) / hw;
         if (dist >= 1.0) continue;
         float weight = 0.5 * (1.0 + cos(3.14159265 * dist)) * sat;
-        float hue_rad = st_zones[z].x * 6.28318530;
+        float hue_rad = st_zones[base + z].x * 6.28318530;
         sx += weight * cos(hue_rad);
         sy += weight * sin(hue_rad);
         sw += weight;
@@ -76,6 +76,10 @@ vec3 apply_split_tone(float v) {
         return mix(vec3(v), tint, blend);
     }
     return vec3(v);
+}
+
+vec3 apply_split_tone(float v) {
+    return apply_split_tone_at(v, 0);
 }
 
 float srgb_gamma(float x) {
@@ -100,6 +104,9 @@ void main() {
     float scene_v = texture(scene_tex, texcoord).r;
 
     float v;
+    vec3 rgb_result = vec3(0.0);
+    bool rgb_path = false;
+
     if (bypass < 0.5) {
         // Base: either compute global chain or read previous pass result
         if (use_prev > 0) {
@@ -136,17 +143,41 @@ void main() {
             v = apply_chain(scene_v, gain, 0.0);
         }
 
-        // Additive delta blend: each mask contributes alpha * (mask_result - global)
-        // so masks accumulate without later masks overriding earlier ones.
-        float global_v = v;
-        for (int i = 0; i < mask_count; i++) {
-            float a = texture(alpha_array, vec3(texcoord, float(i))).r;
-            float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
-            v += a * (mv - global_v);
+        // Mask blending
+        if (any_mask_st > 0.5) {
+            // RGB-space mask blending: per-mask split tone active
+            rgb_path = true;
+            vec3 global_rgb = apply_split_tone(v);
+            rgb_result = global_rgb;
+
+            for (int i = 0; i < mask_count; i++) {
+                float a = texture(alpha_array, vec3(texcoord, float(i))).r;
+                float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
+                int st_base = (mask_gains[i].y > 0.5) ? (4 + i * 4) : 0;
+                vec3 mask_rgb = apply_split_tone_at(mv, st_base);
+                rgb_result += a * (mask_rgb - global_rgb);
+            }
+            rgb_result = clamp(rgb_result, 0.0, 1.0);
+        } else {
+            // Mono-space mask blending (existing fast path)
+            float global_v = v;
+            for (int i = 0; i < mask_count; i++) {
+                float a = texture(alpha_array, vec3(texcoord, float(i))).r;
+                float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
+                v += a * (mv - global_v);
+            }
+            v = clamp(v, 0.0, 1.0);
         }
-        v = clamp(v, 0.0, 1.0);
     } else {
         v = scene_v;
+    }
+
+    // Determine final colour before overlays
+    vec3 final_color;
+    if (rgb_path) {
+        final_color = rgb_result;
+    } else {
+        final_color = apply_split_tone(v);
     }
 
     // Mask overlay (red tint for selected mask)
@@ -155,7 +186,7 @@ void main() {
         if (a > 0.01) {
             vec3 tint = vec3(1.0, 0.2, 0.2);
             float tint_alpha = a * 0.31;
-            vec3 base = vec3(v);
+            vec3 base = final_color;
             frag_color = vec4(mix(base, tint, tint_alpha), 1.0);
 
             // Still apply zone highlight on top if needed
@@ -175,15 +206,15 @@ void main() {
 
     // Zone highlight
     if (enabled > 0.5) {
-        if (v >= zone_lo && v < zone_hi) {
-            float t = (v - zone_lo) / max(zone_hi - zone_lo, 0.001);
+        float lum = final_color.r * 0.3 + final_color.g * 0.3 + final_color.b * 0.4;
+        if (lum >= zone_lo && lum < zone_hi) {
+            float t = (lum - zone_lo) / max(zone_hi - zone_lo, 0.001);
             float bright = mix(0.3, 1.0, t);
             frag_color = vec4(bright, bright * 0.3, 0.0, 1.0);
         } else {
-            frag_color = vec4(v * 0.2, v * 0.2, v * 0.2, 1.0);
+            frag_color = vec4(final_color * 0.2, 1.0);
         }
     } else {
-        vec3 final_rgb = apply_split_tone(v);
-        frag_color = vec4(final_rgb, 1.0);
+        frag_color = vec4(final_color, 1.0);
     }
 }

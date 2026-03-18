@@ -43,7 +43,8 @@ static_assert(sizeof(DisplayChainParams) == 48, "DisplayChainParams must be 48 b
 // Per-mask gain entry (std140: array elements aligned to vec4).
 struct MaskGainEntry {
     float gain;
-    float _pad[3];
+    float has_split_tone;  // >0.5 = use per-mask split tone zones
+    float _pad[2];
 };
 
 // Mask chain uniform data for GPU-side mask blending.
@@ -51,16 +52,17 @@ struct MaskChainParams {
     int mask_count;
     int use_prev;      // >0: read base from prev_result instead of computing global chain
     int overlay_idx;   // -1 = no overlay, 0–3 = show this mask's alpha as red tint
-    float _pad;
+    float any_mask_st; // >0.5 = at least one mask uses per-mask split tone → RGB blend
     MaskGainEntry gains[4];
 };
 static_assert(sizeof(MaskChainParams) == 80, "MaskChainParams must match std140");
 
 // Split tone uniform data for GPU-side colour tinting.
+// [0-3] = global zones, [4-7] = mask 0, [8-11] = mask 1, [12-15] = mask 2, [16-19] = mask 3
 struct SplitToneUBO {
-    float zones[4][4];  // [i] = { hue (0-1), saturation, pad, pad }
+    float zones[20][4];  // [i] = { hue (0-1), saturation, pad, pad }
 };
-static_assert(sizeof(SplitToneUBO) == 64, "SplitToneUBO must be 64 bytes");
+static_assert(sizeof(SplitToneUBO) == 320, "SplitToneUBO must be 320 bytes");
 
 // GPU resource bundle for the preview window.
 struct PreviewGPU {
