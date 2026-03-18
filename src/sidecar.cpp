@@ -172,6 +172,36 @@ static raw_mono::StructureParams structure_from_json(const json& j) {
     return s;
 }
 
+static json split_tone_zone_to_json(const raw_mono::SplitToneZone& z) {
+    return {{"hue", z.hue}, {"saturation", z.saturation}};
+}
+
+static raw_mono::SplitToneZone split_tone_zone_from_json(const json& j) {
+    raw_mono::SplitToneZone z;
+    if (j.contains("hue"))        z.hue        = j["hue"].get<float>();
+    if (j.contains("saturation")) z.saturation = j["saturation"].get<float>();
+    return z;
+}
+
+static json split_tone_to_json(const raw_mono::SplitToneParams& st) {
+    return {
+        {"shadows",    split_tone_zone_to_json(st.shadows)},
+        {"darks",      split_tone_zone_to_json(st.darks)},
+        {"lights",     split_tone_zone_to_json(st.lights)},
+        {"highlights", split_tone_zone_to_json(st.highlights)}
+    };
+}
+
+static raw_mono::SplitToneParams split_tone_from_json(const json& j) {
+    raw_mono::SplitToneParams st;
+    if (!j.is_object()) return st;
+    if (j.contains("shadows"))    st.shadows    = split_tone_zone_from_json(j["shadows"]);
+    if (j.contains("darks"))      st.darks      = split_tone_zone_from_json(j["darks"]);
+    if (j.contains("lights"))     st.lights     = split_tone_zone_from_json(j["lights"]);
+    if (j.contains("highlights")) st.highlights = split_tone_zone_from_json(j["highlights"]);
+    return st;
+}
+
 static json user_params_to_json(const raw_mono::UserParams& up) {
     json j = {
         {"ev",             up.ev},
@@ -191,6 +221,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"sharpen_mask",       up.sharpen_mask},
         {"chroma_denoise",     up.chroma_denoise}
     };
+    if (up.split_tone.is_active())
+        j["split_tone"] = split_tone_to_json(up.split_tone);
     if (!up.crop.is_full()) {
         j["crop"] = {
             {"left",   up.crop.left},
@@ -236,6 +268,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
     if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
+    if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];
         if (c.contains("left"))   up.crop.left   = c["left"].get<float>();

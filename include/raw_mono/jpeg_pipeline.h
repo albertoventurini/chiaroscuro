@@ -61,9 +61,17 @@ void apply_clarity(MonoImage& img, float amount, float radius);
 // 8-bit quantisation.
 void apply_srgb_gamma(MonoImage& img);
 
+// ── Split tone helpers ─────────────────────────────────────────────────
+// Apply split tone colour mapping to a mono value.
+// Writes tinted RGB triplet to r, g, b.
+void apply_split_tone_rgb(float v, const SplitToneParams& st,
+                          float& r, float& g, float& b);
+
 // ── Stage 18: JPEG output ──────────────────────────────────────────────
 // Convert float [0, 1] to uint8 [0, 255] and write grayscale JPEG.
-void write_jpeg(const char* path, const MonoImage& img, int quality = 92);
+// When split_tone is provided and active, writes RGB JPEG with colour tinting.
+void write_jpeg(const char* path, const MonoImage& img, int quality = 92,
+                const SplitToneParams* split_tone = nullptr);
 
 } // namespace raw_mono
 

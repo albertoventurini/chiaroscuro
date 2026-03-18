@@ -25,6 +25,7 @@ struct UserParams {
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;
     StructureParams structure;
+    SplitToneParams split_tone;
     std::string filter_name = "neutral";
     float filter_strength = 1.0f;
     float filter_weights[3] = {1.0f, 1.0f, 1.0f};  // R, G, B channel weights

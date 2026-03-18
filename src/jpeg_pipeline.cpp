@@ -296,10 +296,72 @@ void apply_srgb_gamma(MonoImage& img)
     }
 }
 
+// ── Split tone helpers ──────────────────────────────────────────────────
+
+static void hsv_to_rgb_cpu(float h, float s, float v,
+                           float& r, float& g, float& b)
+{
+    if (s <= 0.0f) { r = g = b = v; return; }
+    float hh = h / 60.0f;
+    if (hh >= 6.0f) hh = 0.0f;
+    int i = static_cast<int>(hh);
+    float f = hh - i;
+    float p = v * (1.0f - s);
+    float q = v * (1.0f - s * f);
+    float t = v * (1.0f - s * (1.0f - f));
+    switch (i) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default:r = v; g = p; b = q; break;
+    }
+}
+
+void apply_split_tone_rgb(float v, const SplitToneParams& st,
+                          float& r, float& g, float& b)
+{
+    constexpr float pi = 3.14159265358979f;
+    constexpr float two_pi = 6.28318530717959f;
+    constexpr float centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
+    constexpr float hw = 0.25f;
+
+    float sx = 0.0f, sy = 0.0f, sw = 0.0f;
+
+    for (int z = 0; z < 4; ++z) {
+        float sat = st.zone(z).saturation;
+        if (sat <= 0.0f) continue;
+        float dist = std::fabs(v - centres[z]) / hw;
+        if (dist >= 1.0f) continue;
+        float weight = 0.5f * (1.0f + std::cos(pi * dist)) * sat;
+        float hue_rad = st.zone(z).hue / 360.0f * two_pi;
+        sx += weight * std::cos(hue_rad);
+        sy += weight * std::sin(hue_rad);
+        sw += weight;
+    }
+
+    if (sw > 0.0f) {
+        float avg_hue = std::atan2(sy, sx) / two_pi;
+        if (avg_hue < 0.0f) avg_hue += 1.0f;
+        float blend = std::min(sw, 1.0f);
+        float tr, tg, tb;
+        hsv_to_rgb_cpu(avg_hue * 360.0f, 1.0f, v, tr, tg, tb);
+        r = v + blend * (tr - v);
+        g = v + blend * (tg - v);
+        b = v + blend * (tb - v);
+    } else {
+        r = g = b = v;
+    }
+}
+
 // ── JPEG writer ─────────────────────────────────────────────────────────
 
-void write_jpeg(const char* path, const MonoImage& img, int quality)
+void write_jpeg(const char* path, const MonoImage& img, int quality,
+                const SplitToneParams* split_tone)
 {
+    bool rgb_mode = split_tone && split_tone->is_active();
+
     FILE* fp = std::fopen(path, "wb");
     if (!fp)
         throw std::runtime_error(
@@ -314,8 +376,14 @@ void write_jpeg(const char* path, const MonoImage& img, int quality)
 
     cinfo.image_width  = img.width;
     cinfo.image_height = img.height;
-    cinfo.input_components = 1;
-    cinfo.in_color_space = JCS_GRAYSCALE;
+
+    if (rgb_mode) {
+        cinfo.input_components = 3;
+        cinfo.in_color_space = JCS_RGB;
+    } else {
+        cinfo.input_components = 1;
+        cinfo.in_color_space = JCS_GRAYSCALE;
+    }
 
     jpeg_set_defaults(&cinfo);
     jpeg_set_quality(&cinfo, quality, TRUE);
@@ -323,17 +391,32 @@ void write_jpeg(const char* path, const MonoImage& img, int quality)
 
     jpeg_start_compress(&cinfo, TRUE);
 
-    // Convert and write one row at a time
-    std::vector<uint8_t> row(img.width);
-
-    for (int y = 0; y < img.height; ++y) {
-        const float* src = img.data.data() + y * img.width;
-        for (int x = 0; x < img.width; ++x) {
-            float v = std::clamp(src[x], 0.0f, 1.0f) * 255.0f + 0.5f;
-            row[x] = static_cast<uint8_t>(v);
+    if (rgb_mode) {
+        std::vector<uint8_t> row(img.width * 3);
+        for (int y = 0; y < img.height; ++y) {
+            const float* src = img.data.data() + y * img.width;
+            for (int x = 0; x < img.width; ++x) {
+                float v = std::clamp(src[x], 0.0f, 1.0f);
+                float r, g, b;
+                apply_split_tone_rgb(v, *split_tone, r, g, b);
+                row[x * 3 + 0] = static_cast<uint8_t>(std::clamp(r, 0.0f, 1.0f) * 255.0f + 0.5f);
+                row[x * 3 + 1] = static_cast<uint8_t>(std::clamp(g, 0.0f, 1.0f) * 255.0f + 0.5f);
+                row[x * 3 + 2] = static_cast<uint8_t>(std::clamp(b, 0.0f, 1.0f) * 255.0f + 0.5f);
+            }
+            JSAMPROW row_ptr = row.data();
+            jpeg_write_scanlines(&cinfo, &row_ptr, 1);
         }
-        JSAMPROW row_ptr = row.data();
-        jpeg_write_scanlines(&cinfo, &row_ptr, 1);
+    } else {
+        std::vector<uint8_t> row(img.width);
+        for (int y = 0; y < img.height; ++y) {
+            const float* src = img.data.data() + y * img.width;
+            for (int x = 0; x < img.width; ++x) {
+                float v = std::clamp(src[x], 0.0f, 1.0f) * 255.0f + 0.5f;
+                row[x] = static_cast<uint8_t>(v);
+            }
+            JSAMPROW row_ptr = row.data();
+            jpeg_write_scanlines(&cinfo, &row_ptr, 1);
+        }
     }
 
     jpeg_finish_compress(&cinfo);

@@ -13,6 +13,10 @@ bool StyledSlider(const char* label, float* value, float min, float max,
 // Returns true if section is open.
 bool StyledSection(const char* label, bool default_open = true);
 
+// Horizontal rainbow hue bar. Click/drag to select hue.
+// hue: 0–360 degrees. Returns true if value changed.
+bool HueBar(const char* label, float* hue, float width, float saturation = 1.0f);
+
 } // namespace raw_mono
 
 #endif // HAS_PREVIEW

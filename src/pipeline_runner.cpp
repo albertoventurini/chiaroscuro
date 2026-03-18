@@ -109,7 +109,9 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
     if (!dp.user.crop.is_full())
         mono = raw_mono::crop_image(mono, dp.user.crop);
     mono = rotate_to_orientation(std::move(mono), orientation);
-    raw_mono::write_jpeg(out_path, mono, jpeg_quality);
+    const auto& st = dp.user.split_tone;
+    raw_mono::write_jpeg(out_path, mono, jpeg_quality,
+                         st.is_active() ? &st : nullptr);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
 

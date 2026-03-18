@@ -482,6 +482,7 @@ void draw_preset_section(DrawState& s, float slider_w)
                 s.dp.user.clarity_enabled = (p.clarity != 0.0f);
                 s.dp.user.clarity_radius = p.clarity_radius;
                 s.dp.user.structure = p.structure;
+                s.dp.user.split_tone = p.split_tone;
                 s.dp.black_point = p.black_point;
                 s.dp.white_point = p.white_point;
                 s.dirty = true;
@@ -657,6 +658,37 @@ void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
         s.sidecar_save_pending = true;
     }
     if (s.dp.user.sharpen_sigma <= 0.0f) ImGui::EndDisabled();
+}
+
+void draw_split_tone_section(DrawState& s, float slider_w, bool& any_active)
+{
+    static const char* zone_labels[] = { "Shadows", "Darks", "Lights", "Highlights" };
+
+    for (int z = 0; z < 4; ++z) {
+        ImGui::PushID(z + 3000);
+        auto& zone = s.dp.user.split_tone.zone(z);
+
+        ImGui::Text("%s", zone_labels[z]);
+
+        bool hue_changed = HueBar("##hue", &zone.hue, slider_w, zone.saturation);
+        if (hue_changed) {
+            s.dirty = true;
+            s.render_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Split Tone";
+        any_active |= ImGui::IsItemActive();
+
+        ImGui::SetNextItemWidth(slider_w);
+        if (ImGui::SliderFloat("Sat", &zone.saturation, 0.0f, 1.0f, "%.2f")) {
+            s.dirty = true;
+            s.render_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Split Tone";
+        any_active |= ImGui::IsItemActive();
+
+        ImGui::Spacing();
+        ImGui::PopID();
+    }
 }
 
 void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma)

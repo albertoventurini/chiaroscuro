@@ -34,6 +34,7 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     dp.user.clarity_enabled = (preset->clarity != 0.0f);
     dp.user.clarity_radius = preset->clarity_radius;
     dp.user.structure   = preset->structure;
+    dp.user.split_tone  = preset->split_tone;
 
     // Manual contrast overrides preset
     if (opts.has_manual_contrast)

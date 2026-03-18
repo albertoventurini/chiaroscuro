@@ -101,7 +101,7 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
     SDL_GPUShader* frag_shader = create_shader(
         gpu.device, SDL_GPU_SHADERSTAGE_FRAGMENT,
         preview_frag_spv, preview_frag_spv_len,
-        7, 3);  // 7 samplers (scene + LUT + alpha_array + prev_result + toned + blurred + structure_blurred), 3 UBOs
+        7, 4);  // 7 samplers (scene + LUT + alpha_array + prev_result + toned + blurred + structure_blurred), 4 UBOs
     if (!vert_shader || !frag_shader) {
         std::fprintf(stderr, "Preview: shader creation failed: %s\n",
                      SDL_GetError());

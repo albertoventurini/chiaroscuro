@@ -55,6 +55,7 @@ struct EngineState {
     bool gpu_chain_active = false;
     DisplayChainParams dc = {};
     MaskChainParams mc = {};
+    SplitToneUBO st = {};
     int overlay_spare_mask_idx = -1;
     SDL_GPUTexture* active_texture = nullptr;
 

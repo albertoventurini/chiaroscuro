@@ -53,6 +53,15 @@ static bool operator==(const ParametricAdjust& a, const ParametricAdjust& b) {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
 }
 
+static bool operator==(const SplitToneParams& a, const SplitToneParams& b) {
+    for (int i = 0; i < 4; ++i) {
+        if (a.zone(i).hue != b.zone(i).hue
+         || a.zone(i).saturation != b.zone(i).saturation)
+            return false;
+    }
+    return true;
+}
+
 static bool operator==(const CropRect& a, const CropRect& b) {
     return a.left == b.left && a.top == b.top
         && a.right == b.right && a.bottom == b.bottom;
@@ -67,6 +76,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.clarity_enabled == b.clarity_enabled
         && a.clarity_radius == b.clarity_radius
         && a.structure == b.structure
+        && a.split_tone == b.split_tone
         && a.filter_name == b.filter_name
         && a.filter_strength == b.filter_strength
         && a.filter_weights[0] == b.filter_weights[0]

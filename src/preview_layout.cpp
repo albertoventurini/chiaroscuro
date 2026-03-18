@@ -26,6 +26,7 @@ void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjust
 void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_upstream_section(DrawState& s, float slider_w, bool& any_active);
+void draw_split_tone_section(DrawState& s, float slider_w, bool& any_active);
 void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma);
 void draw_history_panel(DrawState& s);
 
@@ -266,6 +267,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             }
             if (StyledSection("Effects", false)) {
                 draw_effects_section(s, slider_w, false, nullptr, "", any_active);
+            }
+            if (StyledSection("Split Toning", false)) {
+                draw_split_tone_section(s, slider_w, any_active);
             }
             draw_reset_button(s, false, nullptr);
         }

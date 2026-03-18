@@ -31,6 +31,53 @@ layout(set = 3, binding = 2) uniform MaskChain {
     vec4 mask_gains[4];   // .x = gain per mask
 };
 
+layout(set = 3, binding = 3) uniform SplitTone {
+    vec4 st_zones[4];  // .x = hue (0-1), .y = saturation, .zw = padding
+};
+
+vec3 hsv_to_rgb(float h, float s, float v) {
+    float hh = h * 6.0;
+    if (hh >= 6.0) hh = 0.0;
+    int i = int(hh);
+    float f = hh - float(i);
+    float p = v * (1.0 - s);
+    float q = v * (1.0 - s * f);
+    float t = v * (1.0 - s * (1.0 - f));
+    if (i == 0) return vec3(v, t, p);
+    if (i == 1) return vec3(q, v, p);
+    if (i == 2) return vec3(p, v, t);
+    if (i == 3) return vec3(p, q, v);
+    if (i == 4) return vec3(t, p, v);
+    return vec3(v, p, q);
+}
+
+vec3 apply_split_tone(float v) {
+    float sx = 0.0, sy = 0.0, sw = 0.0;
+    vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
+    float hw = 0.25;
+
+    for (int z = 0; z < 4; z++) {
+        float sat = st_zones[z].y;
+        if (sat <= 0.0) continue;
+        float dist = abs(v - centres[z]) / hw;
+        if (dist >= 1.0) continue;
+        float weight = 0.5 * (1.0 + cos(3.14159265 * dist)) * sat;
+        float hue_rad = st_zones[z].x * 6.28318530;
+        sx += weight * cos(hue_rad);
+        sy += weight * sin(hue_rad);
+        sw += weight;
+    }
+
+    if (sw > 0.0) {
+        float avg_hue = atan(sy, sx) / 6.28318530;
+        if (avg_hue < 0.0) avg_hue += 1.0;
+        float blend = min(sw, 1.0);
+        vec3 tint = hsv_to_rgb(avg_hue, 1.0, v);
+        return mix(vec3(v), tint, blend);
+    }
+    return vec3(v);
+}
+
 float srgb_gamma(float x) {
     return x <= 0.0031308
         ? 12.92 * x
@@ -136,6 +183,7 @@ void main() {
             frag_color = vec4(v * 0.2, v * 0.2, v * 0.2, 1.0);
         }
     } else {
-        frag_color = vec4(v, v, v, 1.0);
+        vec3 final_rgb = apply_split_tone(v);
+        frag_color = vec4(final_rgb, 1.0);
     }
 }

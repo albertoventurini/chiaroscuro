@@ -1279,9 +1279,18 @@ static void render_gpu_frame(EngineState& es)
             }
         }
 
+        // Populate split tone UBO from user params
+        for (int z = 0; z < 4; ++z) {
+            es.st.zones[z][0] = es.ds->dp.user.split_tone.zone(z).hue / 360.0f;
+            es.st.zones[z][1] = es.ds->dp.user.split_tone.zone(z).saturation;
+            es.st.zones[z][2] = 0.0f;
+            es.st.zones[z][3] = 0.0f;
+        }
+
         SDL_PushGPUFragmentUniformData(cmd, 0, &zh, sizeof(zh));
         SDL_PushGPUFragmentUniformData(cmd, 1, &es.dc, sizeof(es.dc));
         SDL_PushGPUFragmentUniformData(cmd, 2, &es.mc, sizeof(es.mc));
+        SDL_PushGPUFragmentUniformData(cmd, 3, &es.st, sizeof(es.st));
 
         SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
     }

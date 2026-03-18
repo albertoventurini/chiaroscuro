@@ -56,6 +56,12 @@ struct MaskChainParams {
 };
 static_assert(sizeof(MaskChainParams) == 80, "MaskChainParams must match std140");
 
+// Split tone uniform data for GPU-side colour tinting.
+struct SplitToneUBO {
+    float zones[4][4];  // [i] = { hue (0-1), saturation, pad, pad }
+};
+static_assert(sizeof(SplitToneUBO) == 64, "SplitToneUBO must be 64 bytes");
+
 // GPU resource bundle for the preview window.
 struct PreviewGPU {
     SDL_GPUDevice* device = nullptr;
