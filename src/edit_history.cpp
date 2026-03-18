@@ -72,6 +72,11 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.filter_weights[0] == b.filter_weights[0]
         && a.filter_weights[1] == b.filter_weights[1]
         && a.filter_weights[2] == b.filter_weights[2]
+        && a.denoise_strength == b.denoise_strength
+        && a.sharpen_sigma == b.sharpen_sigma
+        && a.sharpen_iterations == b.sharpen_iterations
+        && a.sharpen_mask == b.sharpen_mask
+        && a.chroma_denoise == b.chroma_denoise
         && a.crop == b.crop
         && a.crop_aspect == b.crop_aspect;
 }

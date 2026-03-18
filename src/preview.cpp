@@ -1,6 +1,9 @@
 #include "raw_mono/preview.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/filters.h"
+#include "raw_mono/denoise.h"
+#include "raw_mono/capture_sharpen.h"
+#include "raw_mono/demosaic_common.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pipeline_runner.h"
@@ -147,6 +150,15 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.ds->history.push(capture_snapshot(*es.ds), "Initial");
     }
 
+    // Reset upstream cache
+    es.denoised_cache = MonoImage{};
+    es.applied_denoise_strength = -1.0f;
+    es.applied_sharpen_sigma    = -1.0f;
+    es.applied_sharpen_iters    = -1;
+    es.applied_sharpen_mask     = true;
+    es.sharpen_stale            = false;
+    es.applied_chroma_denoise   = 1.5f;
+
     // Set up filtered_scene and preview_scene
     es.filtered_scene = pi.mono;
     if (pi.opts.filter) {
@@ -284,8 +296,48 @@ static void reprocess_if_dirty(EngineState& es)
     auto& pi = *es.image;
     DisplayParams& dp = pi.display_params;
 
-    // Filter change detection
+    // ── Upstream chain: chroma denoise → denoise → filter → sharpen ──
     {
+        bool upstream_rebuilt = false;
+
+        // Step 0: Chroma denoise RGB (skip during interaction — expensive)
+        bool chroma_changed = (es.ds->dp.user.chroma_denoise != es.applied_chroma_denoise);
+        if (chroma_changed && !es.ds->interacting && pi.has_rgb) {
+            SDL_SetCursor(es.wait_cursor);
+            SDL_PumpEvents();
+            float cd = es.ds->dp.user.chroma_denoise;
+            pi.rgb = pi.base_rgb;
+            if (cd > 0.0f)
+                raw_mono::chroma_denoise_rgb(pi.rgb, cd);
+            es.cached_smooth_gain.clear();
+            es.applied_chroma_denoise = cd;
+            upstream_rebuilt = true;
+            SDL_SetCursor(SDL_GetDefaultCursor());
+        }
+
+        // Step 1: Denoise (skip during interaction)
+        bool denoise_changed = (es.ds->dp.user.denoise_strength != es.applied_denoise_strength);
+        if (denoise_changed && !es.ds->interacting && es.ds->neutral_mono) {
+            SDL_SetCursor(es.wait_cursor);
+            SDL_PumpEvents();
+            float str = es.ds->dp.user.denoise_strength;
+            if (str > 0.0f) {
+                raw_mono::DenoiseParams dp_dn;
+                dp_dn.strength = str;
+                es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
+            } else {
+                es.denoised_cache = MonoImage{};
+            }
+            es.applied_denoise_strength = str;
+            upstream_rebuilt = true;
+            es.sharpen_stale = true;
+            SDL_SetCursor(SDL_GetDefaultCursor());
+        }
+
+        // Step 2: Filter gain
+        const MonoImage& effective_neutral =
+            (!es.denoised_cache.data.empty()) ? es.denoised_cache : *es.ds->neutral_mono;
+
         const float* uw = es.ds->dp.user.filter_weights;
         bool weights_changed = es.ds->filter_interactive
             && (uw[0] != es.applied_weights[0]
@@ -293,7 +345,7 @@ static void reprocess_if_dirty(EngineState& es)
              || uw[2] != es.applied_weights[2]
              || es.ds->dp.user.filter_strength != es.applied_strength);
 
-        if (weights_changed) {
+        if (weights_changed || upstream_rebuilt) {
             bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
             bool need_gain_recompute = (uw[0] != es.applied_weights[0]
                                      || uw[1] != es.applied_weights[1]
@@ -310,13 +362,53 @@ static void reprocess_if_dirty(EngineState& es)
             }
 
             if (!es.cached_smooth_gain.empty()) {
-                apply_cached_gain(es.filtered_scene, *es.ds->neutral_mono,
+                apply_cached_gain(es.filtered_scene, effective_neutral,
                                   es.cached_smooth_gain,
                                   es.ds->dp.user.filter_strength);
             } else {
-                es.filtered_scene = *es.ds->neutral_mono;
+                es.filtered_scene = effective_neutral;
             }
 
+            es.applied_weights[0] = uw[0];
+            es.applied_weights[1] = uw[1];
+            es.applied_weights[2] = uw[2];
+            es.applied_strength = es.ds->dp.user.filter_strength;
+            es.ds->current_filter = es.ds->dp.user.filter_name;
+            es.sharpen_stale = true;
+            upstream_rebuilt = true;
+            SDL_SetCursor(SDL_GetDefaultCursor());
+            if (need_gain_recompute) {
+                es.gpu_chain_active = false;
+            }
+        }
+
+        // Step 3: Capture sharpen (skip during interaction)
+        bool sharpen_params_changed =
+            (es.ds->dp.user.sharpen_sigma != es.applied_sharpen_sigma
+          || es.ds->dp.user.sharpen_iterations != es.applied_sharpen_iters
+          || es.ds->dp.user.sharpen_mask != es.applied_sharpen_mask);
+
+        if ((sharpen_params_changed || es.sharpen_stale) && !es.ds->interacting) {
+            float sig = es.ds->dp.user.sharpen_sigma;
+            if (sig > 0.0f) {
+                SDL_SetCursor(es.wait_cursor);
+                SDL_PumpEvents();
+                raw_mono::CaptureSharpParams sp;
+                sp.sigma      = sig;
+                sp.iterations = es.ds->dp.user.sharpen_iterations;
+                sp.noise_mask = es.ds->dp.user.sharpen_mask;
+                raw_mono::capture_sharpen(es.filtered_scene, sp);
+                SDL_SetCursor(SDL_GetDefaultCursor());
+            }
+            es.applied_sharpen_sigma = sig;
+            es.applied_sharpen_iters = es.ds->dp.user.sharpen_iterations;
+            es.applied_sharpen_mask  = es.ds->dp.user.sharpen_mask;
+            es.sharpen_stale = false;
+            upstream_rebuilt = true;
+        }
+
+        // Step 4: Downsample if upstream changed
+        if (upstream_rebuilt) {
             {
                 std::vector<float> half_buf(es.half_w * es.half_h);
                 downsample_2x(es.filtered_scene.data.data(), half_buf.data(),
@@ -325,17 +417,9 @@ static void reprocess_if_dirty(EngineState& es)
                 downsample_2x(half_buf.data(), es.preview_scene.data.data(),
                               es.half_w, es.half_h, es.gpu.quarter_w, es.gpu.quarter_h);
             }
-            es.applied_weights[0] = uw[0];
-            es.applied_weights[1] = uw[1];
-            es.applied_weights[2] = uw[2];
-            es.applied_strength = es.ds->dp.user.filter_strength;
-            es.ds->current_filter = es.ds->dp.user.filter_name;
             es.ds->dirty = true;
             es.ds->hist_dirty = true;
-            SDL_SetCursor(SDL_GetDefaultCursor());
-            if (need_gain_recompute) {
-                es.gpu_chain_active = false;
-            } else if (es.gpu_chain_active) {
+            if (es.gpu_chain_active) {
                 upload_texture(es.gpu, es.filtered_scene.data.data(), false);
             }
         }

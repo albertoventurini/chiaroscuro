@@ -38,8 +38,10 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
     return {std::move(mono), std::move(rgb)};
 }
 
-void chroma_denoise_rgb(DemosaicRgbImage& rgb)
+void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength)
 {
+    if (strength <= 0.0f) return;
+
     const int w = rgb.width;
     const int h = rgb.height;
     const size_t n = static_cast<size_t>(w) * h;
@@ -78,7 +80,7 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb)
     DenoiseParams dp;
     dp.mode = DenoiseMode::wavelet;
     dp.sigma = 0.0f;
-    dp.strength = 1.5f;
+    dp.strength = strength;
 
     y_img = denoise(y_img, dp);
     cb = denoise(cb, dp);

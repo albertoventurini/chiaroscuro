@@ -592,10 +592,12 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   loss). `base_rgb` cached in `ProcessedImage` for future UI re-processing.
   Filter changes now cheap (no re-sharpen needed).
   See `src/pipeline_runner.cpp`, `src/denoise.cpp`, `src/capture_sharpen.cpp`.
-- [ ] **Denoise & capture sharpen UI controls** — interactive preview sliders
+- [x] **Denoise & capture sharpen UI controls** — interactive preview sliders
   for wavelet denoise (strength 0–2) and RL capture sharpen (sigma, iterations,
-  noise mask). Upstream linear operations, global-only (not per-mask). Deferred
-  recomputation on slider release. See `doc/TASK_DENOISE_SHARPEN_UI.md`.
+  noise mask). Upstream chain in preview: denoise → filter → sharpen, with
+  caching and deferred recomputation (skipped during interaction). Serialised
+  to sidecar and applied in export. See `src/preview_widgets.cpp` (draw_upstream_section),
+  `src/preview.cpp` (reprocess_if_dirty upstream chain), `src/pipeline_runner.cpp`.
 - [ ] Support for X-Trans sensors (Fujifilm)
 - [ ] Support for CFA-removed (monochrome-converted) cameras
 - ~~Sensor-specific adaptive fusion tuning~~ — **removed.** Adaptive fusion

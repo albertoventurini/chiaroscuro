@@ -1,5 +1,18 @@
 # Development Log
 
+## 2026-03-18 — Denoise & capture sharpen UI controls
+
+Ported interactive UI controls for denoise strength (0–2) and capture sharpen
+(sigma 0–3, iterations 1–20, noise mask toggle) to the rgb-pipeline branch.
+
+Architecture: 3-step upstream chain in `reprocess_if_dirty()`:
+1. Denoise on `neutral_mono` → `denoised_cache` (skipped during interaction)
+2. Filter gain applied to denoised (or neutral) mono → `filtered_scene`
+3. Capture sharpen on `filtered_scene` (skipped during interaction)
+
+Cache invalidation: denoise change invalidates sharpen; filter change invalidates
+sharpen. All 4 params serialised to sidecar and applied in headless export.
+
 ## 2026-03-16 — Move denoise & capture sharpen to RGB domain
 
 Pipeline reordered: demosaic → chroma_denoise → denoise_rgb → capture_sharpen_rgb

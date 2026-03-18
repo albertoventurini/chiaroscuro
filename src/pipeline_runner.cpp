@@ -126,17 +126,39 @@ void export_image(ProcessedImage& pi,
                   raw_mono::ClipMode clip,
                   int output_bits)
 {
-    // Re-apply filter at full resolution from neutral + RGB gain map
+    // Re-apply upstream chain at full resolution: denoise → filter → sharpen
     if (pi.has_rgb) {
+        pi.mono = pi.filter_neutral;
+
+        // Denoise
+        if (pi.display_params.user.denoise_strength > 0.0f) {
+            raw_mono::DenoiseParams dp_dn;
+            dp_dn.strength = pi.display_params.user.denoise_strength;
+            pi.mono = raw_mono::denoise(pi.mono, dp_dn);
+        }
+
+        // Rebuild chroma-denoised RGB for gain map
+        float cd = pi.display_params.user.chroma_denoise;
+        pi.rgb = pi.base_rgb;
+        if (cd > 0.0f)
+            raw_mono::chroma_denoise_rgb(pi.rgb, cd);
+
+        // Filter
         const float* uw = pi.display_params.user.filter_weights;
         bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-        if (!is_neutral || pi.display_params.user.filter_strength != 1.0f) {
-            pi.mono = pi.filter_neutral;
-            if (!is_neutral) {
-                raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
-                                                uw,
-                                                pi.display_params.user.filter_strength);
-            }
+        if (!is_neutral) {
+            raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
+                                            uw,
+                                            pi.display_params.user.filter_strength);
+        }
+
+        // Capture sharpen
+        if (pi.display_params.user.sharpen_sigma > 0.0f) {
+            raw_mono::CaptureSharpParams sp;
+            sp.sigma      = pi.display_params.user.sharpen_sigma;
+            sp.iterations = pi.display_params.user.sharpen_iterations;
+            sp.noise_mask = pi.display_params.user.sharpen_mask;
+            raw_mono::capture_sharpen(pi.mono, sp);
         }
     }
 

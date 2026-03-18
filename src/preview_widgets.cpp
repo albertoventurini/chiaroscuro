@@ -610,6 +610,55 @@ void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
     }
 }
 
+void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
+{
+    // Denoise strength
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("Denoise", &s.dp.user.denoise_strength, 0.0f, 2.0f, "%.2f")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
+    any_active |= ImGui::IsItemActive();
+
+    // Chroma denoise (gain-map smoothing)
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("Filter Smooth", &s.dp.user.chroma_denoise, 0.0f, 3.0f, "%.2f")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    if (ImGui::IsItemActive()) s.last_active_control = "Filter Smooth";
+    any_active |= ImGui::IsItemActive();
+
+    // Capture sharpen sigma
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderFloat("Sharpen", &s.dp.user.sharpen_sigma, 0.0f, 3.0f, "%.2f")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
+    any_active |= ImGui::IsItemActive();
+
+    // Sharpen iterations (only when sigma > 0)
+    if (s.dp.user.sharpen_sigma <= 0.0f) ImGui::BeginDisabled();
+    ImGui::SetNextItemWidth(slider_w);
+    if (ImGui::SliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20)) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
+    any_active |= ImGui::IsItemActive();
+
+    // Sharpen noise mask checkbox
+    if (ImGui::Checkbox("Noise mask", &s.dp.user.sharpen_mask)) {
+        s.dirty = true;
+        s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Sharpen Mask");
+        s.sidecar_save_pending = true;
+    }
+    if (s.dp.user.sharpen_sigma <= 0.0f) ImGui::EndDisabled();
+}
+
 void draw_reset_button(DrawState& s, bool mask_mode, MaskAdjustments* ma)
 {
     if (ImGui::Button("Reset")) {

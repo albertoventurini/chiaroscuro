@@ -184,7 +184,12 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"structure",       structure_to_json(up.structure)},
         {"filter_name",     up.filter_name},
         {"filter_strength", up.filter_strength},
-        {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}}
+        {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
+        {"denoise_strength",   up.denoise_strength},
+        {"sharpen_sigma",      up.sharpen_sigma},
+        {"sharpen_iterations", up.sharpen_iterations},
+        {"sharpen_mask",       up.sharpen_mask},
+        {"chroma_denoise",     up.chroma_denoise}
     };
     if (!up.crop.is_full()) {
         j["crop"] = {
@@ -226,6 +231,11 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
             up.filter_weights[2] = f->weights[2];
         }
     }
+    if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
+    if (j.contains("sharpen_sigma"))      up.sharpen_sigma      = j["sharpen_sigma"].get<float>();
+    if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
+    if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
+    if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];
         if (c.contains("left"))   up.crop.left   = c["left"].get<float>();

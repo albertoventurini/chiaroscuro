@@ -38,6 +38,15 @@ struct EngineState {
     float applied_weights[3] = {1.0f, 1.0f, 1.0f};
     float applied_strength = 1.0f;
 
+    // Upstream cache (denoise + sharpen)
+    MonoImage denoised_cache;
+    float applied_denoise_strength = -1.0f;
+    float applied_sharpen_sigma    = -1.0f;
+    int   applied_sharpen_iters    = -1;
+    bool  applied_sharpen_mask     = true;
+    bool  sharpen_stale            = false;
+    float applied_chroma_denoise   = -1.0f;
+
     // Dimensions
     int half_w = 0, half_h = 0;
 
