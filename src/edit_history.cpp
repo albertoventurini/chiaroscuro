@@ -88,6 +88,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.sharpen_iterations == b.sharpen_iterations
         && a.sharpen_mask == b.sharpen_mask
         && a.chroma_denoise == b.chroma_denoise
+        && a.lens_correction == b.lens_correction
         && a.crop == b.crop
         && a.crop_aspect == b.crop_aspect;
 }

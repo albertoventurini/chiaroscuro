@@ -14,7 +14,8 @@
 struct ProcessedImage {
     raw_mono::MonoImage mono;
     raw_mono::DemosaicRgbImage rgb;          // effective (denoised+sharpened) RGB
-    raw_mono::DemosaicRgbImage base_rgb;     // original RGB (for future UI re-processing)
+    raw_mono::DemosaicRgbImage base_rgb;     // lens-corrected RGB (base for downstream)
+    raw_mono::DemosaicRgbImage raw_demosaic_rgb;  // uncorrected demosaic output (for toggle)
     raw_mono::MonoImage filter_neutral;
     raw_mono::DisplayParams display_params;
     raw_mono::EditHistory history;
@@ -23,6 +24,11 @@ struct ProcessedImage {
     raw_mono::RawImageMetadata metadata;
     float baseline_exposure = 0.0f;
     bool has_rgb = false;
+
+    // Lens correction status
+    bool lens_correction_applied = false;
+    std::string lens_profile_camera;
+    std::string lens_profile_lens;
 
     int orientation() const { return metadata.orientation; }
 };

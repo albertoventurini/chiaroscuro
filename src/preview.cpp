@@ -4,6 +4,7 @@
 #include "raw_mono/denoise.h"
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/demosaic_common.h"
+#include "raw_mono/lens_correction.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pipeline_runner.h"
@@ -124,6 +125,11 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.ds->sidecar_opts = &pi.opts;
     es.ds->current_preset = (pi.opts.preset_name) ? pi.opts.preset_name : "standard";
 
+    // Lens correction status
+    es.ds->lens_correction_available = pi.lens_correction_applied;
+    if (pi.lens_correction_applied)
+        es.ds->lens_profile_info = pi.lens_profile_lens;
+
     // Filter state
     es.ds->rgb_ref = pi.has_rgb ? &pi.rgb : nullptr;
     es.ds->neutral_mono = pi.has_rgb ? &pi.filter_neutral : nullptr;
@@ -155,6 +161,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.applied_sharpen_mask     = true;
     es.sharpen_stale            = false;
     es.applied_chroma_denoise   = 1.5f;
+    es.applied_lens_correction  = pi.lens_correction_applied;
 
     // Set up filtered_scene and preview_scene
     es.filtered_scene = pi.mono;
@@ -293,9 +300,43 @@ static void reprocess_if_dirty(EngineState& es)
     auto& pi = *es.image;
     DisplayParams& dp = pi.display_params;
 
-    // ── Upstream chain: chroma denoise → denoise → filter → sharpen ──
+    // ── Upstream chain: lens correction → chroma denoise → denoise → filter → sharpen ──
     {
         bool upstream_rebuilt = false;
+
+        // Step -1: Lens correction toggle (skip during interaction — expensive)
+        bool lens_changed = (es.ds->dp.user.lens_correction != es.applied_lens_correction);
+        if (lens_changed && !es.ds->interacting && pi.has_rgb
+            && !pi.raw_demosaic_rgb.data.empty()) {
+            SDL_SetCursor(es.wait_cursor);
+            SDL_PumpEvents();
+            bool want_lc = es.ds->dp.user.lens_correction;
+            if (want_lc && es.ds->lens_correction_available) {
+                // Re-apply lens correction from raw demosaic
+                DemosaicRgbImage corrected = pi.raw_demosaic_rgb;
+                apply_lens_correction(
+                    corrected,
+                    pi.metadata.make, pi.metadata.model,
+                    pi.metadata.lens_make, pi.metadata.lens_model,
+                    pi.metadata.focal_length, pi.metadata.aperture);
+                pi.base_rgb = std::move(corrected);
+            } else {
+                // Revert to uncorrected
+                pi.base_rgb = pi.raw_demosaic_rgb;
+            }
+            // Rebuild neutral mono from new base_rgb
+            pi.filter_neutral = desaturate_rgb(pi.base_rgb);
+            es.ds->neutral_mono = &pi.filter_neutral;
+            // Force full downstream rebuild
+            es.applied_lens_correction = want_lc;
+            es.applied_chroma_denoise = -1.0f;
+            es.applied_denoise_strength = -1.0f;
+            es.cached_smooth_gain.clear();
+            es.denoised_cache = MonoImage{};
+            es.sharpen_stale = true;
+            upstream_rebuilt = true;
+            SDL_SetCursor(SDL_GetDefaultCursor());
+        }
 
         // Step 0: Chroma denoise RGB (skip during interaction — expensive)
         bool chroma_changed = (es.ds->dp.user.chroma_denoise != es.applied_chroma_denoise);

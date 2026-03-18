@@ -44,6 +44,10 @@ struct RawImage {
     std::string make;
     std::string model;
 
+    // Lens identification.
+    std::string lens_make;
+    std::string lens_model;
+
     // EXIF shooting parameters.
     float  iso          = 0.0f;
     float  shutter      = 0.0f;   // seconds
@@ -62,20 +66,28 @@ struct RawImage {
 struct RawImageMetadata {
     std::string make;
     std::string model;
+    std::string lens_make;
+    std::string lens_model;
     time_t timestamp    = 0;
     int    orientation  = 1;
     float  iso          = 0.0f;
     float  white_level  = 0.0f;
+    float  focal_length = 0.0f;
+    float  aperture     = 0.0f;
 
     // Populate from a full RawImage.
     static RawImageMetadata from(const RawImage& img) {
         RawImageMetadata m;
         m.make = img.make;
         m.model = img.model;
+        m.lens_make = img.lens_make;
+        m.lens_model = img.lens_model;
         m.timestamp = img.timestamp;
         m.orientation = img.orientation;
         m.iso = img.iso;
         m.white_level = img.white_level;
+        m.focal_length = img.focal_length;
+        m.aperture = img.aperture;
         return m;
     }
 };

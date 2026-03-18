@@ -612,6 +612,23 @@ void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
 
 void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
 {
+#ifdef HAS_LENSFUN
+    // Lens correction checkbox
+    if (ImGui::Checkbox("Lens Correction", &s.dp.user.lens_correction)) {
+        s.dirty = true;
+        s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Lens Correction");
+        s.sidecar_save_pending = true;
+    }
+    if (!s.lens_correction_available) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(no profile)");
+    } else if (!s.lens_profile_info.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%s)", s.lens_profile_info.c_str());
+    }
+#endif
+
     // Denoise strength
     ImGui::SetNextItemWidth(slider_w);
     if (ImGui::SliderFloat("Denoise", &s.dp.user.denoise_strength, 0.0f, 2.0f, "%.2f")) {

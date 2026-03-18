@@ -149,6 +149,10 @@ static void print_help(const char* prog)
 "  --noise-sigma <n>            Noise threshold factor (default: 3.0, range 1-6)\n"
 "  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
+"LENS CORRECTION:\n"
+"  --no-lens-correction         Disable LensFun profiled lens correction\n"
+"  --lens-correction            Enable lens correction (default: on)\n"
+"\n"
 "PREVIEW:\n"
 "  --no-gui                     Skip the preview window and write output\n"
 "                               directly (headless mode).\n"
@@ -269,6 +273,16 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--no-sidecar") {
             opts.no_sidecar = true;
+            continue;
+        }
+        if (arg == "--no-lens-correction") {
+            opts.lens_correction = false;
+            opts.cli_set.insert("lens_correction");
+            continue;
+        }
+        if (arg == "--lens-correction") {
+            opts.lens_correction = true;
+            opts.cli_set.insert("lens_correction");
             continue;
         }
 
@@ -909,6 +923,9 @@ void print_info(const raw_mono::RawImage& img)
         std::printf("Shutter:      1/%.0f s\n", 1.0f / img.shutter);
     std::printf("Aperture:     f/%.1f\n", img.aperture);
     std::printf("Focal length: %.0f mm\n", img.focal_length);
+    if (!img.lens_model.empty())
+        std::printf("Lens:         %s %s\n",
+                    img.lens_make.c_str(), img.lens_model.c_str());
 
     if (img.timestamp != 0) {
         char timebuf[64];

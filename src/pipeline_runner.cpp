@@ -18,6 +18,7 @@
 
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
+#include "raw_mono/lens_correction.h"
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/auto_radius.h"
 #include "raw_mono/dng_writer.h"
@@ -621,7 +622,27 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     out.has_rgb = result.has_rgb();
 
-    // A. Cache base RGB BEFORE chroma denoise (unmodified demosaic output)
+    // Cache uncorrected RGB for interactive toggle
+    if (out.has_rgb)
+        out.raw_demosaic_rgb = result.rgb;
+
+    // 0. Lens correction (distortion + TCA) on demosaiced RGB
+    if (out.has_rgb && opts.lens_correction) {
+        auto lcr = raw_mono::apply_lens_correction(
+            result.rgb, img.make, img.model,
+            img.lens_make, img.lens_model,
+            img.focal_length, img.aperture);
+        out.lens_correction_applied = lcr.profile_found;
+        if (lcr.profile_found) {
+            out.lens_profile_camera = lcr.camera_name;
+            out.lens_profile_lens   = lcr.lens_name;
+            if (opts.verbose)
+                std::printf("  Lens corr:  %s / %s\n",
+                            lcr.lens_name.c_str(), lcr.camera_name.c_str());
+        }
+    }
+
+    // A. Cache base RGB BEFORE chroma denoise (after lens correction)
     if (out.has_rgb)
         out.base_rgb = result.rgb;  // deep copy
 

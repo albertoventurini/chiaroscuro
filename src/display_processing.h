@@ -34,6 +34,7 @@ struct UserParams {
     int   sharpen_iterations  = 5;      // range 1–20
     bool  sharpen_mask        = true;   // noise-aware blend mask
     float chroma_denoise      = 1.5f;   // gain-map smoothing, range 0.0–3.0
+    bool  lens_correction     = true;    // LensFun profiled correction (default on)
     CropRect crop;
     int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9
 };

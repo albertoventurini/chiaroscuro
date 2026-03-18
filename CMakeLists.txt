@@ -15,6 +15,7 @@ pkg_check_modules(LIBJPEG REQUIRED IMPORTED_TARGET libjpeg)
 
 find_package(OpenMP)
 
+pkg_check_modules(LENSFUN IMPORTED_TARGET lensfun)
 pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
 
 # --- Executable ---
@@ -82,6 +83,14 @@ target_link_libraries(raw-mono PRIVATE
 
 if(OpenMP_CXX_FOUND)
     target_link_libraries(raw-mono PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(LENSFUN_FOUND)
+    target_compile_definitions(raw-mono PRIVATE HAS_LENSFUN=1)
+    target_link_libraries(raw-mono PRIVATE PkgConfig::LENSFUN)
+    target_sources(raw-mono PRIVATE src/lens_correction.cpp)
+else()
+    target_sources(raw-mono PRIVATE src/lens_correction.cpp)
 endif()
 
 if(SDL3_FOUND)
@@ -771,6 +780,7 @@ add_executable(test_export
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/lens_correction.cpp
 )
 
 target_include_directories(test_export PRIVATE
@@ -787,6 +797,11 @@ target_link_libraries(test_export PRIVATE
 
 if(OpenMP_CXX_FOUND)
     target_link_libraries(test_export PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(LENSFUN_FOUND)
+    target_compile_definitions(test_export PRIVATE HAS_LENSFUN=1)
+    target_link_libraries(test_export PRIVATE PkgConfig::LENSFUN)
 endif()
 
 if(TEST_RAW_FILE)

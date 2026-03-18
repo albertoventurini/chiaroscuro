@@ -46,6 +46,7 @@ struct EngineState {
     bool  applied_sharpen_mask     = true;
     bool  sharpen_stale            = false;
     float applied_chroma_denoise   = -1.0f;
+    bool  applied_lens_correction  = true;
 
     // Dimensions
     int half_w = 0, half_h = 0;

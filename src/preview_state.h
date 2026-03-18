@@ -174,6 +174,10 @@ struct DrawState {
     bool filter_interactive = false;  // true when rgb_ref && neutral_mono are set
     std::string current_filter;
 
+    // Lens correction status (from pipeline)
+    bool lens_correction_available = false;
+    std::string lens_profile_info;
+
     // Sidecar auto-save
     std::string sidecar_input_path;        // input file path for sidecar
     const Options* sidecar_opts = nullptr;  // pipeline options for saving

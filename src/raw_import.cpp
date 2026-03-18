@@ -179,6 +179,10 @@ RawImage load_raw(const char* path)
     img.make  = idata.make;
     img.model = idata.model;
 
+    // --- Lens identification ---
+    img.lens_make  = raw.imgdata.lens.LensMake;
+    img.lens_model = raw.imgdata.lens.Lens;
+
     // --- EXIF shooting parameters ---
     img.iso          = other.iso_speed;
     img.shutter      = other.shutter;

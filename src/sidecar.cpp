@@ -221,7 +221,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
         {"sharpen_mask",       up.sharpen_mask},
-        {"chroma_denoise",     up.chroma_denoise}
+        {"chroma_denoise",     up.chroma_denoise},
+        {"lens_correction",    up.lens_correction}
     };
     if (up.split_tone.is_active())
         j["split_tone"] = split_tone_to_json(up.split_tone);
@@ -270,6 +271,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
     if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
+    if (j.contains("lens_correction"))   up.lens_correction    = j["lens_correction"].get<bool>();
     if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];
@@ -517,6 +519,9 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         apply("noise_eq", [&](const json& v) {
             opts.noise_eq = v.get<float>();
         });
+        apply("lens_correction", [&](const json& v) {
+            opts.lens_correction = v.get<bool>();
+        });
         apply("clip", [&](const json& v) {
             opts.clip = parse_clip_mode(v.get<std::string>());
         });
@@ -624,6 +629,7 @@ void save_sidecar(const char* input_path,
         p["noise_profile"]       = opts.noise_profile;
         p["noise_sigma"]         = opts.noise_sigma;
         p["noise_eq"]            = opts.noise_eq;
+        p["lens_correction"]     = opts.lens_correction;
         p["clip"]                = clip_mode_str(opts.clip);
         p["output_bits"]         = opts.output_bits;
         p["baseline_exposure"]   = opts.baseline_exposure;

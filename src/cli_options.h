@@ -97,6 +97,9 @@ struct Options {
     // Preset
     const char* preset_name   = nullptr; // film simulation preset name
 
+    // Lens correction
+    bool  lens_correction     = true;    // LensFun profiled correction (default on)
+
     // Actions
     bool  info_only           = false;
     bool  list_filters        = false;
