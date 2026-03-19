@@ -172,6 +172,7 @@ class NativeOptimizer:
         lpf_spread = trial.suggest_float("lpf_spread", 0.2, 2.0)
         zipper_strength = trial.suggest_float("zipper_strength", 0.0, 1.0)
         zipper_threshold = trial.suggest_float("zipper_threshold", 0.001, 0.05)
+        zipper_dominance = trial.suggest_float("zipper_dominance", 0.0, 1.0)
         zipper_iters = trial.suggest_int("zipper_iters", 1, 3)
 
         # Ensure R+B < 1.0
@@ -191,6 +192,7 @@ class NativeOptimizer:
             "--lpf-spread", f"{lpf_spread:.4f}",
             "--zipper-strength", f"{zipper_strength:.4f}",
             "--zipper-threshold", f"{zipper_threshold:.4f}",
+            "--zipper-dominance", f"{zipper_dominance:.4f}",
             "--zipper-iters", str(zipper_iters),
         ]
         if xtalk_correct:
@@ -364,6 +366,7 @@ def main():
         f"--lpf-spread {p['lpf_spread']:.4f}",
         f"--zipper-strength {p['zipper_strength']:.4f}",
         f"--zipper-threshold {p['zipper_threshold']:.4f}",
+        f"--zipper-dominance {p['zipper_dominance']:.4f}",
         f"--zipper-iters {p['zipper_iters']}",
     ]
     if p["xtalk_correct"]:

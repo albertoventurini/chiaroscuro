@@ -22,7 +22,7 @@ DemosaicResult libraw_demosaic(const char* raw_path, bool preserve_orientation)
     auto& p = raw.imgdata.params;
     if (preserve_orientation)
         p.user_flip = 0;              // no EXIF rotation — match raw sensor dims
-    p.user_qual      = 10;        // highest quality
+    p.user_qual      = 12;        // AAHD (modified AHD)
     p.output_color   = 1;         // sRGB colour space
     p.use_camera_wb  = 1;         // camera white balance
     p.no_auto_bright = 1;         // no auto-brightness

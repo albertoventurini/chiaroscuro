@@ -51,6 +51,8 @@ struct NativeDemosaicParams {
     float lum_weight_b      = 0.0310f; // luminance B weight
     float zipper_strength   = 1.0f;    // zipper correction: 0=off, 1=full correction
     float zipper_threshold  = 0.01f;   // edge gradient threshold (fraction of white_level)
+    float zipper_dominance  = 0.5f;    // min gradient as fraction of max to fire (0=all, 1=winner-only)
+    bool  zipper_diag       = false;   // enable diagonal directions in zipper correction
     int   zipper_iters      = 1;       // zipper correction iterations (1-5, each halves residual)
 };
 

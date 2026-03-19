@@ -114,6 +114,8 @@ static void print_help(const char* prog)
 "  --lpf-spread <f>             LPF kernel spread 0-3 (default: 1.0)\n"
 "  --zipper-strength <f>        Zipper correction 0-1 (default: 1.0, native mode)\n"
 "  --zipper-threshold <f>       Zipper edge threshold 0-0.1 (default: 0.01)\n"
+"  --zipper-dominance <f>       Zipper direction dominance 0-1 (default: 0.5)\n"
+"  --zipper-diag / --no-zipper-diag  Enable/disable diagonal zipper directions (default: on)\n"
 "  --zipper-iters <N>           Zipper correction iterations 1-5 (default: 1)\n"
 "  --clip <mode>                Highlight handling: clamp (default) | scale\n"
 "  --output-bits <n>            Output bit depth: 16 (default) | 8\n"
@@ -557,6 +559,26 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --zipper-threshold must be 0.0-0.1.\n");
                 return false;
             }
+            continue;
+        }
+        if (arg == "--zipper-dominance") {
+            const char* val = next_arg(argc, argv, i, "--zipper-dominance");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.native_params.zipper_dominance = std::strtof(val, &end);
+            if (end == val || opts.native_params.zipper_dominance < 0.0f
+                           || opts.native_params.zipper_dominance > 1.0f) {
+                std::fprintf(stderr, "Error: --zipper-dominance must be 0.0-1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--zipper-diag") {
+            opts.native_params.zipper_diag = true;
+            continue;
+        }
+        if (arg == "--no-zipper-diag") {
+            opts.native_params.zipper_diag = false;
             continue;
         }
         if (arg == "--zipper-iters") {
