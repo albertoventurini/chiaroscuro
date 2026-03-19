@@ -374,40 +374,67 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Phase 2: Green Channel Interpolation (two-pass)
     // ═══════════════════════════════════════════════════════════════════
 
-    // 2a: Low-pass filter — split interior/border to avoid mirror() overhead
+    // 2a: Green-only low-pass filter
+    // Build a green field first: actual values at green sites, bilinear
+    // estimate (average of 4 cardinal green neighbours) at R/B sites.
+    // Then smooth with the same weighted 3x3 kernel.
     const float lpf_card = 0.5f * params.lpf_spread;
     const float lpf_diag = 0.25f * params.lpf_spread;
     std::vector<float> LPF(N);
+
+    // Step 1: Green field — green sites get CFA value, R/B get bilinear green
     #pragma omp parallel for schedule(static)
     for (int r = 0; r < H; ++r) {
-        if (r >= 1 && r < H - 1) {
-            // Interior rows: direct indexing (no mirror)
-            for (int c = 1; c < W - 1; ++c) {
-                float v = cfa[idx(r, c, W)];
-                v += lpf_card * (cfa[idx(r-1, c, W)] + cfa[idx(r+1, c, W)]
-                               + cfa[idx(r, c-1, W)] + cfa[idx(r, c+1, W)]);
-                v += lpf_diag * (cfa[idx(r-1, c-1, W)] + cfa[idx(r-1, c+1, W)]
-                               + cfa[idx(r+1, c-1, W)] + cfa[idx(r+1, c+1, W)]);
-                LPF[idx(r, c, W)] = v;
+        for (int c = 0; c < W; ++c) {
+            size_t i = idx(r, c, W);
+            if (is_green(cfa_lut[r & 1][c & 1])) {
+                LPF[i] = cfa[i];
+            } else {
+                // R/B site: 4 cardinal neighbours are all green
+                if (r >= 1 && r < H - 1 && c >= 1 && c < W - 1) {
+                    LPF[i] = 0.25f * (cfa[idx(r-1, c, W)] + cfa[idx(r+1, c, W)]
+                                     + cfa[idx(r, c-1, W)] + cfa[idx(r, c+1, W)]);
+                } else {
+                    LPF[i] = 0.25f * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
+                                     + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
+                }
             }
-            // Left and right border columns of interior rows
-            for (int c : {0, W - 1}) {
-                float v = cfa[idx(r, c, W)];
-                v += lpf_card * (cfa[idx(r-1, c, W)] + cfa[idx(r+1, c, W)]
-                               + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
-                v += lpf_diag * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
-                               + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
-                LPF[idx(r, c, W)] = v;
-            }
-        } else {
-            // Border rows: use px() with mirror
-            for (int c = 0; c < W; ++c) {
-                float v = cfa[idx(r, c, W)];
-                v += lpf_card * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
-                               + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
-                v += lpf_diag * (px(cfa, r-1, c-1, W, H) + px(cfa, r-1, c+1, W, H)
-                               + px(cfa, r+1, c-1, W, H) + px(cfa, r+1, c+1, W, H));
-                LPF[idx(r, c, W)] = v;
+        }
+    }
+
+    // Step 2: Smooth the green field with weighted 3x3 kernel
+    {
+        std::vector<float> green_field(LPF);  // read-only copy
+        #pragma omp parallel for schedule(static)
+        for (int r = 0; r < H; ++r) {
+            if (r >= 1 && r < H - 1) {
+                for (int c = 1; c < W - 1; ++c) {
+                    float v = green_field[idx(r, c, W)];
+                    v += lpf_card * (green_field[idx(r-1, c, W)] + green_field[idx(r+1, c, W)]
+                                   + green_field[idx(r, c-1, W)] + green_field[idx(r, c+1, W)]);
+                    v += lpf_diag * (green_field[idx(r-1, c-1, W)] + green_field[idx(r-1, c+1, W)]
+                                   + green_field[idx(r+1, c-1, W)] + green_field[idx(r+1, c+1, W)]);
+                    LPF[idx(r, c, W)] = v;
+                }
+                for (int c : {0, W - 1}) {
+                    size_t i = idx(r, c, W);
+                    float v = green_field[i];
+                    v += lpf_card * (green_field[idx(r-1, c, W)] + green_field[idx(r+1, c, W)]
+                                   + px(green_field, r, c-1, W, H) + px(green_field, r, c+1, W, H));
+                    v += lpf_diag * (px(green_field, r-1, c-1, W, H) + px(green_field, r-1, c+1, W, H)
+                                   + px(green_field, r+1, c-1, W, H) + px(green_field, r+1, c+1, W, H));
+                    LPF[i] = v;
+                }
+            } else {
+                for (int c = 0; c < W; ++c) {
+                    size_t i = idx(r, c, W);
+                    float v = green_field[i];
+                    v += lpf_card * (px(green_field, r-1, c, W, H) + px(green_field, r+1, c, W, H)
+                                   + px(green_field, r, c-1, W, H) + px(green_field, r, c+1, W, H));
+                    v += lpf_diag * (px(green_field, r-1, c-1, W, H) + px(green_field, r-1, c+1, W, H)
+                                   + px(green_field, r+1, c-1, W, H) + px(green_field, r+1, c+1, W, H));
+                    LPF[i] = v;
+                }
             }
         }
     }
@@ -524,19 +551,19 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             float H_est_val = cd_H + cfa[i];
 
             if (h_H > h_V) {
-                G_est[i] = std::clamp(H_est_val, 0.0f, buf.white_level);
+                G_est[i] = H_est_val;
                 dir_map[i] = 1;
             } else if (h_V > h_H) {
-                G_est[i] = std::clamp(V_est_val, 0.0f, buf.white_level);
+                G_est[i] = V_est_val;
                 dir_map[i] = 0;
             } else {
                 // Tie: use VH_Dir to decide
                 float vh = VH_Dir[i];
                 if (vh > 0.5f) {
-                    G_est[i] = std::clamp(H_est_val, 0.0f, buf.white_level);
+                    G_est[i] = H_est_val;
                     dir_map[i] = 1;
                 } else {
-                    G_est[i] = std::clamp(V_est_val, 0.0f, buf.white_level);
+                    G_est[i] = V_est_val;
                     dir_map[i] = 0;
                 }
             }
@@ -802,9 +829,9 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         for (int c = c0; c < W - BORDER; c += 2) {
             size_t i = idx(r, c, W);
             if (ch == 0)
-                G_est[i] = std::clamp(cfa[i] + dGR[i], 0.0f, buf.white_level);
+                G_est[i] = cfa[i] + dGR[i];
             else
-                G_est[i] = std::clamp(cfa[i] + dGB[i], 0.0f, buf.white_level);
+                G_est[i] = cfa[i] + dGB[i];
         }
     }
 
