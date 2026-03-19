@@ -92,6 +92,7 @@ static raw_mono::ClipMode parse_clip_mode(const std::string& s) {
 static const char* shape_type_str(const raw_mono::ShapeParams& p) {
     if (std::holds_alternative<raw_mono::RadialGradientParams>(p))    return "radial";
     if (std::holds_alternative<raw_mono::LuminanceSelectionParams>(p)) return "luminance_selection";
+    if (std::holds_alternative<raw_mono::PathParams>(p))              return "path";
     return "linear";
 }
 
@@ -304,6 +305,15 @@ static json shape_to_json(const raw_mono::Shape& s) {
         j["target"]     = p->target;
         j["range_ev"]   = p->range_ev;
         j["feather_ev"] = p->feather_ev;
+    } else if (auto* p = std::get_if<raw_mono::PathParams>(&s.params)) {
+        // Skip incomplete paths (transient UI state)
+        if (p->closed) {
+            json verts = json::array();
+            for (auto& v : p->vertices)
+                verts.push_back({{"x", v.x}, {"y", v.y}, {"sharp", v.sharp}});
+            j["vertices"] = verts;
+            j["closed"] = p->closed;
+        }
     }
     return j;
 }
@@ -328,6 +338,20 @@ static raw_mono::Shape shape_from_json(const json& j) {
         if (j.contains("target"))     p.target     = j["target"].get<float>();
         if (j.contains("range_ev"))   p.range_ev   = j["range_ev"].get<float>();
         if (j.contains("feather_ev")) p.feather_ev = j["feather_ev"].get<float>();
+        s.params = p;
+    } else if (type_str == "path") {
+        raw_mono::PathParams p;
+        p.closed = true;  // only closed paths are serialized
+        if (j.contains("closed")) p.closed = j["closed"].get<bool>();
+        if (j.contains("vertices") && j["vertices"].is_array()) {
+            for (auto& vj : j["vertices"]) {
+                raw_mono::PathVertex v;
+                if (vj.contains("x"))     v.x     = vj["x"].get<float>();
+                if (vj.contains("y"))     v.y     = vj["y"].get<float>();
+                if (vj.contains("sharp")) v.sharp = vj["sharp"].get<bool>();
+                p.vertices.push_back(v);
+            }
+        }
         s.params = p;
     } else {
         raw_mono::LinearGradientParams p;

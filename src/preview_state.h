@@ -160,6 +160,14 @@ struct DrawState {
     bool gradient_dragging = false;  // true while click-dragging to define gradient
     int gradient_drag_shape = -1;    // shape index being defined
 
+    // Path drawing/editing state
+    bool polygon_drawing = false;     // true while placing path vertices
+    int polygon_draw_shape = -1;      // shape index being drawn
+    int polygon_drag_vertex = -1;     // vertex being dragged (-1 = none)
+    bool polygon_drag_whole = false;  // true while dragging entire path
+    float polygon_drag_anchor_x = 0;  // normalised image coords at drag start
+    float polygon_drag_anchor_y = 0;
+
     // Edit history
     EditHistory history;
     std::string last_active_control;

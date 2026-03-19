@@ -158,6 +158,90 @@ void generate_luminance_selection(float* alpha, int w, int h,
     }
 }
 
+std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h)
+{
+    std::vector<std::pair<float,float>> poly;
+    const auto& verts = params.vertices;
+    int n = static_cast<int>(verts.size());
+    if (n < 2) return poly;
+
+    for (int i = 0; i < n; ++i) {
+        int i1 = (i + 1) % n;
+        bool either_sharp = verts[i].sharp || verts[i1].sharp;
+
+        if (either_sharp) {
+            // Straight segment — emit endpoint
+            poly.push_back({verts[i1].x * w, verts[i1].y * h});
+        } else {
+            // Catmull-Rom cubic between P1=verts[i] and P2=verts[i1]
+            int i0 = (i - 1 + n) % n;
+            int i2 = (i + 2) % n;
+            float p0x = verts[i0].x * w, p0y = verts[i0].y * h;
+            float p1x = verts[i].x * w,  p1y = verts[i].y * h;
+            float p2x = verts[i1].x * w, p2y = verts[i1].y * h;
+            float p3x = verts[i2].x * w, p3y = verts[i2].y * h;
+
+            constexpr int STEPS = 20;
+            for (int s = 1; s <= STEPS; ++s) {
+                float t = static_cast<float>(s) / STEPS;
+                float t2 = t * t, t3 = t2 * t;
+                float x = 0.5f * ((2*p1x) + (-p0x+p2x)*t
+                         + (2*p0x - 5*p1x + 4*p2x - p3x)*t2
+                         + (-p0x + 3*p1x - 3*p2x + p3x)*t3);
+                float y = 0.5f * ((2*p1y) + (-p0y+p2y)*t
+                         + (2*p0y - 5*p1y + 4*p2y - p3y)*t2
+                         + (-p0y + 3*p1y - 3*p2y + p3y)*t3);
+                poly.push_back({x, y});
+            }
+        }
+    }
+    return poly;
+}
+
+void generate_path(float* alpha, int w, int h, const PathParams& params)
+{
+    std::fill(alpha, alpha + w * h, 0.0f);
+
+    if (!params.closed || params.vertices.size() < 3)
+        return;
+
+    auto poly = tessellate_path(params, w, h);
+    int n = static_cast<int>(poly.size());
+    if (n < 3) return;
+
+    // Bounding box
+    float min_y = poly[0].second, max_y = poly[0].second;
+    for (auto& pt : poly) {
+        if (pt.second < min_y) min_y = pt.second;
+        if (pt.second > max_y) max_y = pt.second;
+    }
+    int y0 = std::max(0, static_cast<int>(std::floor(min_y)));
+    int y1 = std::min(h - 1, static_cast<int>(std::ceil(max_y)));
+
+    // Even-odd ray-casting fill
+    #pragma omp parallel for schedule(static)
+    for (int y = y0; y <= y1; ++y) {
+        float fy = static_cast<float>(y) + 0.5f;
+        for (int x = 0; x < w; ++x) {
+            float fx = static_cast<float>(x) + 0.5f;
+            int crossings = 0;
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                float yi = poly[i].second, yj = poly[j].second;
+                if ((yi <= fy && yj > fy) || (yj <= fy && yi > fy)) {
+                    float xi = poly[i].first, xj = poly[j].first;
+                    float t = (fy - yi) / (yj - yi);
+                    float cross_x = xi + t * (xj - xi);
+                    if (fx < cross_x)
+                        ++crossings;
+                }
+            }
+            if (crossings & 1)
+                alpha[y * w + x] = 1.0f;
+        }
+    }
+}
+
 static void generate_shape(float* alpha, int w, int h, const Shape& shape,
                             const SceneRef* scene)
 {
@@ -167,6 +251,8 @@ static void generate_shape(float* alpha, int w, int h, const Shape& shape,
         generate_radial_gradient(alpha, w, h, *p);
     else if (auto* p = std::get_if<LuminanceSelectionParams>(&shape.params))
         generate_luminance_selection(alpha, w, h, *p, scene);
+    else if (auto* p = std::get_if<PathParams>(&shape.params))
+        generate_path(alpha, w, h, *p);
 }
 
 void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene)

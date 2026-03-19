@@ -52,9 +52,32 @@ struct LuminanceSelectionParams {
     }
 };
 
+struct PathVertex {
+    float x = 0.0f, y = 0.0f;  // normalised 0..1
+    bool sharp = false;          // true = straight corner, false = smooth curve
+    friend bool operator==(const PathVertex& a, const PathVertex& b) {
+        return a.x == b.x && a.y == b.y && a.sharp == b.sharp;
+    }
+    friend bool operator!=(const PathVertex& a, const PathVertex& b) {
+        return !(a == b);
+    }
+};
+
+struct PathParams {
+    std::vector<PathVertex> vertices;
+    bool closed = false;  // false while drawing, true once complete
+    friend bool operator==(const PathParams& a, const PathParams& b) {
+        return a.vertices == b.vertices && a.closed == b.closed;
+    }
+    friend bool operator!=(const PathParams& a, const PathParams& b) {
+        return !(a == b);
+    }
+};
+
 using ShapeParams = std::variant<LinearGradientParams,
                                  RadialGradientParams,
-                                 LuminanceSelectionParams>;
+                                 LuminanceSelectionParams,
+                                 PathParams>;
 
 struct Shape {
     ShapeParams params;
@@ -126,6 +149,11 @@ void generate_radial_gradient(float* alpha, int w, int h,
 void generate_luminance_selection(float* alpha, int w, int h,
                                   const LuminanceSelectionParams& params,
                                   const SceneRef* scene);
+void generate_path(float* alpha, int w, int h, const PathParams& params);
+
+// Tessellate a closed path (Catmull-Rom splines for smooth vertices) into a dense polyline.
+std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h);
+
 void generate_mask_alpha(Mask& mask, int w, int h,
                          const SceneRef* scene = nullptr);
 

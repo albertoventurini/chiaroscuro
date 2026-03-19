@@ -742,8 +742,25 @@ static void handle_events(EngineState& es)
         case SDL_EVENT_KEY_DOWN:
             es.needs_render = true;
             if (!io.WantCaptureKeyboard) {
-                if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_Q)
-                    es.running = false;
+                if (ev.key.key == SDLK_ESCAPE) {
+                    if (es.ds->polygon_drawing && es.ds->masks.selected >= 0) {
+                        // Cancel path drawing — remove incomplete shape
+                        auto& mask = es.ds->masks.masks[es.ds->masks.selected];
+                        int si = es.ds->polygon_draw_shape;
+                        if (si >= 0 && si < static_cast<int>(mask.shapes.size()))
+                            mask.shapes.erase(mask.shapes.begin() + si);
+                        if (mask.selected_shape == si) mask.selected_shape = -1;
+                        else if (mask.selected_shape > si) mask.selected_shape--;
+                        es.ds->polygon_drawing = false;
+                        es.ds->polygon_draw_shape = -1;
+                        mask.alpha_dirty = true;
+                        es.ds->dirty = true;
+                    } else if (es.ds->crop_mode) {
+                        es.ds->crop_mode = false;
+                    } else if (es.ds->mask_mode) {
+                        es.ds->mask_mode = false;
+                    }
+                }
                 else if (es.image) {
                     DisplayParams& dp = es.image->display_params;
                     if (ev.key.key == SDLK_0 || ev.key.key == SDLK_HOME)
@@ -869,6 +886,150 @@ static void handle_events(EngineState& es)
                                     es.ds->gradient_drag_shape = si;
                                     mask.alpha_dirty = true;
                                     es.ds->dirty = true;
+                                } else if (auto* path = std::get_if<PathParams>(&mask.shapes[si].params)) {
+                                    if (es.ds->polygon_drawing) {
+                                        // Drawing phase: place vertices or close
+                                        bool close_click = false;
+                                        if (path->vertices.size() >= 3) {
+                                            // Check if click is near first vertex
+                                            float fsx, fsy;
+                                            image_norm_to_screen(es.view, path->vertices[0].x,
+                                                                 path->vertices[0].y, fsx, fsy);
+                                            fsx += es.ds->viewport.x;
+                                            fsy += es.ds->viewport.y;
+                                            float ddx = ev.button.x - fsx;
+                                            float ddy = ev.button.y - fsy;
+                                            if (ddx * ddx + ddy * ddy < 10.0f * 10.0f)
+                                                close_click = true;
+                                            if (ev.button.clicks == 2)
+                                                close_click = true;
+                                        }
+                                        if (close_click) {
+                                            path->closed = true;
+                                            es.ds->polygon_drawing = false;
+                                            es.ds->polygon_draw_shape = -1;
+                                            mask.alpha_dirty = true;
+                                            es.ds->dirty = true;
+                                            es.ds->history.push(capture_snapshot(*es.ds), mask.name);
+                                            es.ds->sidecar_save_pending = true;
+                                        } else {
+                                            path->vertices.push_back(PathVertex{nx, ny, false});
+                                            mask.alpha_dirty = true;
+                                            es.ds->dirty = true;
+                                        }
+                                    } else {
+                                        // Editing phase
+                                        bool ctrl_held = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+
+                                        // Find nearest vertex
+                                        int nearest_vi = -1;
+                                        float nearest_dist2 = 10.0f * 10.0f;
+                                        for (int vi = 0; vi < static_cast<int>(path->vertices.size()); ++vi) {
+                                            float vsx, vsy;
+                                            image_norm_to_screen(es.view, path->vertices[vi].x,
+                                                                 path->vertices[vi].y, vsx, vsy);
+                                            vsx += es.ds->viewport.x;
+                                            vsy += es.ds->viewport.y;
+                                            float ddx = ev.button.x - vsx;
+                                            float ddy = ev.button.y - vsy;
+                                            float d2 = ddx * ddx + ddy * ddy;
+                                            if (d2 < nearest_dist2) {
+                                                nearest_dist2 = d2;
+                                                nearest_vi = vi;
+                                            }
+                                        }
+
+                                        if (ctrl_held && nearest_vi >= 0) {
+                                            // Ctrl+Alt+Click: toggle sharp
+                                            path->vertices[nearest_vi].sharp = !path->vertices[nearest_vi].sharp;
+                                            mask.alpha_dirty = true;
+                                            es.ds->dirty = true;
+                                            es.ds->history.push(capture_snapshot(*es.ds), mask.name);
+                                            es.ds->sidecar_save_pending = true;
+                                        } else if (nearest_vi >= 0) {
+                                            // Alt+Click near vertex: start drag
+                                            es.ds->polygon_drag_vertex = nearest_vi;
+                                        } else {
+                                            // Alt+Click near edge: insert vertex
+                                            auto poly = tessellate_path(*path, es.view.img_w, es.view.img_h);
+                                            int best_seg = -1;
+                                            float best_dist2 = 10.0f * 10.0f;
+                                            // Map segments back to original vertex indices
+                                            int np = static_cast<int>(poly.size());
+                                            int nv = static_cast<int>(path->vertices.size());
+                                            // Build segment-to-vertex map: for each poly segment, which original segment it belongs to
+                                            // We walk the tessellation to figure out which original segment each poly point belongs to
+                                            std::vector<int> seg_owner(np);
+                                            {
+                                                int pi_idx = 0;
+                                                for (int vi = 0; vi < nv && pi_idx < np; ++vi) {
+                                                    int vi1 = (vi + 1) % nv;
+                                                    bool either_sharp = path->vertices[vi].sharp || path->vertices[vi1].sharp;
+                                                    int count = either_sharp ? 1 : 20;
+                                                    for (int c = 0; c < count && pi_idx < np; ++c, ++pi_idx)
+                                                        seg_owner[pi_idx] = vi;
+                                                }
+                                            }
+
+                                            for (int pi = 0; pi < np; ++pi) {
+                                                int pj = (pi + 1) % np;
+                                                float pnx0 = poly[pi].first / es.view.img_w;
+                                                float pny0 = poly[pi].second / es.view.img_h;
+                                                float pnx1 = poly[pj].first / es.view.img_w;
+                                                float pny1 = poly[pj].second / es.view.img_h;
+                                                float sx0, sy0, sx1, sy1;
+                                                image_norm_to_screen(es.view, pnx0, pny0, sx0, sy0);
+                                                image_norm_to_screen(es.view, pnx1, pny1, sx1, sy1);
+                                                sx0 += es.ds->viewport.x; sy0 += es.ds->viewport.y;
+                                                sx1 += es.ds->viewport.x; sy1 += es.ds->viewport.y;
+
+                                                // Point-to-segment distance
+                                                float ldx = sx1 - sx0, ldy = sy1 - sy0;
+                                                float len2 = ldx * ldx + ldy * ldy;
+                                                float t = (len2 > 1e-6f)
+                                                    ? std::clamp(((ev.button.x - sx0) * ldx + (ev.button.y - sy0) * ldy) / len2, 0.0f, 1.0f)
+                                                    : 0.0f;
+                                                float cx = sx0 + t * ldx, cy = sy0 + t * ldy;
+                                                float dx = ev.button.x - cx, dy = ev.button.y - cy;
+                                                float d2 = dx * dx + dy * dy;
+                                                if (d2 < best_dist2) {
+                                                    best_dist2 = d2;
+                                                    best_seg = seg_owner[pi];
+                                                }
+                                            }
+
+                                            if (best_seg >= 0) {
+                                                int insert_pos = best_seg + 1;
+                                                path->vertices.insert(
+                                                    path->vertices.begin() + insert_pos,
+                                                    PathVertex{nx, ny, false});
+                                                mask.alpha_dirty = true;
+                                                es.ds->dirty = true;
+                                                es.ds->history.push(capture_snapshot(*es.ds), mask.name);
+                                                es.ds->sidecar_save_pending = true;
+                                            } else {
+                                                // Check if click is inside the path — drag whole shape
+                                                float px = nx * es.view.img_w + 0.5f;
+                                                float py = ny * es.view.img_h + 0.5f;
+                                                int crossings = 0;
+                                                for (int pi = 0; pi < np; ++pi) {
+                                                    int pj = (pi + 1) % np;
+                                                    float yi = poly[pi].second, yj = poly[pj].second;
+                                                    if ((yi <= py && yj > py) || (yj <= py && yi > py)) {
+                                                        float xi = poly[pi].first, xj = poly[pj].first;
+                                                        float tt = (py - yi) / (yj - yi);
+                                                        if (px < xi + tt * (xj - xi))
+                                                            ++crossings;
+                                                    }
+                                                }
+                                                if (crossings & 1) {
+                                                    es.ds->polygon_drag_whole = true;
+                                                    es.ds->polygon_drag_anchor_x = nx;
+                                                    es.ds->polygon_drag_anchor_y = ny;
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -893,6 +1054,15 @@ static void handle_events(EngineState& es)
                         es.ds->gradient_dragging = false;
                         es.ds->gradient_drag_shape = -1;
                         es.ds->dirty = true;
+                    }
+                    if (es.ds->polygon_drag_vertex >= 0 || es.ds->polygon_drag_whole) {
+                        es.ds->polygon_drag_vertex = -1;
+                        es.ds->polygon_drag_whole = false;
+                        if (es.ds->masks.selected >= 0) {
+                            auto& mask = es.ds->masks.masks[es.ds->masks.selected];
+                            es.ds->history.push(capture_snapshot(*es.ds), mask.name);
+                            es.ds->sidecar_save_pending = true;
+                        }
                     }
                     es.panning = false;
                 }
@@ -934,6 +1104,39 @@ static void handle_events(EngineState& es)
                         }
                         mask.alpha_dirty = true;
                         es.ds->dirty = true;
+                    }
+                } else if ((es.ds->polygon_drag_vertex >= 0 || es.ds->polygon_drag_whole)
+                    && es.ds->masks.selected >= 0 && !io.WantCaptureMouse) {
+                    auto& mask = es.ds->masks.masks[es.ds->masks.selected];
+                    int si = mask.selected_shape;
+                    if (si >= 0 && si < static_cast<int>(mask.shapes.size())) {
+                        if (auto* path = std::get_if<PathParams>(&mask.shapes[si].params)) {
+                            float mot_x = ev.motion.x - es.ds->viewport.x;
+                            float mot_y = ev.motion.y - es.ds->viewport.y;
+                            float nx, ny;
+                            if (screen_to_image_norm(es.view, mot_x, mot_y, nx, ny)) {
+                                if (es.ds->polygon_drag_whole) {
+                                    float dx = nx - es.ds->polygon_drag_anchor_x;
+                                    float dy = ny - es.ds->polygon_drag_anchor_y;
+                                    for (auto& v : path->vertices) {
+                                        v.x += dx;
+                                        v.y += dy;
+                                    }
+                                    es.ds->polygon_drag_anchor_x = nx;
+                                    es.ds->polygon_drag_anchor_y = ny;
+                                    mask.alpha_dirty = true;
+                                    es.ds->dirty = true;
+                                } else {
+                                    int vi = es.ds->polygon_drag_vertex;
+                                    if (vi >= 0 && vi < static_cast<int>(path->vertices.size())) {
+                                        path->vertices[vi].x = nx;
+                                        path->vertices[vi].y = ny;
+                                        mask.alpha_dirty = true;
+                                        es.ds->dirty = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else if (es.panning && !io.WantCaptureMouse) {
                     es.view.pan_by(ev.motion.xrel, ev.motion.yrel);

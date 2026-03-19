@@ -288,6 +288,159 @@ static void test_luma_select_rescale()
 }
 
 // =========================================================================
+// Path mask tests
+// =========================================================================
+
+// Triangle (3 sharp vertices) → inside=1.0, outside=0.0
+static void test_path_triangle_sharp()
+{
+    const int W = 100, H = 100;
+    std::vector<float> alpha(W * H, 0.0f);
+
+    raw_mono::PathParams params;
+    params.closed = true;
+    params.vertices = {
+        {0.5f, 0.1f, true},   // top center
+        {0.1f, 0.9f, true},   // bottom left
+        {0.9f, 0.9f, true}    // bottom right
+    };
+
+    raw_mono::generate_path(alpha.data(), W, H, params);
+
+    // Center of triangle (0.5, 0.6) should be inside
+    ASSERT_NEAR(alpha[60 * W + 50], 1.0f, 1e-6f);
+
+    // Top-left corner (0.05, 0.05) should be outside
+    ASSERT_NEAR(alpha[5 * W + 5], 0.0f, 1e-6f);
+
+    // Bottom-right corner (0.95, 0.95) should be outside
+    ASSERT_NEAR(alpha[95 * W + 95], 0.0f, 1e-6f);
+}
+
+// Square (4 sharp vertices)
+static void test_path_square_sharp()
+{
+    const int W = 100, H = 100;
+    std::vector<float> alpha(W * H, 0.0f);
+
+    raw_mono::PathParams params;
+    params.closed = true;
+    params.vertices = {
+        {0.2f, 0.2f, true},
+        {0.8f, 0.2f, true},
+        {0.8f, 0.8f, true},
+        {0.2f, 0.8f, true}
+    };
+
+    raw_mono::generate_path(alpha.data(), W, H, params);
+
+    // Center should be inside
+    ASSERT_NEAR(alpha[50 * W + 50], 1.0f, 1e-6f);
+
+    // Inside near corners
+    ASSERT_NEAR(alpha[25 * W + 25], 1.0f, 1e-6f);
+    ASSERT_NEAR(alpha[75 * W + 75], 1.0f, 1e-6f);
+
+    // Outside corners
+    ASSERT_NEAR(alpha[5 * W + 5], 0.0f, 1e-6f);
+    ASSERT_NEAR(alpha[95 * W + 95], 0.0f, 1e-6f);
+}
+
+// 4 smooth vertices at compass points → circle-ish, center inside, far corners outside
+static void test_path_smooth_circle()
+{
+    const int W = 100, H = 100;
+    std::vector<float> alpha(W * H, 0.0f);
+
+    raw_mono::PathParams params;
+    params.closed = true;
+    params.vertices = {
+        {0.5f, 0.15f, false},  // top
+        {0.85f, 0.5f, false},  // right
+        {0.5f, 0.85f, false},  // bottom
+        {0.15f, 0.5f, false}   // left
+    };
+
+    raw_mono::generate_path(alpha.data(), W, H, params);
+
+    // Center should be inside
+    ASSERT_NEAR(alpha[50 * W + 50], 1.0f, 1e-6f);
+
+    // Far corners should be outside
+    ASSERT_NEAR(alpha[2 * W + 2], 0.0f, 1e-6f);
+    ASSERT_NEAR(alpha[97 * W + 97], 0.0f, 1e-6f);
+    ASSERT_NEAR(alpha[2 * W + 97], 0.0f, 1e-6f);
+    ASSERT_NEAR(alpha[97 * W + 2], 0.0f, 1e-6f);
+}
+
+// Mixed sharp/smooth: sharp corners produce straight edges
+static void test_path_mixed_sharp_smooth()
+{
+    const int W = 100, H = 100;
+    std::vector<float> alpha(W * H, 0.0f);
+
+    // Rectangle with two sharp corners (top) and two smooth corners (bottom)
+    raw_mono::PathParams params;
+    params.closed = true;
+    params.vertices = {
+        {0.2f, 0.2f, true},   // top-left sharp
+        {0.8f, 0.2f, true},   // top-right sharp
+        {0.8f, 0.8f, false},  // bottom-right smooth
+        {0.2f, 0.8f, false}   // bottom-left smooth
+    };
+
+    raw_mono::generate_path(alpha.data(), W, H, params);
+
+    // Center should be inside
+    ASSERT_NEAR(alpha[50 * W + 50], 1.0f, 1e-6f);
+
+    // Top edge mid-point at y=0.21 should be inside (straight edge)
+    ASSERT_NEAR(alpha[21 * W + 50], 1.0f, 1e-6f);
+
+    // Outside
+    ASSERT_NEAR(alpha[5 * W + 5], 0.0f, 1e-6f);
+}
+
+// Incomplete path (closed=false) → all zeros
+static void test_path_incomplete()
+{
+    const int W = 50, H = 50;
+    std::vector<float> alpha(W * H, 0.5f);  // pre-fill to detect changes
+
+    raw_mono::PathParams params;
+    params.closed = false;
+    params.vertices = {
+        {0.2f, 0.2f, false},
+        {0.8f, 0.2f, false},
+        {0.5f, 0.8f, false}
+    };
+
+    raw_mono::generate_path(alpha.data(), W, H, params);
+
+    for (int i = 0; i < W * H; ++i)
+        ASSERT_NEAR(alpha[i], 0.0f, 1e-6f);
+}
+
+// Less than 3 vertices → all zeros
+static void test_path_too_few_vertices()
+{
+    const int W = 50, H = 50;
+    std::vector<float> alpha(W * H, 0.5f);
+
+    raw_mono::PathParams params;
+    params.closed = true;
+    params.vertices = {
+        {0.3f, 0.3f, false},
+        {0.7f, 0.7f, false}
+    };
+
+    raw_mono::generate_path(alpha.data(), W, H, params);
+
+    for (int i = 0; i < W * H; ++i)
+        ASSERT_NEAR(alpha[i], 0.0f, 1e-6f);
+}
+
+// =========================================================================
 // Main
 // =========================================================================
 
@@ -302,6 +455,12 @@ int main()
     RUN_TEST(test_luma_select_range_width);
     RUN_TEST(test_luma_select_connectivity);
     RUN_TEST(test_luma_select_rescale);
+    RUN_TEST(test_path_triangle_sharp);
+    RUN_TEST(test_path_square_sharp);
+    RUN_TEST(test_path_smooth_circle);
+    RUN_TEST(test_path_mixed_sharp_smooth);
+    RUN_TEST(test_path_incomplete);
+    RUN_TEST(test_path_too_few_vertices);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

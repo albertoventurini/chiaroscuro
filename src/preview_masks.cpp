@@ -108,6 +108,16 @@ void draw_mask_panel(DrawState& s)
                 s.history.push(capture_snapshot(s), mask.name);
                 s.sidecar_save_pending = true;
             }
+            if (ImGui::MenuItem("Path")) {
+                PathParams pp;
+                pp.closed = false;
+                mask.shapes.push_back(Shape{pp});
+                mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
+                mask.alpha_dirty = true;
+                s.polygon_drawing = true;
+                s.polygon_draw_shape = mask.selected_shape;
+                // Don't push history yet — path is incomplete
+            }
             ImGui::EndPopup();
         }
 
@@ -135,6 +145,8 @@ void draw_mask_panel(DrawState& s)
                 std::snprintf(label, sizeof(label), "Radial %d", si + 1);
             else if (std::holds_alternative<LuminanceSelectionParams>(mask.shapes[si].params))
                 std::snprintf(label, sizeof(label), "Luminance %d", si + 1);
+            else if (std::holds_alternative<PathParams>(mask.shapes[si].params))
+                std::snprintf(label, sizeof(label), "Path %d", si + 1);
             else
                 std::snprintf(label, sizeof(label), "Gradient %d", si + 1);
 
@@ -299,6 +311,18 @@ void draw_mask_panel(DrawState& s)
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
             }
+
+            if (auto* path = std::get_if<PathParams>(&shape.params)) {
+                if (s.polygon_drawing) {
+                    ImGui::Text("Alt+click to place vertices");
+                    ImGui::TextDisabled("%d vertices placed", static_cast<int>(path->vertices.size()));
+                    ImGui::TextDisabled("Click near first vertex or double-click to close");
+                } else {
+                    ImGui::Text("Path (%d vertices)", static_cast<int>(path->vertices.size()));
+                    ImGui::TextDisabled("Alt+click: drag vertex / insert point");
+                    ImGui::TextDisabled("Ctrl+Alt+click: toggle sharp/smooth");
+                }
+            }
         }
 
         ImGui::Separator();
@@ -382,6 +406,75 @@ void draw_mask_overlays(DrawState& s, const ViewState& view,
                                    IM_COL32(255, 200, 50, 220), 2.0f);
                 draw_list->AddLine(ImVec2(scx, scy - arm), ImVec2(scx, scy + arm),
                                    IM_COL32(255, 200, 50, 220), 2.0f);
+            }
+
+            if (auto* path = std::get_if<PathParams>(&shape.params)) {
+                auto& verts = path->vertices;
+                int nv = static_cast<int>(verts.size());
+
+                if (nv >= 2) {
+                    // Tessellate and draw the curve
+                    if (path->closed && nv >= 3) {
+                        auto poly = tessellate_path(*path, view.img_w, view.img_h);
+                        int np = static_cast<int>(poly.size());
+                        for (int pi = 0; pi < np; ++pi) {
+                            int pj = (pi + 1) % np;
+                            float sx0, sy0, sx1, sy1;
+                            float nx0 = poly[pi].first / view.img_w;
+                            float ny0 = poly[pi].second / view.img_h;
+                            float nx1 = poly[pj].first / view.img_w;
+                            float ny1 = poly[pj].second / view.img_h;
+                            image_norm_to_screen(view, nx0, ny0, sx0, sy0);
+                            image_norm_to_screen(view, nx1, ny1, sx1, sy1);
+                            sx0 += vp_ox; sy0 += vp_oy;
+                            sx1 += vp_ox; sy1 += vp_oy;
+                            draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                                               IM_COL32(255, 200, 50, 200), 2.0f);
+                        }
+                    } else {
+                        // Drawing phase: draw segments between placed vertices
+                        for (int vi = 0; vi < nv - 1; ++vi) {
+                            float sx0, sy0, sx1, sy1;
+                            image_norm_to_screen(view, verts[vi].x, verts[vi].y, sx0, sy0);
+                            image_norm_to_screen(view, verts[vi+1].x, verts[vi+1].y, sx1, sy1);
+                            sx0 += vp_ox; sy0 += vp_oy;
+                            sx1 += vp_ox; sy1 += vp_oy;
+                            draw_list->AddLine(ImVec2(sx0, sy0), ImVec2(sx1, sy1),
+                                               IM_COL32(255, 200, 50, 200), 2.0f);
+                        }
+                        // Rubber-band line from last vertex to mouse
+                        if (s.polygon_drawing) {
+                            ImVec2 mpos = ImGui::GetMousePos();
+                            float slx, sly;
+                            image_norm_to_screen(view, verts[nv-1].x, verts[nv-1].y, slx, sly);
+                            slx += vp_ox; sly += vp_oy;
+                            draw_list->AddLine(ImVec2(slx, sly), mpos,
+                                               IM_COL32(255, 200, 50, 120), 1.5f);
+                        }
+                    }
+                }
+
+                // Draw vertices
+                for (int vi = 0; vi < nv; ++vi) {
+                    float svx, svy;
+                    image_norm_to_screen(view, verts[vi].x, verts[vi].y, svx, svy);
+                    svx += vp_ox; svy += vp_oy;
+
+                    ImU32 col = IM_COL32(255, 200, 50, 220);
+                    // Highlight first vertex green during drawing
+                    if (s.polygon_drawing && vi == 0 && nv >= 3)
+                        col = IM_COL32(50, 255, 50, 220);
+
+                    if (verts[vi].sharp) {
+                        // Draw square for sharp vertices
+                        float half = 4.0f;
+                        draw_list->AddRectFilled(
+                            ImVec2(svx - half, svy - half),
+                            ImVec2(svx + half, svy + half), col);
+                    } else {
+                        draw_list->AddCircleFilled(ImVec2(svx, svy), 5.0f, col);
+                    }
+                }
             }
         }
 
