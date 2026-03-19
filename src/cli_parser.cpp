@@ -115,7 +115,7 @@ static void print_help(const char* prog)
 "  --zipper-strength <f>        Zipper correction 0-1 (default: 1.0, native mode)\n"
 "  --zipper-threshold <f>       Zipper edge threshold 0-0.1 (default: 0.01)\n"
 "  --zipper-dominance <f>       Zipper direction dominance 0-1 (default: 0.5)\n"
-"  --zipper-diag / --no-zipper-diag  Enable/disable diagonal zipper directions (default: on)\n"
+"  --zipper-diag / --no-zipper-diag  Enable/disable diagonal zipper directions (default: off)\n"
 "  --zipper-iters <N>           Zipper correction iterations 1-5 (default: 1)\n"
 "  --clip <mode>                Highlight handling: clamp (default) | scale\n"
 "  --output-bits <n>            Output bit depth: 16 (default) | 8\n"
