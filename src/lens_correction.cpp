@@ -7,6 +7,21 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+
+namespace {
+
+inline float sinc(float x) {
+    if (std::abs(x) < 1e-7f) return 1.0f;
+    float px = static_cast<float>(M_PI) * x;
+    return std::sin(px) / px;
+}
+
+inline float lanczos3(float x) {
+    if (std::abs(x) >= 3.0f) return 0.0f;
+    return sinc(x) * sinc(x / 3.0f);
+}
+
+} // anonymous namespace
 #endif
 
 namespace raw_mono {
@@ -84,7 +99,7 @@ LensCorrectionResult apply_lens_correction(
     // Source data (copy for reading while writing output)
     std::vector<float> src(rgb.data.begin(), rgb.data.end());
 
-    // Process each row: get per-pixel subpixel coordinates, bilinear interpolate
+    // Process each row: get per-pixel subpixel coordinates, Lanczos-3 interpolate
     std::vector<float> coords(static_cast<size_t>(W) * 6);
 
     #pragma omp parallel for schedule(dynamic, 16) firstprivate(coords)
@@ -103,25 +118,39 @@ LensCorrectionResult apply_lens_correction(
                 float sx = c[ch * 2];
                 float sy = c[ch * 2 + 1];
 
-                // Bilinear interpolation
-                int ix = static_cast<int>(std::floor(sx));
-                int iy = static_cast<int>(std::floor(sy));
-                float fx = sx - ix;
-                float fy = sy - iy;
+                // Lanczos-3 separable interpolation (6x6 kernel)
+                int ix0 = static_cast<int>(std::floor(sx)) - 2;
+                int iy0 = static_cast<int>(std::floor(sy)) - 2;
 
-                // Clamp to image bounds
-                int ix0 = std::clamp(ix,     0, W - 1);
-                int iy0 = std::clamp(iy,     0, H - 1);
-                int ix1 = std::clamp(ix + 1, 0, W - 1);
-                int iy1 = std::clamp(iy + 1, 0, H - 1);
+                // Compute 6 horizontal and vertical weights
+                float wx[6], wy[6];
+                float wx_sum = 0.0f, wy_sum = 0.0f;
+                for (int i = 0; i < 6; ++i) {
+                    wx[i] = lanczos3(sx - (ix0 + i));
+                    wy[i] = lanczos3(sy - (iy0 + i));
+                    wx_sum += wx[i];
+                    wy_sum += wy[i];
+                }
+                // Normalize weights to preserve brightness
+                float inv_wx = 1.0f / wx_sum;
+                float inv_wy = 1.0f / wy_sum;
+                for (int i = 0; i < 6; ++i) {
+                    wx[i] *= inv_wx;
+                    wy[i] *= inv_wy;
+                }
 
-                float p00 = src[static_cast<size_t>(iy0) * W * 3 + ix0 * 3 + ch];
-                float p10 = src[static_cast<size_t>(iy0) * W * 3 + ix1 * 3 + ch];
-                float p01 = src[static_cast<size_t>(iy1) * W * 3 + ix0 * 3 + ch];
-                float p11 = src[static_cast<size_t>(iy1) * W * 3 + ix1 * 3 + ch];
-
-                out_rgb[ch] = (1-fx)*(1-fy)*p00 + fx*(1-fy)*p10
-                            + (1-fx)*fy*p01     + fx*fy*p11;
+                // Accumulate 6x6 weighted sum (separable)
+                float val = 0.0f;
+                for (int j = 0; j < 6; ++j) {
+                    int cy = std::clamp(iy0 + j, 0, H - 1);
+                    float row_val = 0.0f;
+                    for (int i = 0; i < 6; ++i) {
+                        int cx = std::clamp(ix0 + i, 0, W - 1);
+                        row_val += wx[i] * src[static_cast<size_t>(cy) * W * 3 + cx * 3 + ch];
+                    }
+                    val += wy[j] * row_val;
+                }
+                out_rgb[ch] = val;
             }
 
             size_t idx = static_cast<size_t>(y) * W * 3 + x * 3;
