@@ -24,10 +24,10 @@ struct ToneCurve {
 // ── Parametric adjustments (4 region-based controls) ────────────────────
 
 struct ParametricAdjust {
-    float shadows    = 0.0f;  // [-0.3, +0.3]  deep shadows (~3 stops below mid-gray)
-    float darks      = 0.0f;  // [-0.3, +0.3]  dark tones (~1 stop below mid-gray)
-    float lights     = 0.0f;  // [-0.3, +0.3]  light tones (~1 stop above mid-gray)
-    float highlights = 0.0f;  // [-0.3, +0.3]  bright highlights (~2.2 stops above mid-gray)
+    float shadows    = 0.0f;  // [-0.1, +0.1]  deep shadows (~3 stops below mid-gray)
+    float darks      = 0.0f;  // [-0.1, +0.1]  dark tones (~1 stop below mid-gray)
+    float lights     = 0.0f;  // [-0.1, +0.1]  light tones (~1 stop above mid-gray)
+    float highlights = 0.0f;  // [-0.1, +0.1]  bright highlights (~2.2 stops above mid-gray)
 
     // Indexed access for iteration
     float  operator[](int i) const { return (&shadows)[i]; }

@@ -164,7 +164,12 @@ void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& p
             }
         }
 
-        lut[i] = std::clamp(lut[i] + offset, 0.0f, 1.0f);
+        // Apply offset in perceptual (sqrt) space so that equal slider
+        // values produce roughly equal perceived brightness changes across
+        // shadows and highlights.
+        float y_perc = std::sqrt(lut[i]);
+        y_perc = std::clamp(y_perc + offset, 0.0f, 1.0f);
+        lut[i] = y_perc * y_perc;
     }
 
     // Forward monotonicity pass

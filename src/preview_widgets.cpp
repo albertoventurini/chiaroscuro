@@ -542,12 +542,12 @@ void draw_tone_section(DrawState& s, float slider_w, bool mask_mode,
         ImGui::SetNextItemWidth(slider_w);
         if (mask_mode && ma) {
             if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &ma->parametric[r], -0.05f, 0.05f, "%+.4f"))
+                    &ma->parametric[r], -0.1f, 0.1f, "%+.4f"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
         } else {
             if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &s.dp.user.parametric[r], -0.05f, 0.05f, "%+.4f")) {
+                    &s.dp.user.parametric[r], -0.1f, 0.1f, "%+.4f")) {
                 s.dirty = true;
                 s.curve_lut_dirty = true;
             }
