@@ -1041,12 +1041,13 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Phase 4: Zipper correction (RGB domain)
     // ═══════════════════════════════════════════════════════════════════
     // Suppress sawtooth/zipper along high-contrast edges caused by
-    // inconsistent H/V direction selection in Phase 2.  Uses a 1-2-1
-    // lowpass along the minor axis of detected edges — this dampens
-    // alternation while preserving monotonic gradients and step edges.
-    // Applied to all RGB channels so both the luminance output and the
-    // colour gain map are zipper-free.  Edge detection uses G (highest
-    // weight, best-resolved channel).
+    // inconsistent H/V direction selection in Phase 2.  Detects edges
+    // in 4 directions (H, V, and two diagonals) and applies a 1-2-1
+    // lowpass along the edge for each direction that passes both a
+    // gradient threshold and an extremum (sawtooth) test.  Corrections
+    // are blended using gradient-magnitude weights.  This handles
+    // diagonal edges
+    // and H≈V boundaries gracefully instead of picking a single winner.
     if (params.zipper_strength > 0.0f && params.zipper_iters > 0) {
         const float z_thr = params.zipper_threshold * buf.white_level;
         const int iters = std::clamp(params.zipper_iters, 1, 5);
@@ -1065,45 +1066,62 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             #pragma omp parallel for schedule(static)
             for (int r = 2; r < H - 2; ++r) {
                 for (int c = 2; c < W - 2; ++c) {
-                    size_t i = idx(r, c, W);
-                    // Edge detection from luminance (same weights as mono assembly)
-                    float Lc = lum(rgb_src, i);
-                    float Ln = lum(rgb_src, idx(r-1, c, W));
-                    float Ls = lum(rgb_src, idx(r+1, c, W));
-                    float Lw = lum(rgb_src, idx(r, c-1, W));
-                    float Le = lum(rgb_src, idx(r, c+1, W));
+                    const size_t i = idx(r, c, W);
 
-                    float gx = std::abs(Le - Lw);
-                    float gy = std::abs(Ls - Ln);
+                    // Luminance at center and 8 neighbors
+                    const float Lc  = lum(rgb_src, i);
+                    const float Ln  = lum(rgb_src, idx(r-1, c,   W));
+                    const float Ls  = lum(rgb_src, idx(r+1, c,   W));
+                    const float Lw  = lum(rgb_src, idx(r,   c-1, W));
+                    const float Le  = lum(rgb_src, idx(r,   c+1, W));
+                    const float Lnw = lum(rgb_src, idx(r-1, c-1, W));
+                    const float Lne = lum(rgb_src, idx(r-1, c+1, W));
+                    const float Lsw = lum(rgb_src, idx(r+1, c-1, W));
+                    const float Lse = lum(rgb_src, idx(r+1, c+1, W));
 
-                    bool vert_correct = false, horiz_correct = false;
+                    // 4 gradients (detection across edge)
+                    const float gH = std::abs(Le  - Lw);
+                    const float gV = std::abs(Ls  - Ln);
+                    const float gP = std::abs(Lse - Lnw);
+                    const float gQ = std::abs(Lsw - Lne);
 
-                    if (gx > z_thr && gx > gy) {
-                        // Vertical edge: check vertical extremum (sawtooth along rows)
-                        if ((Lc - Ln) * (Lc - Ls) > 0.0f)
-                            vert_correct = true;
-                    } else if (gy > z_thr && gy > gx) {
-                        // Horizontal edge: check horizontal extremum
-                        if ((Lc - Lw) * (Lc - Le) > 0.0f)
-                            horiz_correct = true;
-                    }
+                    // Gate: threshold + extremum test per direction
+                    // Weight = gradient magnitude (linear)
+                    float wH = 0.0f, wV = 0.0f, wP = 0.0f, wQ = 0.0f;
+                    if (gH > z_thr && (Lc - Ln) * (Lc - Ls) > 0.0f)   wH = gH;
+                    if (gV > z_thr && (Lc - Lw) * (Lc - Le) > 0.0f)   wV = gV;
+                    if (gP > z_thr && (Lc - Lne) * (Lc - Lsw) > 0.0f) wP = gP;
+                    if (gQ > z_thr && (Lc - Lnw) * (Lc - Lse) > 0.0f) wQ = gQ;
 
-                    if (vert_correct) {
-                        for (int ch = 0; ch < 3; ++ch) {
-                            float Cc = rgb_src[i * 3 + ch];
-                            float Cn = rgb_src[idx(r-1, c, W) * 3 + ch];
-                            float Cs = rgb_src[idx(r+1, c, W) * 3 + ch];
-                            float sm = 0.25f * Cn + 0.5f * Cc + 0.25f * Cs;
-                            rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (sm - Cc);
+                    const float wSum = wH + wV + wP + wQ;
+                    if (wSum == 0.0f) continue;
+
+                    const float invW = 1.0f / wSum;
+                    wH *= invW; wV *= invW; wP *= invW; wQ *= invW;
+
+                    // Per-channel weighted smoothing
+                    for (int ch = 0; ch < 3; ++ch) {
+                        const float Cc = rgb_src[i * 3 + ch];
+                        float smoothed = 0.0f;
+
+                        if (wH > 0.0f) {
+                            smoothed += wH * (0.25f * rgb_src[idx(r-1, c, W) * 3 + ch]
+                                + 0.50f * Cc + 0.25f * rgb_src[idx(r+1, c, W) * 3 + ch]);
                         }
-                    } else if (horiz_correct) {
-                        for (int ch = 0; ch < 3; ++ch) {
-                            float Cc = rgb_src[i * 3 + ch];
-                            float Cw = rgb_src[idx(r, c-1, W) * 3 + ch];
-                            float Ce = rgb_src[idx(r, c+1, W) * 3 + ch];
-                            float sm = 0.25f * Cw + 0.5f * Cc + 0.25f * Ce;
-                            rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (sm - Cc);
+                        if (wV > 0.0f) {
+                            smoothed += wV * (0.25f * rgb_src[idx(r, c-1, W) * 3 + ch]
+                                + 0.50f * Cc + 0.25f * rgb_src[idx(r, c+1, W) * 3 + ch]);
                         }
+                        if (wP > 0.0f) {
+                            smoothed += wP * (0.25f * rgb_src[idx(r-1, c+1, W) * 3 + ch]
+                                + 0.50f * Cc + 0.25f * rgb_src[idx(r+1, c-1, W) * 3 + ch]);
+                        }
+                        if (wQ > 0.0f) {
+                            smoothed += wQ * (0.25f * rgb_src[idx(r-1, c-1, W) * 3 + ch]
+                                + 0.50f * Cc + 0.25f * rgb_src[idx(r+1, c+1, W) * 3 + ch]);
+                        }
+
+                        rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (smoothed - Cc);
                     }
                 }
             }
