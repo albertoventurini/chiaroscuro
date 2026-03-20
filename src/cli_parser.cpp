@@ -53,7 +53,7 @@ static const char* next_arg(int argc, char* argv[], int& i, const char* opt)
 static void print_help(const char* prog)
 {
     std::printf(
-"raw-mono %s — Monochrome RAW processor\n"
+"chiaroscuro %s — Monochrome RAW processor\n"
 "\n"
 "Converts Bayer sensor RAW files to luminance-optimised monochrome\n"
 "Linear DNG, bypassing colour demosaicing entirely.\n"
@@ -177,7 +177,7 @@ static void print_help(const char* prog)
 
 static void print_version()
 {
-    std::printf("raw-mono %s\n", VERSION);
+    std::printf("chiaroscuro %s\n", VERSION);
 }
 
 void print_filter_list()

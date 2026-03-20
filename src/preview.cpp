@@ -1593,7 +1593,7 @@ int show_ui(Options& opts, const char* initial_path)
     EngineState es;
 
     es.window = SDL_CreateWindow(
-        "raw-mono", 1280, 720,
+        "Chiaroscuro", 1280, 720,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_MAXIMIZED);
     if (!es.window) {
         std::fprintf(stderr, "Preview: SDL_CreateWindow failed: %s\n", SDL_GetError());

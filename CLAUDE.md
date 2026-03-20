@@ -1,8 +1,16 @@
 # Project Instructions
 
+## Naming
+
+The project's user-facing name is **Chiaroscuro** (uppercase C in GUI, lowercase
+in CLI). The internal C++ namespace, include paths, and build targets remain
+`raw_mono` / `raw-mono`. Any user-visible string (window titles, CLI banners,
+`--version` output, documentation shown to end users) MUST use the Chiaroscuro
+name, never the internal name.
+
 ## Mission
 
-raw-mono is a dedicated black-and-white photo editor built from the ground up for
+Chiaroscuro is a dedicated black-and-white photo editor built from the ground up for
 monochrome photography. It combines a high-quality RAW processing pipeline with
 a purpose-built UI/UX designed for full artistic expression through the B&W
 medium.

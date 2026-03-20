@@ -68,6 +68,7 @@ add_executable(raw-mono
     src/display_processing.cpp
     src/file_dialogs.cpp
 )
+set_target_properties(raw-mono PROPERTIES OUTPUT_NAME chiaroscuro)
 
 target_include_directories(raw-mono PRIVATE
     ${CMAKE_SOURCE_DIR}/include
