@@ -1,5 +1,6 @@
 #include "raw_mono/native_demosaic.h"
 #include "raw_mono/demosaic_common.h"
+#include "direction_cnn.h"
 #include "math_utils.h"
 #include "wavelet_utils.h"
 
@@ -271,37 +272,39 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     std::vector<float> VH_Dir(N, 0.5f);
     std::vector<float> PQ_Dir(N, 0.5f);
 
-    // 1a: Cardinal oscillation energy
+    // 1a: Cardinal oscillation energy (skipped when using CNN direction)
     {
         std::vector<float> H_osc(N, 0.0f);
         std::vector<float> V_osc(N, 0.0f);
 
-        #pragma omp parallel for schedule(static)
-        for (int r = 3; r < H - 3; ++r) {
-            for (int c = 3; c < W - 3; ++c) {
-                float h = cfa[idx(r, c-3, W)] - cfa[idx(r, c-1, W)]
-                        - cfa[idx(r, c+1, W)] + cfa[idx(r, c+3, W)]
-                        - 3.0f * (cfa[idx(r, c-2, W)] + cfa[idx(r, c+2, W)])
-                        + 6.0f * cfa[idx(r, c, W)];
-                H_osc[idx(r, c, W)] = sqr(h);
+        if (!params.direction_cnn) {
+            #pragma omp parallel for schedule(static)
+            for (int r = 3; r < H - 3; ++r) {
+                for (int c = 3; c < W - 3; ++c) {
+                    float h = cfa[idx(r, c-3, W)] - cfa[idx(r, c-1, W)]
+                            - cfa[idx(r, c+1, W)] + cfa[idx(r, c+3, W)]
+                            - 3.0f * (cfa[idx(r, c-2, W)] + cfa[idx(r, c+2, W)])
+                            + 6.0f * cfa[idx(r, c, W)];
+                    H_osc[idx(r, c, W)] = sqr(h);
 
-                float v = cfa[idx(r-3, c, W)] - cfa[idx(r-1, c, W)]
-                        - cfa[idx(r+1, c, W)] + cfa[idx(r+3, c, W)]
-                        - 3.0f * (cfa[idx(r-2, c, W)] + cfa[idx(r+2, c, W)])
-                        + 6.0f * cfa[idx(r, c, W)];
-                V_osc[idx(r, c, W)] = sqr(v);
+                    float v = cfa[idx(r-3, c, W)] - cfa[idx(r-1, c, W)]
+                            - cfa[idx(r+1, c, W)] + cfa[idx(r+3, c, W)]
+                            - 3.0f * (cfa[idx(r-2, c, W)] + cfa[idx(r+2, c, W)])
+                            + 6.0f * cfa[idx(r, c, W)];
+                    V_osc[idx(r, c, W)] = sqr(v);
+                }
             }
-        }
 
-        // Aggregate and normalise → VH_Dir_raw (stored in VH_Dir)
-        #pragma omp parallel for schedule(static)
-        for (int r = BORDER; r < H - BORDER; ++r) {
-            for (int c = BORDER; c < W - BORDER; ++c) {
-                float h_stat = std::max(sqr(eps),
-                    H_osc[idx(r-1, c, W)] + H_osc[idx(r, c, W)] + H_osc[idx(r+1, c, W)]);
-                float v_stat = std::max(sqr(eps),
-                    V_osc[idx(r, c-1, W)] + V_osc[idx(r, c, W)] + V_osc[idx(r, c+1, W)]);
-                VH_Dir[idx(r, c, W)] = v_stat / (v_stat + h_stat);
+            // Aggregate and normalise → VH_Dir_raw (stored in VH_Dir)
+            #pragma omp parallel for schedule(static)
+            for (int r = BORDER; r < H - BORDER; ++r) {
+                for (int c = BORDER; c < W - BORDER; ++c) {
+                    float h_stat = std::max(sqr(eps),
+                        H_osc[idx(r-1, c, W)] + H_osc[idx(r, c, W)] + H_osc[idx(r+1, c, W)]);
+                    float v_stat = std::max(sqr(eps),
+                        V_osc[idx(r, c-1, W)] + V_osc[idx(r, c, W)] + V_osc[idx(r, c+1, W)]);
+                    VH_Dir[idx(r, c, W)] = v_stat / (v_stat + h_stat);
+                }
             }
         }
 
@@ -343,16 +346,18 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     {
         std::vector<float> refine_tmp(N);
 
-        // VH_Dir refinement
-        std::copy(VH_Dir.begin(), VH_Dir.end(), refine_tmp.begin());
-        #pragma omp parallel for schedule(static)
-        for (int r = BORDER; r < H - BORDER; ++r) {
-            for (int c = BORDER; c < W - BORDER; ++c) {
-                float central = refine_tmp[idx(r, c, W)];
-                float neigh = 0.25f * (refine_tmp[idx(r-1, c-1, W)] + refine_tmp[idx(r-1, c+1, W)]
-                                      + refine_tmp[idx(r+1, c-1, W)] + refine_tmp[idx(r+1, c+1, W)]);
-                if (std::fabs(0.5f - central) < std::fabs(0.5f - neigh))
-                    VH_Dir[idx(r, c, W)] = neigh;
+        // VH_Dir refinement (skipped when using CNN direction)
+        if (!params.direction_cnn) {
+            std::copy(VH_Dir.begin(), VH_Dir.end(), refine_tmp.begin());
+            #pragma omp parallel for schedule(static)
+            for (int r = BORDER; r < H - BORDER; ++r) {
+                for (int c = BORDER; c < W - BORDER; ++c) {
+                    float central = refine_tmp[idx(r, c, W)];
+                    float neigh = 0.25f * (refine_tmp[idx(r-1, c-1, W)] + refine_tmp[idx(r-1, c+1, W)]
+                                          + refine_tmp[idx(r+1, c-1, W)] + refine_tmp[idx(r+1, c+1, W)]);
+                    if (std::fabs(0.5f - central) < std::fabs(0.5f - neigh))
+                        VH_Dir[idx(r, c, W)] = neigh;
+                }
             }
         }
 
@@ -513,61 +518,106 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Free LPF
     { std::vector<float>().swap(LPF); }
 
-    // Pass 2: Homogeneity-directed selection → final G_est
-    // Also build dir_map: 0=V chosen, 1=H chosen at R/B sites (for median pre-filter)
-    std::vector<uint8_t> dir_map(N, 0);
+    // Pass 2: Direction selection → final G_est at R/B sites
+    if (params.direction_cnn) {
+        // CNN-based direction selection
+        const int Hh = H / 2;
+        const int Wh = W / 2;
 
-    #pragma omp parallel for schedule(static)
-    for (int r = BORDER; r < H - BORDER; ++r) {
-        int cs = rb_c_start[r & 1];
-        // Align to first R/B column at or after BORDER
-        int c0 = BORDER + ((cs - (BORDER & 1) + 2) & 1);
-        for (int c = c0; c < W - BORDER; c += 2) {
-            size_t i = idx(r, c, W);
-            float cd_H = hcd[i];
-            float cd_V = vcd[i];
+        // Find R position in 2x2 CFA pattern
+        int r_r = 0, c_r = 0;
+        for (int rp = 0; rp < 2; ++rp)
+            for (int cp = 0; cp < 2; ++cp)
+                if (cfa_lut[rp][cp] == 0) { r_r = rp; c_r = cp; }
 
-            // Adaptive threshold: fraction of local signal level
-            float threshold = params.homo_eps * cfa[i] + eps;
-
-            // Count consistent same-colour neighbors for each direction
-            // Same-colour sites at distance 2 in cardinal and diagonal directions
-            int h_H = 0, h_V = 0;
-
-            // Offsets to 8 same-colour neighbors (distance 2 in row/col)
-            static constexpr int nb_dr[] = {-2, -2, -2, 0, 0, 2, 2, 2};
-            static constexpr int nb_dc[] = {-2,  0,  2,-2, 2,-2, 0, 2};
-
-            for (int k = 0; k < 8; ++k) {
-                int rn = r + nb_dr[k];
-                int cn = c + nb_dc[k];
-                if (rn < BORDER || rn >= H - BORDER || cn < BORDER || cn >= W - BORDER)
-                    continue;
-                if (std::fabs(hcd[idx(rn, cn, W)] - cd_H) < threshold) h_H++;
-                if (std::fabs(vcd[idx(rn, cn, W)] - cd_V) < threshold) h_V++;
+        // Pack CFA into 4-channel half-resolution tensor [R, Gr, Gb, B]
+        std::vector<float> packed(4 * Hh * Wh);
+        #pragma omp parallel for schedule(static)
+        for (int r = 0; r < Hh; ++r) {
+            for (int c = 0; c < Wh; ++c) {
+                size_t pi = r * Wh + c;
+                packed[0*Hh*Wh + pi] = cfa[idx(2*r + r_r,   2*c + c_r,   W)];
+                packed[1*Hh*Wh + pi] = cfa[idx(2*r + r_r,   2*c + 1-c_r, W)];
+                packed[2*Hh*Wh + pi] = cfa[idx(2*r + 1-r_r, 2*c + c_r,   W)];
+                packed[3*Hh*Wh + pi] = cfa[idx(2*r + 1-r_r, 2*c + 1-c_r, W)];
             }
+        }
 
-            float V_est_val = cd_V + cfa[i];
-            float H_est_val = cd_H + cfa[i];
+        // Run direction CNN
+        std::vector<float> cnn_out(2 * Hh * Wh);
+        direction_cnn(packed.data(), Hh, Wh, cnn_out.data());
+        { std::vector<float>().swap(packed); }
 
-            if (h_H > h_V) {
-                G_est[i] = H_est_val;
-                dir_map[i] = 1;
-            } else if (h_V > h_H) {
-                G_est[i] = V_est_val;
-                dir_map[i] = 0;
-            } else {
-                // Tie: use VH_Dir to decide
-                float vh = VH_Dir[i];
-                if (vh > 0.5f) {
-                    G_est[i] = H_est_val;
-                    dir_map[i] = 1;
-                } else {
-                    G_est[i] = V_est_val;
-                    dir_map[i] = 0;
+        // Blend V/H estimates using CNN weights
+        #pragma omp parallel for schedule(static)
+        for (int r = 0; r < Hh; ++r) {
+            for (int c = 0; c < Wh; ++c) {
+                size_t pi = r * Wh + c;
+                // R-site
+                {
+                    size_t fi = idx(2*r + r_r, 2*c + c_r, W);
+                    float w = cnn_out[0*Hh*Wh + pi];
+                    G_est[fi] = w * (vcd[fi] + cfa[fi]) + (1.0f - w) * (hcd[fi] + cfa[fi]);
+                }
+                // B-site
+                {
+                    size_t fi = idx(2*r + 1-r_r, 2*c + 1-c_r, W);
+                    float w = cnn_out[1*Hh*Wh + pi];
+                    G_est[fi] = w * (vcd[fi] + cfa[fi]) + (1.0f - w) * (hcd[fi] + cfa[fi]);
                 }
             }
         }
+    } else {
+        // Homogeneity-directed selection
+        std::vector<uint8_t> dir_map(N, 0);
+
+        #pragma omp parallel for schedule(static)
+        for (int r = BORDER; r < H - BORDER; ++r) {
+            int cs = rb_c_start[r & 1];
+            int c0 = BORDER + ((cs - (BORDER & 1) + 2) & 1);
+            for (int c = c0; c < W - BORDER; c += 2) {
+                size_t i = idx(r, c, W);
+                float cd_H = hcd[i];
+                float cd_V = vcd[i];
+
+                float threshold = params.homo_eps * cfa[i] + eps;
+
+                int h_H = 0, h_V = 0;
+                static constexpr int nb_dr[] = {-2, -2, -2, 0, 0, 2, 2, 2};
+                static constexpr int nb_dc[] = {-2,  0,  2,-2, 2,-2, 0, 2};
+
+                for (int k = 0; k < 8; ++k) {
+                    int rn = r + nb_dr[k];
+                    int cn = c + nb_dc[k];
+                    if (rn < BORDER || rn >= H - BORDER || cn < BORDER || cn >= W - BORDER)
+                        continue;
+                    if (std::fabs(hcd[idx(rn, cn, W)] - cd_H) < threshold) h_H++;
+                    if (std::fabs(vcd[idx(rn, cn, W)] - cd_V) < threshold) h_V++;
+                }
+
+                float V_est_val = cd_V + cfa[i];
+                float H_est_val = cd_H + cfa[i];
+
+                if (h_H > h_V) {
+                    G_est[i] = H_est_val;
+                    dir_map[i] = 1;
+                } else if (h_V > h_H) {
+                    G_est[i] = V_est_val;
+                    dir_map[i] = 0;
+                } else {
+                    float vh = VH_Dir[i];
+                    if (vh > 0.5f) {
+                        G_est[i] = H_est_val;
+                        dir_map[i] = 1;
+                    } else {
+                        G_est[i] = V_est_val;
+                        dir_map[i] = 0;
+                    }
+                }
+            }
+        }
+        // dir_map no longer needed (was used by removed median pre-filter)
+        { std::vector<uint8_t>().swap(dir_map); }
     }
 
     // Free VH_Dir
@@ -604,9 +654,6 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                 dGB[i] = G_est[i] - cfa[i];
         }
     }
-
-    // dir_map no longer needed (was used by removed median pre-filter)
-    { std::vector<uint8_t>().swap(dir_map); }
 
     // 3b-3c: Interpolate dGR to non-R sites and dGB to non-B sites.
     // All reads are from original grid sites (R for dGR, B for dGB),

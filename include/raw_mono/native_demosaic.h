@@ -32,6 +32,7 @@ struct NativeDemosaicParams {
 
     // Phase 1: directional analysis
     float eps               = 1e-6f;   // numerical stability
+    bool  direction_cnn     = false;   // use CNN for V/H direction selection
 
     // Phase 2: green interpolation
     float arthresh          = 0.8185f; // ratio threshold for HA fallback

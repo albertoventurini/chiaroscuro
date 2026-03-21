@@ -38,6 +38,7 @@ add_executable(raw-mono
     src/noise_profile.cpp
     src/wavelet_utils.cpp
     src/native_demosaic.cpp
+    src/direction_cnn.cpp
     src/demosaic_common.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp
@@ -422,6 +423,7 @@ add_test(NAME auto_exposure COMMAND test_auto_exposure)
 add_executable(test_native_demosaic
     test/test_native_demosaic.cpp
     src/native_demosaic.cpp
+    src/direction_cnn.cpp
     src/wavelet_utils.cpp
     src/raw_import.cpp
     src/pipeline.cpp
@@ -761,6 +763,7 @@ add_executable(test_export
     src/noise_profile.cpp
     src/wavelet_utils.cpp
     src/native_demosaic.cpp
+    src/direction_cnn.cpp
     src/demosaic_common.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp
