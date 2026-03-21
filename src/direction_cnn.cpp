@@ -64,28 +64,28 @@ void direction_cnn(const float* packed, int Hh, int Wh, float* output) {
     std::vector<float> buf_a(DIRECTION_HIDDEN_CH * N);
     std::vector<float> buf_b(DIRECTION_HIDDEN_CH * N);
 
-    // Layer 0: 4 → 16, ReLU
+    // Layer 0: IN_CH → HIDDEN_CH, ReLU
     conv3x3(packed, buf_a.data(),
             &direction_conv0_weight[0][0][0][0],
             direction_conv0_bias,
             DIRECTION_IN_CH, DIRECTION_HIDDEN_CH,
             Hh, Wh, false);
 
-    // Layer 1: 16 → 16, ReLU
+    // Layer 1: HIDDEN_CH → HIDDEN_CH, ReLU
     conv3x3(buf_a.data(), buf_b.data(),
             &direction_conv1_weight[0][0][0][0],
             direction_conv1_bias,
             DIRECTION_HIDDEN_CH, DIRECTION_HIDDEN_CH,
             Hh, Wh, false);
 
-    // Layer 2: 16 → 16, ReLU
+    // Layer 2: HIDDEN_CH → HIDDEN_CH, ReLU
     conv3x3(buf_b.data(), buf_a.data(),
             &direction_conv2_weight[0][0][0][0],
             direction_conv2_bias,
             DIRECTION_HIDDEN_CH, DIRECTION_HIDDEN_CH,
             Hh, Wh, false);
 
-    // Layer 3: 16 → 2, Sigmoid
+    // Layer 3: HIDDEN_CH → OUT_CH, Sigmoid
     conv3x3(buf_a.data(), output,
             &direction_conv3_weight[0][0][0][0],
             direction_conv3_bias,

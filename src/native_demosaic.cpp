@@ -530,16 +530,26 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             for (int cp = 0; cp < 2; ++cp)
                 if (cfa_lut[rp][cp] == 0) { r_r = rp; c_r = cp; }
 
-        // Pack CFA into 4-channel half-resolution tensor [R, Gr, Gb, B]
-        std::vector<float> packed(4 * Hh * Wh);
+        // Pack 8-channel input: Bayer [R, Gr, Gb, B] + V/H estimates
+        const size_t HW = Hh * Wh;
+        std::vector<float> packed(8 * HW);
         #pragma omp parallel for schedule(static)
         for (int r = 0; r < Hh; ++r) {
             for (int c = 0; c < Wh; ++c) {
                 size_t pi = r * Wh + c;
-                packed[0*Hh*Wh + pi] = cfa[idx(2*r + r_r,   2*c + c_r,   W)];
-                packed[1*Hh*Wh + pi] = cfa[idx(2*r + r_r,   2*c + 1-c_r, W)];
-                packed[2*Hh*Wh + pi] = cfa[idx(2*r + 1-r_r, 2*c + c_r,   W)];
-                packed[3*Hh*Wh + pi] = cfa[idx(2*r + 1-r_r, 2*c + 1-c_r, W)];
+                size_t fi_r = idx(2*r + r_r,   2*c + c_r,   W);
+                size_t fi_b = idx(2*r + 1-r_r, 2*c + 1-c_r, W);
+                // Channels 0-3: packed Bayer
+                packed[0*HW + pi] = cfa[fi_r];
+                packed[1*HW + pi] = cfa[idx(2*r + r_r,   2*c + 1-c_r, W)];
+                packed[2*HW + pi] = cfa[idx(2*r + 1-r_r, 2*c + c_r,   W)];
+                packed[3*HW + pi] = cfa[fi_b];
+                // Channels 4-5: V_est at R and B sites
+                packed[4*HW + pi] = vcd[fi_r] + cfa[fi_r];
+                packed[5*HW + pi] = vcd[fi_b] + cfa[fi_b];
+                // Channels 6-7: H_est at R and B sites
+                packed[6*HW + pi] = hcd[fi_r] + cfa[fi_r];
+                packed[7*HW + pi] = hcd[fi_b] + cfa[fi_b];
             }
         }
 
