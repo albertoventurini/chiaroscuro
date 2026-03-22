@@ -24,6 +24,10 @@ namespace raw_mono {
 // See doc/TASK_NATIVE_MONO_DEMOSAIC.md for the full algorithm.
 
 struct NativeDemosaicParams {
+    // Phase 0.5: CFA denoise
+    bool cfa_denoise = false;                        // enable CNN CFA denoiser
+    const NoiseAwareParams* noise_aware = nullptr;   // noise profile for sigma channel
+
     // Phase 0: spectral crosstalk correction
     const float (*cam_xyz)[3] = nullptr; // XYZ→Camera matrix (for crosstalk coeffs)
     bool  xtalk_correct     = true;      // enable spectral crosstalk correction

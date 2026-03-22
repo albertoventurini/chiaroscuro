@@ -588,6 +588,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     } else if (opts.fusion == Options::FusionMode::native) {
         auto np = opts.native_params;
         np.cam_xyz = img.cam_xyz;
+        if (noise_profile_loaded)
+            np.noise_aware = &noise_aware;
 
         result = raw_mono::bayer_to_mono_native(buf, np);
 

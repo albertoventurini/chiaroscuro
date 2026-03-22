@@ -1,5 +1,6 @@
 #include "raw_mono/native_demosaic.h"
 #include "raw_mono/demosaic_common.h"
+#include "cfa_denoise_cnn.h"
 #include "direction_cnn.h"
 #include "math_utils.h"
 #include "wavelet_utils.h"
@@ -261,6 +262,71 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // Phase 0.5: CFA Denoise (CNN)
+    // ═══════════════════════════════════════════════════════════════════
+
+    if (params.cfa_denoise && params.noise_aware) {
+        const int Hh = H / 2;
+        const int Wh = W / 2;
+        const size_t HW = Hh * Wh;
+
+        // Find R position in 2x2 CFA pattern
+        int r_r = 0, c_r = 0;
+        for (int rp = 0; rp < 2; ++rp)
+            for (int cp = 0; cp < 2; ++cp)
+                if (cfa_lut[rp][cp] == 0) { r_r = rp; c_r = cp; }
+
+        // Pack 5-channel input: Bayer [R,Gr,Gb,B] + noise sigma
+        std::vector<float> packed(5 * HW);
+        const float wl = buf.white_level;
+        const auto& nc = params.noise_aware->coeffs;
+        const int ch_map[4] = {0, 1, 1, 2};  // R, G, G, B noise profile channels
+
+        #pragma omp parallel for schedule(static)
+        for (int r = 0; r < Hh; ++r) {
+            for (int c = 0; c < Wh; ++c) {
+                size_t pi = r * Wh + c;
+                size_t fi[4] = {
+                    idx(2*r + r_r,   2*c + c_r,   W),   // R
+                    idx(2*r + r_r,   2*c + 1-c_r, W),   // Gr
+                    idx(2*r + 1-r_r, 2*c + c_r,   W),   // Gb
+                    idx(2*r + 1-r_r, 2*c + 1-c_r, W),   // B
+                };
+
+                float sigma_sum = 0.0f;
+                for (int k = 0; k < 4; ++k) {
+                    float val = cfa[fi[k]];
+                    packed[k * HW + pi] = val;
+                    float x = std::max(val / wl, 0.0f);
+                    sigma_sum += std::sqrt(
+                        static_cast<float>(std::max(nc.a[ch_map[k]] * x + nc.b[ch_map[k]], 0.0)));
+                }
+                packed[4 * HW + pi] = sigma_sum * 0.25f;
+            }
+        }
+
+        // Run CFA denoise CNN (predicts residual)
+        std::vector<float> residual(4 * HW);
+        cfa_denoise_cnn(packed.data(), Hh, Wh, residual.data());
+
+        // Apply residual and unpack back to cfa_buf
+        #pragma omp parallel for schedule(static)
+        for (int r = 0; r < Hh; ++r) {
+            for (int c = 0; c < Wh; ++c) {
+                size_t pi = r * Wh + c;
+                size_t fi[4] = {
+                    idx(2*r + r_r,   2*c + c_r,   W),
+                    idx(2*r + r_r,   2*c + 1-c_r, W),
+                    idx(2*r + 1-r_r, 2*c + c_r,   W),
+                    idx(2*r + 1-r_r, 2*c + 1-c_r, W),
+                };
+                for (int k = 0; k < 4; ++k)
+                    cfa_buf[fi[k]] = packed[k * HW + pi] + residual[k * HW + pi];
             }
         }
     }

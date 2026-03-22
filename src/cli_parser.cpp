@@ -101,6 +101,7 @@ static void print_help(const char* prog)
 "  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
 "  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
+"  --cfa-denoise / --no-cfa-denoise  CNN CFA denoiser (default: off, needs --noise-profile)\n"
 "  --direction-cnn / --no-direction-cnn  CNN direction selection (default: off)\n"
 "  --arthresh <f>                Ratio threshold for HA fallback (default: 0.8185)\n"
 "  --homo-eps <f>                Homogeneity threshold (default: 0.1344)\n"
@@ -444,6 +445,14 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --refine-iters must be 0-3.\n");
                 return false;
             }
+            continue;
+        }
+        if (arg == "--cfa-denoise") {
+            opts.native_params.cfa_denoise = true;
+            continue;
+        }
+        if (arg == "--no-cfa-denoise") {
+            opts.native_params.cfa_denoise = false;
             continue;
         }
         if (arg == "--direction-cnn") {
