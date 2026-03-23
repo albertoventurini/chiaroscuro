@@ -164,16 +164,16 @@ std::vector<float> compute_colour_gain_map(
     float wg = filter_weights[1] / sum;
     float wb = filter_weights[2] / sum;
 
-    // Per-channel brightness gains (2^EV)
-    float gr = 1.0f, gg = 1.0f, gb = 1.0f;
-    if (channel_brightness) {
-        gr = std::exp2(channel_brightness[0]);
-        gg = std::exp2(channel_brightness[1]);
-        gb = std::exp2(channel_brightness[2]);
-    }
-
     // Rec.709 weights for neutral reference (matches hybrid fusion base)
     constexpr float nr = 0.2126f, ng = 0.7152f, nb = 0.0722f;
+
+    // Per-channel brightness EV offsets
+    float br = 0.0f, bg = 0.0f, bb = 0.0f;
+    if (channel_brightness) {
+        br = channel_brightness[0];
+        bg = channel_brightness[1];
+        bb = channel_brightness[2];
+    }
 
     std::vector<float> gain(n);
     const auto* pixels = rgb.data.data();
@@ -184,9 +184,22 @@ std::vector<float> compute_colour_gain_map(
         float g = pixels[i * 3 + 1];
         float b = pixels[i * 3 + 2];
 
-        float l_filtered = wr * r * gr + wg * g * gg + wb * b * gb;
+        // Weight-based gain (filter effect)
+        float l_filtered = wr * r + wg * g + wb * b;
         float l_neutral  = nr * r + ng * g + nb * b;
-        gain[i] = l_filtered / (l_neutral + epsilon);
+        float g_weight = l_filtered / (l_neutral + epsilon);
+
+        // Chrominance-based brightness: darken/brighten proportionally
+        // to how much of each channel the pixel contains.
+        // frac_c = c / (r+g+b), then factor = 2^(brightness_c * frac_c)
+        float g_bright = 1.0f;
+        if (br != 0.0f || bg != 0.0f || bb != 0.0f) {
+            float total = r + g + b + epsilon;
+            float ev = br * (r / total) + bg * (g / total) + bb * (b / total);
+            g_bright = std::exp2(ev);
+        }
+
+        gain[i] = g_weight * g_bright;
     }
 
     return gain;
