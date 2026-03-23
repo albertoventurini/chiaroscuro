@@ -347,7 +347,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     if (!opts.quiet) {
         std::printf("Input:  %s (%s %s, %dx%d)\n",
                     path, img.make.c_str(), img.model.c_str(),
-                    img.width, img.height);
+                    img.active_w, img.active_h);
     }
 
     // ── Pipeline ──
@@ -615,6 +615,17 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                         np.zipper_threshold,
                         np.zipper_iters);
         }
+    }
+
+    // Crop demosaic output to active area (non-libraw modes process the
+    // full sensor including margins; crop removes the border region where
+    // the demosaic used simplified interpolation).
+    if (opts.fusion != Options::FusionMode::libraw &&
+        opts.fusion != Options::FusionMode::libraw_hybrid_wavelet &&
+        (img.active_w > 0 && img.active_h > 0) &&
+        (result.mono.width != img.active_w || result.mono.height != img.active_h)) {
+        result = raw_mono::crop_demosaic_result(
+            result, img.active_x, img.active_y, img.active_w, img.active_h);
     }
 
     if (opts.verbose) {

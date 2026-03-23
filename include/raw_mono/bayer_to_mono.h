@@ -47,6 +47,10 @@ struct NoiseAwareParams {
     float sigma_factor = 3.0f;      // threshold = sigma_factor * noise_sigma
 };
 
+// Crop a DemosaicResult (mono + RGB) to a sub-region.
+DemosaicResult crop_demosaic_result(const DemosaicResult& src,
+                                    int x, int y, int w, int h);
+
 } // namespace raw_mono
 
 #endif // RAW_MONO_BAYER_TO_MONO_H

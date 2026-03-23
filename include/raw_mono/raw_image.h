@@ -9,11 +9,18 @@
 namespace raw_mono {
 
 struct RawImage {
-    // Bayer mosaic pixel data (active area only, raw sensor values).
+    // Bayer mosaic pixel data (full sensor including margins).
     // Indexed as: data[row * width + col]
     std::vector<uint16_t> data;
-    int width  = 0;   // active area width
-    int height = 0;   // active area height
+    int width  = 0;   // full sensor width
+    int height = 0;   // full sensor height
+
+    // Active area within the full sensor data.
+    // The demosaic processes the full buffer; output is cropped to this area.
+    int active_x = 0;
+    int active_y = 0;
+    int active_w = 0;
+    int active_h = 0;
 
     // CFA pattern info.
     // 'filters' is the LibRaw-style bitmask encoding the 2x2 Bayer pattern.

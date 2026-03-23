@@ -177,6 +177,8 @@ std::vector<float> compute_colour_gain_map(
 
     std::vector<float> gain(n);
     const auto* pixels = rgb.data.data();
+    const int W = rgb.width;
+    const int H = rgb.height;
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {

@@ -65,14 +65,18 @@ RawImage load_raw(const char* path)
 
     RawImage img;
 
-    // --- Dimensions (active area) ---
-    img.width       = sizes.width;
-    img.height      = sizes.height;
-    img.top_margin  = sizes.top_margin;
-    img.left_margin = sizes.left_margin;
+    // --- Dimensions (full sensor + active area) ---
+    img.width       = sizes.raw_width;
+    img.height      = sizes.raw_height;
+    img.active_x    = sizes.left_margin;
+    img.active_y    = sizes.top_margin;
+    img.active_w    = sizes.width;
+    img.active_h    = sizes.height;
+    img.top_margin  = 0;   // data starts at sensor origin
+    img.left_margin = 0;
     img.filters     = idata.filters;
 
-    // --- Copy active-area pixels ---
+    // --- Copy full sensor pixels ---
     const int raw_width = sizes.raw_width;
     const uint16_t* src = raw.imgdata.rawdata.raw_image;
 
@@ -80,8 +84,7 @@ RawImage load_raw(const char* path)
 
     for (int row = 0; row < img.height; ++row) {
         const uint16_t* src_row =
-            src + static_cast<size_t>(row + img.top_margin) * raw_width
-                + img.left_margin;
+            src + static_cast<size_t>(row) * raw_width;
         uint16_t* dst_row = img.data.data() + static_cast<size_t>(row) * img.width;
         std::memcpy(dst_row, src_row, img.width * sizeof(uint16_t));
     }
