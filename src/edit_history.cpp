@@ -83,6 +83,9 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.filter_weights[0] == b.filter_weights[0]
         && a.filter_weights[1] == b.filter_weights[1]
         && a.filter_weights[2] == b.filter_weights[2]
+        && a.channel_brightness[0] == b.channel_brightness[0]
+        && a.channel_brightness[1] == b.channel_brightness[1]
+        && a.channel_brightness[2] == b.channel_brightness[2]
         && a.denoise_strength == b.denoise_strength
         && a.sharpen_sigma == b.sharpen_sigma
         && a.sharpen_iterations == b.sharpen_iterations

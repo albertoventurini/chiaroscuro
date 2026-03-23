@@ -16,7 +16,8 @@ namespace raw_mono {
 // No-op if filter_weights are neutral (all equal) or strength is 0.
 void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
                            const float filter_weights[3],
-                           float strength = 1.0f);
+                           float strength = 1.0f,
+                           const float* channel_brightness = nullptr);
 
 // Apply strength exponent to a gain map: gain[i] = pow(gain[i], strength).
 // No-op if strength == 1.0. Strength 0.0 resets all gains to 1.0.
@@ -43,6 +44,7 @@ MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
 std::vector<float> compute_colour_gain_map(
     const DemosaicRgbImage& rgb,
     const float filter_weights[3],
+    const float* channel_brightness = nullptr,
     float epsilon = 1e-6f);
 
 // Denoise demosaiced RGB in-place using wavelet BayesShrink in YCbCr space.

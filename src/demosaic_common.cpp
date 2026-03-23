@@ -144,22 +144,33 @@ MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
 std::vector<float> compute_colour_gain_map(
     const DemosaicRgbImage& rgb,
     const float filter_weights[3],
+    const float* channel_brightness,
     float epsilon)
 {
     const size_t n = static_cast<size_t>(rgb.width) * rgb.height;
 
-    // If all three weights are equal, the filter is neutral: gain = 1.0 everywhere.
-    // Return early to guarantee exact byte-identity with the no-gain-map path.
-    if (filter_weights[0] == filter_weights[1] &&
-        filter_weights[1] == filter_weights[2]) {
+    // Check if both weights and brightness are neutral
+    bool weights_neutral = (filter_weights[0] == filter_weights[1]
+                         && filter_weights[1] == filter_weights[2]);
+    bool brightness_neutral = !channel_brightness
+        || (channel_brightness[0] == 0.0f && channel_brightness[1] == 0.0f
+            && channel_brightness[2] == 0.0f);
+    if (weights_neutral && brightness_neutral)
         return std::vector<float>(n, 1.0f);
-    }
 
     // Normalise weights so sum = 1
     float sum = filter_weights[0] + filter_weights[1] + filter_weights[2];
     float wr = filter_weights[0] / sum;
     float wg = filter_weights[1] / sum;
     float wb = filter_weights[2] / sum;
+
+    // Per-channel brightness gains (2^EV)
+    float gr = 1.0f, gg = 1.0f, gb = 1.0f;
+    if (channel_brightness) {
+        gr = std::exp2(channel_brightness[0]);
+        gg = std::exp2(channel_brightness[1]);
+        gb = std::exp2(channel_brightness[2]);
+    }
 
     // Rec.709 weights for neutral reference (matches hybrid fusion base)
     constexpr float nr = 0.2126f, ng = 0.7152f, nb = 0.0722f;
@@ -173,7 +184,7 @@ std::vector<float> compute_colour_gain_map(
         float g = pixels[i * 3 + 1];
         float b = pixels[i * 3 + 2];
 
-        float l_filtered = wr * r + wg * g + wb * b;
+        float l_filtered = wr * r * gr + wg * g * gg + wb * b * gb;
         float l_neutral  = nr * r + ng * g + nb * b;
         gain[i] = l_filtered / (l_neutral + epsilon);
     }
@@ -198,17 +209,21 @@ void apply_gain_strength(std::vector<float>& gain, float strength)
 
 void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
                            const float filter_weights[3],
-                           float strength)
+                           float strength,
+                           const float* channel_brightness)
 {
-    // Skip if neutral filter
-    if (filter_weights[0] == filter_weights[1] &&
-        filter_weights[1] == filter_weights[2])
-        return;
+    // Skip if both weights and brightness are neutral
+    bool weights_neutral = (filter_weights[0] == filter_weights[1]
+                         && filter_weights[1] == filter_weights[2]);
+    bool brightness_neutral = !channel_brightness
+        || (channel_brightness[0] == 0.0f && channel_brightness[1] == 0.0f
+            && channel_brightness[2] == 0.0f);
+    if (weights_neutral && brightness_neutral) return;
 
     // Strength 0 = no filter effect
     if (strength == 0.0f) return;
 
-    auto gain = compute_colour_gain_map(rgb, filter_weights);
+    auto gain = compute_colour_gain_map(rgb, filter_weights, channel_brightness);
     apply_gain_strength(gain, strength);
 
     const size_t N = mono.data.size();

@@ -29,6 +29,7 @@ struct UserParams {
     std::string filter_name = "neutral";
     float filter_strength = 1.0f;
     float filter_weights[3] = {1.0f, 1.0f, 1.0f};  // R, G, B channel weights
+    float channel_brightness[3] = {0.0f, 0.0f, 0.0f};  // per-channel EV offset
     float denoise_strength    = 0.0f;   // 0 = off, range 0.0–2.0
     float sharpen_sigma       = 0.0f;   // 0 = off, range 0.0–3.0
     int   sharpen_iterations  = 5;      // range 1–20

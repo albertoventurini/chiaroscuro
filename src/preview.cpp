@@ -39,9 +39,10 @@ namespace raw_mono {
 // Compute direct (unsmoothed) gain map for interactive filter switching.
 // Returns per-pixel gain values (strength=1). Caller applies pow() for strength.
 static std::vector<float> compute_direct_gain(
-    const DemosaicRgbImage& rgb, const float filter_weights[3])
+    const DemosaicRgbImage& rgb, const float filter_weights[3],
+    const float* channel_brightness = nullptr)
 {
-    return compute_colour_gain_map(rgb, filter_weights);
+    return compute_colour_gain_map(rgb, filter_weights, channel_brightness);
 }
 
 // Apply a cached smooth gain map with strength exponent.
@@ -170,6 +171,9 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.applied_weights[1] = pi.opts.filter->weights[1];
         es.applied_weights[2] = pi.opts.filter->weights[2];
     }
+    es.applied_brightness[0] = 0.0f;
+    es.applied_brightness[1] = 0.0f;
+    es.applied_brightness[2] = 0.0f;
 
     es.half_w = (pi.mono.width + 1) / 2;
     es.half_h = (pi.mono.height + 1) / 2;
@@ -377,23 +381,31 @@ static void reprocess_if_dirty(EngineState& es)
             (!es.denoised_cache.data.empty()) ? es.denoised_cache : *es.ds->neutral_mono;
 
         const float* uw = es.ds->dp.user.filter_weights;
-        bool weights_changed = es.ds->filter_interactive
+        const float* ub = es.ds->dp.user.channel_brightness;
+        bool filter_changed = es.ds->filter_interactive
             && (uw[0] != es.applied_weights[0]
              || uw[1] != es.applied_weights[1]
              || uw[2] != es.applied_weights[2]
+             || ub[0] != es.applied_brightness[0]
+             || ub[1] != es.applied_brightness[1]
+             || ub[2] != es.applied_brightness[2]
              || es.ds->dp.user.filter_strength != es.applied_strength);
 
-        if (weights_changed || upstream_rebuilt) {
-            bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
+        if (filter_changed || upstream_rebuilt) {
+            bool brightness_active = (ub[0] != 0.0f || ub[1] != 0.0f || ub[2] != 0.0f);
+            bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]) && !brightness_active;
             bool need_gain_recompute = (uw[0] != es.applied_weights[0]
                                      || uw[1] != es.applied_weights[1]
-                                     || uw[2] != es.applied_weights[2]);
+                                     || uw[2] != es.applied_weights[2]
+                                     || ub[0] != es.applied_brightness[0]
+                                     || ub[1] != es.applied_brightness[1]
+                                     || ub[2] != es.applied_brightness[2]);
             if (need_gain_recompute || (es.cached_smooth_gain.empty() && !is_neutral)) {
                 SDL_SetCursor(es.wait_cursor);
                 SDL_PumpEvents();
                 if (!is_neutral) {
                     es.cached_smooth_gain = compute_direct_gain(
-                        *es.ds->rgb_ref, uw);
+                        *es.ds->rgb_ref, uw, ub);
                 } else {
                     es.cached_smooth_gain.clear();
                 }
@@ -410,6 +422,9 @@ static void reprocess_if_dirty(EngineState& es)
             es.applied_weights[0] = uw[0];
             es.applied_weights[1] = uw[1];
             es.applied_weights[2] = uw[2];
+            es.applied_brightness[0] = ub[0];
+            es.applied_brightness[1] = ub[1];
+            es.applied_brightness[2] = ub[2];
             es.applied_strength = es.ds->dp.user.filter_strength;
             es.ds->current_filter = es.ds->dp.user.filter_name;
             es.sharpen_stale = true;

@@ -235,11 +235,14 @@ void export_image(ProcessedImage& pi,
 
         // Filter
         const float* uw = pi.display_params.user.filter_weights;
-        bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-        if (!is_neutral) {
+        const float* ub = pi.display_params.user.channel_brightness;
+        bool weights_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
+        bool brightness_neutral = (ub[0] == 0.0f && ub[1] == 0.0f && ub[2] == 0.0f);
+        if (!weights_neutral || !brightness_neutral) {
             raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
                                             uw,
-                                            pi.display_params.user.filter_strength);
+                                            pi.display_params.user.filter_strength,
+                                            ub);
         }
 
         // Capture sharpen

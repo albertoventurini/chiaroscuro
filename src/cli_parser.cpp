@@ -94,6 +94,7 @@ static void print_help(const char* prog)
 "  --filter <name>              Virtual colour filter preset\n"
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
+"  --brightness <R,G,B>         Per-channel brightness EV offsets (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: native (default) |\n"
 "                               libraw-hybrid-wavelet | ahd-native |\n"
 "                               amaze-native | libraw\n"
@@ -371,6 +372,22 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.custom_weights[2] = w[2];  // B
             opts.custom_weights[3] = w[1];  // G2 = G
             opts.has_custom_weights = true;
+            continue;
+        }
+        if (arg == "--brightness") {
+            const char* val = next_arg(argc, argv, i, "--brightness");
+            if (!val) return false;
+            float b[3];
+            if (!parse_floats(val, b, 3)) {
+                std::fprintf(stderr, "Error: --brightness expects 3 "
+                             "comma-separated floats (R,G,B).\n");
+                return false;
+            }
+            opts.channel_brightness[0] = b[0];
+            opts.channel_brightness[1] = b[1];
+            opts.channel_brightness[2] = b[2];
+            opts.has_channel_brightness = true;
+            opts.cli_set.insert("channel_brightness");
             continue;
         }
         if (arg == "--fusion") {

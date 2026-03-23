@@ -218,6 +218,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"filter_name",     up.filter_name},
         {"filter_strength", up.filter_strength},
         {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
+        {"channel_brightness", {up.channel_brightness[0], up.channel_brightness[1], up.channel_brightness[2]}},
         {"denoise_strength",   up.denoise_strength},
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
@@ -266,6 +267,12 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
             up.filter_weights[1] = f->weights[1];
             up.filter_weights[2] = f->weights[2];
         }
+    }
+    if (j.contains("channel_brightness") && j["channel_brightness"].is_array()
+        && j["channel_brightness"].size() >= 3) {
+        up.channel_brightness[0] = j["channel_brightness"][0].get<float>();
+        up.channel_brightness[1] = j["channel_brightness"][1].get<float>();
+        up.channel_brightness[2] = j["channel_brightness"][2].get<float>();
     }
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
     if (j.contains("sharpen_sigma"))      up.sharpen_sigma      = j["sharpen_sigma"].get<float>();

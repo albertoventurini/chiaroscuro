@@ -53,6 +53,13 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
         dp.user.structure.radius = opts.structure_radius;
     }
 
+    // Manual channel brightness
+    if (opts.has_channel_brightness) {
+        dp.user.channel_brightness[0] = opts.channel_brightness[0];
+        dp.user.channel_brightness[1] = opts.channel_brightness[1];
+        dp.user.channel_brightness[2] = opts.channel_brightness[2];
+    }
+
     if (opts.verbose)
         std::printf("  Preset:     %.*s\n",
                     static_cast<int>(preset->name.size()),

@@ -29,6 +29,8 @@ struct Options {
     const raw_mono::ColourFilter* filter = &raw_mono::filter_neutral;
     bool  has_custom_weights  = false;
     float custom_weights[4]   = {1, 1, 1, 1};
+    bool  has_channel_brightness = false;
+    float channel_brightness[3]  = {0, 0, 0};
 
     // Fusion mode
     enum class FusionMode {

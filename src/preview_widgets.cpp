@@ -439,6 +439,29 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
             }
             ImGui::TreePop();
         }
+
+        // Collapsible channel brightness panel
+        if (ImGui::TreeNode("Channel Brightness")) {
+            bool brightness_changed = false;
+            ImGui::SetNextItemWidth(slider_w);
+            brightness_changed |= ImGui::SliderFloat("R##brightness", &s.dp.user.channel_brightness[0], -4.0f, 4.0f, "%+.2f EV");
+            any_active |= ImGui::IsItemActive();
+            if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
+            ImGui::SetNextItemWidth(slider_w);
+            brightness_changed |= ImGui::SliderFloat("G##brightness", &s.dp.user.channel_brightness[1], -4.0f, 4.0f, "%+.2f EV");
+            any_active |= ImGui::IsItemActive();
+            if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
+            ImGui::SetNextItemWidth(slider_w);
+            brightness_changed |= ImGui::SliderFloat("B##brightness", &s.dp.user.channel_brightness[2], -4.0f, 4.0f, "%+.2f EV");
+            any_active |= ImGui::IsItemActive();
+            if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
+
+            if (brightness_changed) {
+                s.dirty = true;
+                s.hist_dirty = true;
+            }
+            ImGui::TreePop();
+        }
     } else {
         ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(slider_w);
