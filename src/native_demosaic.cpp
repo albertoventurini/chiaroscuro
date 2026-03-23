@@ -31,6 +31,15 @@ static inline size_t idx(int r, int c, int W)
     return static_cast<size_t>(r) * W + c;
 }
 
+// Read one channel from interleaved RGB array with mirrored bounds.
+static inline float px3(const std::vector<float>& data, int r, int c,
+                         int W, int H, int ch)
+{
+    r = detail::mirror(r, H);
+    c = detail::mirror(c, W);
+    return data[(static_cast<size_t>(r) * W + c) * 3 + ch];
+}
+
 // Is this pixel a green site?
 static inline bool is_green(int cfa) { return cfa == 1 || cfa == 3; }
 
@@ -150,7 +159,7 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     const int W = buf.width;
     const int H = buf.height;
     const size_t N = static_cast<size_t>(W) * H;
-    constexpr int BORDER = 5;
+    // (BORDER removed — full algorithm extends to all pixels via mirrored reads)
 
     // Work on a mutable copy of CFA data so Phase 0 can correct in place
     std::vector<float> cfa_buf(buf.data.begin(), buf.data.end());
@@ -191,8 +200,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             }
             const float et = params.xtalk_edge_thresh;
 
-            for (int r = 1; r < H - 1; ++r) {
-                for (int c = 1; c < W - 1; ++c) {
+            for (int r = 0; r < H; ++r) {
+                for (int c = 0; c < W; ++c) {
                     int ch = cfa_lut[r & 1][c & 1];
                     size_t i = idx(r, c, W);
                     float raw = cfa_buf[i];
@@ -200,10 +209,10 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                     if (ch == 1) {
                         // Gr (green on red row): R at c-1,c+1; B at r-1,r+1
                         float R_est = edge_aware_avg2(
-                            cfa_buf[idx(r, c-1, W)], cfa_buf[idx(r, c+1, W)],
+                            px(cfa_buf, r, c-1, W, H), px(cfa_buf, r, c+1, W, H),
                             raw, et);
                         float B_est = edge_aware_avg2(
-                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
+                            px(cfa_buf, r-1, c, W, H), px(cfa_buf, r+1, c, W, H),
                             raw, et);
                         cfa_buf[i] = raw - ct.mix[1][0] * R_est
                                          - ct.mix[1][2] * B_est;
@@ -211,27 +220,25 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                     } else if (ch == 3) {
                         // Gb (green on blue row): R at r-1,r+1; B at c-1,c+1
                         float R_est = edge_aware_avg2(
-                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
+                            px(cfa_buf, r-1, c, W, H), px(cfa_buf, r+1, c, W, H),
                             raw, et);
                         float B_est = edge_aware_avg2(
-                            cfa_buf[idx(r, c-1, W)], cfa_buf[idx(r, c+1, W)],
+                            px(cfa_buf, r, c-1, W, H), px(cfa_buf, r, c+1, W, H),
                             raw, et);
                         cfa_buf[i] = raw - ct.mix[1][0] * R_est
                                          - ct.mix[1][2] * B_est;
 
                     } else if (ch == 0) {
                         // R pixel: G at 4 cardinal, B at 4 diagonals
-                        if (r < 2 || r >= H - 2 || c < 2 || c >= W - 2)
-                            continue;
                         bool g_valid = false;
                         float G_est = edge_aware_avg4_cardinal(
-                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
-                            cfa_buf[idx(r, c+1, W)], cfa_buf[idx(r, c-1, W)],
+                            px(cfa_buf, r-1, c, W, H), px(cfa_buf, r+1, c, W, H),
+                            px(cfa_buf, r, c+1, W, H), px(cfa_buf, r, c-1, W, H),
                             raw, et, g_valid);
                         bool b_valid = false;
                         float B_est = edge_aware_avg4_diagonal(
-                            cfa_buf[idx(r-1, c-1, W)], cfa_buf[idx(r+1, c+1, W)],
-                            cfa_buf[idx(r-1, c+1, W)], cfa_buf[idx(r+1, c-1, W)],
+                            px(cfa_buf, r-1, c-1, W, H), px(cfa_buf, r+1, c+1, W, H),
+                            px(cfa_buf, r-1, c+1, W, H), px(cfa_buf, r+1, c-1, W, H),
                             raw, et, b_valid);
                         if (g_valid || b_valid) {
                             float correction = 0.0f;
@@ -242,17 +249,15 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
                     } else {
                         // B pixel: G at 4 cardinal, R at 4 diagonals
-                        if (r < 2 || r >= H - 2 || c < 2 || c >= W - 2)
-                            continue;
                         bool g_valid = false;
                         float G_est = edge_aware_avg4_cardinal(
-                            cfa_buf[idx(r-1, c, W)], cfa_buf[idx(r+1, c, W)],
-                            cfa_buf[idx(r, c+1, W)], cfa_buf[idx(r, c-1, W)],
+                            px(cfa_buf, r-1, c, W, H), px(cfa_buf, r+1, c, W, H),
+                            px(cfa_buf, r, c+1, W, H), px(cfa_buf, r, c-1, W, H),
                             raw, et, g_valid);
                         bool r_valid = false;
                         float R_est = edge_aware_avg4_diagonal(
-                            cfa_buf[idx(r-1, c-1, W)], cfa_buf[idx(r+1, c+1, W)],
-                            cfa_buf[idx(r-1, c+1, W)], cfa_buf[idx(r+1, c-1, W)],
+                            px(cfa_buf, r-1, c-1, W, H), px(cfa_buf, r+1, c+1, W, H),
+                            px(cfa_buf, r-1, c+1, W, H), px(cfa_buf, r+1, c-1, W, H),
                             raw, et, r_valid);
                         if (g_valid || r_valid) {
                             float correction = 0.0f;
@@ -345,17 +350,17 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
         if (!params.direction_cnn) {
             #pragma omp parallel for schedule(static)
-            for (int r = 3; r < H - 3; ++r) {
-                for (int c = 3; c < W - 3; ++c) {
-                    float h = cfa[idx(r, c-3, W)] - cfa[idx(r, c-1, W)]
-                            - cfa[idx(r, c+1, W)] + cfa[idx(r, c+3, W)]
-                            - 3.0f * (cfa[idx(r, c-2, W)] + cfa[idx(r, c+2, W)])
+            for (int r = 0; r < H; ++r) {
+                for (int c = 0; c < W; ++c) {
+                    float h = px(cfa, r, c-3, W, H) - px(cfa, r, c-1, W, H)
+                            - px(cfa, r, c+1, W, H) + px(cfa, r, c+3, W, H)
+                            - 3.0f * (px(cfa, r, c-2, W, H) + px(cfa, r, c+2, W, H))
                             + 6.0f * cfa[idx(r, c, W)];
                     H_osc[idx(r, c, W)] = sqr(h);
 
-                    float v = cfa[idx(r-3, c, W)] - cfa[idx(r-1, c, W)]
-                            - cfa[idx(r+1, c, W)] + cfa[idx(r+3, c, W)]
-                            - 3.0f * (cfa[idx(r-2, c, W)] + cfa[idx(r+2, c, W)])
+                    float v = px(cfa, r-3, c, W, H) - px(cfa, r-1, c, W, H)
+                            - px(cfa, r+1, c, W, H) + px(cfa, r+3, c, W, H)
+                            - 3.0f * (px(cfa, r-2, c, W, H) + px(cfa, r+2, c, W, H))
                             + 6.0f * cfa[idx(r, c, W)];
                     V_osc[idx(r, c, W)] = sqr(v);
                 }
@@ -363,12 +368,12 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
             // Aggregate and normalise → VH_Dir_raw (stored in VH_Dir)
             #pragma omp parallel for schedule(static)
-            for (int r = BORDER; r < H - BORDER; ++r) {
-                for (int c = BORDER; c < W - BORDER; ++c) {
+            for (int r = 0; r < H; ++r) {
+                for (int c = 0; c < W; ++c) {
                     float h_stat = std::max(sqr(eps),
-                        H_osc[idx(r-1, c, W)] + H_osc[idx(r, c, W)] + H_osc[idx(r+1, c, W)]);
+                        px(H_osc, r-1, c, W, H) + H_osc[idx(r, c, W)] + px(H_osc, r+1, c, W, H));
                     float v_stat = std::max(sqr(eps),
-                        V_osc[idx(r, c-1, W)] + V_osc[idx(r, c, W)] + V_osc[idx(r, c+1, W)]);
+                        px(V_osc, r, c-1, W, H) + V_osc[idx(r, c, W)] + px(V_osc, r, c+1, W, H));
                     VH_Dir[idx(r, c, W)] = v_stat / (v_stat + h_stat);
                 }
             }
@@ -379,8 +384,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         std::fill(V_osc.begin(), V_osc.end(), 0.0f);
 
         #pragma omp parallel for schedule(static)
-        for (int r = 3; r < H - 3; ++r) {
-            for (int c = 3; c < W - 3; ++c) {
+        for (int r = 0; r < H; ++r) {
+            for (int c = 0; c < W; ++c) {
                 float p = px(cfa, r-3, c-3, W, H) - px(cfa, r-1, c-1, W, H)
                         - px(cfa, r+1, c+1, W, H) + px(cfa, r+3, c+3, W, H)
                         - 3.0f * (px(cfa, r-2, c-2, W, H) + px(cfa, r+2, c+2, W, H))
@@ -397,12 +402,12 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
         // Aggregate: P along Q diagonal, Q along P diagonal
         #pragma omp parallel for schedule(static)
-        for (int r = BORDER; r < H - BORDER; ++r) {
-            for (int c = BORDER; c < W - BORDER; ++c) {
+        for (int r = 0; r < H; ++r) {
+            for (int c = 0; c < W; ++c) {
                 float p_stat = std::max(sqr(eps),
-                    H_osc[idx(r-1, c+1, W)] + H_osc[idx(r, c, W)] + H_osc[idx(r+1, c-1, W)]);
+                    px(H_osc, r-1, c+1, W, H) + H_osc[idx(r, c, W)] + px(H_osc, r+1, c-1, W, H));
                 float q_stat = std::max(sqr(eps),
-                    V_osc[idx(r-1, c-1, W)] + V_osc[idx(r, c, W)] + V_osc[idx(r+1, c+1, W)]);
+                    px(V_osc, r-1, c-1, W, H) + V_osc[idx(r, c, W)] + px(V_osc, r+1, c+1, W, H));
                 PQ_Dir[idx(r, c, W)] = p_stat / (p_stat + q_stat);
             }
         }
@@ -416,11 +421,11 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         if (!params.direction_cnn) {
             std::copy(VH_Dir.begin(), VH_Dir.end(), refine_tmp.begin());
             #pragma omp parallel for schedule(static)
-            for (int r = BORDER; r < H - BORDER; ++r) {
-                for (int c = BORDER; c < W - BORDER; ++c) {
+            for (int r = 0; r < H; ++r) {
+                for (int c = 0; c < W; ++c) {
                     float central = refine_tmp[idx(r, c, W)];
-                    float neigh = 0.25f * (refine_tmp[idx(r-1, c-1, W)] + refine_tmp[idx(r-1, c+1, W)]
-                                          + refine_tmp[idx(r+1, c-1, W)] + refine_tmp[idx(r+1, c+1, W)]);
+                    float neigh = 0.25f * (px(refine_tmp, r-1, c-1, W, H) + px(refine_tmp, r-1, c+1, W, H)
+                                          + px(refine_tmp, r+1, c-1, W, H) + px(refine_tmp, r+1, c+1, W, H));
                     if (std::fabs(0.5f - central) < std::fabs(0.5f - neigh))
                         VH_Dir[idx(r, c, W)] = neigh;
                 }
@@ -430,11 +435,11 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         // PQ_Dir refinement — reuse same temp buffer
         std::copy(PQ_Dir.begin(), PQ_Dir.end(), refine_tmp.begin());
         #pragma omp parallel for schedule(static)
-        for (int r = BORDER; r < H - BORDER; ++r) {
-            for (int c = BORDER; c < W - BORDER; ++c) {
+        for (int r = 0; r < H; ++r) {
+            for (int c = 0; c < W; ++c) {
                 float central = refine_tmp[idx(r, c, W)];
-                float neigh = 0.25f * (refine_tmp[idx(r-1, c, W)] + refine_tmp[idx(r+1, c, W)]
-                                      + refine_tmp[idx(r, c-1, W)] + refine_tmp[idx(r, c+1, W)]);
+                float neigh = 0.25f * (px(refine_tmp, r-1, c, W, H) + px(refine_tmp, r+1, c, W, H)
+                                      + px(refine_tmp, r, c-1, W, H) + px(refine_tmp, r, c+1, W, H));
                 if (std::fabs(0.5f - central) < std::fabs(0.5f - neigh))
                     PQ_Dir[idx(r, c, W)] = neigh;
             }
@@ -527,23 +532,14 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     for (int r = 0; r < H; ++r) {
         for (int c = rb_c_start[r & 1]; c < W; c += 2) {
 
-            if (r < BORDER || r >= H - BORDER || c < BORDER || c >= W - BORDER) {
-                // Border: bilinear green estimate, vcd=hcd=0 (no directional info)
-                float g = 0.25f * (px(cfa, r-1, c, W, H) + px(cfa, r+1, c, W, H)
-                                 + px(cfa, r, c-1, W, H) + px(cfa, r, c+1, W, H));
-                G_est[idx(r, c, W)] = g;
-                // vcd/hcd remain 0 — border pixels use VH_Dir only
-                continue;
-            }
-
             float lpf_c = LPF[idx(r, c, W)];
 
             auto ratio_est = [&](int dr, int dc) -> float {
-                float green_nb = cfa[idx(r+dr, c+dc, W)];
-                float lpf_nb = LPF[idx(r+2*dr, c+2*dc, W)];
+                float green_nb = px(cfa, r+dr, c+dc, W, H);
+                float lpf_nb = px(LPF, r+2*dr, c+2*dc, W, H);
                 float ratio = 2.0f * lpf_c / (lpf_c + lpf_nb + eps);
                 if (std::fabs(1.0f - ratio) >= params.arthresh)
-                    return green_nb + (cfa[idx(r, c, W)] - cfa[idx(r+2*dr, c+2*dc, W)]) * 0.5f;
+                    return green_nb + (cfa[idx(r, c, W)] - px(cfa, r+2*dr, c+2*dc, W, H)) * 0.5f;
                 return green_nb * ratio;
             };
 
@@ -553,25 +549,25 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             float W_est = ratio_est(0, -1);
 
             float N_grad = eps
-                + std::fabs(cfa[idx(r-1, c, W)] - cfa[idx(r+1, c, W)])
-                + std::fabs(cfa[idx(r, c, W)]   - cfa[idx(r-2, c, W)])
-                + std::fabs(cfa[idx(r-1, c, W)] - cfa[idx(r-3, c, W)])
-                + std::fabs(cfa[idx(r-2, c, W)] - cfa[idx(r-4, c, W)]);
+                + std::fabs(px(cfa, r-1, c, W, H) - px(cfa, r+1, c, W, H))
+                + std::fabs(cfa[idx(r, c, W)]     - px(cfa, r-2, c, W, H))
+                + std::fabs(px(cfa, r-1, c, W, H) - px(cfa, r-3, c, W, H))
+                + std::fabs(px(cfa, r-2, c, W, H) - px(cfa, r-4, c, W, H));
             float S_grad = eps
-                + std::fabs(cfa[idx(r+1, c, W)] - cfa[idx(r-1, c, W)])
-                + std::fabs(cfa[idx(r, c, W)]   - cfa[idx(r+2, c, W)])
-                + std::fabs(cfa[idx(r+1, c, W)] - cfa[idx(r+3, c, W)])
-                + std::fabs(cfa[idx(r+2, c, W)] - cfa[idx(r+4, c, W)]);
+                + std::fabs(px(cfa, r+1, c, W, H) - px(cfa, r-1, c, W, H))
+                + std::fabs(cfa[idx(r, c, W)]     - px(cfa, r+2, c, W, H))
+                + std::fabs(px(cfa, r+1, c, W, H) - px(cfa, r+3, c, W, H))
+                + std::fabs(px(cfa, r+2, c, W, H) - px(cfa, r+4, c, W, H));
             float E_grad = eps
-                + std::fabs(cfa[idx(r, c+1, W)] - cfa[idx(r, c-1, W)])
-                + std::fabs(cfa[idx(r, c, W)]   - cfa[idx(r, c+2, W)])
-                + std::fabs(cfa[idx(r, c+1, W)] - cfa[idx(r, c+3, W)])
-                + std::fabs(cfa[idx(r, c+2, W)] - cfa[idx(r, c+4, W)]);
+                + std::fabs(px(cfa, r, c+1, W, H) - px(cfa, r, c-1, W, H))
+                + std::fabs(cfa[idx(r, c, W)]     - px(cfa, r, c+2, W, H))
+                + std::fabs(px(cfa, r, c+1, W, H) - px(cfa, r, c+3, W, H))
+                + std::fabs(px(cfa, r, c+2, W, H) - px(cfa, r, c+4, W, H));
             float W_grad = eps
-                + std::fabs(cfa[idx(r, c-1, W)] - cfa[idx(r, c+1, W)])
-                + std::fabs(cfa[idx(r, c, W)]   - cfa[idx(r, c-2, W)])
-                + std::fabs(cfa[idx(r, c-1, W)] - cfa[idx(r, c-3, W)])
-                + std::fabs(cfa[idx(r, c-2, W)] - cfa[idx(r, c-4, W)]);
+                + std::fabs(px(cfa, r, c-1, W, H) - px(cfa, r, c+1, W, H))
+                + std::fabs(cfa[idx(r, c, W)]     - px(cfa, r, c-2, W, H))
+                + std::fabs(px(cfa, r, c-1, W, H) - px(cfa, r, c-3, W, H))
+                + std::fabs(px(cfa, r, c-2, W, H) - px(cfa, r, c-4, W, H));
 
             float V_est_val = (S_grad * N_est + N_grad * S_est) / (N_grad + S_grad);
             float H_est_val = (W_grad * E_est + E_grad * W_est) / (E_grad + W_grad);
@@ -648,10 +644,10 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         std::vector<uint8_t> dir_map(N, 0);
 
         #pragma omp parallel for schedule(static)
-        for (int r = BORDER; r < H - BORDER; ++r) {
+        for (int r = 0; r < H; ++r) {
             int cs = rb_c_start[r & 1];
-            int c0 = BORDER + ((cs - (BORDER & 1) + 2) & 1);
-            for (int c = c0; c < W - BORDER; c += 2) {
+            int c0 = cs;
+            for (int c = c0; c < W; c += 2) {
                 size_t i = idx(r, c, W);
                 float cd_H = hcd[i];
                 float cd_V = vcd[i];
@@ -665,10 +661,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                 for (int k = 0; k < 8; ++k) {
                     int rn = r + nb_dr[k];
                     int cn = c + nb_dc[k];
-                    if (rn < BORDER || rn >= H - BORDER || cn < BORDER || cn >= W - BORDER)
-                        continue;
-                    if (std::fabs(hcd[idx(rn, cn, W)] - cd_H) < threshold) h_H++;
-                    if (std::fabs(vcd[idx(rn, cn, W)] - cd_V) < threshold) h_V++;
+                    if (std::fabs(px(hcd, rn, cn, W, H) - cd_H) < threshold) h_H++;
+                    if (std::fabs(px(vcd, rn, cn, W, H) - cd_V) < threshold) h_V++;
                 }
 
                 float V_est_val = cd_V + cfa[i];
@@ -739,46 +733,24 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         for (int c = 0; c < W; ++c) {
             int ch = cfa_lut[r & 1][c & 1];
             size_t i = idx(r, c, W);
-            bool in_border = (r < BORDER || r >= H - BORDER
-                           || c < BORDER || c >= W - BORDER);
 
             // ── dGR at non-R sites ──
             if (ch != 0) {
-                if (in_border) {
-                    if (ch == 1) {
-                        // Gr: R neighbours horizontal at c±1
-                        float d_w = (c > 0) ? dGR[idx(r, c-1, W)] : 0.0f;
-                        float d_e = (c+1 < W) ? dGR[idx(r, c+1, W)] : 0.0f;
-                        dGR[i] = (c > 0 && c+1 < W) ? 0.5f*(d_w+d_e) : (c>0) ? d_w : d_e;
-                    } else if (ch == 3) {
-                        // Gb: R neighbours vertical at r±1
-                        float d_n = (r > 0) ? dGR[idx(r-1, c, W)] : 0.0f;
-                        float d_s = (r+1 < H) ? dGR[idx(r+1, c, W)] : 0.0f;
-                        dGR[i] = (r > 0 && r+1 < H) ? 0.5f*(d_n+d_s) : (r>0) ? d_n : d_s;
-                    } else {
-                        // B: R at 4 diagonals
-                        float sum = 0.0f; int cnt = 0;
-                        if (r>0 && c>0)     { sum += dGR[idx(r-1,c-1,W)]; cnt++; }
-                        if (r>0 && c+1<W)   { sum += dGR[idx(r-1,c+1,W)]; cnt++; }
-                        if (r+1<H && c>0)   { sum += dGR[idx(r+1,c-1,W)]; cnt++; }
-                        if (r+1<H && c+1<W) { sum += dGR[idx(r+1,c+1,W)]; cnt++; }
-                        dGR[i] = (cnt > 0) ? sum / cnt : 0.0f;
-                    }
-                } else if (ch == 1) {
+                if (ch == 1) {
                     // Case 1: dGR at Gr site (even row, odd col)
-                    float dGR_W  = dGR[idx(r, c-1, W)];
-                    float dGR_E  = dGR[idx(r, c+1, W)];
-                    float dGR_NW = dGR[idx(r-2, c-1, W)];
-                    float dGR_NE = dGR[idx(r-2, c+1, W)];
-                    float dGR_SW = dGR[idx(r+2, c-1, W)];
-                    float dGR_SE = dGR[idx(r+2, c+1, W)];
+                    float dGR_W  = px(dGR, r, c-1, W, H);
+                    float dGR_E  = px(dGR, r, c+1, W, H);
+                    float dGR_NW = px(dGR, r-2, c-1, W, H);
+                    float dGR_NE = px(dGR, r-2, c+1, W, H);
+                    float dGR_SW = px(dGR, r+2, c-1, W, H);
+                    float dGR_SE = px(dGR, r+2, c+1, W, H);
 
-                    float est_W = cd_near * dGR_W + cd_far * dGR[idx(r, c-3, W)];
-                    float est_E = cd_near * dGR_E + cd_far * dGR[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (cd_near * dGR_NW + cd_far * dGR[idx(r-4, c-1, W)]
-                                         + cd_near * dGR_SW + cd_far * dGR[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (cd_near * dGR_NE + cd_far * dGR[idx(r-4, c+1, W)]
-                                         + cd_near * dGR_SE + cd_far * dGR[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGR_W + cd_far * px(dGR, r, c-3, W, H);
+                    float est_E = cd_near * dGR_E + cd_far * px(dGR, r, c+3, W, H);
+                    float est_VL = 0.5f * (cd_near * dGR_NW + cd_far * px(dGR, r-4, c-1, W, H)
+                                         + cd_near * dGR_SW + cd_far * px(dGR, r+4, c-1, W, H));
+                    float est_VR = 0.5f * (cd_near * dGR_NE + cd_far * px(dGR, r-4, c+1, W, H)
+                                         + cd_near * dGR_SE + cd_far * px(dGR, r+4, c+1, W, H));
 
                     float wt_W  = ew(dGR_W - dGR_E);
                     float wt_E  = wt_W;  // symmetric gradient
@@ -790,19 +762,19 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
                 } else if (ch == 3) {
                     // Case 2: dGR at Gb site (odd row, even col)
-                    float dGR_N  = dGR[idx(r-1, c, W)];
-                    float dGR_S  = dGR[idx(r+1, c, W)];
-                    float dGR_NL = dGR[idx(r-1, c-2, W)];
-                    float dGR_NR = dGR[idx(r-1, c+2, W)];
-                    float dGR_SL = dGR[idx(r+1, c-2, W)];
-                    float dGR_SR = dGR[idx(r+1, c+2, W)];
+                    float dGR_N  = px(dGR, r-1, c, W, H);
+                    float dGR_S  = px(dGR, r+1, c, W, H);
+                    float dGR_NL = px(dGR, r-1, c-2, W, H);
+                    float dGR_NR = px(dGR, r-1, c+2, W, H);
+                    float dGR_SL = px(dGR, r+1, c-2, W, H);
+                    float dGR_SR = px(dGR, r+1, c+2, W, H);
 
-                    float est_N = cd_near * dGR_N + cd_far * dGR[idx(r-3, c, W)];
-                    float est_S = cd_near * dGR_S + cd_far * dGR[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (cd_near * dGR_NL + cd_far * dGR[idx(r-1, c-4, W)]
-                                         + cd_near * dGR_SL + cd_far * dGR[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (cd_near * dGR_NR + cd_far * dGR[idx(r-1, c+4, W)]
-                                         + cd_near * dGR_SR + cd_far * dGR[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGR_N + cd_far * px(dGR, r-3, c, W, H);
+                    float est_S = cd_near * dGR_S + cd_far * px(dGR, r+3, c, W, H);
+                    float est_HL = 0.5f * (cd_near * dGR_NL + cd_far * px(dGR, r-1, c-4, W, H)
+                                         + cd_near * dGR_SL + cd_far * px(dGR, r+1, c-4, W, H));
+                    float est_HR = 0.5f * (cd_near * dGR_NR + cd_far * px(dGR, r-1, c+4, W, H)
+                                         + cd_near * dGR_SR + cd_far * px(dGR, r+1, c+4, W, H));
 
                     float wt_N  = ew(dGR_N - dGR_S);
                     float wt_S  = wt_N;
@@ -814,17 +786,17 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
                 } else {
                     // Case 3: dGR at B site (odd row, odd col)
-                    float dGR_NW = dGR[idx(r-1, c-1, W)];
-                    float dGR_NE = dGR[idx(r-1, c+1, W)];
-                    float dGR_SW = dGR[idx(r+1, c-1, W)];
-                    float dGR_SE = dGR[idx(r+1, c+1, W)];
+                    float dGR_NW = px(dGR, r-1, c-1, W, H);
+                    float dGR_NE = px(dGR, r-1, c+1, W, H);
+                    float dGR_SW = px(dGR, r+1, c-1, W, H);
+                    float dGR_SE = px(dGR, r+1, c+1, W, H);
 
-                    float est_NW = cd_near * dGR_NW + cd_far * dGR[idx(r-3, c-3, W)];
-                    float est_SE = cd_near * dGR_SE + cd_far * dGR[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGR_NW + cd_far * px(dGR, r-3, c-3, W, H);
+                    float est_SE = cd_near * dGR_SE + cd_far * px(dGR, r+3, c+3, W, H);
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = cd_near * dGR_NE + cd_far * dGR[idx(r-3, c+3, W)];
-                    float est_SW = cd_near * dGR_SW + cd_far * dGR[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGR_NE + cd_far * px(dGR, r-3, c+3, W, H);
+                    float est_SW = cd_near * dGR_SW + cd_far * px(dGR, r+3, c-3, W, H);
                     float est_Q = 0.5f * (est_NE + est_SW);
 
                     float wt_P = ew(dGR_NW - dGR_SE);
@@ -839,41 +811,21 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
             // ── dGB at non-B sites ──
             if (ch != 2) {
-                if (in_border) {
-                    if (ch == 3) {
-                        // Gb: B neighbours horizontal at c±1
-                        float d_w = (c > 0) ? dGB[idx(r, c-1, W)] : 0.0f;
-                        float d_e = (c+1 < W) ? dGB[idx(r, c+1, W)] : 0.0f;
-                        dGB[i] = (c > 0 && c+1 < W) ? 0.5f*(d_w+d_e) : (c>0) ? d_w : d_e;
-                    } else if (ch == 1) {
-                        // Gr: B neighbours vertical at r±1
-                        float d_n = (r > 0) ? dGB[idx(r-1, c, W)] : 0.0f;
-                        float d_s = (r+1 < H) ? dGB[idx(r+1, c, W)] : 0.0f;
-                        dGB[i] = (r > 0 && r+1 < H) ? 0.5f*(d_n+d_s) : (r>0) ? d_n : d_s;
-                    } else {
-                        // R: B at 4 diagonals
-                        float sum = 0.0f; int cnt = 0;
-                        if (r>0 && c>0)     { sum += dGB[idx(r-1,c-1,W)]; cnt++; }
-                        if (r>0 && c+1<W)   { sum += dGB[idx(r-1,c+1,W)]; cnt++; }
-                        if (r+1<H && c>0)   { sum += dGB[idx(r+1,c-1,W)]; cnt++; }
-                        if (r+1<H && c+1<W) { sum += dGB[idx(r+1,c+1,W)]; cnt++; }
-                        dGB[i] = (cnt > 0) ? sum / cnt : 0.0f;
-                    }
-                } else if (ch == 3) {
+                if (ch == 3) {
                     // Case 4: dGB at Gb site (odd row, even col) — horizontal nearest
-                    float dGB_W  = dGB[idx(r, c-1, W)];
-                    float dGB_E  = dGB[idx(r, c+1, W)];
-                    float dGB_NW = dGB[idx(r-2, c-1, W)];
-                    float dGB_NE = dGB[idx(r-2, c+1, W)];
-                    float dGB_SW = dGB[idx(r+2, c-1, W)];
-                    float dGB_SE = dGB[idx(r+2, c+1, W)];
+                    float dGB_W  = px(dGB, r, c-1, W, H);
+                    float dGB_E  = px(dGB, r, c+1, W, H);
+                    float dGB_NW = px(dGB, r-2, c-1, W, H);
+                    float dGB_NE = px(dGB, r-2, c+1, W, H);
+                    float dGB_SW = px(dGB, r+2, c-1, W, H);
+                    float dGB_SE = px(dGB, r+2, c+1, W, H);
 
-                    float est_W = cd_near * dGB_W + cd_far * dGB[idx(r, c-3, W)];
-                    float est_E = cd_near * dGB_E + cd_far * dGB[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (cd_near * dGB_NW + cd_far * dGB[idx(r-4, c-1, W)]
-                                         + cd_near * dGB_SW + cd_far * dGB[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (cd_near * dGB_NE + cd_far * dGB[idx(r-4, c+1, W)]
-                                         + cd_near * dGB_SE + cd_far * dGB[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGB_W + cd_far * px(dGB, r, c-3, W, H);
+                    float est_E = cd_near * dGB_E + cd_far * px(dGB, r, c+3, W, H);
+                    float est_VL = 0.5f * (cd_near * dGB_NW + cd_far * px(dGB, r-4, c-1, W, H)
+                                         + cd_near * dGB_SW + cd_far * px(dGB, r+4, c-1, W, H));
+                    float est_VR = 0.5f * (cd_near * dGB_NE + cd_far * px(dGB, r-4, c+1, W, H)
+                                         + cd_near * dGB_SE + cd_far * px(dGB, r+4, c+1, W, H));
 
                     float wt_W  = ew(dGB_W - dGB_E);
                     float wt_E  = wt_W;
@@ -885,19 +837,19 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
                 } else if (ch == 1) {
                     // Case 5: dGB at Gr site (even row, odd col) — vertical nearest
-                    float dGB_N  = dGB[idx(r-1, c, W)];
-                    float dGB_S  = dGB[idx(r+1, c, W)];
-                    float dGB_NL = dGB[idx(r-1, c-2, W)];
-                    float dGB_NR = dGB[idx(r-1, c+2, W)];
-                    float dGB_SL = dGB[idx(r+1, c-2, W)];
-                    float dGB_SR = dGB[idx(r+1, c+2, W)];
+                    float dGB_N  = px(dGB, r-1, c, W, H);
+                    float dGB_S  = px(dGB, r+1, c, W, H);
+                    float dGB_NL = px(dGB, r-1, c-2, W, H);
+                    float dGB_NR = px(dGB, r-1, c+2, W, H);
+                    float dGB_SL = px(dGB, r+1, c-2, W, H);
+                    float dGB_SR = px(dGB, r+1, c+2, W, H);
 
-                    float est_N = cd_near * dGB_N + cd_far * dGB[idx(r-3, c, W)];
-                    float est_S = cd_near * dGB_S + cd_far * dGB[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (cd_near * dGB_NL + cd_far * dGB[idx(r-1, c-4, W)]
-                                         + cd_near * dGB_SL + cd_far * dGB[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (cd_near * dGB_NR + cd_far * dGB[idx(r-1, c+4, W)]
-                                         + cd_near * dGB_SR + cd_far * dGB[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGB_N + cd_far * px(dGB, r-3, c, W, H);
+                    float est_S = cd_near * dGB_S + cd_far * px(dGB, r+3, c, W, H);
+                    float est_HL = 0.5f * (cd_near * dGB_NL + cd_far * px(dGB, r-1, c-4, W, H)
+                                         + cd_near * dGB_SL + cd_far * px(dGB, r+1, c-4, W, H));
+                    float est_HR = 0.5f * (cd_near * dGB_NR + cd_far * px(dGB, r-1, c+4, W, H)
+                                         + cd_near * dGB_SR + cd_far * px(dGB, r+1, c+4, W, H));
 
                     float wt_N  = ew(dGB_N - dGB_S);
                     float wt_S  = wt_N;
@@ -909,17 +861,17 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
                 } else {
                     // Case 6: dGB at R site (even row, even col) — 4 diagonal B sites
-                    float dGB_NW = dGB[idx(r-1, c-1, W)];
-                    float dGB_NE = dGB[idx(r-1, c+1, W)];
-                    float dGB_SW = dGB[idx(r+1, c-1, W)];
-                    float dGB_SE = dGB[idx(r+1, c+1, W)];
+                    float dGB_NW = px(dGB, r-1, c-1, W, H);
+                    float dGB_NE = px(dGB, r-1, c+1, W, H);
+                    float dGB_SW = px(dGB, r+1, c-1, W, H);
+                    float dGB_SE = px(dGB, r+1, c+1, W, H);
 
-                    float est_NW = cd_near * dGB_NW + cd_far * dGB[idx(r-3, c-3, W)];
-                    float est_SE = cd_near * dGB_SE + cd_far * dGB[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGB_NW + cd_far * px(dGB, r-3, c-3, W, H);
+                    float est_SE = cd_near * dGB_SE + cd_far * px(dGB, r+3, c+3, W, H);
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = cd_near * dGB_NE + cd_far * dGB[idx(r-3, c+3, W)];
-                    float est_SW = cd_near * dGB_SW + cd_far * dGB[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGB_NE + cd_far * px(dGB, r-3, c+3, W, H);
+                    float est_SW = cd_near * dGB_SW + cd_far * px(dGB, r+3, c-3, W, H);
                     float est_Q = 0.5f * (est_NE + est_SW);
 
                     float wt_P = ew(dGB_NW - dGB_SE);
@@ -945,11 +897,10 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
 
     // Step 1: Refine G_est at R/B sites
     #pragma omp parallel for schedule(static)
-    for (int r = BORDER; r < H - BORDER; ++r) {
+    for (int r = 0; r < H; ++r) {
         int cs = rb_c_start[r & 1];
-        int c0 = BORDER + ((cs ^ BORDER) & 1);
         int ch = cfa_lut[r & 1][cs];
-        for (int c = c0; c < W - BORDER; c += 2) {
+        for (int c = cs; c < W; c += 2) {
             size_t i = idx(r, c, W);
             if (ch == 0)
                 G_est[i] = cfa[i] + dGR[i];
@@ -978,41 +929,22 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         for (int c = 0; c < W; ++c) {
             int ch = cfa_lut[r & 1][c & 1];
             size_t i = idx(r, c, W);
-            bool in_border = (r < BORDER || r >= H - BORDER
-                           || c < BORDER || c >= W - BORDER);
 
             if (ch != 0) {
-                if (in_border) {
-                    if (ch == 1) {
-                        float d_w = (c > 0) ? dGR[idx(r, c-1, W)] : 0.0f;
-                        float d_e = (c+1 < W) ? dGR[idx(r, c+1, W)] : 0.0f;
-                        dGR[i] = (c > 0 && c+1 < W) ? 0.5f*(d_w+d_e) : (c>0) ? d_w : d_e;
-                    } else if (ch == 3) {
-                        float d_n = (r > 0) ? dGR[idx(r-1, c, W)] : 0.0f;
-                        float d_s = (r+1 < H) ? dGR[idx(r+1, c, W)] : 0.0f;
-                        dGR[i] = (r > 0 && r+1 < H) ? 0.5f*(d_n+d_s) : (r>0) ? d_n : d_s;
-                    } else {
-                        float sum = 0.0f; int cnt = 0;
-                        if (r>0 && c>0)     { sum += dGR[idx(r-1,c-1,W)]; cnt++; }
-                        if (r>0 && c+1<W)   { sum += dGR[idx(r-1,c+1,W)]; cnt++; }
-                        if (r+1<H && c>0)   { sum += dGR[idx(r+1,c-1,W)]; cnt++; }
-                        if (r+1<H && c+1<W) { sum += dGR[idx(r+1,c+1,W)]; cnt++; }
-                        dGR[i] = (cnt > 0) ? sum / cnt : 0.0f;
-                    }
-                } else if (ch == 1) {
-                    float dGR_W  = dGR[idx(r, c-1, W)];
-                    float dGR_E  = dGR[idx(r, c+1, W)];
-                    float dGR_NW = dGR[idx(r-2, c-1, W)];
-                    float dGR_NE = dGR[idx(r-2, c+1, W)];
-                    float dGR_SW = dGR[idx(r+2, c-1, W)];
-                    float dGR_SE = dGR[idx(r+2, c+1, W)];
+                if (ch == 1) {
+                    float dGR_W  = px(dGR, r, c-1, W, H);
+                    float dGR_E  = px(dGR, r, c+1, W, H);
+                    float dGR_NW = px(dGR, r-2, c-1, W, H);
+                    float dGR_NE = px(dGR, r-2, c+1, W, H);
+                    float dGR_SW = px(dGR, r+2, c-1, W, H);
+                    float dGR_SE = px(dGR, r+2, c+1, W, H);
 
-                    float est_W = cd_near * dGR_W + cd_far * dGR[idx(r, c-3, W)];
-                    float est_E = cd_near * dGR_E + cd_far * dGR[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (cd_near * dGR_NW + cd_far * dGR[idx(r-4, c-1, W)]
-                                         + cd_near * dGR_SW + cd_far * dGR[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (cd_near * dGR_NE + cd_far * dGR[idx(r-4, c+1, W)]
-                                         + cd_near * dGR_SE + cd_far * dGR[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGR_W + cd_far * px(dGR, r, c-3, W, H);
+                    float est_E = cd_near * dGR_E + cd_far * px(dGR, r, c+3, W, H);
+                    float est_VL = 0.5f * (cd_near * dGR_NW + cd_far * px(dGR, r-4, c-1, W, H)
+                                         + cd_near * dGR_SW + cd_far * px(dGR, r+4, c-1, W, H));
+                    float est_VR = 0.5f * (cd_near * dGR_NE + cd_far * px(dGR, r-4, c+1, W, H)
+                                         + cd_near * dGR_SE + cd_far * px(dGR, r+4, c+1, W, H));
 
                     float wt_W  = ew(dGR_W - dGR_E);
                     float wt_E  = wt_W;
@@ -1023,19 +955,19 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                            / (wt_W + wt_E + wt_VL + wt_VR);
 
                 } else if (ch == 3) {
-                    float dGR_N  = dGR[idx(r-1, c, W)];
-                    float dGR_S  = dGR[idx(r+1, c, W)];
-                    float dGR_NL = dGR[idx(r-1, c-2, W)];
-                    float dGR_NR = dGR[idx(r-1, c+2, W)];
-                    float dGR_SL = dGR[idx(r+1, c-2, W)];
-                    float dGR_SR = dGR[idx(r+1, c+2, W)];
+                    float dGR_N  = px(dGR, r-1, c, W, H);
+                    float dGR_S  = px(dGR, r+1, c, W, H);
+                    float dGR_NL = px(dGR, r-1, c-2, W, H);
+                    float dGR_NR = px(dGR, r-1, c+2, W, H);
+                    float dGR_SL = px(dGR, r+1, c-2, W, H);
+                    float dGR_SR = px(dGR, r+1, c+2, W, H);
 
-                    float est_N = cd_near * dGR_N + cd_far * dGR[idx(r-3, c, W)];
-                    float est_S = cd_near * dGR_S + cd_far * dGR[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (cd_near * dGR_NL + cd_far * dGR[idx(r-1, c-4, W)]
-                                         + cd_near * dGR_SL + cd_far * dGR[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (cd_near * dGR_NR + cd_far * dGR[idx(r-1, c+4, W)]
-                                         + cd_near * dGR_SR + cd_far * dGR[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGR_N + cd_far * px(dGR, r-3, c, W, H);
+                    float est_S = cd_near * dGR_S + cd_far * px(dGR, r+3, c, W, H);
+                    float est_HL = 0.5f * (cd_near * dGR_NL + cd_far * px(dGR, r-1, c-4, W, H)
+                                         + cd_near * dGR_SL + cd_far * px(dGR, r+1, c-4, W, H));
+                    float est_HR = 0.5f * (cd_near * dGR_NR + cd_far * px(dGR, r-1, c+4, W, H)
+                                         + cd_near * dGR_SR + cd_far * px(dGR, r+1, c+4, W, H));
 
                     float wt_N  = ew(dGR_N - dGR_S);
                     float wt_S  = wt_N;
@@ -1046,17 +978,17 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                            / (wt_N + wt_S + wt_HL + wt_HR);
 
                 } else {
-                    float dGR_NW = dGR[idx(r-1, c-1, W)];
-                    float dGR_NE = dGR[idx(r-1, c+1, W)];
-                    float dGR_SW = dGR[idx(r+1, c-1, W)];
-                    float dGR_SE = dGR[idx(r+1, c+1, W)];
+                    float dGR_NW = px(dGR, r-1, c-1, W, H);
+                    float dGR_NE = px(dGR, r-1, c+1, W, H);
+                    float dGR_SW = px(dGR, r+1, c-1, W, H);
+                    float dGR_SE = px(dGR, r+1, c+1, W, H);
 
-                    float est_NW = cd_near * dGR_NW + cd_far * dGR[idx(r-3, c-3, W)];
-                    float est_SE = cd_near * dGR_SE + cd_far * dGR[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGR_NW + cd_far * px(dGR, r-3, c-3, W, H);
+                    float est_SE = cd_near * dGR_SE + cd_far * px(dGR, r+3, c+3, W, H);
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = cd_near * dGR_NE + cd_far * dGR[idx(r-3, c+3, W)];
-                    float est_SW = cd_near * dGR_SW + cd_far * dGR[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGR_NE + cd_far * px(dGR, r-3, c+3, W, H);
+                    float est_SW = cd_near * dGR_SW + cd_far * px(dGR, r+3, c-3, W, H);
                     float est_Q = 0.5f * (est_NE + est_SW);
 
                     float wt_P = ew(dGR_NW - dGR_SE);
@@ -1070,37 +1002,20 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             }
 
             if (ch != 2) {
-                if (in_border) {
-                    if (ch == 3) {
-                        float d_w = (c > 0) ? dGB[idx(r, c-1, W)] : 0.0f;
-                        float d_e = (c+1 < W) ? dGB[idx(r, c+1, W)] : 0.0f;
-                        dGB[i] = (c > 0 && c+1 < W) ? 0.5f*(d_w+d_e) : (c>0) ? d_w : d_e;
-                    } else if (ch == 1) {
-                        float d_n = (r > 0) ? dGB[idx(r-1, c, W)] : 0.0f;
-                        float d_s = (r+1 < H) ? dGB[idx(r+1, c, W)] : 0.0f;
-                        dGB[i] = (r > 0 && r+1 < H) ? 0.5f*(d_n+d_s) : (r>0) ? d_n : d_s;
-                    } else {
-                        float sum = 0.0f; int cnt = 0;
-                        if (r>0 && c>0)     { sum += dGB[idx(r-1,c-1,W)]; cnt++; }
-                        if (r>0 && c+1<W)   { sum += dGB[idx(r-1,c+1,W)]; cnt++; }
-                        if (r+1<H && c>0)   { sum += dGB[idx(r+1,c-1,W)]; cnt++; }
-                        if (r+1<H && c+1<W) { sum += dGB[idx(r+1,c+1,W)]; cnt++; }
-                        dGB[i] = (cnt > 0) ? sum / cnt : 0.0f;
-                    }
-                } else if (ch == 3) {
-                    float dGB_W  = dGB[idx(r, c-1, W)];
-                    float dGB_E  = dGB[idx(r, c+1, W)];
-                    float dGB_NW = dGB[idx(r-2, c-1, W)];
-                    float dGB_NE = dGB[idx(r-2, c+1, W)];
-                    float dGB_SW = dGB[idx(r+2, c-1, W)];
-                    float dGB_SE = dGB[idx(r+2, c+1, W)];
+                if (ch == 3) {
+                    float dGB_W  = px(dGB, r, c-1, W, H);
+                    float dGB_E  = px(dGB, r, c+1, W, H);
+                    float dGB_NW = px(dGB, r-2, c-1, W, H);
+                    float dGB_NE = px(dGB, r-2, c+1, W, H);
+                    float dGB_SW = px(dGB, r+2, c-1, W, H);
+                    float dGB_SE = px(dGB, r+2, c+1, W, H);
 
-                    float est_W = cd_near * dGB_W + cd_far * dGB[idx(r, c-3, W)];
-                    float est_E = cd_near * dGB_E + cd_far * dGB[idx(r, c+3, W)];
-                    float est_VL = 0.5f * (cd_near * dGB_NW + cd_far * dGB[idx(r-4, c-1, W)]
-                                         + cd_near * dGB_SW + cd_far * dGB[idx(r+4, c-1, W)]);
-                    float est_VR = 0.5f * (cd_near * dGB_NE + cd_far * dGB[idx(r-4, c+1, W)]
-                                         + cd_near * dGB_SE + cd_far * dGB[idx(r+4, c+1, W)]);
+                    float est_W = cd_near * dGB_W + cd_far * px(dGB, r, c-3, W, H);
+                    float est_E = cd_near * dGB_E + cd_far * px(dGB, r, c+3, W, H);
+                    float est_VL = 0.5f * (cd_near * dGB_NW + cd_far * px(dGB, r-4, c-1, W, H)
+                                         + cd_near * dGB_SW + cd_far * px(dGB, r+4, c-1, W, H));
+                    float est_VR = 0.5f * (cd_near * dGB_NE + cd_far * px(dGB, r-4, c+1, W, H)
+                                         + cd_near * dGB_SE + cd_far * px(dGB, r+4, c+1, W, H));
 
                     float wt_W  = ew(dGB_W - dGB_E);
                     float wt_E  = wt_W;
@@ -1111,19 +1026,19 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                            / (wt_W + wt_E + wt_VL + wt_VR);
 
                 } else if (ch == 1) {
-                    float dGB_N  = dGB[idx(r-1, c, W)];
-                    float dGB_S  = dGB[idx(r+1, c, W)];
-                    float dGB_NL = dGB[idx(r-1, c-2, W)];
-                    float dGB_NR = dGB[idx(r-1, c+2, W)];
-                    float dGB_SL = dGB[idx(r+1, c-2, W)];
-                    float dGB_SR = dGB[idx(r+1, c+2, W)];
+                    float dGB_N  = px(dGB, r-1, c, W, H);
+                    float dGB_S  = px(dGB, r+1, c, W, H);
+                    float dGB_NL = px(dGB, r-1, c-2, W, H);
+                    float dGB_NR = px(dGB, r-1, c+2, W, H);
+                    float dGB_SL = px(dGB, r+1, c-2, W, H);
+                    float dGB_SR = px(dGB, r+1, c+2, W, H);
 
-                    float est_N = cd_near * dGB_N + cd_far * dGB[idx(r-3, c, W)];
-                    float est_S = cd_near * dGB_S + cd_far * dGB[idx(r+3, c, W)];
-                    float est_HL = 0.5f * (cd_near * dGB_NL + cd_far * dGB[idx(r-1, c-4, W)]
-                                         + cd_near * dGB_SL + cd_far * dGB[idx(r+1, c-4, W)]);
-                    float est_HR = 0.5f * (cd_near * dGB_NR + cd_far * dGB[idx(r-1, c+4, W)]
-                                         + cd_near * dGB_SR + cd_far * dGB[idx(r+1, c+4, W)]);
+                    float est_N = cd_near * dGB_N + cd_far * px(dGB, r-3, c, W, H);
+                    float est_S = cd_near * dGB_S + cd_far * px(dGB, r+3, c, W, H);
+                    float est_HL = 0.5f * (cd_near * dGB_NL + cd_far * px(dGB, r-1, c-4, W, H)
+                                         + cd_near * dGB_SL + cd_far * px(dGB, r+1, c-4, W, H));
+                    float est_HR = 0.5f * (cd_near * dGB_NR + cd_far * px(dGB, r-1, c+4, W, H)
+                                         + cd_near * dGB_SR + cd_far * px(dGB, r+1, c+4, W, H));
 
                     float wt_N  = ew(dGB_N - dGB_S);
                     float wt_S  = wt_N;
@@ -1134,17 +1049,17 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                            / (wt_N + wt_S + wt_HL + wt_HR);
 
                 } else {
-                    float dGB_NW = dGB[idx(r-1, c-1, W)];
-                    float dGB_NE = dGB[idx(r-1, c+1, W)];
-                    float dGB_SW = dGB[idx(r+1, c-1, W)];
-                    float dGB_SE = dGB[idx(r+1, c+1, W)];
+                    float dGB_NW = px(dGB, r-1, c-1, W, H);
+                    float dGB_NE = px(dGB, r-1, c+1, W, H);
+                    float dGB_SW = px(dGB, r+1, c-1, W, H);
+                    float dGB_SE = px(dGB, r+1, c+1, W, H);
 
-                    float est_NW = cd_near * dGB_NW + cd_far * dGB[idx(r-3, c-3, W)];
-                    float est_SE = cd_near * dGB_SE + cd_far * dGB[idx(r+3, c+3, W)];
+                    float est_NW = cd_near * dGB_NW + cd_far * px(dGB, r-3, c-3, W, H);
+                    float est_SE = cd_near * dGB_SE + cd_far * px(dGB, r+3, c+3, W, H);
                     float est_P = 0.5f * (est_NW + est_SE);
 
-                    float est_NE = cd_near * dGB_NE + cd_far * dGB[idx(r-3, c+3, W)];
-                    float est_SW = cd_near * dGB_SW + cd_far * dGB[idx(r+3, c-3, W)];
+                    float est_NE = cd_near * dGB_NE + cd_far * px(dGB, r-3, c+3, W, H);
+                    float est_SW = cd_near * dGB_SW + cd_far * px(dGB, r+3, c-3, W, H);
                     float est_Q = 0.5f * (est_NE + est_SW);
 
                     float wt_P = ew(dGB_NW - dGB_SE);
@@ -1205,34 +1120,36 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         const float wg = 1.0f - params.lum_weight_r - params.lum_weight_b;
         const float wb = params.lum_weight_b;
 
-        // Helper: luminance from interleaved RGB at pixel index p
-        auto lum = [&](const std::vector<float>& src, size_t p) {
-            return wr * src[p * 3] + wg * src[p * 3 + 1] + wb * src[p * 3 + 2];
+        // Helper: luminance from interleaved RGB with mirrored bounds
+        auto lum3 = [&](const std::vector<float>& src, int rr, int cc) {
+            return wr * px3(src, rr, cc, W, H, 0)
+                 + wg * px3(src, rr, cc, W, H, 1)
+                 + wb * px3(src, rr, cc, W, H, 2);
         };
 
         for (int it = 0; it < iters; ++it) {
             const std::vector<float> rgb_src(rgb_out.data);  // fresh read-only copy
 
             #pragma omp parallel for schedule(static)
-            for (int r = 2; r < H - 2; ++r) {
-                for (int c = 2; c < W - 2; ++c) {
+            for (int r = 0; r < H; ++r) {
+                for (int c = 0; c < W; ++c) {
                     const size_t i = idx(r, c, W);
 
-                    const float Lc = lum(rgb_src, i);
-                    const float Ln = lum(rgb_src, idx(r-1, c,   W));
-                    const float Ls = lum(rgb_src, idx(r+1, c,   W));
-                    const float Lw = lum(rgb_src, idx(r,   c-1, W));
-                    const float Le = lum(rgb_src, idx(r,   c+1, W));
+                    const float Lc = lum3(rgb_src, r, c);
+                    const float Ln = lum3(rgb_src, r-1, c);
+                    const float Ls = lum3(rgb_src, r+1, c);
+                    const float Lw = lum3(rgb_src, r, c-1);
+                    const float Le = lum3(rgb_src, r, c+1);
 
                     const float gx = std::abs(Le - Lw);
                     const float gy = std::abs(Ls - Ln);
 
                     if (params.zipper_diag) {
                         // 4-direction mode: H, V, and two diagonals
-                        const float Lnw = lum(rgb_src, idx(r-1, c-1, W));
-                        const float Lne = lum(rgb_src, idx(r-1, c+1, W));
-                        const float Lsw = lum(rgb_src, idx(r+1, c-1, W));
-                        const float Lse = lum(rgb_src, idx(r+1, c+1, W));
+                        const float Lnw = lum3(rgb_src, r-1, c-1);
+                        const float Lne = lum3(rgb_src, r-1, c+1);
+                        const float Lsw = lum3(rgb_src, r+1, c-1);
+                        const float Lse = lum3(rgb_src, r+1, c+1);
 
                         const float gP = std::abs(Lse - Lnw);
                         const float gQ = std::abs(Lsw - Lne);
@@ -1256,17 +1173,17 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                             const float Cc = rgb_src[i * 3 + ch];
                             float smoothed = 0.0f;
                             if (wH > 0.0f)
-                                smoothed += wH * (0.25f * rgb_src[idx(r-1, c, W) * 3 + ch]
-                                    + 0.50f * Cc + 0.25f * rgb_src[idx(r+1, c, W) * 3 + ch]);
+                                smoothed += wH * (0.25f * px3(rgb_src, r-1, c, W, H, ch)
+                                    + 0.50f * Cc + 0.25f * px3(rgb_src, r+1, c, W, H, ch));
                             if (wV > 0.0f)
-                                smoothed += wV * (0.25f * rgb_src[idx(r, c-1, W) * 3 + ch]
-                                    + 0.50f * Cc + 0.25f * rgb_src[idx(r, c+1, W) * 3 + ch]);
+                                smoothed += wV * (0.25f * px3(rgb_src, r, c-1, W, H, ch)
+                                    + 0.50f * Cc + 0.25f * px3(rgb_src, r, c+1, W, H, ch));
                             if (wP > 0.0f)
-                                smoothed += wP * (0.25f * rgb_src[idx(r-1, c+1, W) * 3 + ch]
-                                    + 0.50f * Cc + 0.25f * rgb_src[idx(r+1, c-1, W) * 3 + ch]);
+                                smoothed += wP * (0.25f * px3(rgb_src, r-1, c+1, W, H, ch)
+                                    + 0.50f * Cc + 0.25f * px3(rgb_src, r+1, c-1, W, H, ch));
                             if (wQ > 0.0f)
-                                smoothed += wQ * (0.25f * rgb_src[idx(r-1, c-1, W) * 3 + ch]
-                                    + 0.50f * Cc + 0.25f * rgb_src[idx(r+1, c+1, W) * 3 + ch]);
+                                smoothed += wQ * (0.25f * px3(rgb_src, r-1, c-1, W, H, ch)
+                                    + 0.50f * Cc + 0.25f * px3(rgb_src, r+1, c+1, W, H, ch));
                             rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (smoothed - Cc);
                         }
                     } else {
@@ -1284,16 +1201,16 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
                         if (vert_correct) {
                             for (int ch = 0; ch < 3; ++ch) {
                                 float Cc = rgb_src[i * 3 + ch];
-                                float Cn = rgb_src[idx(r-1, c, W) * 3 + ch];
-                                float Cs = rgb_src[idx(r+1, c, W) * 3 + ch];
+                                float Cn = px3(rgb_src, r-1, c, W, H, ch);
+                                float Cs = px3(rgb_src, r+1, c, W, H, ch);
                                 float sm = 0.25f * Cn + 0.5f * Cc + 0.25f * Cs;
                                 rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (sm - Cc);
                             }
                         } else if (horiz_correct) {
                             for (int ch = 0; ch < 3; ++ch) {
                                 float Cc = rgb_src[i * 3 + ch];
-                                float Cw = rgb_src[idx(r, c-1, W) * 3 + ch];
-                                float Ce = rgb_src[idx(r, c+1, W) * 3 + ch];
+                                float Cw = px3(rgb_src, r, c-1, W, H, ch);
+                                float Ce = px3(rgb_src, r, c+1, W, H, ch);
                                 float sm = 0.25f * Cw + 0.5f * Cc + 0.25f * Ce;
                                 rgb_out.data[i * 3 + ch] = Cc + params.zipper_strength * (sm - Cc);
                             }
