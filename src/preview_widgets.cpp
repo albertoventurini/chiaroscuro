@@ -393,6 +393,9 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
                     s.dp.user.filter_weights[0] = raw_mono::all_filters[i].weights[0];
                     s.dp.user.filter_weights[1] = raw_mono::all_filters[i].weights[1];
                     s.dp.user.filter_weights[2] = raw_mono::all_filters[i].weights[2];
+                    s.dp.user.channel_brightness[0] = raw_mono::all_filters[i].brightness[0];
+                    s.dp.user.channel_brightness[1] = raw_mono::all_filters[i].brightness[1];
+                    s.dp.user.channel_brightness[2] = raw_mono::all_filters[i].brightness[2];
                     s.dirty = true;
                     s.hist_dirty = true;
                     s.history.push(capture_snapshot(s), "Filter");
@@ -403,9 +406,13 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
             ImGui::EndCombo();
         }
 
-        // Strength slider: greyed out when weights are all equal (neutral)
-        bool is_neutral = (s.dp.user.filter_weights[0] == s.dp.user.filter_weights[1]
-                        && s.dp.user.filter_weights[1] == s.dp.user.filter_weights[2]);
+        // Strength slider: greyed out when both weights and brightness are neutral
+        bool weights_neutral = (s.dp.user.filter_weights[0] == s.dp.user.filter_weights[1]
+                             && s.dp.user.filter_weights[1] == s.dp.user.filter_weights[2]);
+        bool brightness_neutral = (s.dp.user.channel_brightness[0] == 0.0f
+                                && s.dp.user.channel_brightness[1] == 0.0f
+                                && s.dp.user.channel_brightness[2] == 0.0f);
+        bool is_neutral = weights_neutral && brightness_neutral;
         if (is_neutral) ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(slider_w);
         if (ImGui::SliderFloat("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, "")) {

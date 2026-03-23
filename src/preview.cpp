@@ -141,6 +141,9 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.ds->dp.user.filter_weights[0] = pi.opts.filter->weights[0];
         es.ds->dp.user.filter_weights[1] = pi.opts.filter->weights[1];
         es.ds->dp.user.filter_weights[2] = pi.opts.filter->weights[2];
+        es.ds->dp.user.channel_brightness[0] = pi.opts.filter->brightness[0];
+        es.ds->dp.user.channel_brightness[1] = pi.opts.filter->brightness[1];
+        es.ds->dp.user.channel_brightness[2] = pi.opts.filter->brightness[2];
     }
 
     // Initialize edit history
@@ -170,10 +173,14 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.applied_weights[0] = pi.opts.filter->weights[0];
         es.applied_weights[1] = pi.opts.filter->weights[1];
         es.applied_weights[2] = pi.opts.filter->weights[2];
+        es.applied_brightness[0] = pi.opts.filter->brightness[0];
+        es.applied_brightness[1] = pi.opts.filter->brightness[1];
+        es.applied_brightness[2] = pi.opts.filter->brightness[2];
+    } else {
+        es.applied_brightness[0] = 0.0f;
+        es.applied_brightness[1] = 0.0f;
+        es.applied_brightness[2] = 0.0f;
     }
-    es.applied_brightness[0] = 0.0f;
-    es.applied_brightness[1] = 0.0f;
-    es.applied_brightness[2] = 0.0f;
 
     es.half_w = (pi.mono.width + 1) / 2;
     es.half_h = (pi.mono.height + 1) / 2;

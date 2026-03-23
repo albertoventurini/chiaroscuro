@@ -273,6 +273,14 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
         up.channel_brightness[0] = j["channel_brightness"][0].get<float>();
         up.channel_brightness[1] = j["channel_brightness"][1].get<float>();
         up.channel_brightness[2] = j["channel_brightness"][2].get<float>();
+    } else {
+        // Legacy sidecar without brightness: derive from preset name
+        auto* f = raw_mono::find_filter(up.filter_name);
+        if (f) {
+            up.channel_brightness[0] = f->brightness[0];
+            up.channel_brightness[1] = f->brightness[1];
+            up.channel_brightness[2] = f->brightness[2];
+        }
     }
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
     if (j.contains("sharpen_sigma"))      up.sharpen_sigma      = j["sharpen_sigma"].get<float>();
