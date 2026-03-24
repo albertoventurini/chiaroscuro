@@ -16,6 +16,7 @@ struct Options;  // forward
 // Forward declarations for types used as pointers only
 struct SDL_Window;
 struct SDL_GPUDevice;
+struct SDL_GPUTexture;
 struct ImGuiContext;
 
 namespace raw_mono {
@@ -139,6 +140,7 @@ struct ViewportRect {
 struct DrawState {
     DisplayParams& dp;
     bool has_image = false;   // true when an image is loaded
+    SDL_GPUTexture* logo_texture = nullptr;  // branding logo for empty state
     bool is_loading = false;   // true while async file load is in progress
     bool dirty = true;
     bool curve_lut_dirty = true;

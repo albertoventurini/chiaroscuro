@@ -23,6 +23,8 @@
 #if HAS_PREVIEW
 
 #include "engine_state.h"
+#include "icon_data.h"
+#include "logo_data.h"
 #include "preview_layout.h"
 #include "preview_crop.h"
 #include "preview_theme.h"
@@ -35,6 +37,59 @@
 #include "imgui_impl_sdlgpu3.h"
 
 namespace raw_mono {
+
+// Create an RGBA8 GPU texture from the embedded grayscale logo data.
+static SDL_GPUTexture* create_logo_texture(SDL_GPUDevice* device) {
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = LOGO_WIDTH;
+    info.height = LOGO_HEIGHT;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device, &info);
+    if (!tex) return nullptr;
+
+    // Upload: expand grayscale to RGBA
+    const Uint32 rgba_size = LOGO_WIDTH * LOGO_HEIGHT * 4;
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = rgba_size;
+    SDL_GPUTransferBuffer* tbuf = SDL_CreateGPUTransferBuffer(device, &tbuf_info);
+    if (!tbuf) { SDL_ReleaseGPUTexture(device, tex); return nullptr; }
+
+    auto* dst = static_cast<unsigned char*>(SDL_MapGPUTransferBuffer(device, tbuf, false));
+    for (int i = 0; i < LOGO_WIDTH * LOGO_HEIGHT; ++i) {
+        unsigned char g = LOGO_PIXELS[i];
+        dst[i * 4 + 0] = g;
+        dst[i * 4 + 1] = g;
+        dst[i * 4 + 2] = g;
+        dst[i * 4 + 3] = 255;
+    }
+    SDL_UnmapGPUTransferBuffer(device, tbuf);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+
+    SDL_GPUTextureTransferInfo src = {};
+    src.transfer_buffer = tbuf;
+    src.pixels_per_row = LOGO_WIDTH;
+
+    SDL_GPUTextureRegion dst_region = {};
+    dst_region.texture = tex;
+    dst_region.w = LOGO_WIDTH;
+    dst_region.h = LOGO_HEIGHT;
+    dst_region.d = 1;
+
+    SDL_UploadToGPUTexture(cp, &src, &dst_region, true);
+    SDL_EndGPUCopyPass(cp);
+    SDL_SubmitGPUCommandBuffer(cmd);
+
+    SDL_ReleaseGPUTransferBuffer(device, tbuf);
+    return tex;
+}
 
 // Compute direct (unsmoothed) gain map for interactive filter switching.
 // Returns per-pixel gain values (strength=1). Caller applies pow() for strength.
@@ -1623,6 +1678,23 @@ int show_ui(Options& opts, const char* initial_path)
         return 1;
     }
 
+    // Set window icon from embedded data (grayscale → RGBA)
+    {
+        SDL_Surface* icon = SDL_CreateSurface(ICON_SIZE, ICON_SIZE, SDL_PIXELFORMAT_RGBA32);
+        if (icon) {
+            auto* dst = static_cast<unsigned char*>(icon->pixels);
+            for (int i = 0; i < ICON_SIZE * ICON_SIZE; ++i) {
+                unsigned char g = ICON_PIXELS[i];
+                dst[i * 4 + 0] = g;
+                dst[i * 4 + 1] = g;
+                dst[i * 4 + 2] = g;
+                dst[i * 4 + 3] = 255;
+            }
+            SDL_SetWindowIcon(es.window, icon);
+            SDL_DestroySurface(icon);
+        }
+    }
+
     // ── GPU device init (image-independent) ──
     if (!init_gpu_device(es.gpu, es.window)) {
         SDL_DestroyWindow(es.window);
@@ -1645,6 +1717,7 @@ int show_ui(Options& opts, const char* initial_path)
     // ── Initial state ──
     es.ds = std::make_unique<DrawState>(DrawState{es.empty_dp});
     es.ds->has_image = false;
+    es.ds->logo_texture = create_logo_texture(es.gpu.device);
 
     if (initial_path) {
         try {
@@ -1708,6 +1781,8 @@ int show_ui(Options& opts, const char* initial_path)
     ImGui_ImplSDLGPU3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+    if (es.ds->logo_texture)
+        SDL_ReleaseGPUTexture(es.gpu.device, es.ds->logo_texture);
     cleanup_gpu(es.gpu, es.window);
     SDL_DestroyWindow(es.window);
     SDL_Quit();

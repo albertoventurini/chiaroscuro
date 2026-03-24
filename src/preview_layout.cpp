@@ -8,6 +8,8 @@
 #include "raw_mono/presets.h"
 #include "raw_mono/filters.h"
 
+#include "logo_data.h"
+
 #include "imgui.h"
 #include "../third_party/fonts/IconsFontAwesome6.h"
 
@@ -303,9 +305,19 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
 
     // --- Empty state panel (no image loaded, not during async load) ---
     if (!s.has_image && !s.is_loading) {
+        // Logo display dimensions (original is LOGO_WIDTH x LOGO_HEIGHT)
+        constexpr float logo_aspect = static_cast<float>(LOGO_WIDTH) / LOGO_HEIGHT;
+        float logo_display_w = std::min(vp.w * 0.6f, 500.0f);
+        float logo_display_h = logo_display_w / logo_aspect;
+
         float scale = 1.5f;
-        float panel_w = 320.0f * scale;
-        float panel_h = 90.0f * scale;
+        float btn_h_est = 24.0f * scale;  // approximate button height
+        float spacing = 12.0f;
+        float hint_h_est = 16.0f * scale;
+        float total_h = logo_display_h + spacing * 2 + btn_h_est + spacing + hint_h_est;
+
+        float panel_w = logo_display_w + 40.0f;  // padding
+        float panel_h = total_h + 40.0f;
         float px = vp.x + (vp.w - panel_w) * 0.5f;
         float py = vp.y + (vp.h - panel_h) * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(px, py));
@@ -316,19 +328,23 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
                      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
                      | ImGuiWindowFlags_NoCollapse
                      | ImGuiWindowFlags_NoBringToFrontOnFocus);
-        ImGui::SetWindowFontScale(scale);
 
         float avail_w = ImGui::GetContentRegionAvail().x;
         float avail_h = ImGui::GetContentRegionAvail().y;
 
-        // Measure content height: button + spacing + hint text
-        float btn_h = ImGui::GetFrameHeight();
-        float spacing = ImGui::GetStyle().ItemSpacing.y;
-        float hint_h = ImGui::GetTextLineHeight();
-        float content_h = btn_h + spacing + hint_h;
+        // Vertically center all content
+        float content_start = ImGui::GetCursorPosY() + (avail_h - total_h) * 0.5f;
+        ImGui::SetCursorPosY(content_start);
 
-        // Vertically center
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (avail_h - content_h) * 0.5f);
+        // Logo (centered)
+        if (s.logo_texture) {
+            ImGui::SetCursorPosX((avail_w - logo_display_w) * 0.5f);
+            ImGui::Image(reinterpret_cast<ImTextureID>(s.logo_texture),
+                         ImVec2(logo_display_w, logo_display_h));
+            ImGui::Dummy(ImVec2(0, spacing));
+        }
+
+        ImGui::SetWindowFontScale(scale);
 
         // Open File button (centered)
         {
