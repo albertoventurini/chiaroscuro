@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chiaroscuro Icon — "CS" with Sharp Split
+     The C is white (on the dark left), the S is black (on the light right).
+     Clean, maximum contrast, with the split falling naturally between letters. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000"/>
+      <stop offset="100%" stop-color="#fff"/>
+    </linearGradient>
+    <!-- Split between C and S — transition around the center -->
+    <linearGradient id="fg-split" x1="0" y1="0" x2="200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"    stop-color="#ffffff"/>
+      <stop offset="46%"   stop-color="#ffffff"/>
+      <stop offset="54%"   stop-color="#000000"/>
+      <stop offset="100%"  stop-color="#000000"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="200" height="200" rx="16" fill="url(#bg)" stroke="#808080" stroke-width="0.5"/>
+
+  <text x="100" y="130"
+        text-anchor="middle"
+        font-family="Georgia, 'Times New Roman', serif"
+        font-size="100" font-style="italic" font-weight="bold"
+        letter-spacing="4"
+        fill="url(#fg-split)">
+    CS
+  </text>
+</svg>

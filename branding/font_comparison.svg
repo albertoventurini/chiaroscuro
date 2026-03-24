@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Font comparison for Chiaroscuro logo — open in a browser (needs internet for Google Fonts) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 700" width="720" height="700">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,700;1,700&amp;family=Playfair+Display:ital,wght@0,700;1,700&amp;family=Cormorant:ital,wght@0,700;1,700&amp;family=Cinzel:wght@700&amp;family=Libre+Caslon+Display&amp;family=DM+Serif+Display:ital@0;1&amp;display=swap');
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="720" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000"/>
+      <stop offset="100%" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="fg" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#fff"/>
+      <stop offset="100%" stop-color="#000"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Bodoni Moda — extreme thick/thin contrast, the letterforms ARE chiaroscuro -->
+  <rect y="0" width="720" height="110" rx="6" fill="url(#bg)"/>
+  <text x="360" y="68" text-anchor="middle"
+        font-family="'Bodoni Moda', serif" font-size="58" font-weight="700" font-style="italic"
+        letter-spacing="3" fill="url(#fg)">Chiaroscuro</text>
+  <text x="360" y="100" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#888">
+    Bodoni Moda — italic
+  </text>
+
+  <!-- 2. Bodoni Moda upright -->
+  <rect y="118" width="720" height="110" rx="6" fill="url(#bg)"/>
+  <text x="360" y="186" text-anchor="middle"
+        font-family="'Bodoni Moda', serif" font-size="58" font-weight="700"
+        letter-spacing="3" fill="url(#fg)">Chiaroscuro</text>
+  <text x="360" y="218" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#888">
+    Bodoni Moda — upright
+  </text>
+
+  <!-- 3. Playfair Display italic -->
+  <rect y="236" width="720" height="110" rx="6" fill="url(#bg)"/>
+  <text x="360" y="304" text-anchor="middle"
+        font-family="'Playfair Display', serif" font-size="58" font-weight="700" font-style="italic"
+        letter-spacing="3" fill="url(#fg)">Chiaroscuro</text>
+  <text x="360" y="336" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#888">
+    Playfair Display — italic
+  </text>
+
+  <!-- 4. Cormorant italic -->
+  <rect y="354" width="720" height="110" rx="6" fill="url(#bg)"/>
+  <text x="360" y="422" text-anchor="middle"
+        font-family="'Cormorant', serif" font-size="62" font-weight="700" font-style="italic"
+        letter-spacing="3" fill="url(#fg)">Chiaroscuro</text>
+  <text x="360" y="454" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#888">
+    Cormorant — italic (lighter, classical)
+  </text>
+
+  <!-- 5. DM Serif Display italic -->
+  <rect y="472" width="720" height="110" rx="6" fill="url(#bg)"/>
+  <text x="360" y="540" text-anchor="middle"
+        font-family="'DM Serif Display', serif" font-size="54" font-style="italic"
+        letter-spacing="3" fill="url(#fg)">Chiaroscuro</text>
+  <text x="360" y="572" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#888">
+    DM Serif Display — italic
+  </text>
+
+  <!-- 6. Cinzel (Roman inscription style, no italic) -->
+  <rect y="590" width="720" height="110" rx="6" fill="url(#bg)"/>
+  <text x="360" y="658" text-anchor="middle"
+        font-family="'Cinzel', serif" font-size="50" font-weight="700"
+        letter-spacing="6" fill="url(#fg)">Chiaroscuro</text>
+  <text x="360" y="690" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#888">
+    Cinzel — upright (Roman inscription feel)
+  </text>
+</svg>

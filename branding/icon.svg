@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chiaroscuro Icon — "Cs" with smooth inverse gradient, Cormorant Bold Italic -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cormorant:ital,wght@1,700&amp;display=swap');
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000"/>
+      <stop offset="100%" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="fg" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#fff"/>
+      <stop offset="100%" stop-color="#000"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="200" height="200" rx="16" fill="url(#bg)" stroke="#808080" stroke-width="0.5"/>
+
+  <text x="100" y="142"
+        text-anchor="middle"
+        font-family="'Cormorant', serif"
+        font-size="130" font-style="italic" font-weight="700"
+        letter-spacing="5"
+        fill="url(#fg)">
+    Cs
+  </text>
+</svg>

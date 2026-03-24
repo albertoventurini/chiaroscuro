@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chiaroscuro Logo — Emboss / Chisel Effect
+     A light offset shadow (top-left) and dark offset shadow (bottom-right)
+     create a carved/embossed appearance. The depth cue makes the text
+     legible even where fill and background share the same gray. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="800" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000"/>
+      <stop offset="100%" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="fg" x1="0" y1="0" x2="800" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff"/>
+      <stop offset="100%" stop-color="#000"/>
+    </linearGradient>
+
+    <filter id="emboss" x="-5%" y="-5%" width="110%" height="110%">
+      <!-- Light edge: offset up-left -->
+      <feOffset in="SourceAlpha" dx="-1.5" dy="-1.5" result="off-light"/>
+      <feFlood flood-color="#ffffff" flood-opacity="0.6" result="col-light"/>
+      <feComposite in="col-light" in2="off-light" operator="in" result="shadow-light"/>
+
+      <!-- Dark edge: offset down-right -->
+      <feOffset in="SourceAlpha" dx="1.5" dy="1.5" result="off-dark"/>
+      <feFlood flood-color="#000000" flood-opacity="0.6" result="col-dark"/>
+      <feComposite in="col-dark" in2="off-dark" operator="in" result="shadow-dark"/>
+
+      <feMerge>
+        <feMergeNode in="shadow-light"/>
+        <feMergeNode in="shadow-dark"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="800" height="200" rx="6" fill="url(#bg)" stroke="#808080" stroke-width="0.5"/>
+
+  <text x="400" y="126"
+        text-anchor="middle"
+        font-family="Georgia, 'Times New Roman', serif"
+        font-size="68" font-style="italic" font-weight="bold"
+        letter-spacing="5"
+        fill="url(#fg)"
+        filter="url(#emboss)">
+    chiaroscuro
+  </text>
+</svg>

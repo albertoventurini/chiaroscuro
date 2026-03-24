@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chiaroscuro Logo — Sharp Split
+     Instead of a smooth gradient, the text is pure white on the
+     left half and pure black on the right half, with a near-instant
+     transition at the center. This guarantees high contrast everywhere.
+     Letters straddling the center appear half-white / half-black. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="800" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000"/>
+      <stop offset="100%" stop-color="#fff"/>
+    </linearGradient>
+    <!-- Hard split: white on left, black on right -->
+    <linearGradient id="fg-split" x1="0" y1="0" x2="800" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%"    stop-color="#ffffff"/>
+      <stop offset="49.5%" stop-color="#ffffff"/>
+      <stop offset="50.5%" stop-color="#000000"/>
+      <stop offset="100%"  stop-color="#000000"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="800" height="200" rx="6" fill="url(#bg)" stroke="#808080" stroke-width="0.5"/>
+
+  <text x="400" y="126"
+        text-anchor="middle"
+        font-family="Georgia, 'Times New Roman', serif"
+        font-size="68" font-style="italic" font-weight="bold"
+        letter-spacing="5"
+        fill="url(#fg-split)">
+    chiaroscuro
+  </text>
+</svg>
