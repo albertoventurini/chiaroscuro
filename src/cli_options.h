@@ -42,7 +42,7 @@ struct Options {
         ahd_native,
         native
     };
-    FusionMode fusion         = FusionMode::native;
+    FusionMode fusion         = FusionMode::libraw;
     raw_mono::HybridWaveletParams hybrid_wavelet_params;
     raw_mono::NativeDemosaicParams native_params;
 
