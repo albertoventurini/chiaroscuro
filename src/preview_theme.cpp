@@ -8,27 +8,53 @@
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <string>
+#include <sys/stat.h>
 
 namespace raw_mono {
+
+static bool file_exists(const std::string& path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+}
+
+// Resolve font paths: try installed/packaged locations first, then source tree.
+static void resolve_font_paths(std::string& roboto_out, std::string& fa_out)
+{
+    const char* bp = SDL_GetBasePath();
+    std::string base = bp ? bp : "";
+
+    struct FontPaths { std::string roboto, fa; };
+    FontPaths candidates[] = {
+        // Linux installed (FHS / AppImage): <exe>/../share/chiaroscuro/fonts/
+        { base + "../share/chiaroscuro/fonts/Roboto-Medium.ttf",
+          base + "../share/chiaroscuro/fonts/fa-solid-900.ttf" },
+        // macOS app bundle: <exe>/../Resources/fonts/
+        { base + "../Resources/fonts/Roboto-Medium.ttf",
+          base + "../Resources/fonts/fa-solid-900.ttf" },
+        // Dev build: CWD-relative source tree paths
+        { "third_party/imgui/misc/fonts/Roboto-Medium.ttf",
+          "third_party/fonts/fa-solid-900.ttf" },
+    };
+
+    for (const auto& c : candidates) {
+        if (file_exists(c.roboto)) {
+            roboto_out = c.roboto;
+            fa_out = c.fa;
+            return;
+        }
+    }
+    // Fallback (will likely fail, handled by caller)
+    roboto_out = candidates[2].roboto;
+    fa_out = candidates[2].fa;
+}
 
 void apply_custom_theme()
 {
     ImGuiIO& io = ImGui::GetIO();
 
-    // Resolve font paths relative to executable
-    std::string base_dir;
-    const char* bp = SDL_GetBasePath();
-    if (bp) {
-        base_dir = bp;
-        // SDL_GetBasePath returns the dir containing the executable (e.g. "build/")
-        // Font files are in the source tree, so go up one level
-        // But if running from project root as ./build/raw-mono, basepath is "build/"
-        // We need paths relative to CWD, not to executable. Use CWD-relative paths.
-    }
-
-    // Try CWD-relative paths first (normal invocation from project root)
-    std::string roboto_path = "third_party/imgui/misc/fonts/Roboto-Medium.ttf";
-    std::string fa_path = "third_party/fonts/fa-solid-900.ttf";
+    std::string roboto_path, fa_path;
+    resolve_font_paths(roboto_path, fa_path);
 
     // Load Roboto font at 15px
     ImFont* font = io.Fonts->AddFontFromFileTTF(roboto_path.c_str(), 15.0f);

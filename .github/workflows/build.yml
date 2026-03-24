@@ -110,6 +110,11 @@ jobs:
           cp branding/icon_512x512.png chiaroscuro.iconset/icon_512x512.png
           iconutil -c icns chiaroscuro.iconset -o "$APP/Contents/Resources/chiaroscuro.icns"
 
+          # Bundle fonts
+          mkdir -p "$APP/Contents/Resources/fonts"
+          cp third_party/imgui/misc/fonts/Roboto-Medium.ttf "$APP/Contents/Resources/fonts/"
+          cp third_party/fonts/fa-solid-900.ttf "$APP/Contents/Resources/fonts/"
+
           # Bundle dynamic libraries
           dylibbundler -od -b \
             -x "$APP/Contents/MacOS/chiaroscuro" \

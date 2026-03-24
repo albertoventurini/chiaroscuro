@@ -833,4 +833,6 @@ install(FILES branding/icon_64x64.png DESTINATION share/icons/hicolor/64x64/apps
 install(FILES branding/icon_128x128.png DESTINATION share/icons/hicolor/128x128/apps RENAME chiaroscuro.png)
 install(FILES branding/icon_256x256.png DESTINATION share/icons/hicolor/256x256/apps RENAME chiaroscuro.png)
 install(FILES branding/icon_512x512.png DESTINATION share/icons/hicolor/512x512/apps RENAME chiaroscuro.png)
+install(FILES third_party/imgui/misc/fonts/Roboto-Medium.ttf DESTINATION share/chiaroscuro/fonts)
+install(FILES third_party/fonts/fa-solid-900.ttf DESTINATION share/chiaroscuro/fonts)
 
