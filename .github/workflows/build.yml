@@ -53,7 +53,7 @@ jobs:
           wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           chmod +x linuxdeploy-x86_64.AppImage
 
-          export VERSION=$(sed -n 's/.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          export VERSION=$(sed -n 's/.*project.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           ./linuxdeploy-x86_64.AppImage \
             --appimage-extract-and-run \
             --appdir AppDir \
@@ -94,7 +94,7 @@ jobs:
 
           cp build/chiaroscuro "$APP/Contents/MacOS/"
 
-          VERSION=$(sed -n 's/.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          VERSION=$(sed -n 's/.*project.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist.in > "$APP/Contents/Info.plist"
 
           # Generate .icns from branding PNGs
@@ -118,7 +118,7 @@ jobs:
 
       - name: Create DMG
         run: |
-          VERSION=$(sed -n 's/.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          VERSION=$(sed -n 's/.*project.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           # create-dmg returns exit code 2 when Finder layout can't be set (no GUI on CI) but DMG is valid
           create-dmg \
             --volname "Chiaroscuro" \
