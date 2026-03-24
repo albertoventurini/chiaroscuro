@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install dependencies
         run: |
@@ -19,7 +21,7 @@ jobs:
           sudo apt-get install -y \
             build-essential cmake pkg-config \
             libraw-dev libtiff-dev libexiv2-dev libjpeg-turbo8-dev \
-            liblensfun-dev \
+            liblensfun-dev libglib2.0-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
             libegl1-mesa-dev libgl1-mesa-dev libvulkan-dev \
@@ -68,6 +70,8 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install dependencies
         run: brew install libraw libtiff exiv2 jpeg-turbo sdl3 lensfun dylibbundler create-dmg pkg-config
