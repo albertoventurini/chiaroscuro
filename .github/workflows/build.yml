@@ -1,0 +1,153 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config \
+            libraw-dev libtiff-dev libexiv2-dev libjpeg-turbo8-dev \
+            liblensfun-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libvulkan-dev \
+            libfuse2
+
+      - name: Build SDL3
+        run: |
+          git clone --depth 1 --branch release-3.2.0 https://github.com/libsdl-org/SDL.git
+          cmake -S SDL -B SDL/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build SDL/build -j$(nproc)
+          sudo cmake --install SDL/build
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+      - name: Test
+        run: ctest --test-dir build -LE 'slow|gpu' --output-on-failure
+
+      - name: Package AppImage
+        run: |
+          DESTDIR=$PWD/AppDir cmake --install build
+
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
+
+          export VERSION=$(sed -n 's/.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          ./linuxdeploy-x86_64.AppImage \
+            --appimage-extract-and-run \
+            --appdir AppDir \
+            --desktop-file AppDir/usr/share/applications/chiaroscuro.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/chiaroscuro.png \
+            --output appimage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chiaroscuro-Linux-x86_64
+          path: Chiaroscuro-*.AppImage
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install libraw libtiff exiv2 jpeg-turbo sdl3 lensfun dylibbundler create-dmg pkg-config
+
+      - name: Configure
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix jpeg-turbo)/lib/pkgconfig:$(brew --prefix libtiff)/lib/pkgconfig:$PKG_CONFIG_PATH"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j$(sysctl -n hw.logicalcpu)
+
+      - name: Test
+        run: ctest --test-dir build -LE 'slow|gpu' --output-on-failure
+
+      - name: Create app bundle
+        run: |
+          APP="Chiaroscuro.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+
+          cp build/chiaroscuro "$APP/Contents/MacOS/"
+
+          VERSION=$(sed -n 's/.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist.in > "$APP/Contents/Info.plist"
+
+          # Generate .icns from branding PNGs
+          mkdir -p chiaroscuro.iconset
+          cp branding/icon_16x16.png   chiaroscuro.iconset/icon_16x16.png
+          cp branding/icon_32x32.png   chiaroscuro.iconset/icon_16x16@2x.png
+          cp branding/icon_32x32.png   chiaroscuro.iconset/icon_32x32.png
+          cp branding/icon_64x64.png   chiaroscuro.iconset/icon_32x32@2x.png
+          cp branding/icon_128x128.png chiaroscuro.iconset/icon_128x128.png
+          cp branding/icon_256x256.png chiaroscuro.iconset/icon_128x128@2x.png
+          cp branding/icon_256x256.png chiaroscuro.iconset/icon_256x256.png
+          cp branding/icon_512x512.png chiaroscuro.iconset/icon_256x256@2x.png
+          cp branding/icon_512x512.png chiaroscuro.iconset/icon_512x512.png
+          iconutil -c icns chiaroscuro.iconset -o "$APP/Contents/Resources/chiaroscuro.icns"
+
+          # Bundle dynamic libraries
+          dylibbundler -od -b \
+            -x "$APP/Contents/MacOS/chiaroscuro" \
+            -d "$APP/Contents/Frameworks/" \
+            -p @executable_path/../Frameworks/
+
+      - name: Create DMG
+        run: |
+          VERSION=$(sed -n 's/.*VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          # create-dmg returns exit code 2 when Finder layout can't be set (no GUI on CI) but DMG is valid
+          create-dmg \
+            --volname "Chiaroscuro" \
+            --window-pos 200 120 \
+            --window-size 600 400 \
+            --icon-size 100 \
+            --icon "Chiaroscuro.app" 150 190 \
+            --app-drop-link 450 190 \
+            --hide-extension "Chiaroscuro.app" \
+            "Chiaroscuro-${VERSION}-macOS-arm64.dmg" \
+            "Chiaroscuro.app" \
+          || test $? -eq 2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chiaroscuro-macOS-arm64
+          path: Chiaroscuro-*.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            Chiaroscuro-*.AppImage
+            Chiaroscuro-*.dmg
