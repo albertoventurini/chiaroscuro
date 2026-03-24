@@ -59,22 +59,37 @@ UVParams compute_uv(const ViewState& v) {
 
 SDL_GPUShader* create_shader(SDL_GPUDevice* device,
                              SDL_GPUShaderStage stage,
-                             const uint8_t* code, size_t code_size,
+                             const uint8_t* spv, size_t spv_size,
+                             const char* msl, size_t msl_size,
                              int num_samplers, int num_uniform_buffers)
 {
     SDL_GPUShaderCreateInfo info = {};
-    info.code = code;
-    info.code_size = code_size;
-    info.entrypoint = "main";
-    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
     info.stage = stage;
     info.num_samplers = num_samplers;
     info.num_uniform_buffers = num_uniform_buffers;
+
+    SDL_GPUShaderFormat fmts = SDL_GetGPUShaderFormats(device);
+    if (fmts & SDL_GPU_SHADERFORMAT_SPIRV) {
+        info.code = spv;
+        info.code_size = spv_size;
+        info.entrypoint = "main";
+        info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    } else if (fmts & SDL_GPU_SHADERFORMAT_MSL) {
+        info.code = reinterpret_cast<const uint8_t*>(msl);
+        info.code_size = msl_size;
+        info.entrypoint = "main0";
+        info.format = SDL_GPU_SHADERFORMAT_MSL;
+    } else {
+        std::fprintf(stderr, "Preview: no supported shader format (have 0x%x)\n",
+                     static_cast<unsigned>(fmts));
+        return nullptr;
+    }
     return SDL_CreateGPUShader(device, &info);
 }
 
 bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
-    gpu.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, nullptr);
+    gpu.device = SDL_CreateGPUDevice(
+        SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, nullptr);
     if (!gpu.device) {
         std::fprintf(stderr, "Preview: SDL_CreateGPUDevice failed: %s\n",
                      SDL_GetError());
@@ -97,10 +112,12 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
     SDL_GPUShader* vert_shader = create_shader(
         gpu.device, SDL_GPU_SHADERSTAGE_VERTEX,
         preview_vert_spv, preview_vert_spv_len,
+        preview_vert_msl, sizeof(preview_vert_msl),
         0, 1);
     SDL_GPUShader* frag_shader = create_shader(
         gpu.device, SDL_GPU_SHADERSTAGE_FRAGMENT,
         preview_frag_spv, preview_frag_spv_len,
+        preview_frag_msl, sizeof(preview_frag_msl),
         7, 4);  // 7 samplers (scene + LUT + alpha_array + prev_result + toned + blurred + structure_blurred), 4 UBOs
     if (!vert_shader || !frag_shader) {
         std::fprintf(stderr, "Preview: shader creation failed: %s\n",
@@ -228,11 +245,21 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
 
     // --- Compute pipelines for clarity ---
     {
+        SDL_GPUShaderFormat fmts = SDL_GetGPUShaderFormats(gpu.device);
+        bool use_msl = !(fmts & SDL_GPU_SHADERFORMAT_SPIRV) && (fmts & SDL_GPU_SHADERFORMAT_MSL);
+
         SDL_GPUComputePipelineCreateInfo tone_info = {};
-        tone_info.code = tone_comp_spv;
-        tone_info.code_size = tone_comp_spv_len;
-        tone_info.entrypoint = "main";
-        tone_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        if (use_msl) {
+            tone_info.code = reinterpret_cast<const uint8_t*>(tone_comp_msl);
+            tone_info.code_size = sizeof(tone_comp_msl);
+            tone_info.entrypoint = "main0";
+            tone_info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            tone_info.code = tone_comp_spv;
+            tone_info.code_size = tone_comp_spv_len;
+            tone_info.entrypoint = "main";
+            tone_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
         tone_info.num_samplers = 2;
         tone_info.num_readwrite_storage_textures = 1;
         tone_info.num_uniform_buffers = 1;
@@ -246,10 +273,17 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
         }
 
         SDL_GPUComputePipelineCreateInfo blur_info = {};
-        blur_info.code = box_blur_comp_spv;
-        blur_info.code_size = box_blur_comp_spv_len;
-        blur_info.entrypoint = "main";
-        blur_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        if (use_msl) {
+            blur_info.code = reinterpret_cast<const uint8_t*>(box_blur_comp_msl);
+            blur_info.code_size = sizeof(box_blur_comp_msl);
+            blur_info.entrypoint = "main0";
+            blur_info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            blur_info.code = box_blur_comp_spv;
+            blur_info.code_size = box_blur_comp_spv_len;
+            blur_info.entrypoint = "main";
+            blur_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
         blur_info.num_samplers = 1;
         blur_info.num_readwrite_storage_textures = 1;
         blur_info.num_uniform_buffers = 1;

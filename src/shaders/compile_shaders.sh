@@ -1,0 +1,92 @@
+#!/bin/bash
+# Generate preview_shaders.h from GLSL sources.
+# Produces SPIR-V bytecode arrays and MSL source string literals.
+#
+# Requirements: glslc (Vulkan SDK), spirv-cross
+# Usage: cd src/shaders && ./compile_shaders.sh
+
+set -euo pipefail
+
+OUTFILE="../preview_shaders.h"
+
+# Check tools
+for tool in glslc spirv-cross; do
+    if ! command -v "$tool" &>/dev/null; then
+        echo "Error: $tool not found in PATH" >&2
+        exit 1
+    fi
+done
+
+TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
+
+# Shader list: name, source file, stage (for spirv-cross)
+SHADERS=(
+    "preview_vert:preview.vert:vert"
+    "preview_frag:preview.frag:frag"
+    "tone_comp:tone.comp:comp"
+    "box_blur_comp:box_blur.comp:comp"
+)
+
+# Compile GLSL -> SPIR-V -> MSL
+for entry in "${SHADERS[@]}"; do
+    IFS=: read -r name src stage <<< "$entry"
+    echo "  $src -> SPIR-V + MSL"
+    glslc -o "$TMPDIR/$name.spv" "$src"
+    spirv-cross --msl "$TMPDIR/$name.spv" \
+        --msl-version 20100 \
+        --rename-entry-point main main0 "$stage" \
+        > "$TMPDIR/$name.metal"
+done
+
+# Helper: emit a C byte array from a binary file
+emit_spv_array() {
+    local varname="$1" file="$2"
+    echo "static constexpr uint8_t ${varname}[] = {"
+    xxd -i < "$file" | sed 's/^/    /'
+    echo "};"
+    echo "static constexpr size_t ${varname}_len = sizeof(${varname});"
+}
+
+# Helper: emit a C string literal from a text file
+emit_msl_string() {
+    local varname="$1" file="$2"
+    echo "static constexpr char ${varname}[] ="
+    while IFS= read -r line; do
+        # Escape backslashes and quotes
+        line="${line//\\/\\\\}"
+        line="${line//\"/\\\"}"
+        echo "    \"${line}\\n\""
+    done < "$file"
+    echo ";"
+}
+
+# Generate header
+{
+    echo "#pragma once"
+    echo "// Auto-generated from GLSL sources. Do not edit manually."
+    echo "// Regenerate with: cd src/shaders && ./compile_shaders.sh"
+    echo "//"
+    echo "// Sources: preview.vert, preview.frag, tone.comp, box_blur.comp"
+    echo ""
+    echo "#include <cstddef>"
+    echo "#include <cstdint>"
+    echo ""
+    echo "// ── SPIR-V bytecode (Vulkan / Linux) ──"
+    echo ""
+    for entry in "${SHADERS[@]}"; do
+        IFS=: read -r name src stage <<< "$entry"
+        emit_spv_array "${name}_spv" "$TMPDIR/$name.spv"
+        echo ""
+    done
+
+    echo "// ── MSL source (Metal / macOS) ──"
+    echo ""
+    for entry in "${SHADERS[@]}"; do
+        IFS=: read -r name src stage <<< "$entry"
+        emit_msl_string "${name}_msl" "$TMPDIR/$name.metal"
+        echo ""
+    done
+} > "$OUTFILE"
+
+echo "Generated $OUTFILE"

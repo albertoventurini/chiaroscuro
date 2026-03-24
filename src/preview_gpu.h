@@ -111,9 +111,10 @@ struct BlurComputeParams { int box_radius, direction, width, height; };
 // Compute UV transform uniforms from view state.
 UVParams compute_uv(const ViewState& v);
 
-// Create a GPU shader from SPIRV bytecode.
+// Create a GPU shader, selecting SPIR-V or MSL based on device support.
 SDL_GPUShader* create_shader(SDL_GPUDevice* device, SDL_GPUShaderStage stage,
-                             const uint8_t* code, size_t code_size,
+                             const uint8_t* spv, size_t spv_size,
+                             const char* msl, size_t msl_size,
                              int num_samplers, int num_uniform_buffers);
 
 // Initialise all GPU resources (device, pipeline, textures, buffers, sampler).
