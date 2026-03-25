@@ -1318,19 +1318,23 @@ static void build_imgui_frame(EngineState& es)
         if (es.ds->toolbar_fit_zoom) {
             fit_view(es.view, dp.user.crop, es.ds->crop_mode);
             es.ds->toolbar_fit_zoom = false;
+            es.ds->render_dirty = true;
         }
         if (es.ds->toolbar_100_zoom) {
             es.view.zoom = 1.0f;
             es.view.clamp_pan();
             es.ds->toolbar_100_zoom = false;
+            es.ds->render_dirty = true;
         }
         if (es.ds->toolbar_zoom_in) {
             es.view.zoom_at(viewport.w * 0.5f, viewport.h * 0.5f, 1.15f);
             es.ds->toolbar_zoom_in = false;
+            es.ds->render_dirty = true;
         }
         if (es.ds->toolbar_zoom_out) {
             es.view.zoom_at(viewport.w * 0.5f, viewport.h * 0.5f, 1.0f / 1.15f);
             es.ds->toolbar_zoom_out = false;
+            es.ds->render_dirty = true;
         }
 
         // Update view state to viewport dimensions
