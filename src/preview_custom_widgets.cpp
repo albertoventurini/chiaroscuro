@@ -196,6 +196,15 @@ bool StyledSliderInt(const char* label, int* value, int min, int max,
 
 bool StyledSection(const char* label, bool default_open)
 {
+    // Subtle separator line between sections
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    float width = ImGui::GetContentRegionAvail().x;
+    ImGui::GetWindowDrawList()->AddLine(
+        ImVec2(pos.x, pos.y),
+        ImVec2(pos.x + width, pos.y),
+        IM_COL32(255, 255, 255, 20), 1.0f);
+    ImGui::Spacing();
+
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.18f, 0.18f, 0.18f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.22f, 0.22f, 0.22f, 1.0f));
