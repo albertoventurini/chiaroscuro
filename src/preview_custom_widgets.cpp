@@ -18,11 +18,15 @@ static ImGuiID s_editing_id = 0;
 static char s_edit_buf[32];
 static bool s_edit_just_opened = false;
 
-bool StyledSlider(const char* label, float* value, float min, float max,
-                  const char* format)
+// Shared implementation for float and int sliders.
+// Returns true if value changed.
+static bool styled_slider_impl(const char* label, float* value, float min, float max,
+                                float default_value, const char* format)
 {
     bool changed = false;
     ImGuiID id = ImGui::GetID(label);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImGuiStyle& style = ImGui::GetStyle();
 
     // Strip ## suffix for display label
     const char* display_label = label;
@@ -37,71 +41,152 @@ bool StyledSlider(const char* label, float* value, float min, float max,
     }
 
     float avail_w = ImGui::GetContentRegionAvail().x;
-    float label_w = 80.0f;
-    float value_w = 52.0f;
-    float slider_w = avail_w - label_w - value_w - ImGui::GetStyle().ItemSpacing.x * 2;
-    if (slider_w < 60.0f) slider_w = 60.0f;
 
-    // Label (left)
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(display_label);
-    ImGui::SameLine(label_w);
-
-    // Slider (middle)
-    ImGui::SetNextItemWidth(slider_w);
-    char slider_id[96];
-    std::snprintf(slider_id, sizeof(slider_id), "##slider_%s", label);
-    if (ImGui::SliderFloat(slider_id, value, min, max, "")) {
-        changed = true;
-    }
-
-    ImGui::SameLine();
-
-    // Value text (right, click-to-edit)
-    if (s_editing_id == id) {
-        // Populate buffer on first frame of editing
-        if (s_edit_just_opened) {
-            std::snprintf(s_edit_buf, sizeof(s_edit_buf), format, *value);
-            s_edit_just_opened = false;
-            ImGui::SetKeyboardFocusHere();
-        }
-
-        ImGui::SetNextItemWidth(value_w);
-        char input_id[96];
-        std::snprintf(input_id, sizeof(input_id), "##input_%s", label);
-        if (ImGui::InputText(input_id, s_edit_buf, sizeof(s_edit_buf),
-                             ImGuiInputTextFlags_EnterReturnsTrue
-                             | ImGuiInputTextFlags_AutoSelectAll)) {
-            float parsed = std::strtof(s_edit_buf, nullptr);
-            if (parsed >= min && parsed <= max) {
-                *value = parsed;
-                changed = true;
-            }
-            s_editing_id = 0;
-        }
-        // Close on deactivation (click elsewhere, tab out, etc.)
-        if (ImGui::IsItemDeactivated()) {
-            s_editing_id = 0;
-        }
-    } else {
-        // Clickable value text
+    // --- Row 1: label (left) + value (right) ---
+    {
         char val_text[32];
         std::snprintf(val_text, sizeof(val_text), format, *value);
+        float val_text_w = ImGui::CalcTextSize(val_text).x;
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.3f, 0.3f, 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.3f, 0.3f, 0.3f, 0.7f));
+        // Label on the left
+        ImGui::TextUnformatted(display_label);
+        ImGui::SameLine(avail_w - val_text_w);
 
-        char btn_id[96];
-        std::snprintf(btn_id, sizeof(btn_id), "%s##val_%s", val_text, label);
-        if (ImGui::SmallButton(btn_id)) {
-            s_editing_id = id;
-            s_edit_just_opened = true;
+        // Value on the right — click to edit
+        if (s_editing_id == id) {
+            if (s_edit_just_opened) {
+                std::snprintf(s_edit_buf, sizeof(s_edit_buf), format, *value);
+                s_edit_just_opened = false;
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(val_text_w + 16.0f);
+            char input_id[96];
+            std::snprintf(input_id, sizeof(input_id), "##input_%s", label);
+            if (ImGui::InputText(input_id, s_edit_buf, sizeof(s_edit_buf),
+                                 ImGuiInputTextFlags_EnterReturnsTrue
+                                 | ImGuiInputTextFlags_AutoSelectAll)) {
+                float parsed = std::strtof(s_edit_buf, nullptr);
+                *value = std::clamp(parsed, min, max);
+                changed = true;
+                s_editing_id = 0;
+            }
+            if (ImGui::IsItemDeactivated())
+                s_editing_id = 0;
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.3f, 0.3f, 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.3f, 0.3f, 0.3f, 0.7f));
+            char btn_id[96];
+            std::snprintf(btn_id, sizeof(btn_id), "%s##val_%s", val_text, label);
+            if (ImGui::SmallButton(btn_id)) {
+                s_editing_id = id;
+                s_edit_just_opened = true;
+            }
+            ImGui::PopStyleColor(3);
         }
-
-        ImGui::PopStyleColor(3);
     }
 
+    // --- Row 2: custom-drawn thin track + circle thumb ---
+    {
+        constexpr float TRACK_H    = 3.0f;   // track thickness
+        constexpr float THUMB_R    = 6.0f;   // thumb radius
+        constexpr float ROW_H      = THUMB_R * 2.0f + 2.0f; // total row height
+        constexpr float TRACK_PAD  = THUMB_R;  // horizontal padding so thumb doesn't clip
+
+        ImVec2 pos = ImGui::GetCursorScreenPos();
+        float track_x0 = pos.x + TRACK_PAD;
+        float track_x1 = pos.x + avail_w - TRACK_PAD;
+        float track_w  = track_x1 - track_x0;
+        float center_y = pos.y + ROW_H * 0.5f;
+
+        // Track line
+        ImU32 track_col   = IM_COL32(80, 80, 80, 200);
+        ImU32 track_hi    = IM_COL32(90, 140, 200, 230);
+        float t = (max > min) ? std::clamp((*value - min) / (max - min), 0.0f, 1.0f) : 0.0f;
+        float thumb_x = track_x0 + t * track_w;
+
+        // Filled portion (left of thumb)
+        dl->AddRectFilled(ImVec2(track_x0, center_y - TRACK_H * 0.5f),
+                          ImVec2(thumb_x,  center_y + TRACK_H * 0.5f),
+                          track_hi, 1.0f);
+        // Unfilled portion (right of thumb)
+        dl->AddRectFilled(ImVec2(thumb_x,  center_y - TRACK_H * 0.5f),
+                          ImVec2(track_x1, center_y + TRACK_H * 0.5f),
+                          track_col, 1.0f);
+
+        // Default-value tick mark
+        if (default_value >= min && default_value <= max) {
+            float dt = (max > min) ? (default_value - min) / (max - min) : 0.0f;
+            float def_x = track_x0 + dt * track_w;
+            dl->AddRectFilled(ImVec2(def_x - 0.5f, center_y - TRACK_H - 1.0f),
+                              ImVec2(def_x + 0.5f, center_y + TRACK_H + 1.0f),
+                              IM_COL32(160, 160, 160, 140));
+        }
+
+        // Invisible button for interaction
+        char ib_id[96];
+        std::snprintf(ib_id, sizeof(ib_id), "##track_%s", label);
+        ImGui::InvisibleButton(ib_id, ImVec2(avail_w, ROW_H));
+        bool hovered = ImGui::IsItemHovered();
+        bool active  = ImGui::IsItemActive();
+
+        // Track double-click reset: suppress drag until mouse is released
+        static ImGuiID s_reset_id = 0;
+        if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            *value = std::clamp(default_value, min, max);
+            changed = true;
+            s_reset_id = id;
+        } else if (s_reset_id == id) {
+            // Wait for mouse release before allowing drag again
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                s_reset_id = 0;
+        }
+        // Drag / click (suppressed while reset is active)
+        else if (active) {
+            float mx = ImGui::GetIO().MousePos.x;
+            float new_t = std::clamp((mx - track_x0) / track_w, 0.0f, 1.0f);
+            float new_val = min + new_t * (max - min);
+            if (new_val != *value) {
+                *value = new_val;
+                changed = true;
+            }
+        }
+
+        // Recompute thumb position after potential change
+        t = (max > min) ? std::clamp((*value - min) / (max - min), 0.0f, 1.0f) : 0.0f;
+        thumb_x = track_x0 + t * track_w;
+
+        // Thumb circle
+        ImU32 thumb_col = active  ? IM_COL32(255, 255, 255, 255)
+                        : hovered ? IM_COL32(220, 220, 220, 255)
+                                  : IM_COL32(190, 190, 190, 255);
+        dl->AddCircleFilled(ImVec2(thumb_x, center_y), THUMB_R, thumb_col);
+    }
+
+    // Small spacing after the widget
+    ImGui::Spacing();
+
+    return changed;
+}
+
+bool StyledSlider(const char* label, float* value, float min, float max,
+                  float default_value, const char* format)
+{
+    return styled_slider_impl(label, value, min, max, default_value, format);
+}
+
+bool StyledSliderInt(const char* label, int* value, int min, int max,
+                     int default_value)
+{
+    float fval = static_cast<float>(*value);
+    float fmin = static_cast<float>(min);
+    float fmax = static_cast<float>(max);
+    float fdef = static_cast<float>(default_value);
+    bool changed = styled_slider_impl(label, &fval, fmin, fmax, fdef, "%.0f");
+    if (changed) {
+        *value = static_cast<int>(std::round(fval));
+        *value = std::clamp(*value, min, max);
+    }
     return changed;
 }
 

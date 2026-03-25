@@ -1,4 +1,5 @@
 #include "preview_state.h"
+#include "preview_custom_widgets.h"
 
 #if HAS_PREVIEW
 
@@ -185,32 +186,20 @@ void draw_mask_panel(DrawState& s)
             s.render_dirty = true;
 
         // Feathering (guided filter — snaps mask edges to scene edges)
-        {
-            float slider_w = ImGui::GetContentRegionAvail().x
-                           - ImGui::CalcTextSize("Feathering").x
-                           - ImGui::GetStyle().ItemInnerSpacing.x;
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Feathering", &mask.feathering, 0.0f, 100.0f, "%.1f px")) {
-                mask.alpha_dirty = true;
-                s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = mask.name;
-            s.interacting |= ImGui::IsItemActive();
+        if (StyledSlider("Feathering", &mask.feathering, 0.0f, 100.0f, 0.0f, "%.1f px")) {
+            mask.alpha_dirty = true;
+            s.dirty = true;
         }
+        if (ImGui::IsItemActive()) s.last_active_control = mask.name;
+        s.interacting |= ImGui::IsItemActive();
 
         // Spatial blur (Gaussian — gentle smoothing)
-        {
-            float slider_w = ImGui::GetContentRegionAvail().x
-                           - ImGui::CalcTextSize("Blur").x
-                           - ImGui::GetStyle().ItemInnerSpacing.x;
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Blur", &mask.blur, 0.0f, 30.0f, "%.1f px")) {
-                mask.alpha_dirty = true;
-                s.dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = mask.name;
-            s.interacting |= ImGui::IsItemActive();
+        if (StyledSlider("Blur", &mask.blur, 0.0f, 30.0f, 0.0f, "%.1f px")) {
+            mask.alpha_dirty = true;
+            s.dirty = true;
         }
+        if (ImGui::IsItemActive()) s.last_active_control = mask.name;
+        s.interacting |= ImGui::IsItemActive();
 
         // Shape-specific controls for selected shape
         if (mask.selected_shape >= 0
@@ -221,36 +210,27 @@ void draw_mask_panel(DrawState& s)
             if (auto* geo = std::get_if<LinearGradientParams>(&shape.params)) {
                 ImGui::Text("Gradient (Alt+drag on image to set)");
 
-                float slider_w = ImGui::GetContentRegionAvail().x
-                               - ImGui::CalcTextSize("Falloff").x
-                               - ImGui::GetStyle().ItemInnerSpacing.x;
-
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Start X", &geo->x0, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("Start X", &geo->x0, 0.0f, 1.0f, 0.0f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Start Y", &geo->y0, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("Start Y", &geo->y0, 0.0f, 1.0f, 0.0f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("End X", &geo->x1, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("End X", &geo->x1, 0.0f, 1.0f, 1.0f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("End Y", &geo->y1, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("End Y", &geo->y1, 0.0f, 1.0f, 1.0f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Falloff", &geo->feather, 0.0f, 3.0f, "%.2f")) {
+                if (StyledSlider("Falloff", &geo->feather, 0.0f, 3.0f, 0.5f, "%.2f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
@@ -260,30 +240,22 @@ void draw_mask_panel(DrawState& s)
             if (auto* geo = std::get_if<RadialGradientParams>(&shape.params)) {
                 ImGui::Text("Radial (Alt+drag on image to set)");
 
-                float slider_w = ImGui::GetContentRegionAvail().x
-                               - ImGui::CalcTextSize("Falloff").x
-                               - ImGui::GetStyle().ItemInnerSpacing.x;
-
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Center X", &geo->cx, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("Center X", &geo->cx, 0.0f, 1.0f, 0.5f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Center Y", &geo->cy, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("Center Y", &geo->cy, 0.0f, 1.0f, 0.5f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Radius", &geo->radius, 0.0f, 1.0f, "%.3f")) {
+                if (StyledSlider("Radius", &geo->radius, 0.0f, 1.0f, 0.25f, "%.3f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Falloff", &geo->feather, 0.0f, 3.0f, "%.2f")) {
+                if (StyledSlider("Falloff##radial", &geo->feather, 0.0f, 3.0f, 0.5f, "%.2f")) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
@@ -294,18 +266,12 @@ void draw_mask_panel(DrawState& s)
                 ImGui::Text("Luminance (Alt+click to sample)");
                 ImGui::TextDisabled("Target: %.4f", lum->target);
 
-                float slider_w = ImGui::GetContentRegionAvail().x
-                               - ImGui::CalcTextSize("Falloff EV").x
-                               - ImGui::GetStyle().ItemInnerSpacing.x;
-
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Range EV", &lum->range_ev, 0.0f, 5.0f, "%.2f")) {
+                if (StyledSlider("Range EV", &lum->range_ev, 0.0f, 5.0f, 1.0f)) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;
                 s.interacting |= ImGui::IsItemActive();
-                ImGui::SetNextItemWidth(slider_w);
-                if (ImGui::SliderFloat("Falloff EV", &lum->feather_ev, 0.0f, 3.0f, "%.2f")) {
+                if (StyledSlider("Falloff EV", &lum->feather_ev, 0.0f, 3.0f, 0.5f)) {
                     mask.alpha_dirty = true; s.dirty = true;
                 }
                 if (ImGui::IsItemActive()) s.last_active_control = shape_ctrl;

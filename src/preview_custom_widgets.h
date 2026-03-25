@@ -4,10 +4,17 @@
 
 namespace raw_mono {
 
-// Styled slider: label (left) | slider (middle) | value text (right, click-to-edit).
+// Styled slider — two-row layout:
+//   Row 1: label (left-aligned) + formatted value (right-aligned, click-to-edit)
+//   Row 2: thin track (2-3px) + circle thumb (~8px radius)
+// Double-click anywhere on the slider resets to default_value.
 // Returns true if value changed.
 bool StyledSlider(const char* label, float* value, float min, float max,
-                  const char* format = "%.2f");
+                  float default_value = 0.0f, const char* format = "%.2f");
+
+// Integer variant of StyledSlider (same visual style).
+bool StyledSliderInt(const char* label, int* value, int min, int max,
+                     int default_value = 0);
 
 // Collapsing section header with subtle background.
 // Returns true if section is open.

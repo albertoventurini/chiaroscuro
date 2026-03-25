@@ -22,13 +22,13 @@ static constexpr float HISTORY_COLLAPSED_W = 32.0f;
 
 // Forward declarations for section drawing functions (in preview_widgets.cpp)
 void draw_histogram_curve_section(DrawState& s);
-void draw_filter_section(DrawState& s, float slider_w, bool& any_active);
-void draw_preset_section(DrawState& s, float slider_w);
-void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_upstream_section(DrawState& s, float slider_w, bool& any_active);
-void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_filter_section(DrawState& s, bool& any_active);
+void draw_preset_section(DrawState& s);
+void draw_basic_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_effects_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_upstream_section(DrawState& s, bool& any_active);
+void draw_split_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_history_panel(DrawState& s);
 
 ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
@@ -239,39 +239,39 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             }
 
             if (StyledSection("Basic", false)) {
-                draw_basic_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+                draw_basic_section(s, mask_mode, ma, mask_name, any_active);
             }
             if (StyledSection("Tone", false)) {
-                draw_tone_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+                draw_tone_section(s, mask_mode, ma, mask_name, any_active);
             }
             if (StyledSection("Effects", false)) {
-                draw_effects_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+                draw_effects_section(s, mask_mode, ma, mask_name, any_active);
             }
             if (StyledSection("Color Tint", false)) {
-                draw_split_tone_section(s, slider_w, mask_mode, ma, mask_name, any_active);
+                draw_split_tone_section(s, mask_mode, ma, mask_name, any_active);
             }
         } else {
             // Global mode: full controls
             if (StyledSection("Basic", false)) {
-                draw_basic_section(s, slider_w, false, nullptr, "", any_active);
+                draw_basic_section(s, false, nullptr, "", any_active);
             }
             if (StyledSection("Presets", false)) {
-                draw_preset_section(s, slider_w);
+                draw_preset_section(s);
             }
             if (StyledSection("Color Filters", false)) {
-                draw_filter_section(s, slider_w, any_active);
+                draw_filter_section(s, any_active);
             }
             if (StyledSection("Tone", false)) {
-                draw_tone_section(s, slider_w, false, nullptr, "", any_active);
+                draw_tone_section(s, false, nullptr, "", any_active);
             }
             if (StyledSection("Effects", false)) {
-                draw_effects_section(s, slider_w, false, nullptr, "", any_active);
+                draw_effects_section(s, false, nullptr, "", any_active);
             }
             if (StyledSection("Color Tint", false)) {
-                draw_split_tone_section(s, slider_w, false, nullptr, "", any_active);
+                draw_split_tone_section(s, false, nullptr, "", any_active);
             }
-            if (StyledSection("Upstream", false)) {
-                draw_upstream_section(s, slider_w, any_active);
+            if (StyledSection("Processing", false)) {
+                draw_upstream_section(s, any_active);
             }
         }
 

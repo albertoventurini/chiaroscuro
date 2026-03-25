@@ -221,7 +221,7 @@ void export_image(ProcessedImage& pi,
         pi.mono = pi.filter_neutral;
 
         // Denoise
-        if (pi.display_params.user.denoise_strength > 0.0f) {
+        if (pi.display_params.user.denoise_enabled && pi.display_params.user.denoise_strength > 0.0f) {
             raw_mono::DenoiseParams dp_dn;
             dp_dn.strength = pi.display_params.user.denoise_strength;
             pi.mono = raw_mono::denoise(pi.mono, dp_dn);
@@ -246,7 +246,7 @@ void export_image(ProcessedImage& pi,
         }
 
         // Capture sharpen
-        if (pi.display_params.user.sharpen_sigma > 0.0f) {
+        if (pi.display_params.user.sharpen_enabled && pi.display_params.user.sharpen_sigma > 0.0f) {
             raw_mono::CaptureSharpParams sp;
             sp.sigma      = pi.display_params.user.sharpen_sigma;
             sp.iterations = pi.display_params.user.sharpen_iterations;

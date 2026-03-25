@@ -375,15 +375,15 @@ void draw_histogram_curve_section(DrawState& s)
         s.last_active_control = "Tone Curve";
 }
 
-void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
+void draw_filter_section(DrawState& s, bool& any_active)
 {
     if (s.filter_interactive) {
         // Combo label: show preset name or "Custom"
         const char* combo_label = (s.dp.user.filter_name == "custom")
             ? "Custom" : s.dp.user.filter_name.c_str();
 
-        ImGui::SetNextItemWidth(slider_w);
-        if (ImGui::BeginCombo("Filter", combo_label)) {
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        if (ImGui::BeginCombo("##Filter", combo_label)) {
             s.render_dirty = true;
             for (int i = 0; i < raw_mono::num_filters; ++i) {
                 bool selected = (raw_mono::all_filters[i].name == s.dp.user.filter_name);
@@ -414,8 +414,7 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
                                 && s.dp.user.channel_brightness[2] == 0.0f);
         bool is_neutral = weights_neutral && brightness_neutral;
         if (is_neutral) ImGui::BeginDisabled();
-        ImGui::SetNextItemWidth(slider_w);
-        if (ImGui::SliderFloat("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, "")) {
+        if (StyledSlider("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, 1.0f, "%.2f")) {
             s.dirty = true;
             s.hist_dirty = true;
         }
@@ -426,16 +425,13 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
         // Collapsible channel weights panel
         if (ImGui::TreeNode("Channel Weights")) {
             bool weights_changed = false;
-            ImGui::SetNextItemWidth(slider_w);
-            weights_changed |= ImGui::SliderFloat("R", &s.dp.user.filter_weights[0], 0.0f, 1.0f, "%.2f");
+            weights_changed |= StyledSlider("R", &s.dp.user.filter_weights[0], 0.0f, 1.0f, 0.33f);
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Weights";
-            ImGui::SetNextItemWidth(slider_w);
-            weights_changed |= ImGui::SliderFloat("G", &s.dp.user.filter_weights[1], 0.0f, 1.0f, "%.2f");
+            weights_changed |= StyledSlider("G", &s.dp.user.filter_weights[1], 0.0f, 1.0f, 0.33f);
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Weights";
-            ImGui::SetNextItemWidth(slider_w);
-            weights_changed |= ImGui::SliderFloat("B", &s.dp.user.filter_weights[2], 0.0f, 1.0f, "%.2f");
+            weights_changed |= StyledSlider("B", &s.dp.user.filter_weights[2], 0.0f, 1.0f, 0.33f);
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Weights";
 
@@ -450,16 +446,13 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
         // Collapsible channel brightness panel
         if (ImGui::TreeNode("Channel Brightness")) {
             bool brightness_changed = false;
-            ImGui::SetNextItemWidth(slider_w);
-            brightness_changed |= ImGui::SliderFloat("R##brightness", &s.dp.user.channel_brightness[0], -4.0f, 4.0f, "%+.2f EV");
+            brightness_changed |= StyledSlider("R##brightness", &s.dp.user.channel_brightness[0], -4.0f, 4.0f, 0.0f, "%+.2f EV");
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
-            ImGui::SetNextItemWidth(slider_w);
-            brightness_changed |= ImGui::SliderFloat("G##brightness", &s.dp.user.channel_brightness[1], -4.0f, 4.0f, "%+.2f EV");
+            brightness_changed |= StyledSlider("G##brightness", &s.dp.user.channel_brightness[1], -4.0f, 4.0f, 0.0f, "%+.2f EV");
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
-            ImGui::SetNextItemWidth(slider_w);
-            brightness_changed |= ImGui::SliderFloat("B##brightness", &s.dp.user.channel_brightness[2], -4.0f, 4.0f, "%+.2f EV");
+            brightness_changed |= StyledSlider("B##brightness", &s.dp.user.channel_brightness[2], -4.0f, 4.0f, 0.0f, "%+.2f EV");
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
 
@@ -472,8 +465,7 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
 
         // Collapsible filter denoise (gain-map smoothing)
         if (ImGui::TreeNode("Filter Denoise")) {
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("##filter_denoise", &s.dp.user.chroma_denoise, 0.0f, 3.0f, "%.2f")) {
+            if (StyledSlider("##filter_denoise", &s.dp.user.chroma_denoise, 0.0f, 3.0f, 0.0f)) {
                 s.dirty = true;
                 s.hist_dirty = true;
             }
@@ -483,15 +475,14 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
         }
     } else {
         ImGui::BeginDisabled();
-        ImGui::SetNextItemWidth(slider_w);
-        ImGui::BeginCombo("Filter", s.current_filter.c_str());
-        ImGui::SetNextItemWidth(slider_w);
-        ImGui::SliderFloat("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, "");
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        ImGui::BeginCombo("##Filter", s.current_filter.c_str());
+        StyledSlider("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, 1.0f, "%.2f");
         ImGui::EndDisabled();
     }
 }
 
-void draw_preset_section(DrawState& s, float slider_w)
+void draw_preset_section(DrawState& s)
 {
     static const char* preset_labels[raw_mono::num_presets];
     static bool labels_init = false;
@@ -509,8 +500,8 @@ void draw_preset_section(DrawState& s, float slider_w)
         }
     }
 
-    ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::BeginCombo("Preset", preset_labels[preset_idx])) {
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    if (ImGui::BeginCombo("##Preset", preset_labels[preset_idx])) {
         s.render_dirty = true;
         for (int i = 0; i < raw_mono::num_presets; ++i) {
             bool selected = (i == preset_idx);
@@ -539,18 +530,17 @@ void draw_preset_section(DrawState& s, float slider_w)
     }
 }
 
-void draw_basic_section(DrawState& s, float slider_w, bool mask_mode,
+void draw_basic_section(DrawState& s, bool mask_mode,
                         MaskAdjustments* ma, const std::string& mask_name,
                         bool& any_active)
 {
     // EV slider
-    ImGui::SetNextItemWidth(slider_w);
     if (mask_mode && ma) {
-        if (ImGui::SliderFloat("EV", &ma->ev_offset, -2.5f, 2.5f, "%+.2f"))
+        if (StyledSlider("EV", &ma->ev_offset, -2.5f, 2.5f, 0.0f, "%+.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": EV";
     } else {
-        if (ImGui::SliderFloat("EV", &s.dp.user.ev, -2.5f, 2.5f, "%+.2f")) {
+        if (StyledSlider("EV", &s.dp.user.ev, -2.5f, 2.5f, 0.0f, "%+.2f")) {
             s.dirty = true;
             s.hist_dirty = true;
         }
@@ -559,13 +549,12 @@ void draw_basic_section(DrawState& s, float slider_w, bool mask_mode,
     any_active |= ImGui::IsItemActive();
 
     // Contrast slider
-    ImGui::SetNextItemWidth(slider_w);
     if (mask_mode && ma) {
-        if (ImGui::SliderFloat("Contrast", &ma->contrast, -1.0f, 1.0f, "%+.2f"))
+        if (StyledSlider("Contrast", &ma->contrast, -1.0f, 1.0f, 0.0f, "%+.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Contrast";
     } else {
-        if (ImGui::SliderFloat("Contrast", &s.dp.user.contrast, -1.0f, 1.0f, "%+.2f")) {
+        if (StyledSlider("Contrast", &s.dp.user.contrast, -1.0f, 1.0f, 0.0f, "%+.2f")) {
             s.dirty = true;
             s.curve_lut_dirty = true;
         }
@@ -574,22 +563,21 @@ void draw_basic_section(DrawState& s, float slider_w, bool mask_mode,
     any_active |= ImGui::IsItemActive();
 }
 
-void draw_tone_section(DrawState& s, float slider_w, bool mask_mode,
+void draw_tone_section(DrawState& s, bool mask_mode,
                        MaskAdjustments* ma, const std::string& mask_name,
                        bool& any_active)
 {
     ImGui::Checkbox("Tone tooltip", &s.show_tone_tooltip);
 
     for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
-        ImGui::SetNextItemWidth(slider_w);
         if (mask_mode && ma) {
-            if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &ma->parametric[r], -0.1f, 0.1f, "%+.4f"))
+            if (StyledSlider(raw_mono::region_labels[r],
+                    &ma->parametric[r], -0.1f, 0.1f, 0.0f, "%+.4f"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
         } else {
-            if (ImGui::SliderFloat(raw_mono::region_labels[r],
-                    &s.dp.user.parametric[r], -0.1f, 0.1f, "%+.4f")) {
+            if (StyledSlider(raw_mono::region_labels[r],
+                    &s.dp.user.parametric[r], -0.1f, 0.1f, 0.0f, "%+.4f")) {
                 s.dirty = true;
                 s.curve_lut_dirty = true;
             }
@@ -599,7 +587,7 @@ void draw_tone_section(DrawState& s, float slider_w, bool mask_mode,
     }
 }
 
-void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
+void draw_effects_section(DrawState& s, bool mask_mode,
                           MaskAdjustments* ma, const std::string& mask_name,
                           bool& any_active)
 {
@@ -610,15 +598,12 @@ void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
             s.history.push(capture_snapshot(s), "Clarity");
             s.sidecar_save_pending = true;
         }
-        ImGui::SameLine();
-        float remaining_w = ImGui::GetContentRegionAvail().x;
-        ImGui::SetNextItemWidth(remaining_w);
-        if (!s.dp.user.clarity_enabled) ImGui::BeginDisabled();
-        if (ImGui::SliderFloat("##clarity_amt", &s.dp.user.clarity, -1.0f, 1.0f, "%+.2f"))
-            s.dirty = true;
-        if (ImGui::IsItemActive()) s.last_active_control = "Clarity";
-        any_active |= ImGui::IsItemActive();
-        if (!s.dp.user.clarity_enabled) ImGui::EndDisabled();
+        if (s.dp.user.clarity_enabled) {
+            if (StyledSlider("Amount##clarity", &s.dp.user.clarity, -1.0f, 1.0f, 0.0f, "%+.2f"))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = "Clarity";
+            any_active |= ImGui::IsItemActive();
+        }
     }
 
     // Structure
@@ -627,24 +612,21 @@ void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
 
     {
         StructureParams* sp = (mask_mode && ma) ? &ma->structure : &s.dp.user.structure;
-        ImGui::SetNextItemWidth(slider_w);
-        if (ImGui::SliderFloat("Amount##struct", &sp->global, -1.0f, 1.0f, "%+.2f"))
+        if (StyledSlider("Amount##struct", &sp->global, -1.0f, 1.0f, 0.0f, "%+.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
         any_active |= ImGui::IsItemActive();
 
         static const char* structure_zone_labels[] = { "Shadows##s", "Darks##s", "Lights##s", "Highlights##s" };
         for (int z = 0; z < 4; ++z) {
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat(structure_zone_labels[z], &(*sp)[z], -1.0f, 1.0f, "%+.2f"))
+            if (StyledSlider(structure_zone_labels[z], &(*sp)[z], -1.0f, 1.0f, 0.0f, "%+.2f"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
             any_active |= ImGui::IsItemActive();
         }
 
         if (!mask_mode) {
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Radius##struct", &sp->radius, 5.0f, 20.0f, "%.1f px"))
+            if (StyledSlider("Radius##struct", &sp->radius, 5.0f, 20.0f, 10.0f, "%.1f px"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = "Structure";
             any_active |= ImGui::IsItemActive();
@@ -652,7 +634,7 @@ void draw_effects_section(DrawState& s, float slider_w, bool mask_mode,
     }
 }
 
-void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
+void draw_upstream_section(DrawState& s, bool& any_active)
 {
 #ifdef HAS_LENSFUN
     // Lens correction checkbox
@@ -682,8 +664,7 @@ void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
     }
     if (s.dp.user.denoise_enabled) {
         if (ImGui::TreeNode("Denoise Settings")) {
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Strength##denoise", &s.dp.user.denoise_strength, 0.01f, 2.0f, "%.2f")) {
+            if (StyledSlider("Strength##denoise", &s.dp.user.denoise_strength, 0.01f, 2.0f, 1.0f)) {
                 s.dirty = true;
                 s.hist_dirty = true;
             }
@@ -704,16 +685,14 @@ void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
     }
     if (s.dp.user.sharpen_enabled) {
         if (ImGui::TreeNode("Sharpen Settings")) {
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderFloat("Sigma##sharpen", &s.dp.user.sharpen_sigma, 0.01f, 3.0f, "%.2f")) {
+            if (StyledSlider("Sigma##sharpen", &s.dp.user.sharpen_sigma, 0.01f, 3.0f, 1.0f)) {
                 s.dirty = true;
                 s.hist_dirty = true;
             }
             if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
             any_active |= ImGui::IsItemActive();
 
-            ImGui::SetNextItemWidth(slider_w);
-            if (ImGui::SliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20)) {
+            if (StyledSliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20, 5)) {
                 s.dirty = true;
                 s.hist_dirty = true;
             }
@@ -731,7 +710,7 @@ void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
     }
 }
 
-void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
+void draw_split_tone_section(DrawState& s, bool mask_mode,
                              MaskAdjustments* ma, const std::string& mask_name,
                              bool& any_active)
 {
@@ -747,7 +726,7 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
 
         ImGui::Text("%s", zone_labels[z]);
 
-        bool hue_changed = HueBar("##hue", &zone.hue, slider_w, zone.saturation);
+        bool hue_changed = HueBar("##hue", &zone.hue, ImGui::GetContentRegionAvail().x, zone.saturation);
         if (hue_changed) {
             s.dirty = true;
             s.render_dirty = true;
@@ -755,8 +734,7 @@ void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = ctrl_name;
         any_active |= ImGui::IsItemActive();
 
-        ImGui::SetNextItemWidth(slider_w);
-        if (ImGui::SliderFloat("Sat", &zone.saturation, 0.0f, 1.0f, "%.2f")) {
+        if (StyledSlider("Sat", &zone.saturation, 0.0f, 1.0f, 0.0f)) {
             s.dirty = true;
             s.render_dirty = true;
         }
