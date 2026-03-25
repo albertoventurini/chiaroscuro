@@ -1774,7 +1774,12 @@ int show_ui(Options& opts, const char* initial_path)
         build_imgui_frame(es);
         render_gpu_frame(es);
 
-        es.needs_render = false;
+        // Keep rendering while ImGui has active widgets (text inputs,
+        // combos, animations) — otherwise they won't update until the
+        // next SDL event (e.g. mouse move).
+        ImGuiIO& io = ImGui::GetIO();
+        es.needs_render = io.WantCaptureMouse || io.WantCaptureKeyboard
+                       || io.WantTextInput;
 
         uint64_t elapsed = SDL_GetTicks() - frame_start;
         if (elapsed < 16)
