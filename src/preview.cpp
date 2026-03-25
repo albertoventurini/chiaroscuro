@@ -170,6 +170,10 @@ static void init_image_state(EngineState& es, const char* file_path)
     auto& pi = *es.image;
     DisplayParams& dp = pi.display_params;
 
+    // Stabilise preset_name pointer after move (SSO invalidation)
+    if (!pi.preset_name_storage.empty())
+        pi.opts.preset_name = pi.preset_name_storage.c_str();
+
     // Recreate DrawState bound to image's display params
     es.ds = std::make_unique<DrawState>(DrawState{dp});
     es.ds->has_image = true;
@@ -179,7 +183,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     if (file_path)
         es.ds->sidecar_input_path = file_path;
     es.ds->sidecar_opts = &pi.opts;
-    es.ds->current_preset = (pi.opts.preset_name) ? pi.opts.preset_name : "standard";
+    es.ds->current_preset = pi.opts.preset_name ? pi.opts.preset_name : "standard";
 
     // Lens correction status
     es.ds->lens_correction_available = pi.lens_correction_applied;
