@@ -70,6 +70,7 @@ add_executable(raw-mono
     src/preview_crop.cpp
     src/display_processing.cpp
     src/file_dialogs.cpp
+    src/tiff_import.cpp
 )
 set_target_properties(raw-mono PROPERTIES OUTPUT_NAME chiaroscuro)
 
@@ -748,10 +749,49 @@ if(SDL3_FOUND)
     add_test(NAME file_dialogs COMMAND test_file_dialogs)
 endif()
 
+add_executable(test_tiff_import
+    test/test_tiff_import.cpp
+    src/tiff_import.cpp
+    src/demosaic_common.cpp
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/guided_filter.cpp
+    src/wavelet_utils.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/raw_import.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+)
+
+target_include_directories(test_tiff_import PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_tiff_import PRIVATE
+    PkgConfig::LIBRAW
+    PkgConfig::LIBTIFF
+    PkgConfig::EXIV2
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_tiff_import PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME tiff_import COMMAND test_tiff_import)
+
 add_executable(test_export
     test/test_export.cpp
     src/pipeline_runner.cpp
     src/cli_parser.cpp
+    src/tiff_import.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp

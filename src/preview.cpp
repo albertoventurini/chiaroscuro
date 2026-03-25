@@ -10,6 +10,7 @@
 #include "pipeline_runner.h"
 #include "pyramid.h"
 #include "sidecar.h"
+#include "raw_mono/tiff_import.h"
 
 #include <algorithm>
 #include <cmath>
@@ -304,6 +305,8 @@ static bool handle_pending_open(EngineState& es, Options& opts)
         // Launch async load
         std::string path = es.pending_open;  // copy for lambda
         open_future = std::async(std::launch::async, [path, &opts]() {
+            if (raw_mono::detect_input_type(path.c_str()) == raw_mono::InputFileType::tiff)
+                return load_and_process_tiff(path.c_str(), opts);
             return load_and_process(path.c_str(), opts);
         });
 
@@ -1728,7 +1731,9 @@ int show_ui(Options& opts, const char* initial_path)
 
     if (initial_path) {
         try {
-            es.image = std::make_unique<ProcessedImage>(load_and_process(initial_path, opts));
+            auto load_fn = (raw_mono::detect_input_type(initial_path) == raw_mono::InputFileType::tiff)
+                ? load_and_process_tiff : load_and_process;
+            es.image = std::make_unique<ProcessedImage>(load_fn(initial_path, opts));
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error: %s\n", e.what());
         }

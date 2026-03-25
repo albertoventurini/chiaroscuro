@@ -19,7 +19,9 @@ Uint32 export_path_event_type() { return s_export_path_type; }
 // --- Filters ---
 
 static const SDL_DialogFileFilter open_filters[] = {
+    {"Supported files", "orf;cr3;cr2;nef;arw;raf;rw2;dng;pef;srw;3fr;mrw;ORF;CR3;CR2;NEF;ARW;RAF;RW2;DNG;PEF;SRW;3FR;MRW;tif;tiff;TIF;TIFF"},
     {"RAW files", "orf;cr3;cr2;nef;arw;raf;rw2;dng;pef;srw;3fr;mrw;ORF;CR3;CR2;NEF;ARW;RAF;RW2;DNG;PEF;SRW;3FR;MRW"},
+    {"TIFF files", "tif;tiff;TIF;TIFF"},
     {"All files", "*"},
 };
 
@@ -56,7 +58,7 @@ void trigger_open_dialog(SDL_Window* window)
     if (s_dialog_pending) return;
     s_dialog_pending = true;
     SDL_ShowOpenFileDialog(open_dialog_cb, nullptr, window,
-                           open_filters, 2, nullptr, false);
+                           open_filters, 4, nullptr, false);
 }
 
 void trigger_export_dialog(SDL_Window* window, const char* default_path)

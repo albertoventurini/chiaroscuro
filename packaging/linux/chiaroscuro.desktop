@@ -1,10 +1,10 @@
 [Desktop Entry]
 Name=Chiaroscuro
-GenericName=RAW Photo Editor
+GenericName=Monochrome Photo Editor
 Comment=Dedicated black-and-white photo editor for monochrome photography
 Exec=chiaroscuro %f
 Icon=chiaroscuro
 Terminal=false
 Type=Application
 Categories=Graphics;Photography;RasterGraphics;
-MimeType=image/x-olympus-orf;image/x-nikon-nef;image/x-canon-cr2;image/x-canon-cr3;image/x-sony-arw;image/x-fuji-raf;image/x-panasonic-rw2;image/x-adobe-dng;
+MimeType=image/x-olympus-orf;image/x-nikon-nef;image/x-canon-cr2;image/x-canon-cr3;image/x-sony-arw;image/x-fuji-raf;image/x-panasonic-rw2;image/x-adobe-dng;image/tiff;

@@ -25,6 +25,7 @@
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/auto_exposure.h"
+#include "raw_mono/tiff_import.h"
 #include "display_processing.h"
 #include "edit_history.h"
 #include "mask_composite.h"
@@ -645,9 +646,9 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     // 0. Lens correction (distortion + TCA) on demosaiced RGB
     if (out.has_rgb && opts.lens_correction) {
         auto lcr = raw_mono::apply_lens_correction(
-            result.rgb, img.make, img.model,
-            img.lens_make, img.lens_model,
-            img.focal_length, img.aperture);
+            result.rgb, out.metadata.make, out.metadata.model,
+            out.metadata.lens_make, out.metadata.lens_model,
+            out.metadata.focal_length, out.metadata.aperture);
         out.lens_correction_applied = lcr.profile_found;
         if (lcr.profile_found) {
             out.lens_profile_camera = lcr.camera_name;
@@ -723,8 +724,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         sp.range_sigma = opts.sharpen_range_sigma;
         sp.verbose    = opts.verbose;
         sp.noise_mask = !opts.no_sharpen_mask;
-        sp.iso             = img.iso;
-        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(img.white_level + 1.0f)));
+        sp.iso             = out.metadata.iso;
+        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(out.metadata.white_level + 1.0f)));
         if (!opts.quiet)
             std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
                         sp.sigma, sp.iterations, sp.damping,
@@ -800,13 +801,165 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// load_and_process_tiff(): TIFF-to-mono pipeline (bypasses RAW stages 1–6).
+// ─────────────────────────────────────────────────────────────────────────────
+
+ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
+{
+    ProcessedImage out;
+    out.opts = base_opts;
+    Options& opts = out.opts;
+    opts.input_path = path;
+
+    // ── Load sidecar ──
+    SidecarData sidecar;
+    if (!opts.no_sidecar)
+        sidecar = load_sidecar(path, opts);
+    if (!sidecar.preset_name_storage.empty()) {
+        out.preset_name_storage = sidecar.preset_name_storage;
+        opts.preset_name = out.preset_name_storage.c_str();
+    }
+
+    // ── Load TIFF ──
+    auto tiff = raw_mono::load_tiff(path);
+    out.metadata = tiff.metadata;
+
+    if (!opts.quiet) {
+        std::printf("Input:  %s (TIFF, %dx%d)\n",
+                    path, tiff.demosaic.mono.width, tiff.demosaic.mono.height);
+    }
+
+    // ── Virtual colour filter weights ──
+    const float* filter_weights = opts.has_custom_weights
+        ? opts.custom_weights
+        : opts.filter->weights;
+
+    auto& result = tiff.demosaic;
+    out.has_rgb = result.has_rgb();
+
+    // Cache uncorrected RGB for interactive toggle
+    if (out.has_rgb)
+        out.raw_demosaic_rgb = result.rgb;
+
+    // Lens correction
+    if (out.has_rgb && opts.lens_correction) {
+        auto lcr = raw_mono::apply_lens_correction(
+            result.rgb, out.metadata.make, out.metadata.model,
+            out.metadata.lens_make, out.metadata.lens_model,
+            out.metadata.focal_length, out.metadata.aperture);
+        out.lens_correction_applied = lcr.profile_found;
+        if (lcr.profile_found) {
+            out.lens_profile_camera = lcr.camera_name;
+            out.lens_profile_lens   = lcr.lens_name;
+            if (opts.verbose)
+                std::printf("  Lens corr:  %s / %s\n",
+                            lcr.lens_name.c_str(), lcr.camera_name.c_str());
+        }
+    }
+
+    // Cache base RGB before chroma denoise
+    if (out.has_rgb)
+        out.base_rgb = result.rgb;
+
+    // Chroma denoise RGB in-place (for gain map stability)
+    if (out.has_rgb)
+        raw_mono::chroma_denoise_rgb(result.rgb);
+
+    // Desaturate to mono (always Rec.709 for TIFF input)
+    raw_mono::MonoImage mono;
+    if (out.has_rgb)
+        mono = raw_mono::desaturate_rgb(out.base_rgb);
+    else
+        mono = std::move(result.mono);
+
+    // Denoise
+    if (opts.denoise) {
+        raw_mono::DenoiseParams dp;
+        dp.mode = opts.denoise_mode;
+        dp.sigma = opts.denoise_sigma;
+        dp.strength = opts.denoise_strength;
+        dp.nlm_patch = opts.nlm_patch;
+        dp.nlm_search = opts.nlm_search;
+        const char* mode_str = "wavelet";
+        if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
+        else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
+        if (!opts.quiet) {
+            std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
+                        mode_str, dp.strength,
+                        dp.sigma > 0 ? "explicit" : "auto");
+        }
+        mono = raw_mono::denoise(mono, dp);
+    }
+
+    // Sharpen
+    if (opts.sharpen) {
+        raw_mono::CaptureSharpParams sp;
+        sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : 0.5f;
+        sp.iterations = opts.sharpen_iterations;
+        sp.damping    = opts.sharpen_damping;
+        sp.range_sigma = opts.sharpen_range_sigma;
+        sp.verbose    = opts.verbose;
+        sp.noise_mask = !opts.no_sharpen_mask;
+        sp.iso             = out.metadata.iso;
+        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(out.metadata.white_level + 1.0f)));
+        if (!opts.quiet)
+            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
+                        sp.sigma, sp.iterations, sp.damping,
+                        sp.noise_mask ? ", mask=on" : "",
+                        sp.range_sigma > 0 ? ", bilateral=on" : "");
+        raw_mono::capture_sharpen(mono, sp);
+    }
+
+    // Save neutral mono and apply colour filter gain map
+    if (out.has_rgb)
+        out.filter_neutral = mono;
+
+    if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
+                  && filter_weights[1] == filter_weights[2])) {
+        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
+    }
+
+    // Baseline exposure — no WB gain computation for TIFF
+    out.baseline_exposure = opts.baseline_exposure;
+
+    // Move results into output struct
+    out.mono = std::move(mono);
+    out.rgb = std::move(result.rgb);
+    out.display_params = raw_mono::compute_display_params(out.mono, opts);
+
+    // Edit history from sidecar
+    if (sidecar.loaded)
+        out.history = std::move(sidecar.history);
+
+    return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // run_headless_export(): headless pipeline — load, process, write output.
 // ─────────────────────────────────────────────────────────────────────────────
 
 int run_headless_export(Options opts)
 {
+    const auto file_type = raw_mono::detect_input_type(opts.input_path);
+
     // --info requires special handling (load RAW only for metadata)
     if (opts.info_only) {
+        if (file_type == raw_mono::InputFileType::tiff) {
+            try {
+                auto tiff = raw_mono::load_tiff(opts.input_path);
+                std::printf("File:   %s (TIFF)\n", opts.input_path);
+                std::printf("Size:   %dx%d\n",
+                            tiff.demosaic.mono.width, tiff.demosaic.mono.height);
+                std::printf("RGB:    %s\n", tiff.demosaic.has_rgb() ? "yes" : "no (grayscale)");
+                if (!tiff.metadata.make.empty())
+                    std::printf("Camera: %s %s\n",
+                                tiff.metadata.make.c_str(), tiff.metadata.model.c_str());
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "Error: %s\n", e.what());
+                return 1;
+            }
+            return 0;
+        }
         raw_mono::RawImage img;
         try {
             img = raw_mono::load_raw(opts.input_path);
@@ -820,7 +973,10 @@ int run_headless_export(Options opts)
 
     ProcessedImage pi;
     try {
-        pi = load_and_process(opts.input_path, opts);
+        if (file_type == raw_mono::InputFileType::tiff)
+            pi = load_and_process_tiff(opts.input_path, opts);
+        else
+            pi = load_and_process(opts.input_path, opts);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Error: %s\n", e.what());
         return 1;

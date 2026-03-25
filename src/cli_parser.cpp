@@ -55,8 +55,9 @@ static void print_help(const char* prog)
     std::printf(
 "chiaroscuro %s — Monochrome RAW processor\n"
 "\n"
-"Converts Bayer sensor RAW files to luminance-optimised monochrome\n"
-"Linear DNG, bypassing colour demosaicing entirely.\n"
+"Converts Bayer sensor RAW files and TIFF images to luminance-optimised\n"
+"monochrome. Accepts RAW files (.CR3, .NEF, .ARW, ...) and TIFF files\n"
+"(.tif, .tiff — 8/16/32-bit, RGB or grayscale).\n"
 "\n"
 "Usage: %s [OPTIONS] <input-file>\n"
 "\n"

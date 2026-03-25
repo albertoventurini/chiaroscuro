@@ -36,6 +36,9 @@ struct ProcessedImage {
 // Run the full RAW-to-mono pipeline, returning all intermediates.
 ProcessedImage load_and_process(const char* path, const Options& base_opts);
 
+// TIFF-to-mono pipeline: bypasses RAW stages 1–6, enters at post-fusion.
+ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts);
+
 // Headless export: load_and_process() + write output file.
 int run_headless_export(Options opts);
 

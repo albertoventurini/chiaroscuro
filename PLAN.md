@@ -446,6 +446,7 @@ raw_monochrome/
 - [x] Noise profile parser (darktable noiseprofiles.json, maker+model match, ISO interpolation)
 - [x] Stage 5.5: Per-channel noise variance equalisation
 - [x] ~~Stage 7 Level 2: Noise-aware adaptive fusion thresholds~~ — removed (adaptive fusion removed)
+- [x] TIFF input: load 8/16/32-bit RGB or grayscale TIFF, bypass RAW stages, enter at post-fusion pipeline (for Lightroom integration)
 
 ### Priority 1 — Core Quality (Information Extraction)
 
