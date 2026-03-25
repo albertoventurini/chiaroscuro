@@ -100,7 +100,8 @@ static bool operator==(const UserParams& a, const UserParams& b) {
 
 bool EditSnapshot::operator==(const EditSnapshot& o) const {
     return params == o.params
-        && masks == o.masks;
+        && masks == o.masks
+        && preset_name == o.preset_name;
 }
 
 // --- EditHistory ---
@@ -155,6 +156,7 @@ void EditHistory::delete_snapshot(int index) {
 EditSnapshot capture_snapshot(const DrawState& s) {
     EditSnapshot snap;
     snap.params = s.dp.user;
+    snap.preset_name = s.current_preset;
 
     for (auto& m : s.masks.masks) {
         MaskSnapshot ms;
@@ -174,6 +176,7 @@ EditSnapshot capture_snapshot(const DrawState& s) {
 void restore_snapshot(DrawState& s, const EditSnapshot& snap) {
     s.dp.user = snap.params;
     s.current_filter = snap.params.filter_name;
+    s.current_preset = snap.preset_name;
 
     // Rebuild mask list from snapshot
     // Preserve selected/selected_shape where possible

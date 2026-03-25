@@ -27,6 +27,7 @@ struct MaskSnapshot {
 struct EditSnapshot {
     UserParams params;
     std::vector<MaskSnapshot> masks;
+    std::string preset_name;
 
     bool operator==(const EditSnapshot& o) const;
     bool operator!=(const EditSnapshot& o) const { return !(*this == o); }

@@ -458,11 +458,14 @@ static json history_entry_to_json(const raw_mono::HistoryEntry& he) {
     for (auto& m : he.snapshot.masks)
         masks.push_back(mask_snapshot_to_json(m));
 
-    return {
+    json j = {
         {"control", he.control_name},
         {"params",  user_params_to_json(he.snapshot.params)},
         {"masks",   masks}
     };
+    if (!he.snapshot.preset_name.empty())
+        j["preset"] = he.snapshot.preset_name;
+    return j;
 }
 
 static raw_mono::HistoryEntry history_entry_from_json(const json& j) {
@@ -475,6 +478,8 @@ static raw_mono::HistoryEntry history_entry_from_json(const json& j) {
         for (auto& mj : j["masks"])
             he.snapshot.masks.push_back(mask_snapshot_from_json(mj));
     }
+    if (j.contains("preset"))
+        he.snapshot.preset_name = j["preset"].get<std::string>();
     return he;
 }
 
