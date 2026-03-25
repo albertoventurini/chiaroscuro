@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -25,7 +26,9 @@ int RawImage::cfa_color(int row, int col) const
 // ---------------------------------------------------------------------------
 RawImage load_raw(const char* path)
 {
-    LibRaw raw;
+    // LibRaw is ~768KB — too large for macOS secondary thread stacks (512KB).
+    auto raw_ptr = std::make_unique<LibRaw>();
+    LibRaw& raw = *raw_ptr;
 
     // Open file.
     int ret = raw.open_file(path);
