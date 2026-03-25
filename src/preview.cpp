@@ -420,11 +420,12 @@ static void reprocess_if_dirty(EngineState& es)
         }
 
         // Step 1: Denoise (skip during interaction)
-        bool denoise_changed = (es.ds->dp.user.denoise_strength != es.applied_denoise_strength);
+        float eff_denoise = es.ds->dp.user.denoise_enabled ? es.ds->dp.user.denoise_strength : 0.0f;
+        bool denoise_changed = (eff_denoise != es.applied_denoise_strength);
         if (denoise_changed && !es.ds->interacting && es.ds->neutral_mono) {
             SDL_SetCursor(es.wait_cursor);
             SDL_PumpEvents();
-            float str = es.ds->dp.user.denoise_strength;
+            float str = eff_denoise;
             if (str > 0.0f) {
                 raw_mono::DenoiseParams dp_dn;
                 dp_dn.strength = str;
@@ -498,8 +499,9 @@ static void reprocess_if_dirty(EngineState& es)
         }
 
         // Step 3: Capture sharpen (skip during interaction)
+        float eff_sharpen = es.ds->dp.user.sharpen_enabled ? es.ds->dp.user.sharpen_sigma : 0.0f;
         bool sharpen_params_changed =
-            (es.ds->dp.user.sharpen_sigma != es.applied_sharpen_sigma
+            (eff_sharpen != es.applied_sharpen_sigma
           || es.ds->dp.user.sharpen_iterations != es.applied_sharpen_iters
           || es.ds->dp.user.sharpen_mask != es.applied_sharpen_mask);
 
@@ -516,7 +518,7 @@ static void reprocess_if_dirty(EngineState& es)
                 }
             }
 
-            float sig = es.ds->dp.user.sharpen_sigma;
+            float sig = eff_sharpen;
             if (sig > 0.0f) {
                 SDL_SetCursor(es.wait_cursor);
                 SDL_PumpEvents();
@@ -1281,6 +1283,7 @@ static void build_imgui_frame(EngineState& es)
     int scene_w = es.image ? es.filtered_scene.width : 0;
     int scene_h = es.image ? es.filtered_scene.height : 0;
     es.ds->is_loading = es.open_loading;
+    es.ds->current_zoom_pct = es.view.zoom * 100.0f;
     ViewportRect viewport = draw_layout(*es.ds, scene_w, scene_h);
     es.ds->viewport = viewport;
 

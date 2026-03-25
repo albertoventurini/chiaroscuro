@@ -469,6 +469,18 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active)
             }
             ImGui::TreePop();
         }
+
+        // Collapsible filter denoise (gain-map smoothing)
+        if (ImGui::TreeNode("Filter Denoise")) {
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("##filter_denoise", &s.dp.user.chroma_denoise, 0.0f, 3.0f, "%.2f")) {
+                s.dirty = true;
+                s.hist_dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = "Filter Denoise";
+            any_active |= ImGui::IsItemActive();
+            ImGui::TreePop();
+        }
     } else {
         ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(slider_w);
@@ -659,51 +671,64 @@ void draw_upstream_section(DrawState& s, float slider_w, bool& any_active)
     }
 #endif
 
-    // Denoise strength
-    ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::SliderFloat("Denoise", &s.dp.user.denoise_strength, 0.0f, 2.0f, "%.2f")) {
+    // Denoise toggle
+    if (ImGui::Checkbox("Denoise", &s.dp.user.denoise_enabled)) {
+        if (s.dp.user.denoise_enabled && s.dp.user.denoise_strength <= 0.0f)
+            s.dp.user.denoise_strength = 1.0f;
         s.dirty = true;
         s.hist_dirty = true;
-    }
-    if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
-    any_active |= ImGui::IsItemActive();
-
-    // Chroma denoise (gain-map smoothing)
-    ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::SliderFloat("Filter Smooth", &s.dp.user.chroma_denoise, 0.0f, 3.0f, "%.2f")) {
-        s.dirty = true;
-        s.hist_dirty = true;
-    }
-    if (ImGui::IsItemActive()) s.last_active_control = "Filter Smooth";
-    any_active |= ImGui::IsItemActive();
-
-    // Capture sharpen sigma
-    ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::SliderFloat("Sharpen", &s.dp.user.sharpen_sigma, 0.0f, 3.0f, "%.2f")) {
-        s.dirty = true;
-        s.hist_dirty = true;
-    }
-    if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
-    any_active |= ImGui::IsItemActive();
-
-    // Sharpen iterations (only when sigma > 0)
-    if (s.dp.user.sharpen_sigma <= 0.0f) ImGui::BeginDisabled();
-    ImGui::SetNextItemWidth(slider_w);
-    if (ImGui::SliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20)) {
-        s.dirty = true;
-        s.hist_dirty = true;
-    }
-    if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
-    any_active |= ImGui::IsItemActive();
-
-    // Sharpen noise mask checkbox
-    if (ImGui::Checkbox("Noise mask", &s.dp.user.sharpen_mask)) {
-        s.dirty = true;
-        s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Sharpen Mask");
+        s.history.push(capture_snapshot(s), "Denoise");
         s.sidecar_save_pending = true;
     }
-    if (s.dp.user.sharpen_sigma <= 0.0f) ImGui::EndDisabled();
+    if (s.dp.user.denoise_enabled) {
+        if (ImGui::TreeNode("Denoise Settings")) {
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Strength##denoise", &s.dp.user.denoise_strength, 0.01f, 2.0f, "%.2f")) {
+                s.dirty = true;
+                s.hist_dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
+            any_active |= ImGui::IsItemActive();
+            ImGui::TreePop();
+        }
+    }
+
+    // Sharpen toggle
+    if (ImGui::Checkbox("Sharpen", &s.dp.user.sharpen_enabled)) {
+        if (s.dp.user.sharpen_enabled && s.dp.user.sharpen_sigma <= 0.0f)
+            s.dp.user.sharpen_sigma = 1.0f;
+        s.dirty = true;
+        s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Sharpen");
+        s.sidecar_save_pending = true;
+    }
+    if (s.dp.user.sharpen_enabled) {
+        if (ImGui::TreeNode("Sharpen Settings")) {
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderFloat("Sigma##sharpen", &s.dp.user.sharpen_sigma, 0.01f, 3.0f, "%.2f")) {
+                s.dirty = true;
+                s.hist_dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
+            any_active |= ImGui::IsItemActive();
+
+            ImGui::SetNextItemWidth(slider_w);
+            if (ImGui::SliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20)) {
+                s.dirty = true;
+                s.hist_dirty = true;
+            }
+            if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
+            any_active |= ImGui::IsItemActive();
+
+            if (ImGui::Checkbox("Noise mask", &s.dp.user.sharpen_mask)) {
+                s.dirty = true;
+                s.hist_dirty = true;
+                s.history.push(capture_snapshot(s), "Sharpen Mask");
+                s.sidecar_save_pending = true;
+            }
+            ImGui::TreePop();
+        }
+    }
 }
 
 void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode,

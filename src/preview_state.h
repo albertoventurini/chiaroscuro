@@ -208,6 +208,9 @@ struct DrawState {
     // Viewport rect for overlay offset
     ViewportRect viewport;
 
+    // Zoom level display (set by main loop before draw_layout)
+    float current_zoom_pct = 100.0f;
+
     // Toolbar zoom actions (consumed by main loop)
     bool toolbar_fit_zoom = false;
     bool toolbar_100_zoom = false;

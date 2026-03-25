@@ -88,6 +88,8 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         if (ImGui::Button("-")) {
             s.toolbar_zoom_out = true;
         }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%.0f%%", s.current_zoom_pct);
 
         // Right-aligned: crop + mask mode toggles
         float right_x = win_w - 80.0f;
@@ -253,17 +255,14 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             }
         } else {
             // Global mode: full controls
-            if (StyledSection("Upstream", false)) {
-                draw_upstream_section(s, slider_w, any_active);
-            }
-            if (StyledSection("Color Filters", false)) {
-                draw_filter_section(s, slider_w, any_active);
+            if (StyledSection("Basic", false)) {
+                draw_basic_section(s, slider_w, false, nullptr, "", any_active);
             }
             if (StyledSection("Presets", false)) {
                 draw_preset_section(s, slider_w);
             }
-            if (StyledSection("Basic", false)) {
-                draw_basic_section(s, slider_w, false, nullptr, "", any_active);
+            if (StyledSection("Color Filters", false)) {
+                draw_filter_section(s, slider_w, any_active);
             }
             if (StyledSection("Tone", false)) {
                 draw_tone_section(s, slider_w, false, nullptr, "", any_active);
@@ -274,11 +273,11 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             if (StyledSection("Color Tint", false)) {
                 draw_split_tone_section(s, slider_w, false, nullptr, "", any_active);
             }
+            if (StyledSection("Upstream", false)) {
+                draw_upstream_section(s, slider_w, any_active);
+            }
         }
 
-        // Highlight zones checkbox
-        ImGui::Separator();
-        ImGui::Checkbox("Highlight zones", &s.zone_highlight_enabled);
 
         // Interaction tracking: push history on release
         s.interacting |= any_active || s.curve_drag.dragging_point >= 0

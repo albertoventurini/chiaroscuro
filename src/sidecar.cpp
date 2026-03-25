@@ -219,7 +219,9 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"filter_strength", up.filter_strength},
         {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
         {"channel_brightness", {up.channel_brightness[0], up.channel_brightness[1], up.channel_brightness[2]}},
+        {"denoise_enabled",    up.denoise_enabled},
         {"denoise_strength",   up.denoise_strength},
+        {"sharpen_enabled",    up.sharpen_enabled},
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
         {"sharpen_mask",       up.sharpen_mask},
@@ -282,8 +284,16 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
             up.channel_brightness[2] = f->brightness[2];
         }
     }
+    if (j.contains("denoise_enabled"))    up.denoise_enabled    = j["denoise_enabled"].get<bool>();
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
+    // Backward compat: old sidecars with strength > 0 but no enabled flag
+    if (!j.contains("denoise_enabled") && up.denoise_strength > 0.0f)
+        up.denoise_enabled = true;
+    if (j.contains("sharpen_enabled"))    up.sharpen_enabled    = j["sharpen_enabled"].get<bool>();
     if (j.contains("sharpen_sigma"))      up.sharpen_sigma      = j["sharpen_sigma"].get<float>();
+    // Backward compat: old sidecars with sigma > 0 but no enabled flag
+    if (!j.contains("sharpen_enabled") && up.sharpen_sigma > 0.0f)
+        up.sharpen_enabled = true;
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
     if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
