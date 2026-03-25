@@ -167,10 +167,11 @@ inline constexpr FilmPreset preset_acros = {
 };
 
 inline constexpr FilmPreset preset_hp5 = {
-    "hp5", "Soft, creamy, wide dynamic range",
-    {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.14f},
-      {0.090f, 0.25f}, {0.180f, 0.43f}, {0.360f, 0.60f}, {0.720f, 0.77f},
-      {0.850f, 0.88f}, {0.950f, 0.95f}, {1.000f, 1.00f}}, 11},
+    "hp5", "Classic medium contrast, linear highlights, wide latitude",
+    {{{0.000f, 0.000f}, {0.011f, 0.006f}, {0.023f, 0.022f}, {0.045f, 0.065f},
+      {0.090f, 0.175f}, {0.130f, 0.315f}, {0.180f, 0.450f}, {0.250f, 0.585f},
+      {0.350f, 0.705f}, {0.480f, 0.803f}, {0.630f, 0.878f}, {0.780f, 0.932f},
+      {0.850f, 0.955f}, {0.950f, 0.982f}, {1.000f, 1.000f}}, 15},
     0.0f, 60.0f, 0.0f, 1.0f, {}, {}
 };
 
