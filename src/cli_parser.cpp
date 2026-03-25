@@ -86,6 +86,12 @@ static void print_help(const char* prog)
 "  --structure <amount>         Micro-contrast / structure (-1.0 to +1.0, default: 0)\n"
 "  --structure-radius <px>      Structure blur radius (5-20, default: 10)\n"
 "\n"
+"FILM GRAIN:\n"
+"  --grain <amount>             Grain amount (0.0 to 1.0, default: 0)\n"
+"  --grain-size <px>            Grain size / blur sigma (0.3-3.0, default: 1.0)\n"
+"  --grain-roughness <amount>   Roughness: 0=smooth/tabular, 1=clumpy/cubic (default: 0.5)\n"
+"  --grain-seed <n>             RNG seed: 0=per-image hash (default: 0)\n"
+"\n"
 "WHITE BALANCE / NORMALISATION:\n"
 "  --wb <mode>                  WB source: camera (default) | daylight | none\n"
 "  --wb-multipliers <R,G,B,G2> Custom WB multipliers (overrides --wb)\n"
@@ -733,6 +739,52 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 std::fprintf(stderr, "Error: --structure-radius must be 1-100.\n");
                 return false;
             }
+            continue;
+        }
+        if (arg == "--grain") {
+            const char* val = next_arg(argc, argv, i, "--grain");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.grain_amount = std::strtof(val, &end);
+            if (end == val || opts.grain_amount < 0.0f || opts.grain_amount > 1.0f) {
+                std::fprintf(stderr, "Error: --grain must be 0.0 to 1.0.\n");
+                return false;
+            }
+            opts.has_manual_grain = true;
+            continue;
+        }
+        if (arg == "--grain-size") {
+            const char* val = next_arg(argc, argv, i, "--grain-size");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.grain_size = std::strtof(val, &end);
+            if (end == val || opts.grain_size < 0.3f || opts.grain_size > 3.0f) {
+                std::fprintf(stderr, "Error: --grain-size must be 0.3 to 3.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--grain-roughness") {
+            const char* val = next_arg(argc, argv, i, "--grain-roughness");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.grain_roughness = std::strtof(val, &end);
+            if (end == val || opts.grain_roughness < 0.0f || opts.grain_roughness > 1.0f) {
+                std::fprintf(stderr, "Error: --grain-roughness must be 0.0 to 1.0.\n");
+                return false;
+            }
+            continue;
+        }
+        if (arg == "--grain-seed") {
+            const char* val = next_arg(argc, argv, i, "--grain-seed");
+            if (!val) return false;
+            char* end = nullptr;
+            long v = std::strtol(val, &end, 10);
+            if (end == val || v < 0) {
+                std::fprintf(stderr, "Error: --grain-seed must be a non-negative integer.\n");
+                return false;
+            }
+            opts.grain_seed = static_cast<uint32_t>(v);
             continue;
         }
         if (arg == "--exposure") {

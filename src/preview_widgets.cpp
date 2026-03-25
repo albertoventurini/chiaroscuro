@@ -634,6 +634,48 @@ void draw_effects_section(DrawState& s, bool mask_mode,
     }
 }
 
+void draw_grain_section(DrawState& s, bool& any_active)
+{
+    auto& g = s.dp.user.grain;
+
+    if (ImGui::Checkbox("Enabled##grain", &g.enabled)) {
+        s.dirty = true;
+        s.history.push(capture_snapshot(s), "Film Grain");
+        s.sidecar_save_pending = true;
+    }
+
+    if (g.enabled) {
+        if (StyledSlider("Amount##grain", &g.amount, 0.0f, 1.0f, 0.25f, "%.2f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Size##grain", &g.size, 0.3f, 3.0f, 1.0f, "%.1f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Roughness##grain", &g.roughness, 0.0f, 1.0f, 0.5f, "%.2f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+        any_active |= ImGui::IsItemActive();
+
+        if (ImGui::TreeNode("Response Curve")) {
+            if (StyledSlider("Center##grain", &g.response_center, 0.0f, 1.0f, 0.40f, "%.2f"))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+            any_active |= ImGui::IsItemActive();
+
+            if (StyledSlider("Width##grain", &g.response_width, 0.05f, 0.80f, 0.35f, "%.2f"))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+            any_active |= ImGui::IsItemActive();
+
+            ImGui::TreePop();
+        }
+    }
+}
+
 void draw_upstream_section(DrawState& s, bool& any_active)
 {
 #ifdef HAS_LENSFUN

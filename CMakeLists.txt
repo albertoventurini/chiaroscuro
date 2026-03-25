@@ -71,6 +71,7 @@ add_executable(raw-mono
     src/display_processing.cpp
     src/file_dialogs.cpp
     src/tiff_import.cpp
+    src/grain.cpp
 )
 set_target_properties(raw-mono PROPERTIES OUTPUT_NAME chiaroscuro)
 
@@ -568,6 +569,7 @@ add_executable(test_mask_composite
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/grain.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
     src/jpeg_pipeline.cpp
@@ -604,6 +606,7 @@ add_executable(test_filter_ui
     src/jpeg_pipeline.cpp
     src/auto_exposure.cpp
     src/display_processing.cpp
+    src/grain.cpp
     src/wavelet_utils.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
@@ -637,6 +640,7 @@ add_executable(test_crop
     src/sidecar.cpp
     src/mask.cpp
     src/display_processing.cpp
+    src/grain.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
     src/jpeg_pipeline.cpp
@@ -691,6 +695,7 @@ if(SDL3_FOUND)
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
         src/display_processing.cpp
+        src/grain.cpp
         src/mask.cpp
         src/mask_composite.cpp
         src/guided_filter.cpp
@@ -720,6 +725,7 @@ if(SDL3_FOUND)
         test/test_crop_viewport.cpp
         src/preview_gpu.cpp
         src/display_processing.cpp
+        src/grain.cpp
         src/jpeg_pipeline.cpp
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
@@ -830,6 +836,7 @@ add_executable(test_export
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/grain.cpp
     src/lens_correction.cpp
 )
 
@@ -862,6 +869,23 @@ endif()
 
 add_test(NAME export COMMAND test_export)
 set_tests_properties(export PROPERTIES LABELS "slow")
+
+add_executable(test_grain
+    test/test_grain.cpp
+    src/grain.cpp
+    src/gaussian_blur.cpp
+)
+
+target_include_directories(test_grain PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_grain PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME grain COMMAND test_grain)
 
 # --- Installation ---
 install(TARGETS raw-mono DESTINATION bin)

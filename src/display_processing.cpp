@@ -2,11 +2,13 @@
 #include "cli_options.h"
 
 #include "raw_mono/auto_exposure.h"
+#include "raw_mono/grain.h"
 #include "raw_mono/jpeg_pipeline.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 
 namespace raw_mono {
 
@@ -53,12 +55,25 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
         dp.user.structure.radius = opts.structure_radius;
     }
 
+    // Manual grain overrides
+    if (opts.has_manual_grain) {
+        dp.user.grain.enabled   = true;
+        dp.user.grain.amount    = opts.grain_amount;
+        dp.user.grain.size      = opts.grain_size;
+        dp.user.grain.roughness = opts.grain_roughness;
+        dp.user.grain.seed      = opts.grain_seed;
+    }
+
     // Manual channel brightness
     if (opts.has_channel_brightness) {
         dp.user.channel_brightness[0] = opts.channel_brightness[0];
         dp.user.channel_brightness[1] = opts.channel_brightness[1];
         dp.user.channel_brightness[2] = opts.channel_brightness[2];
     }
+
+    // Deterministic grain seed from filename
+    if (opts.input_path)
+        dp.image_seed = std::hash<std::string>{}(std::string(opts.input_path));
 
     if (opts.verbose)
         std::printf("  Preset:     %.*s\n",
@@ -101,6 +116,9 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
         apply_clarity(working, dp.user.clarity, dp.user.clarity_radius);
 
     apply_srgb_gamma(working);
+
+    if (dp.user.grain.is_active())
+        apply_grain(working, dp.user.grain, dp.image_seed);
 }
 
 MonoImage crop_image(const MonoImage& src, const CropRect& crop)

@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_PRESETS_H
 #define RAW_MONO_PRESETS_H
 
+#include <cstdint>
 #include <string_view>
 
 namespace raw_mono {
@@ -105,6 +106,20 @@ inline constexpr float zone_inputs[11] = {
 inline constexpr const char* zone_labels[11] = {
     "0", "I", "II", "III", "IV", "V",
     "VI", "VII", "VIII", "IX", "X"
+};
+
+// ── Film grain ──────────────────────────────────────────────────────────
+
+struct GrainParams {
+    bool  enabled         = false;   // master toggle
+    float amount          = 0.25f;   // 0.0 (off) – 1.0 (heavy)
+    float size            = 1.0f;    // blur sigma in pixels (0.3–3.0)
+    float roughness       = 0.5f;    // 0.0 smooth/tabular – 1.0 clumpy/cubic
+    float response_center = 0.40f;   // luminance where grain peaks [0,1]
+    float response_width  = 0.35f;   // bell-curve width
+    uint32_t seed         = 0;       // 0 = per-image hash, >0 = fixed
+
+    bool is_active() const { return enabled && amount > 0.0f; }
 };
 
 // ── Film preset ─────────────────────────────────────────────────────────

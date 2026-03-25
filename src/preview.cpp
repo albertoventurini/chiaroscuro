@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <memory>
 #include <variant>
@@ -184,6 +185,10 @@ static void init_image_state(EngineState& es, const char* file_path)
     if (file_path)
         es.ds->sidecar_input_path = file_path;
     es.ds->sidecar_opts = &pi.opts;
+
+    // Deterministic grain seed from filename
+    if (file_path)
+        es.ds->dp.image_seed = std::hash<std::string>{}(std::string(file_path));
     es.ds->current_preset = pi.opts.preset_name ? pi.opts.preset_name : "standard";
 
     // Lens correction status
@@ -565,12 +570,12 @@ static void reprocess_if_dirty(EngineState& es)
     if (es.ds->dirty && (now - es.last_process_time >= PROCESS_INTERVAL_MS)) {
         es.prev_lut_dirty = es.ds->curve_lut_dirty || es.ds->hist_dirty;
 
-        bool need_cpu = false;
+        bool need_cpu = dp.user.grain.is_active();
         int gpu_mask_count = 0;
         struct ActiveMask { int idx; };
         std::vector<ActiveMask> active_masks;
 
-        for (int mi = 0; mi < static_cast<int>(es.ds->masks.masks.size()); ++mi) {
+        for (int mi = 0; !need_cpu && mi < static_cast<int>(es.ds->masks.masks.size()); ++mi) {
             auto& m = es.ds->masks.masks[mi];
             if (!m.enabled || m.shapes.empty() || m.adjustments.is_zero()) continue;
             if (m.adjustments.clarity != 0.0f || !m.adjustments.structure.is_zero()) { need_cpu = true; break; }

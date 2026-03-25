@@ -16,6 +16,15 @@ static bool operator==(const StructureParams& a, const StructureParams& b) {
         && a.radius == b.radius;
 }
 
+static bool operator==(const GrainParams& a, const GrainParams& b) {
+    return a.enabled == b.enabled
+        && a.amount == b.amount && a.size == b.size
+        && a.roughness == b.roughness
+        && a.response_center == b.response_center
+        && a.response_width == b.response_width
+        && a.seed == b.seed;
+}
+
 static bool operator==(const ToneCurve& a, const ToneCurve& b) {
     if (a.num_points != b.num_points) return false;
     for (int i = 0; i < a.num_points; ++i) {
@@ -94,6 +103,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.sharpen_mask == b.sharpen_mask
         && a.chroma_denoise == b.chroma_denoise
         && a.lens_correction == b.lens_correction
+        && a.grain == b.grain
         && a.crop == b.crop
         && a.crop_aspect == b.crop_aspect;
 }

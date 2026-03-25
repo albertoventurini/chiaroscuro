@@ -96,6 +96,13 @@ struct Options {
     float structure_radius    = 10.0f;   // Gaussian sigma in pixels (5-20)
     bool  has_manual_structure = false;  // true when --structure was given
 
+    // Film grain
+    float grain_amount        = 0.0f;    // 0.0 (off) – 1.0 (heavy)
+    float grain_size          = 1.0f;    // blur sigma in pixels (0.3–3.0)
+    float grain_roughness     = 0.5f;    // 0.0 smooth – 1.0 clumpy
+    uint32_t grain_seed       = 0;       // 0 = per-image hash
+    bool  has_manual_grain    = false;   // true when --grain was given
+
     // Preset
     const char* preset_name   = nullptr; // film simulation preset name
 

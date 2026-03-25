@@ -620,7 +620,7 @@ JPEG artistic controls (each adds one visual knob, any order):
   Local Laplacian Filters also available as a halo-free alternative
   (code implemented in `src/local_laplacian.cpp`, `src/pyramid.{h,cpp}`;
   apply in display-referred space after tone curve + gamma)
-- [ ] Film grain (noise + blur + luminance modulation) — needs Gaussian blur utility
+- [x] Film grain (noise + blur + luminance modulation) — `src/grain.cpp`, `include/raw_mono/grain.h`
 - [ ] Vignette (radial falloff)
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
 - [x] Tone curve redesign: ToneCurve (arbitrary control points) + ParametricAdjust

@@ -38,6 +38,7 @@ struct UserParams {
     bool  sharpen_mask        = false;  // noise-aware blend mask
     float chroma_denoise      = 1.5f;   // gain-map smoothing, range 0.0–3.0
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
+    GrainParams grain;
     CropRect crop;
     int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9
 };
@@ -46,6 +47,7 @@ struct DisplayParams {
     float base_gain      = 1.0f;  // from auto-exposure or manual --exposure
     float black_point    = 0.0f;  // preset output black
     float white_point    = 1.0f;  // preset output white
+    uint64_t image_seed  = 0;     // filename hash for deterministic grain
     UserParams user;
 };
 
