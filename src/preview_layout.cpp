@@ -46,7 +46,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(win_w, toolbar_h));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 6));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.10f, 0.10f, 0.10f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
     ImGui::Begin("##toolbar", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
                  | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
@@ -150,7 +150,6 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         if (s.history_panel_open) {
             ImGui::SetNextWindowPos(ImVec2(0, content_y));
             ImGui::SetNextWindowSize(ImVec2(left_panel_w, content_h));
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.13f, 0.13f, 0.13f, 1.0f));
             ImGui::Begin("##history_panel", nullptr,
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
                          | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
@@ -166,13 +165,12 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             draw_history_panel(s);
 
             ImGui::End();
-            ImGui::PopStyleColor();
             left_start = left_panel_w;
         } else {
             // Collapsed: thin strip with icon
             ImGui::SetNextWindowPos(ImVec2(0, content_y));
             ImGui::SetNextWindowSize(ImVec2(HISTORY_COLLAPSED_W, content_h));
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.11f, 0.11f, 0.11f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 8));
             ImGui::Begin("##history_collapsed", nullptr,
                          ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
@@ -201,7 +199,6 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         right_start = win_w - right_panel_w;
         ImGui::SetNextWindowPos(ImVec2(right_start, content_y));
         ImGui::SetNextWindowSize(ImVec2(right_panel_w, content_h));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.13f, 0.13f, 0.13f, 1.0f));
         ImGui::Begin("##controls_panel", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
                      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
@@ -292,7 +289,6 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         }
 
         ImGui::End();
-        ImGui::PopStyleColor();
     }
 
     // --- Compute viewport rect ---
@@ -321,7 +317,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         float py = vp.y + (vp.h - panel_h) * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(px, py));
         ImGui::SetNextWindowSize(ImVec2(panel_w, panel_h));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.12f, 0.9f));
+        ImGui::SetNextWindowBgAlpha(0.9f);
         ImGui::Begin("##empty_state", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
                      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
@@ -365,7 +361,6 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
 
         ImGui::SetWindowFontScale(1.0f);
         ImGui::End();
-        ImGui::PopStyleColor();
     }
 
     return vp;
