@@ -66,13 +66,17 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
                                  ImGuiInputTextFlags_EnterReturnsTrue
                                  | ImGuiInputTextFlags_AutoSelectAll)) {
                 float parsed = std::strtof(s_edit_buf, nullptr);
-                *value = std::clamp(parsed, min, max);
+                *value = parsed;
                 changed = true;
                 s_editing_id = 0;
             }
             if (ImGui::IsItemDeactivated())
                 s_editing_id = 0;
         } else {
+            // Tint value text when outside the slider's visual range
+            bool out_of_range = (*value < min || *value > max);
+            if (out_of_range)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.7f, 0.2f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.3f, 0.3f, 0.5f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.3f, 0.3f, 0.3f, 0.7f));
@@ -82,7 +86,7 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
                 s_editing_id = id;
                 s_edit_just_opened = true;
             }
-            ImGui::PopStyleColor(3);
+            ImGui::PopStyleColor(out_of_range ? 4 : 3);
         }
     }
 

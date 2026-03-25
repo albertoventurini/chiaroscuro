@@ -893,7 +893,6 @@ static void handle_events(EngineState& es)
                             float exposed = scene_val * total_gain / es.filtered_scene.white_level;
                             int region = value_to_region(exposed);
                             dp.user.parametric[region] += 0.01f * ev.wheel.y;
-                            dp.user.parametric[region] = std::clamp(dp.user.parametric[region], -0.1f, 0.1f);
                             es.ds->dirty = true;
                             es.ds->curve_lut_dirty = true;
                             es.ds->hist_dirty = true;
@@ -1356,6 +1355,7 @@ static void build_imgui_frame(EngineState& es)
                         es.view.clamp_pan();
                     }
                 }
+                es.ds->render_dirty = true;
             }
         }
 
