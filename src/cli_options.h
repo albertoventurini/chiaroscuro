@@ -85,6 +85,8 @@ struct Options {
     // Contrast
     float contrast            = 0.0f;    // -1.0 to +1.0
     bool  has_manual_contrast = false;   // true when --contrast was given
+    float soft_contrast            = 0.0f;    // -1.0 to +1.0
+    bool  has_manual_soft_contrast = false;
 
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0

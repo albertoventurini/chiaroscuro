@@ -96,6 +96,7 @@ struct MaskAdjustments {
     float ev_offset = 0.0f;
     ParametricAdjust parametric;
     float contrast = 0.0f;
+    float soft_contrast = 0.0f;
     float clarity = 0.0f;
     float clarity_radius = 60.0f;
     StructureParams structure;
@@ -105,7 +106,7 @@ struct MaskAdjustments {
         return ev_offset == 0.0f
             && parametric[0] == 0.0f && parametric[1] == 0.0f
             && parametric[2] == 0.0f && parametric[3] == 0.0f
-            && contrast == 0.0f && clarity == 0.0f
+            && contrast == 0.0f && soft_contrast == 0.0f && clarity == 0.0f
             && structure.is_zero()
             && !split_tone.is_active();
     }

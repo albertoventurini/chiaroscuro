@@ -600,6 +600,8 @@ static void reprocess_if_dirty(EngineState& es)
                                        dp.user.parametric);
             apply_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
                                   dp.user.contrast);
+            apply_soft_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
+                                       dp.user.soft_contrast);
 
             es.dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
                     / es.filtered_scene.white_level;
@@ -633,6 +635,8 @@ static void reprocess_if_dirty(EngineState& es)
                 apply_region_offsets_to_lut(row, GPU_LUT_SIZE, combined_pa);
                 apply_contrast_to_lut(row, GPU_LUT_SIZE,
                                       dp.user.contrast + mask.adjustments.contrast);
+                apply_soft_contrast_to_lut(row, GPU_LUT_SIZE,
+                                           dp.user.soft_contrast + mask.adjustments.soft_contrast);
 
                 es.mc.gains[ai].gain = es.dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
                 es.mc.gains[ai].has_split_tone = mask.adjustments.split_tone.is_active() ? 1.0f : 0.0f;

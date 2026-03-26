@@ -42,6 +42,10 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     if (opts.has_manual_contrast)
         dp.user.contrast = opts.contrast;
 
+    // Manual soft contrast overrides preset
+    if (opts.has_manual_soft_contrast)
+        dp.user.soft_contrast = opts.soft_contrast;
+
     // Manual clarity overrides preset
     if (opts.has_manual_clarity) {
         dp.user.clarity        = opts.clarity;
@@ -107,7 +111,8 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
     apply_exposure(working, total_gain);
 
     apply_tone_curve(working, dp.user.base_curve, dp.user.parametric,
-                     dp.user.contrast, dp.black_point, dp.white_point);
+                     dp.user.contrast, dp.black_point, dp.white_point,
+                     dp.user.soft_contrast);
 
     if (!dp.user.structure.is_zero())
         apply_structure(working, dp.user.structure);

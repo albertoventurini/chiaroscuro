@@ -21,6 +21,7 @@ struct UserParams {
     ToneCurve base_curve  = preset_flat.curve;
     ParametricAdjust parametric;
     float contrast        = 0.0f;
+    float soft_contrast   = 0.0f;   // -1.0 to +1.0, soft S-curve contrast
     float clarity         = 0.0f;
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;

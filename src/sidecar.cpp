@@ -239,6 +239,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"curve",          tone_curve_to_json(up.base_curve)},
         {"parametric",     parametric_to_json(up.parametric)},
         {"contrast",       up.contrast},
+        {"soft_contrast",  up.soft_contrast},
         {"clarity",         up.clarity},
         {"clarity_enabled", up.clarity_enabled},
         {"clarity_radius",  up.clarity_radius},
@@ -279,6 +280,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("curve"))          up.base_curve     = tone_curve_from_json(j["curve"]);
     if (j.contains("parametric"))     up.parametric     = parametric_from_json(j["parametric"]);
     if (j.contains("contrast"))       up.contrast       = j["contrast"].get<float>();
+    if (j.contains("soft_contrast"))  up.soft_contrast  = j["soft_contrast"].get<float>();
     if (j.contains("clarity"))         up.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_enabled")) up.clarity_enabled = j["clarity_enabled"].get<bool>();
     else                               up.clarity_enabled = (up.clarity != 0.0f);
@@ -426,6 +428,7 @@ static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
         {"ev_offset",      ma.ev_offset},
         {"parametric",     parametric_to_json(ma.parametric)},
         {"contrast",       ma.contrast},
+        {"soft_contrast",  ma.soft_contrast},
         {"clarity",        ma.clarity},
         {"clarity_radius", ma.clarity_radius},
         {"structure",      structure_to_json(ma.structure)}
@@ -440,6 +443,7 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     if (j.contains("ev_offset"))      ma.ev_offset      = j["ev_offset"].get<float>();
     if (j.contains("parametric"))     ma.parametric      = parametric_from_json(j["parametric"]);
     if (j.contains("contrast"))       ma.contrast        = j["contrast"].get<float>();
+    if (j.contains("soft_contrast"))  ma.soft_contrast   = j["soft_contrast"].get<float>();
     if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_radius")) ma.clarity_radius  = j["clarity_radius"].get<float>();
     if (j.contains("structure"))      ma.structure       = structure_from_json(j["structure"]);

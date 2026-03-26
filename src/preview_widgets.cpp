@@ -349,6 +349,7 @@ void draw_histogram_curve_section(DrawState& s)
         std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
         apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.parametric);
         apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
+        apply_soft_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.soft_contrast);
         s.curve_lut_dirty = false;
     }
 
@@ -559,6 +560,20 @@ void draw_basic_section(DrawState& s, bool mask_mode,
             s.curve_lut_dirty = true;
         }
         if (ImGui::IsItemActive()) s.last_active_control = "Contrast";
+    }
+    any_active |= ImGui::IsItemActive();
+
+    // Soft Contrast slider
+    if (mask_mode && ma) {
+        if (StyledSlider("Soft Contrast", &ma->soft_contrast, -1.0f, 1.0f, 0.0f, "%+.2f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Soft Contrast";
+    } else {
+        if (StyledSlider("Soft Contrast", &s.dp.user.soft_contrast, -1.0f, 1.0f, 0.0f, "%+.2f")) {
+            s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Soft Contrast";
     }
     any_active |= ImGui::IsItemActive();
 }

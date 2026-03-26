@@ -79,6 +79,7 @@ static void print_help(const char* prog)
 "\n"
 "CONTRAST:\n"
 "  --contrast <amount>          Global contrast (-1.0 to +1.0, default: from preset)\n"
+"  --soft-contrast <amount>     Soft contrast S-curve (-1.0 to +1.0, default: 0)\n"
 "\n"
 "LOCAL CONTRAST:\n"
 "  --clarity <amount>           Local contrast (-1.0 to +1.0, default: from preset)\n"
@@ -693,6 +694,18 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.has_manual_contrast = true;
+            continue;
+        }
+        if (arg == "--soft-contrast") {
+            const char* val = next_arg(argc, argv, i, "--soft-contrast");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.soft_contrast = std::strtof(val, &end);
+            if (end == val || opts.soft_contrast < -1.0f || opts.soft_contrast > 1.0f) {
+                std::fprintf(stderr, "Error: --soft-contrast must be -1.0 to +1.0.\n");
+                return false;
+            }
+            opts.has_manual_soft_contrast = true;
             continue;
         }
         if (arg == "--clarity") {

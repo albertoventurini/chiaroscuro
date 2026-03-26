@@ -29,12 +29,19 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point = 0.0f,
-                      float white_point = 1.0f);
+                      float white_point = 1.0f,
+                      float soft_contrast = 0.0f);
 
 // Apply global contrast to a pre-built tone LUT.
 // Scales output around the Zone V (18% mid-gray) pivot.
 // contrast in [-1.0, +1.0]: positive steepens, negative flattens.
 void apply_contrast_to_lut(float* lut, int size, float contrast);
+
+// Apply soft contrast S-curve to a pre-built tone LUT.
+// Polynomial S-curve with soft shoulders: x + s*x*(1-x)*(2x-1).
+// strength in [-1.0, +1.0]: positive boosts midtone contrast gently,
+// negative compresses it.
+void apply_soft_contrast_to_lut(float* lut, int size, float strength);
 
 // Apply parametric region offsets to a pre-built tone LUT.
 // Uses raised-cosine blending in log domain, enforces monotonicity.

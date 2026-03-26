@@ -196,9 +196,26 @@ void apply_contrast_to_lut(float* lut, int size, float contrast)
             lut[i] = lut[i - 1];
 }
 
+void apply_soft_contrast_to_lut(float* lut, int size, float strength)
+{
+    if (strength == 0.0f) return;
+
+    for (int i = 0; i < size; ++i) {
+        float x = lut[i];
+        lut[i] = std::clamp(x + strength * x * (1.0f - x) * (2.0f * x - 1.0f),
+                             0.0f, 1.0f);
+    }
+
+    // Re-enforce monotonicity
+    for (int i = 1; i < size; ++i)
+        if (lut[i] < lut[i - 1])
+            lut[i] = lut[i - 1];
+}
+
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
-                      float black_point, float white_point)
+                      float black_point, float white_point,
+                      float soft_contrast)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
@@ -207,6 +224,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
 
     apply_region_offsets_to_lut(lut.data(), LUT_SIZE, pa);
     apply_contrast_to_lut(lut.data(), LUT_SIZE, contrast);
+    apply_soft_contrast_to_lut(lut.data(), LUT_SIZE, soft_contrast);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 
