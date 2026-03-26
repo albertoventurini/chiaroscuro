@@ -87,9 +87,9 @@ struct Options {
     bool  has_manual_contrast = false;   // true when --contrast was given
     float soft_contrast            = 0.0f;    // -1.0 to +1.0
     bool  has_manual_soft_contrast = false;
-    float lift_whites              = 0.0f;    // 0.0 to 1.0
+    float lift_whites              = 0.0f;    // 0.0 to 2.0
     bool  has_manual_lift_whites   = false;
-    float deepen_blacks            = 0.0f;    // 0.0 to 1.0
+    float deepen_blacks            = 0.0f;    // 0.0 to 2.0
     bool  has_manual_deepen_blacks = false;
 
     // Clarity

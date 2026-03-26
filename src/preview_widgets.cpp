@@ -579,11 +579,11 @@ void draw_basic_section(DrawState& s, bool mask_mode,
 
     // Lift Whites slider
     if (mask_mode && ma) {
-        if (StyledSlider("Lift Whites", &ma->lift_whites, 0.0f, 1.0f, 0.0f, "%.2f"))
+        if (StyledSlider("Lift Whites", &ma->lift_whites, 0.0f, 2.0f, 0.0f, "%.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Lift Whites";
     } else {
-        if (StyledSlider("Lift Whites", &s.dp.user.lift_whites, 0.0f, 1.0f, 0.0f, "%.2f"))
+        if (StyledSlider("Lift Whites", &s.dp.user.lift_whites, 0.0f, 2.0f, 0.0f, "%.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Lift Whites";
     }
@@ -591,11 +591,11 @@ void draw_basic_section(DrawState& s, bool mask_mode,
 
     // Deepen Blacks slider
     if (mask_mode && ma) {
-        if (StyledSlider("Deepen Blacks", &ma->deepen_blacks, 0.0f, 1.0f, 0.0f, "%.2f"))
+        if (StyledSlider("Deepen Blacks", &ma->deepen_blacks, 0.0f, 2.0f, 0.0f, "%.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Deepen Blacks";
     } else {
-        if (StyledSlider("Deepen Blacks", &s.dp.user.deepen_blacks, 0.0f, 1.0f, 0.0f, "%.2f"))
+        if (StyledSlider("Deepen Blacks", &s.dp.user.deepen_blacks, 0.0f, 2.0f, 0.0f, "%.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Deepen Blacks";
     }
