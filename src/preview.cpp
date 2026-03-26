@@ -1249,11 +1249,11 @@ static void handle_events(EngineState& es)
             char* path = consume_file_dialog_event(ev, is_open, is_export);
             if (is_open || is_export) {
                 SDL_SetCursor(SDL_GetDefaultCursor());
+                es.needs_render = true;  // clear overlay even if cancelled
                 if (path) {
                     if (is_open)   es.pending_open = path;
                     if (is_export) es.ds->export_settings.output_path = path;
                     SDL_free(path);
-                    es.needs_render = true;
                 }
             }
             break;
