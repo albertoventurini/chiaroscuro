@@ -69,6 +69,7 @@ add_executable(raw-mono
     src/preview_layout.cpp
     src/preview_crop.cpp
     src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
     src/file_dialogs.cpp
     src/tiff_import.cpp
     src/grain.cpp
@@ -569,6 +570,7 @@ add_executable(test_mask_composite
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
     src/grain.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
@@ -606,6 +608,7 @@ add_executable(test_filter_ui
     src/jpeg_pipeline.cpp
     src/auto_exposure.cpp
     src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
     src/grain.cpp
     src/wavelet_utils.cpp
     src/denoise.cpp
@@ -640,6 +643,7 @@ add_executable(test_crop
     src/sidecar.cpp
     src/mask.cpp
     src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
     src/grain.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
@@ -695,6 +699,7 @@ if(SDL3_FOUND)
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
         src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
         src/grain.cpp
         src/mask.cpp
         src/mask_composite.cpp
@@ -725,9 +730,11 @@ if(SDL3_FOUND)
         test/test_crop_viewport.cpp
         src/preview_gpu.cpp
         src/display_processing.cpp
+        src/lift_whites_deepen_blacks.cpp
         src/grain.cpp
         src/jpeg_pipeline.cpp
         src/gaussian_blur.cpp
+        src/guided_filter.cpp
         src/auto_exposure.cpp
     )
     target_include_directories(test_crop_viewport PRIVATE
@@ -836,6 +843,7 @@ add_executable(test_export
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
     src/grain.cpp
     src/lens_correction.cpp
 )

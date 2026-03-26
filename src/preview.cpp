@@ -572,7 +572,9 @@ static void reprocess_if_dirty(EngineState& es)
     if (es.ds->dirty && (now - es.last_process_time >= PROCESS_INTERVAL_MS)) {
         es.prev_lut_dirty = es.ds->curve_lut_dirty || es.ds->hist_dirty;
 
-        bool need_cpu = dp.user.grain.is_active();
+        bool need_cpu = dp.user.grain.is_active()
+                     || dp.user.lift_whites != 0.0f
+                     || dp.user.deepen_blacks != 0.0f;
         int gpu_mask_count = 0;
         struct ActiveMask { int idx; };
         std::vector<ActiveMask> active_masks;

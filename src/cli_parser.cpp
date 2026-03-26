@@ -80,6 +80,8 @@ static void print_help(const char* prog)
 "CONTRAST:\n"
 "  --contrast <amount>          Global contrast (-1.0 to +1.0, default: from preset)\n"
 "  --soft-contrast <amount>     Soft contrast S-curve (-1.0 to +1.0, default: 0)\n"
+"  --lift-whites <amount>       Lift local highlights (0.0 to 1.0, default: 0)\n"
+"  --deepen-blacks <amount>     Deepen local shadows (0.0 to 1.0, default: 0)\n"
 "\n"
 "LOCAL CONTRAST:\n"
 "  --clarity <amount>           Local contrast (-1.0 to +1.0, default: from preset)\n"
@@ -706,6 +708,30 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.has_manual_soft_contrast = true;
+            continue;
+        }
+        if (arg == "--lift-whites") {
+            const char* val = next_arg(argc, argv, i, "--lift-whites");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.lift_whites = std::strtof(val, &end);
+            if (end == val || opts.lift_whites < 0.0f || opts.lift_whites > 1.0f) {
+                std::fprintf(stderr, "Error: --lift-whites must be 0.0 to 1.0.\n");
+                return false;
+            }
+            opts.has_manual_lift_whites = true;
+            continue;
+        }
+        if (arg == "--deepen-blacks") {
+            const char* val = next_arg(argc, argv, i, "--deepen-blacks");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.deepen_blacks = std::strtof(val, &end);
+            if (end == val || opts.deepen_blacks < 0.0f || opts.deepen_blacks > 1.0f) {
+                std::fprintf(stderr, "Error: --deepen-blacks must be 0.0 to 1.0.\n");
+                return false;
+            }
+            opts.has_manual_deepen_blacks = true;
             continue;
         }
         if (arg == "--clarity") {

@@ -1,6 +1,7 @@
 #include "display_processing.h"
 #include "cli_options.h"
 
+#include "lift_whites_deepen_blacks.h"
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/grain.h"
 #include "raw_mono/jpeg_pipeline.h"
@@ -45,6 +46,12 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     // Manual soft contrast overrides preset
     if (opts.has_manual_soft_contrast)
         dp.user.soft_contrast = opts.soft_contrast;
+
+    // Manual lift whites / deepen blacks
+    if (opts.has_manual_lift_whites)
+        dp.user.lift_whites = opts.lift_whites;
+    if (opts.has_manual_deepen_blacks)
+        dp.user.deepen_blacks = opts.deepen_blacks;
 
     // Manual clarity overrides preset
     if (opts.has_manual_clarity) {
@@ -113,6 +120,9 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
     apply_tone_curve(working, dp.user.base_curve, dp.user.parametric,
                      dp.user.contrast, dp.black_point, dp.white_point,
                      dp.user.soft_contrast);
+
+    if (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f)
+        apply_lift_whites_deepen_blacks(working, dp.user.lift_whites, dp.user.deepen_blacks);
 
     if (!dp.user.structure.is_zero())
         apply_structure(working, dp.user.structure);
