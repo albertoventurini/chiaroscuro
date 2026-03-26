@@ -87,6 +87,7 @@ struct Options {
     bool  has_manual_contrast = false;   // true when --contrast was given
     float soft_contrast            = 0.0f;    // -1.0 to +1.0
     bool  has_manual_soft_contrast = false;
+
     // Clarity
     float clarity             = 0.0f;    // -1.0 to +1.0
     float clarity_radius      = 60.0f;   // Gaussian sigma in pixels (20-100)

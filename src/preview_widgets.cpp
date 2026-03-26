@@ -576,7 +576,6 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "Soft Contrast";
     }
     any_active |= ImGui::IsItemActive();
-
 }
 
 void draw_tone_section(DrawState& s, bool mask_mode,

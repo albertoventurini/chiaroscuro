@@ -40,9 +40,9 @@ void apply_display_chain_masked(const MonoImage& scene,
         for (int r = 0; r < NUM_REGIONS; ++r)
             mask_dp.user.parametric[r] += mask.adjustments.parametric[r];
 
-        mask_dp.user.contrast          += mask.adjustments.contrast;
-        mask_dp.user.soft_contrast     += mask.adjustments.soft_contrast;
-        mask_dp.user.clarity           += mask.adjustments.clarity;
+        mask_dp.user.contrast      += mask.adjustments.contrast;
+        mask_dp.user.soft_contrast += mask.adjustments.soft_contrast;
+        mask_dp.user.clarity       += mask.adjustments.clarity;
         if (mask.adjustments.clarity_radius != 60.0f)
             mask_dp.user.clarity_radius = mask.adjustments.clarity_radius;
 
@@ -112,9 +112,9 @@ RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
         mask_dp.user.ev += mask.adjustments.ev_offset;
         for (int r = 0; r < NUM_REGIONS; ++r)
             mask_dp.user.parametric[r] += mask.adjustments.parametric[r];
-        mask_dp.user.contrast          += mask.adjustments.contrast;
-        mask_dp.user.soft_contrast     += mask.adjustments.soft_contrast;
-        mask_dp.user.clarity           += mask.adjustments.clarity;
+        mask_dp.user.contrast      += mask.adjustments.contrast;
+        mask_dp.user.soft_contrast += mask.adjustments.soft_contrast;
+        mask_dp.user.clarity       += mask.adjustments.clarity;
         if (mask.adjustments.clarity_radius != 60.0f)
             mask_dp.user.clarity_radius = mask.adjustments.clarity_radius;
         mask_dp.user.structure.global += mask.adjustments.structure.global;
