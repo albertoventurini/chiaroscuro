@@ -75,7 +75,11 @@ static RawImageMetadata read_tiff_exif(const char* path)
 
         auto get_int = [&](const char* key) -> int64_t {
             auto it = exif.findKey(Exiv2::ExifKey(key));
+#if EXIV2_TEST_VERSION(0,28,0)
             if (it != exif.end()) return it->toInt64();
+#else
+            if (it != exif.end()) return static_cast<int64_t>(it->toLong());
+#endif
             return 0;
         };
 
