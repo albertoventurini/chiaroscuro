@@ -1394,8 +1394,9 @@ static void build_imgui_frame(EngineState& es)
             fit_view(es.view, dp.user.crop, es.ds->crop_mode);
         }
 
-        // Mask overlays
-        draw_mask_overlays(*es.ds, es.view, &es.filtered_scene, es.gpu_chain_active);
+        // Mask overlays (only while mask panel is open)
+        if (es.ds->mask_mode)
+            draw_mask_overlays(*es.ds, es.view, &es.filtered_scene, es.gpu_chain_active);
 
         // Crop overlay
         if (es.ds->crop_mode)

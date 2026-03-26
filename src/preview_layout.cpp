@@ -373,19 +373,19 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             if (mask_mode) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
                                    "Editing: %s", mask_name.c_str());
-            }
 
-            if (StyledSection("Basic", false)) {
-                draw_basic_section(s, mask_mode, ma, mask_name, any_active);
-            }
-            if (StyledSection("Tone", false)) {
-                draw_tone_section(s, mask_mode, ma, mask_name, any_active);
-            }
-            if (StyledSection("Effects", false)) {
-                draw_effects_section(s, mask_mode, ma, mask_name, any_active);
-            }
-            if (StyledSection("Color Tint", false)) {
-                draw_split_tone_section(s, mask_mode, ma, mask_name, any_active);
+                if (StyledSection("Basic", false)) {
+                    draw_basic_section(s, mask_mode, ma, mask_name, any_active);
+                }
+                if (StyledSection("Tone", false)) {
+                    draw_tone_section(s, mask_mode, ma, mask_name, any_active);
+                }
+                if (StyledSection("Effects", false)) {
+                    draw_effects_section(s, mask_mode, ma, mask_name, any_active);
+                }
+                if (StyledSection("Color Tint", false)) {
+                    draw_split_tone_section(s, mask_mode, ma, mask_name, any_active);
+                }
             }
         } else {
             // Global mode: full controls
