@@ -134,35 +134,12 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
         bool hovered = ImGui::IsItemHovered();
         bool active  = ImGui::IsItemActive();
 
-        // Custom double-click detection with generous timeout (500ms)
-        static ImGuiID s_reset_id = 0;
-        static ImGuiID s_last_click_id = 0;
-        static float   s_last_click_time = -1.0f;
-        constexpr float DOUBLE_CLICK_TIME = 0.5f;
-
-        bool double_clicked = false;
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            float now = (float)ImGui::GetTime();
-            if (s_last_click_id == id && (now - s_last_click_time) < DOUBLE_CLICK_TIME) {
-                double_clicked = true;
-                s_last_click_id = 0;
-                s_last_click_time = -1.0f;
-            } else {
-                s_last_click_id = id;
-                s_last_click_time = now;
-            }
-        }
-
-        if (double_clicked) {
+        // Right-click to reset to default
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             *value = std::clamp(default_value, min, max);
             changed = true;
-            s_reset_id = id;
-        } else if (s_reset_id == id) {
-            // Wait for mouse release before allowing drag again
-            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
-                s_reset_id = 0;
         }
-        // Drag / click (suppressed while reset is active)
+        // Left-click / drag
         else if (active) {
             float mx = ImGui::GetIO().MousePos.x;
             float new_t = std::clamp((mx - track_x0) / track_w, 0.0f, 1.0f);

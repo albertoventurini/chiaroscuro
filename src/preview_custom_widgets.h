@@ -7,7 +7,7 @@ namespace raw_mono {
 // Styled slider — two-row layout:
 //   Row 1: label (left-aligned) + formatted value (right-aligned, click-to-edit)
 //   Row 2: thin track (2-3px) + circle thumb (~8px radius)
-// Double-click anywhere on the slider resets to default_value.
+// Right-click on the slider resets to default_value.
 // Returns true if value changed.
 bool StyledSlider(const char* label, float* value, float min, float max,
                   float default_value = 0.0f, const char* format = "%.2f");
