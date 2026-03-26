@@ -137,6 +137,17 @@ struct ViewportRect {
 };
 
 // Shared state for controls.
+// Export dialog state.
+struct ExportSettings {
+    bool show_dialog = false;
+    int quality = 92;
+    float scale = 1.0f;       // 1.0 = full size
+    std::string output_path;  // chosen by user via OS dialog
+    bool browse_requested = false;  // triggers OS save dialog
+    bool do_export = false;         // user clicked Export
+    int full_w = 0, full_h = 0;    // full image dimensions (after crop + orientation)
+};
+
 struct DrawState {
     DisplayParams& dp;
     bool has_image = false;   // true when an image is loaded
@@ -220,6 +231,9 @@ struct DrawState {
     // Toolbar file actions (consumed by main loop)
     bool open_file_requested = false;
     bool export_requested = false;
+
+    // Export dialog
+    ExportSettings export_settings;
 };
 
 // --- Inline helper functions ---

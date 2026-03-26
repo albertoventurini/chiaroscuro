@@ -32,6 +32,142 @@ void draw_upstream_section(DrawState& s, bool& any_active);
 void draw_split_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_history_panel(DrawState& s);
 
+// Empirical bits-per-pixel estimate for grayscale JPEG at a given quality.
+static float estimate_bpp(int quality, bool rgb)
+{
+    // Piecewise linear interpolation from measured grayscale JPEG data.
+    struct Point { float q, bpp; };
+    static constexpr Point pts[] = {
+        {  5, 0.04f}, { 10, 0.06f}, { 20, 0.10f}, { 30, 0.14f},
+        { 40, 0.18f}, { 50, 0.24f}, { 60, 0.32f}, { 70, 0.45f},
+        { 80, 0.65f}, { 85, 0.80f}, { 90, 1.00f}, { 92, 1.15f},
+        { 95, 1.60f}, { 98, 2.50f}, {100, 3.50f},
+    };
+    static constexpr int N = sizeof(pts) / sizeof(pts[0]);
+    float q = static_cast<float>(quality);
+    if (q <= pts[0].q) return pts[0].bpp * (rgb ? 2.5f : 1.0f);
+    for (int i = 1; i < N; ++i) {
+        if (q <= pts[i].q) {
+            float t = (q - pts[i-1].q) / (pts[i].q - pts[i-1].q);
+            float bpp = pts[i-1].bpp + t * (pts[i].bpp - pts[i-1].bpp);
+            return bpp * (rgb ? 2.5f : 1.0f);
+        }
+    }
+    return pts[N-1].bpp * (rgb ? 2.5f : 1.0f);
+}
+
+static void draw_export_dialog(DrawState& s)
+{
+    auto& ex = s.export_settings;
+    if (!ex.show_dialog) return;
+
+    ImGui::OpenPopup("Export JPEG");
+
+    // Fixed width, auto height — no rescale flicker.
+    constexpr float DIALOG_W = 460.0f;
+    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(DIALOG_W, 0), ImVec2(DIALOG_W, FLT_MAX));
+
+    if (ImGui::BeginPopupModal("Export JPEG", nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize
+                                | ImGuiWindowFlags_NoMove)) {
+
+        // Escape cancels
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ex.show_dialog = false;
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
+        }
+
+        // --- Output path ---
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Output");
+        ImGui::SameLine(70);
+        // Show filename only, full path in tooltip
+        const char* display_path = ex.output_path.c_str();
+        const char* slash = std::strrchr(display_path, '/');
+        if (!slash) slash = std::strrchr(display_path, '\\');
+        const char* filename = slash ? slash + 1 : display_path;
+
+        float avail = ImGui::GetContentRegionAvail().x - 80.0f;
+        ImGui::SetNextItemWidth(avail);
+        char buf[512];
+        std::snprintf(buf, sizeof(buf), "%s", filename);
+        ImGui::InputText("##path", buf, sizeof(buf), ImGuiInputTextFlags_ReadOnly);
+        if (ImGui::IsItemHovered() && !ex.output_path.empty())
+            ImGui::SetTooltip("%s", ex.output_path.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Browse")) {
+            ex.browse_requested = true;
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // --- Quality slider (project StyledSliderInt) ---
+        StyledSliderInt("Quality", &ex.quality, 1, 100, 92);
+
+        // --- Scale slider (project StyledSliderInt) ---
+        int scale_pct = static_cast<int>(ex.scale * 100.0f + 0.5f);
+        if (StyledSliderInt("Scale %", &scale_pct, 10, 100, 100)) {
+            ex.scale = static_cast<float>(scale_pct) / 100.0f;
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // --- Output dimensions ---
+        int out_w = static_cast<int>(ex.full_w * ex.scale + 0.5f);
+        int out_h = static_cast<int>(ex.full_h * ex.scale + 0.5f);
+        if (out_w < 1) out_w = 1;
+        if (out_h < 1) out_h = 1;
+
+        ImGui::TextUnformatted("Output size");
+        ImGui::SameLine(110);
+        ImGui::Text("%d \xc3\x97 %d", out_w, out_h);  // UTF-8 ×
+
+        // --- Estimated file size ---
+        bool has_split_tone = s.dp.user.split_tone.is_active();
+        float bpp = estimate_bpp(ex.quality, has_split_tone);
+        float bytes = static_cast<float>(out_w) * out_h * bpp / 8.0f;
+        ImGui::TextUnformatted("Est. file size");
+        ImGui::SameLine(110);
+        if (bytes >= 1024.0f * 1024.0f)
+            ImGui::Text("~%.1f MB", bytes / (1024.0f * 1024.0f));
+        else
+            ImGui::Text("~%.0f KB", bytes / 1024.0f);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // --- Buttons ---
+        float button_w = 90.0f;
+        float total_w = button_w * 2 + ImGui::GetStyle().ItemSpacing.x;
+        ImGui::SetCursorPosX((ImGui::GetWindowSize().x - total_w) * 0.5f);
+
+        if (ImGui::Button("Cancel", ImVec2(button_w, 0))) {
+            ex.show_dialog = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        bool can_export = !ex.output_path.empty();
+        if (!can_export) ImGui::BeginDisabled();
+        if (ImGui::Button("Export", ImVec2(button_w, 0))) {
+            ex.do_export = true;
+            ex.show_dialog = false;
+            ImGui::CloseCurrentPopup();
+        }
+        if (!can_export) ImGui::EndDisabled();
+
+        ImGui::EndPopup();
+    }
+}
+
 ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -366,6 +502,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         ImGui::SetWindowFontScale(1.0f);
         ImGui::End();
     }
+
+    // --- Export dialog (modal popup, drawn last) ---
+    draw_export_dialog(s);
 
     return vp;
 }

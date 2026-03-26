@@ -43,6 +43,89 @@ std::string make_output_path(const char* input, const char* suffix,
     return out;
 }
 
+// Scale a MonoImage by a factor using area-averaging (box filter).
+// Returns the image unchanged if scale >= 1.0.
+static raw_mono::MonoImage scale_mono_image(raw_mono::MonoImage&& src, float scale)
+{
+    if (scale >= 1.0f) return std::move(src);
+    int dst_w = std::max(1, static_cast<int>(src.width * scale + 0.5f));
+    int dst_h = std::max(1, static_cast<int>(src.height * scale + 0.5f));
+    raw_mono::MonoImage dst;
+    dst.width = dst_w;
+    dst.height = dst_h;
+    dst.white_level = src.white_level;
+    dst.data.resize(static_cast<size_t>(dst_w) * dst_h);
+    float inv_scale = 1.0f / scale;
+    for (int dy = 0; dy < dst_h; ++dy) {
+        float sy0 = dy * inv_scale;
+        float sy1 = (dy + 1) * inv_scale;
+        int iy0 = static_cast<int>(sy0);
+        int iy1 = std::min(static_cast<int>(std::ceil(sy1)), src.height);
+        for (int dx = 0; dx < dst_w; ++dx) {
+            float sx0 = dx * inv_scale;
+            float sx1 = (dx + 1) * inv_scale;
+            int ix0 = static_cast<int>(sx0);
+            int ix1 = std::min(static_cast<int>(std::ceil(sx1)), src.width);
+            float sum = 0.0f, weight = 0.0f;
+            for (int sy = iy0; sy < iy1; ++sy) {
+                float wy = std::min(static_cast<float>(sy + 1), sy1) - std::max(static_cast<float>(sy), sy0);
+                for (int sx = ix0; sx < ix1; ++sx) {
+                    float wx = std::min(static_cast<float>(sx + 1), sx1) - std::max(static_cast<float>(sx), sx0);
+                    float w = wx * wy;
+                    sum += src.data[sy * src.width + sx] * w;
+                    weight += w;
+                }
+            }
+            dst.data[dy * dst_w + dx] = (weight > 0.0f) ? sum / weight : 0.0f;
+        }
+    }
+    return dst;
+}
+
+// Scale an RgbImage by a factor using area-averaging (box filter).
+static raw_mono::RgbImage scale_rgb_image(raw_mono::RgbImage&& src, float scale)
+{
+    if (scale >= 1.0f) return std::move(src);
+    int dst_w = std::max(1, static_cast<int>(src.width * scale + 0.5f));
+    int dst_h = std::max(1, static_cast<int>(src.height * scale + 0.5f));
+    raw_mono::RgbImage dst;
+    dst.width = dst_w;
+    dst.height = dst_h;
+    dst.data.resize(static_cast<size_t>(dst_w) * dst_h * 3);
+    float inv_scale = 1.0f / scale;
+    for (int dy = 0; dy < dst_h; ++dy) {
+        float sy0 = dy * inv_scale;
+        float sy1 = (dy + 1) * inv_scale;
+        int iy0 = static_cast<int>(sy0);
+        int iy1 = std::min(static_cast<int>(std::ceil(sy1)), src.height);
+        for (int dx = 0; dx < dst_w; ++dx) {
+            float sx0 = dx * inv_scale;
+            float sx1 = (dx + 1) * inv_scale;
+            int ix0 = static_cast<int>(sx0);
+            int ix1 = std::min(static_cast<int>(std::ceil(sx1)), src.width);
+            float sum_r = 0.0f, sum_g = 0.0f, sum_b = 0.0f, weight = 0.0f;
+            for (int sy = iy0; sy < iy1; ++sy) {
+                float wy = std::min(static_cast<float>(sy + 1), sy1) - std::max(static_cast<float>(sy), sy0);
+                for (int sx = ix0; sx < ix1; ++sx) {
+                    float wx = std::min(static_cast<float>(sx + 1), sx1) - std::max(static_cast<float>(sx), sx0);
+                    float w = wx * wy;
+                    const float* p = &src.data[(sy * src.width + sx) * 3];
+                    sum_r += p[0] * w;
+                    sum_g += p[1] * w;
+                    sum_b += p[2] * w;
+                    weight += w;
+                }
+            }
+            float* dp = &dst.data[(dy * dst_w + dx) * 3];
+            float inv_w = (weight > 0.0f) ? 1.0f / weight : 0.0f;
+            dp[0] = sum_r * inv_w;
+            dp[1] = sum_g * inv_w;
+            dp[2] = sum_b * inv_w;
+        }
+    }
+    return dst;
+}
+
 // Rotate a MonoImage to display orientation based on EXIF Orientation tag.
 // Returns the image unchanged for orientation 1 (normal).
 static raw_mono::MonoImage rotate_to_orientation(raw_mono::MonoImage&& src,
@@ -170,7 +253,8 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
                            const char* out_path,
                            const char* src_path,
                            int jpeg_quality,
-                           int orientation)
+                           int orientation,
+                           float scale)
 {
     // Per-mask split tone → use RGB compositing path
     if (masks.has_active_masks() && any_mask_has_split_tone(masks)) {
@@ -178,6 +262,8 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
         if (!dp.user.crop.is_full())
             rgb = crop_rgb_image(rgb, dp.user.crop);
         rgb = rotate_rgb_to_orientation(std::move(rgb), orientation);
+        if (scale < 1.0f)
+            rgb = scale_rgb_image(std::move(rgb), scale);
         raw_mono::write_jpeg_rgb(out_path, rgb, jpeg_quality);
         raw_mono::copy_exif_jpeg(src_path, out_path);
         return;
@@ -198,6 +284,8 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
     if (!dp.user.crop.is_full())
         mono = raw_mono::crop_image(mono, dp.user.crop);
     mono = rotate_to_orientation(std::move(mono), orientation);
+    if (scale < 1.0f)
+        mono = scale_mono_image(std::move(mono), scale);
     const auto& st = dp.user.split_tone;
     raw_mono::write_jpeg(out_path, mono, jpeg_quality,
                          st.is_active() ? &st : nullptr);
@@ -214,6 +302,7 @@ void export_image(ProcessedImage& pi,
                   const char* src_path,
                   bool jpeg,
                   int jpeg_quality,
+                  float scale,
                   raw_mono::ClipMode clip,
                   int output_bits)
 {
@@ -258,7 +347,7 @@ void export_image(ProcessedImage& pi,
 
     if (jpeg) {
         write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path,
-                              src_path, jpeg_quality, pi.orientation());
+                              src_path, jpeg_quality, pi.orientation(), scale);
     } else {
         if (!pi.display_params.user.crop.is_full())
             pi.mono = raw_mono::crop_image(pi.mono, pi.display_params.user.crop);
@@ -1001,7 +1090,7 @@ int run_headless_export(Options opts)
 
     try {
         export_image(pi, masks, out_path.c_str(), opts.input_path,
-                     opts.output_jpeg, opts.jpeg_quality,
+                     opts.output_jpeg, opts.jpeg_quality, 1.0f,
                      opts.clip, opts.output_bits);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Error writing output: %s\n", e.what());

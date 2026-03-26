@@ -354,20 +354,22 @@ static bool handle_pending_open(EngineState& es, Options& opts)
     return false;
 }
 
-// Handle pending JPEG export.
+// Handle pending JPEG export from export dialog.
 static void handle_pending_export(EngineState& es)
 {
-    if (!es.pending_export.empty() && es.image) {
+    auto& ex = es.ds->export_settings;
+    if (ex.do_export && !ex.output_path.empty() && es.image) {
+        ex.do_export = false;
         SDL_SetCursor(es.wait_cursor);
         SDL_PumpEvents();
-        export_image(*es.image, es.ds->masks, es.pending_export.c_str(),
+        export_image(*es.image, es.ds->masks, ex.output_path.c_str(),
                      es.ds->sidecar_input_path.c_str(),
-                     true, es.image->opts.jpeg_quality,
+                     true, ex.quality, ex.scale,
                      es.image->opts.clip, es.image->opts.output_bits);
-        es.pending_export.clear();
         SDL_SetCursor(SDL_GetDefaultCursor());
         es.needs_render = true;
     }
+    ex.do_export = false;
 }
 
 // Reprocess image if dirty: filter changes, GPU/CPU display chain, histogram.
@@ -1249,7 +1251,7 @@ static void handle_events(EngineState& es)
                 SDL_SetCursor(SDL_GetDefaultCursor());
                 if (path) {
                     if (is_open)   es.pending_open = path;
-                    if (is_export) es.pending_export = path;
+                    if (is_export) es.ds->export_settings.output_path = path;
                     SDL_free(path);
                     es.needs_render = true;
                 }
@@ -1305,12 +1307,28 @@ static void build_imgui_frame(EngineState& es)
     }
     if (es.ds->export_requested && es.image) {
         es.ds->export_requested = false;
-        std::string default_path;
+        auto& ex = es.ds->export_settings;
+        // Populate default path
         if (!es.ds->sidecar_input_path.empty())
-            default_path = make_output_path(
+            ex.output_path = make_output_path(
                 es.ds->sidecar_input_path.c_str(), "", ".jpg");
+        // Compute full output dimensions (after crop + orientation)
+        const auto& crop = es.image->display_params.user.crop;
+        int cw = static_cast<int>(es.image->mono.width * crop.width() + 0.5f);
+        int ch = static_cast<int>(es.image->mono.height * crop.height() + 0.5f);
+        int ori = es.image->orientation();
+        if (ori == 6 || ori == 8) std::swap(cw, ch);
+        ex.full_w = cw;
+        ex.full_h = ch;
+        ex.do_export = false;
+        ex.show_dialog = true;
+    }
+    // Handle Browse button within export dialog
+    if (es.ds->export_settings.browse_requested) {
+        es.ds->export_settings.browse_requested = false;
+        const auto& cur = es.ds->export_settings.output_path;
         trigger_export_dialog(es.window,
-            default_path.empty() ? nullptr : default_path.c_str());
+            cur.empty() ? nullptr : cur.c_str());
         if (file_dialog_pending())
             SDL_SetCursor(es.wait_cursor);
     }
@@ -1827,7 +1845,7 @@ int show_ui(Options& opts, const char* initial_path)
 
         try {
             export_image(pi, es.masks, out_path.c_str(), initial_path,
-                         opts.output_jpeg, opts.jpeg_quality,
+                         opts.output_jpeg, opts.jpeg_quality, 1.0f,
                          opts.clip, opts.output_bits);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "Error writing output: %s\n", e.what());

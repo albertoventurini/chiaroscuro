@@ -47,21 +47,25 @@ std::string make_output_path(const char* input, const char* suffix,
                              const char* ext = ".dng");
 
 // JPEG pipeline: display processing + masks + orientation + write.
+// scale: 0.1–1.0 output scaling factor (1.0 = full size).
 void write_jpeg_with_masks(raw_mono::MonoImage& mono,
                            raw_mono::DisplayParams& dp,
                            raw_mono::MaskList& masks,
                            const char* out_path,
                            const char* src_path,
                            int jpeg_quality,
-                           int orientation);
+                           int orientation,
+                           float scale = 1.0f);
 
 // Unified export: re-apply filter at full resolution, write JPEG or DNG.
 // Works for interactive, exit, and headless export paths.
+// scale: 0.1–1.0 output scaling factor (1.0 = full size, JPEG only).
 void export_image(ProcessedImage& pi,
                   raw_mono::MaskList& masks,
                   const char* out_path,
                   const char* src_path,
                   bool jpeg,
                   int jpeg_quality,
+                  float scale,
                   raw_mono::ClipMode clip,
                   int output_bits);

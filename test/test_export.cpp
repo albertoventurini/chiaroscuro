@@ -104,7 +104,7 @@ static void test_jpeg_export()
     raw_mono::MaskList masks;
 
     export_image(pi, masks, out.c_str(), TEST_RAW_FILE,
-                 true, 92, raw_mono::ClipMode::clamp, 16);
+                 true, 92, 1.0f, raw_mono::ClipMode::clamp, 16);
 
     int jw = 0, jh = 0;
     ASSERT(read_jpeg_dims(out.c_str(), jw, jh));
@@ -124,7 +124,7 @@ static void test_dng_export()
     raw_mono::MaskList masks;
 
     export_image(pi, masks, out.c_str(), TEST_RAW_FILE,
-                 false, 92, raw_mono::ClipMode::clamp, 16);
+                 false, 92, 1.0f, raw_mono::ClipMode::clamp, 16);
 
     int tw = 0, th = 0;
     ASSERT(read_tiff_dims(out.c_str(), tw, th));
@@ -156,7 +156,7 @@ static void test_filter_reapplication()
     raw_mono::MaskList masks;
 
     export_image(pi, masks, out.c_str(), TEST_RAW_FILE,
-                 true, 92, raw_mono::ClipMode::clamp, 16);
+                 true, 92, 1.0f, raw_mono::ClipMode::clamp, 16);
 
     // After export, pi.mono should have been updated by the gain map
     bool changed = false;
