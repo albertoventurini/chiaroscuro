@@ -12,6 +12,12 @@
 
 namespace raw_mono {
 
+static void SliderTooltip(const char* text)
+{
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", text);
+}
+
 // Draw the curve canvas (histogram, zone lines, curves, control points)
 // and handle mouse interaction (add/drag/delete points).
 static CurveCanvasResult draw_curve_canvas(
@@ -422,6 +428,7 @@ void draw_filter_section(DrawState& s, bool& any_active)
         }
         if (ImGui::IsItemActive()) s.last_active_control = "Filter Strength";
         any_active |= ImGui::IsItemActive();
+        SliderTooltip("How strongly the filter affects the conversion. 1 = normal, higher = exaggerated.");
         if (is_neutral) ImGui::EndDisabled();
 
         // Collapsible channel weights panel
@@ -430,12 +437,15 @@ void draw_filter_section(DrawState& s, bool& any_active)
             weights_changed |= StyledSlider("R", &s.dp.user.filter_weights[0], 0.0f, 1.0f, 0.33f);
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Weights";
+            SliderTooltip("Relative contribution of each colour channel to the mono conversion.");
             weights_changed |= StyledSlider("G", &s.dp.user.filter_weights[1], 0.0f, 1.0f, 0.33f);
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Weights";
+            SliderTooltip("Relative contribution of each colour channel to the mono conversion.");
             weights_changed |= StyledSlider("B", &s.dp.user.filter_weights[2], 0.0f, 1.0f, 0.33f);
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Weights";
+            SliderTooltip("Relative contribution of each colour channel to the mono conversion.");
 
             if (weights_changed) {
                 s.dp.user.filter_name = "custom";
@@ -451,12 +461,15 @@ void draw_filter_section(DrawState& s, bool& any_active)
             brightness_changed |= StyledSlider("R##brightness", &s.dp.user.channel_brightness[0], -4.0f, 4.0f, 0.0f, "%+.2f EV");
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
+            SliderTooltip("Per-channel exposure offset applied before conversion.");
             brightness_changed |= StyledSlider("G##brightness", &s.dp.user.channel_brightness[1], -4.0f, 4.0f, 0.0f, "%+.2f EV");
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
+            SliderTooltip("Per-channel exposure offset applied before conversion.");
             brightness_changed |= StyledSlider("B##brightness", &s.dp.user.channel_brightness[2], -4.0f, 4.0f, 0.0f, "%+.2f EV");
             any_active |= ImGui::IsItemActive();
             if (ImGui::IsItemActive()) s.last_active_control = "Channel Brightness";
+            SliderTooltip("Per-channel exposure offset applied before conversion.");
 
             if (brightness_changed) {
                 s.dirty = true;
@@ -473,6 +486,7 @@ void draw_filter_section(DrawState& s, bool& any_active)
             }
             if (ImGui::IsItemActive()) s.last_active_control = "Filter Denoise";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Smooths colour channel noise that can show through strong filters.");
             ImGui::TreePop();
         }
     } else {
@@ -549,6 +563,7 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "EV";
     }
     any_active |= ImGui::IsItemActive();
+    SliderTooltip("Exposure compensation in stops. Shifts all tones equally.");
 
     // Contrast slider
     if (mask_mode && ma) {
@@ -563,6 +578,7 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "Contrast";
     }
     any_active |= ImGui::IsItemActive();
+    SliderTooltip("Expands or compresses tones around mid-gray.");
 
     // Soft Contrast slider
     if (mask_mode && ma) {
@@ -577,6 +593,7 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "Soft Contrast";
     }
     any_active |= ImGui::IsItemActive();
+    SliderTooltip("Gentle S-curve that boosts or softens midtone separation.");
 
     // Tonal Shift slider
     if (mask_mode && ma) {
@@ -591,6 +608,7 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "Tonal Shift";
     }
     any_active |= ImGui::IsItemActive();
+    SliderTooltip("Lifts shadows (+) or darkens highlights (-) while preserving the opposite end.");
 
     // Lift Whites slider
     if (mask_mode && ma) {
@@ -603,6 +621,7 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "Lift Whites";
     }
     any_active |= ImGui::IsItemActive();
+    SliderTooltip("Brightens areas that are locally lighter than their surroundings.");
 
     // Deepen Blacks slider
     if (mask_mode && ma) {
@@ -615,6 +634,7 @@ void draw_basic_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = "Deepen Blacks";
     }
     any_active |= ImGui::IsItemActive();
+    SliderTooltip("Darkens areas that are locally darker than their surroundings.");
 }
 
 void draw_tone_section(DrawState& s, bool mask_mode,
@@ -622,6 +642,13 @@ void draw_tone_section(DrawState& s, bool mask_mode,
                        bool& any_active)
 {
     ImGui::Checkbox("Tone tooltip", &s.show_tone_tooltip);
+
+    static const char* region_tooltips[] = {
+        "Adjust the deepest tones.",
+        "Adjust dark midtones.",
+        "Adjust light midtones.",
+        "Adjust the brightest tones."
+    };
 
     for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
         if (mask_mode && ma) {
@@ -638,6 +665,7 @@ void draw_tone_section(DrawState& s, bool mask_mode,
             if (ImGui::IsItemActive()) s.last_active_control = "Parametric";
         }
         any_active |= ImGui::IsItemActive();
+        SliderTooltip(region_tooltips[r]);
     }
 }
 
@@ -657,6 +685,7 @@ void draw_effects_section(DrawState& s, bool mask_mode,
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = "Clarity";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Large-scale local contrast. Positive adds punch, negative softens.");
         }
     }
 
@@ -670,6 +699,7 @@ void draw_effects_section(DrawState& s, bool mask_mode,
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
         any_active |= ImGui::IsItemActive();
+        SliderTooltip("Fine-detail texture emphasis. Positive sharpens texture, negative smooths it.");
 
         static const char* structure_zone_labels[] = { "Shadows##s", "Darks##s", "Lights##s", "Highlights##s" };
         for (int z = 0; z < 4; ++z) {
@@ -677,6 +707,7 @@ void draw_effects_section(DrawState& s, bool mask_mode,
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Bias structure strength toward this tonal range.");
         }
 
         if (!mask_mode) {
@@ -684,6 +715,7 @@ void draw_effects_section(DrawState& s, bool mask_mode,
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = "Structure";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Detail scale in pixels. Smaller = finer texture, larger = coarser.");
         }
     }
 }
@@ -703,27 +735,32 @@ void draw_grain_section(DrawState& s, bool& any_active)
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
         any_active |= ImGui::IsItemActive();
+        SliderTooltip("Overall grain intensity.");
 
         if (StyledSlider("Size##grain", &g.size, 0.3f, 3.0f, 1.0f, "%.1f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
         any_active |= ImGui::IsItemActive();
+        SliderTooltip("Grain particle size. Smaller = fine/sharp, larger = soft/clumpy.");
 
         if (StyledSlider("Roughness##grain", &g.roughness, 0.0f, 1.0f, 0.5f, "%.2f"))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
         any_active |= ImGui::IsItemActive();
+        SliderTooltip("Grain texture. 0 = smooth/tabular, 1 = clumpy/cubic.");
 
         if (ImGui::TreeNode("Response Curve")) {
             if (StyledSlider("Center##grain", &g.response_center, 0.0f, 1.0f, 0.40f, "%.2f"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Tonal midpoint where grain is densest.");
 
             if (StyledSlider("Width##grain", &g.response_width, 0.05f, 0.80f, 0.35f, "%.2f"))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("How far the grain spreads across the tonal range from the center.");
 
             ImGui::TreePop();
         }
@@ -766,6 +803,7 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             }
             if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Noise reduction intensity. Higher = smoother but may lose fine detail.");
             ImGui::TreePop();
         }
     }
@@ -787,6 +825,7 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             }
             if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
             any_active |= ImGui::IsItemActive();
+            SliderTooltip("Sharpening radius. Smaller = fine edges, larger = broader halos.");
 
             if (StyledSliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20, 5)) {
                 s.dirty = true;
