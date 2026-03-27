@@ -600,6 +600,8 @@ static void reprocess_if_dirty(EngineState& es)
                            dp.black_point, dp.white_point);
             apply_region_offsets_to_lut(es.lut_atlas, GPU_LUT_SIZE,
                                        dp.user.parametric);
+            apply_tonal_shift_to_lut(es.lut_atlas, GPU_LUT_SIZE,
+                                            dp.user.tonal_shift);
             apply_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
                                   dp.user.contrast);
             apply_soft_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
@@ -635,6 +637,8 @@ static void reprocess_if_dirty(EngineState& es)
                 for (int r = 0; r < NUM_REGIONS; ++r)
                     combined_pa[r] += mask.adjustments.parametric[r];
                 apply_region_offsets_to_lut(row, GPU_LUT_SIZE, combined_pa);
+                apply_tonal_shift_to_lut(row, GPU_LUT_SIZE,
+                    dp.user.tonal_shift + mask.adjustments.tonal_shift);
                 apply_contrast_to_lut(row, GPU_LUT_SIZE,
                                       dp.user.contrast + mask.adjustments.contrast);
                 apply_soft_contrast_to_lut(row, GPU_LUT_SIZE,

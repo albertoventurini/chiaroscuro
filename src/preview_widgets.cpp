@@ -348,6 +348,7 @@ void draw_histogram_curve_section(DrawState& s)
                        s.dp.black_point, s.dp.white_point);
         std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
         apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.parametric);
+        apply_tonal_shift_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.tonal_shift);
         apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
         apply_soft_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.soft_contrast);
         s.curve_lut_dirty = false;
@@ -574,6 +575,20 @@ void draw_basic_section(DrawState& s, bool mask_mode,
             s.curve_lut_dirty = true;
         }
         if (ImGui::IsItemActive()) s.last_active_control = "Soft Contrast";
+    }
+    any_active |= ImGui::IsItemActive();
+
+    // Tonal Shift slider
+    if (mask_mode && ma) {
+        if (StyledSlider("Tonal Shift", &ma->tonal_shift, -1.0f, 1.0f, 0.0f, "%+.2f"))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Tonal Shift";
+    } else {
+        if (StyledSlider("Tonal Shift", &s.dp.user.tonal_shift, -1.0f, 1.0f, 0.0f, "%+.2f")) {
+            s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Tonal Shift";
     }
     any_active |= ImGui::IsItemActive();
 

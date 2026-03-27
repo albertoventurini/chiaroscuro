@@ -178,6 +178,41 @@ void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& p
             lut[i] = lut[i - 1];
 }
 
+// ── Tonal shift (tone-aware brightness) ──────────────────────────
+//
+// Single-slider control: positive lifts shadows, negative darkens highlights.
+// Weight function peaks at y=1/3 (positive) or y=2/3 (negative), anchoring
+// endpoints. Offset applied in perceptual (sqrt) space, like parametric
+// regions.
+
+void apply_tonal_shift_to_lut(float* lut, int size, float amount)
+{
+    if (amount == 0.0f) return;
+
+    // K = 27/4 normalises each weight function so peak = 1.0
+    constexpr float K = 27.0f / 4.0f;
+    // Maximum perceptual-space offset at peak weight, amount = ±1
+    constexpr float max_shift = 0.15f;
+
+    for (int i = 0; i < size; ++i) {
+        float y = lut[i];
+
+        // Asymmetric weight: shadow-biased for positive, highlight-biased for negative
+        float w = (amount > 0.0f)
+            ? K * y * (1.0f - y) * (1.0f - y)   // peaks at y=1/3
+            : K * y * y * (1.0f - y);            // peaks at y=2/3
+
+        float y_perc = std::sqrt(y);
+        y_perc = std::clamp(y_perc + amount * max_shift * w, 0.0f, 1.0f);
+        lut[i] = y_perc * y_perc;
+    }
+
+    // Forward monotonicity enforcement
+    for (int i = 1; i < size; ++i)
+        if (lut[i] < lut[i - 1])
+            lut[i] = lut[i - 1];
+}
+
 void apply_contrast_to_lut(float* lut, int size, float contrast)
 {
     if (contrast == 0.0f) return;
@@ -215,7 +250,7 @@ void apply_soft_contrast_to_lut(float* lut, int size, float strength)
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point, float white_point,
-                      float soft_contrast)
+                      float soft_contrast, float tonal_shift)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
@@ -223,6 +258,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     build_tone_lut(lut.data(), LUT_SIZE, curve, black_point, white_point);
 
     apply_region_offsets_to_lut(lut.data(), LUT_SIZE, pa);
+    apply_tonal_shift_to_lut(lut.data(), LUT_SIZE, tonal_shift);
     apply_contrast_to_lut(lut.data(), LUT_SIZE, contrast);
     apply_soft_contrast_to_lut(lut.data(), LUT_SIZE, soft_contrast);
 

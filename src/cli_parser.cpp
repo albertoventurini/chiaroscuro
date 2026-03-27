@@ -80,6 +80,8 @@ static void print_help(const char* prog)
 "CONTRAST:\n"
 "  --contrast <amount>          Global contrast (-1.0 to +1.0, default: from preset)\n"
 "  --soft-contrast <amount>     Soft contrast S-curve (-1.0 to +1.0, default: 0)\n"
+"  --tonal-shift <amount>       Tone-aware brightness (-1.0 to +1.0, default: 0)\n"
+"                               Positive: lift shadows. Negative: darken highlights.\n"
 "  --lift-whites <amount>       Lift local highlights (0.0 to 2.0, default: 0)\n"
 "  --deepen-blacks <amount>     Deepen local shadows (0.0 to 2.0, default: 0)\n"
 "\n"
@@ -708,6 +710,18 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.has_manual_soft_contrast = true;
+            continue;
+        }
+        if (arg == "--tonal-shift") {
+            const char* val = next_arg(argc, argv, i, "--tonal-shift");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.tonal_shift = std::strtof(val, &end);
+            if (end == val || opts.tonal_shift < -1.0f || opts.tonal_shift > 1.0f) {
+                std::fprintf(stderr, "Error: --tonal-shift must be -1.0 to +1.0.\n");
+                return false;
+            }
+            opts.has_manual_tonal_shift = true;
             continue;
         }
         if (arg == "--lift-whites") {

@@ -240,6 +240,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"parametric",     parametric_to_json(up.parametric)},
         {"contrast",       up.contrast},
         {"soft_contrast",  up.soft_contrast},
+        {"tonal_shift", up.tonal_shift},
         {"lift_whites",    up.lift_whites},
         {"deepen_blacks",  up.deepen_blacks},
         {"clarity",         up.clarity},
@@ -283,6 +284,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("parametric"))     up.parametric     = parametric_from_json(j["parametric"]);
     if (j.contains("contrast"))       up.contrast       = j["contrast"].get<float>();
     if (j.contains("soft_contrast"))  up.soft_contrast  = j["soft_contrast"].get<float>();
+    if (j.contains("tonal_shift")) up.tonal_shift = j["tonal_shift"].get<float>();
     if (j.contains("lift_whites"))    up.lift_whites    = j["lift_whites"].get<float>();
     if (j.contains("deepen_blacks"))  up.deepen_blacks  = j["deepen_blacks"].get<float>();
     if (j.contains("clarity"))         up.clarity         = j["clarity"].get<float>();
@@ -433,6 +435,7 @@ static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
         {"parametric",     parametric_to_json(ma.parametric)},
         {"contrast",       ma.contrast},
         {"soft_contrast",  ma.soft_contrast},
+        {"tonal_shift", ma.tonal_shift},
         {"lift_whites",    ma.lift_whites},
         {"deepen_blacks",  ma.deepen_blacks},
         {"clarity",        ma.clarity},
@@ -450,6 +453,7 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     if (j.contains("parametric"))     ma.parametric      = parametric_from_json(j["parametric"]);
     if (j.contains("contrast"))       ma.contrast        = j["contrast"].get<float>();
     if (j.contains("soft_contrast"))  ma.soft_contrast   = j["soft_contrast"].get<float>();
+    if (j.contains("tonal_shift")) ma.tonal_shift = j["tonal_shift"].get<float>();
     if (j.contains("lift_whites"))    ma.lift_whites     = j["lift_whites"].get<float>();
     if (j.contains("deepen_blacks"))  ma.deepen_blacks   = j["deepen_blacks"].get<float>();
     if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();

@@ -56,6 +56,7 @@ static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
         && a.parametric[3] == b.parametric[3]
         && a.contrast == b.contrast
         && a.soft_contrast == b.soft_contrast
+        && a.tonal_shift == b.tonal_shift
         && a.lift_whites == b.lift_whites
         && a.deepen_blacks == b.deepen_blacks
         && a.clarity == b.clarity
@@ -86,6 +87,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.parametric == b.parametric
         && a.contrast == b.contrast
         && a.soft_contrast == b.soft_contrast
+        && a.tonal_shift == b.tonal_shift
         && a.lift_whites == b.lift_whites
         && a.deepen_blacks == b.deepen_blacks
         && a.clarity == b.clarity

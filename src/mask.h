@@ -97,6 +97,7 @@ struct MaskAdjustments {
     ParametricAdjust parametric;
     float contrast = 0.0f;
     float soft_contrast = 0.0f;
+    float tonal_shift = 0.0f;
     float lift_whites = 0.0f;
     float deepen_blacks = 0.0f;
     float clarity = 0.0f;
@@ -109,6 +110,7 @@ struct MaskAdjustments {
             && parametric[0] == 0.0f && parametric[1] == 0.0f
             && parametric[2] == 0.0f && parametric[3] == 0.0f
             && contrast == 0.0f && soft_contrast == 0.0f
+            && tonal_shift == 0.0f
             && lift_whites == 0.0f && deepen_blacks == 0.0f
             && clarity == 0.0f
             && structure.is_zero()

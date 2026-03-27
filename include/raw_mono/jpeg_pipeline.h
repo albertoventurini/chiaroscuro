@@ -30,7 +30,13 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point = 0.0f,
                       float white_point = 1.0f,
-                      float soft_contrast = 0.0f);
+                      float soft_contrast = 0.0f,
+                      float tonal_shift = 0.0f);
+
+// Apply tonal shift to a pre-built tone LUT.
+// Tone-aware brightness: positive lifts shadows, negative darkens highlights.
+// Endpoints preserved. amount in [-1.0, +1.0].
+void apply_tonal_shift_to_lut(float* lut, int size, float amount);
 
 // Apply global contrast to a pre-built tone LUT.
 // Scales output around the Zone V (18% mid-gray) pivot.

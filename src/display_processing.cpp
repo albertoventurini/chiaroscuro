@@ -47,6 +47,10 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     if (opts.has_manual_soft_contrast)
         dp.user.soft_contrast = opts.soft_contrast;
 
+    // Manual tonal shift
+    if (opts.has_manual_tonal_shift)
+        dp.user.tonal_shift = opts.tonal_shift;
+
     // Manual lift whites / deepen blacks
     if (opts.has_manual_lift_whites)
         dp.user.lift_whites = opts.lift_whites;
@@ -119,7 +123,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
 
     apply_tone_curve(working, dp.user.base_curve, dp.user.parametric,
                      dp.user.contrast, dp.black_point, dp.white_point,
-                     dp.user.soft_contrast);
+                     dp.user.soft_contrast, dp.user.tonal_shift);
 
     if (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f)
         apply_lift_whites_deepen_blacks(working, dp.user.lift_whites, dp.user.deepen_blacks);
