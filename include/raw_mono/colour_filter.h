@@ -1,0 +1,36 @@
+#ifndef RAW_MONO_COLOUR_FILTER_H
+#define RAW_MONO_COLOUR_FILTER_H
+
+#include <vector>
+
+#include "raw_mono/bayer_to_mono.h"
+
+namespace raw_mono {
+
+// Compute per-pixel colour gain from demosaiced RGB + filter weights.
+// filter_weights: {R, G, B} (3 elements) -- normalised internally so sum=1.
+// Returns gain vector: exactly 1.0 for neutral filter (all weights equal),
+// varies for non-neutral.
+std::vector<float> compute_colour_gain_map(
+    const DemosaicRgbImage& rgb,
+    const float filter_weights[3],
+    const float* channel_brightness = nullptr,
+    float epsilon = 1e-6f);
+
+// Apply strength exponent to a gain map: gain[i] = pow(gain[i], strength).
+// No-op if strength == 1.0. Strength 0.0 resets all gains to 1.0.
+void apply_gain_strength(std::vector<float>& gain, float strength);
+
+// Apply a colour filter to a MonoImage via direct (unsmoothed) gain map.
+// Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
+// RGB, applies strength exponent, then multiplies. No guided filter, no
+// spatial smoothing — relies on the input RGB being pixel-accurate.
+// No-op if filter_weights are neutral (all equal) or strength is 0.
+void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
+                           const float filter_weights[3],
+                           float strength = 1.0f,
+                           const float* channel_brightness = nullptr);
+
+} // namespace raw_mono
+
+#endif // RAW_MONO_COLOUR_FILTER_H

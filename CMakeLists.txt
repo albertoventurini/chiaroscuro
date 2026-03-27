@@ -42,6 +42,7 @@ add_executable(raw-mono
     src/direction_cnn.cpp
     src/cfa_denoise_cnn.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
@@ -289,6 +290,7 @@ add_test(NAME noise_profile COMMAND test_noise_profile)
 add_executable(test_libraw_hybrid
     test/test_libraw_hybrid.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
@@ -464,6 +466,7 @@ add_executable(test_amaze_demosaic
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp
@@ -508,6 +511,7 @@ add_executable(test_ahd_demosaic
     src/ahd_demosaic.cpp
     src/amaze_demosaic.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp
@@ -599,6 +603,7 @@ add_executable(test_filter_ui
     src/sidecar.cpp
     src/mask.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/pipeline.cpp
@@ -650,6 +655,7 @@ add_executable(test_crop
     src/jpeg_pipeline.cpp
     src/auto_exposure.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/pipeline.cpp
@@ -766,6 +772,7 @@ add_executable(test_tiff_import
     test/test_tiff_import.cpp
     src/tiff_import.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/guided_filter.cpp
@@ -824,6 +831,7 @@ add_executable(test_export
     src/direction_cnn.cpp
     src/cfa_denoise_cnn.cpp
     src/demosaic_common.cpp
+    src/colour_filter.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
