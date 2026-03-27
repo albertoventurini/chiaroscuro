@@ -543,6 +543,19 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   desaturation — eliminates gain map mismatch. CLI: `--denoise`,
   `--denoise-mode wavelet|nlm|bm3d`, `--nlm-patch`, `--nlm-search`.
   See `src/denoise.cpp`, `src/denoise_wavelet.cpp`, `src/denoise_nlm.cpp`.
+- [ ] **GPU-accelerated BM3D denoising** — SDL3 GPU compute implementation of
+  BM3D for 15-30x speedup over CPU (minutes → seconds on 16MP). Same algorithm
+  as CPU BM3D, new `--denoise-mode bm3d_gpu` mode. Five GLSL 450 compute shaders
+  (block match, filter S1/S2, normalize, clear), compiled to SPIR-V + MSL for
+  cross-platform (Linux/macOS/Windows). Fixed-point int32 atomics for scatter
+  aggregation. Headless GPU device for CLI, graceful fallback to CPU BM3D.
+  Four implementation phases:
+  - [x] Phase 1: Scaffold + buffer pipeline (enum, CLI, device, clear/normalize shaders, upload/download)
+  - [ ] Phase 2: Block matching shader (top-16 selection, validate vs CPU)
+  - [ ] Phase 3: Stage 1 filter (DCT + hard threshold + scatter, validate basic estimate)
+  - [ ] Phase 4: Stage 2 filter + polish (Bior-1.5 + Wiener, full pipeline, perf test)
+  Design spec: `.claude/plans/imperative-gliding-quokka.md`.
+  See `src/bm3d_gpu/`, `src/shaders/bm3d_*.comp`.
 - [x] Capture sharpening — Richardson-Lucy deconvolution, now per-channel RGB
   with shared luminance blend mask (`capture_sharpen_rgb()`). Operates before
   desaturation. See `src/capture_sharpen.cpp`, `--capture-sharpen`.

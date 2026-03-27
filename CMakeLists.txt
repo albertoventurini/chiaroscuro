@@ -57,6 +57,7 @@ add_executable(raw-mono
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
     src/edit_history.cpp
     src/sidecar.cpp
     src/mask.cpp
@@ -309,6 +310,7 @@ add_executable(test_libraw_hybrid
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
 )
 
 target_include_directories(test_libraw_hybrid PRIVATE
@@ -339,6 +341,7 @@ add_executable(test_denoise
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
     src/wavelet_utils.cpp
     src/raw_import.cpp
     src/pipeline.cpp
@@ -482,6 +485,7 @@ add_executable(test_amaze_demosaic
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
 )
 
 target_include_directories(test_amaze_demosaic PRIVATE
@@ -527,6 +531,7 @@ add_executable(test_ahd_demosaic
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
 )
 
 target_include_directories(test_ahd_demosaic PRIVATE
@@ -624,6 +629,7 @@ add_executable(test_filter_ui
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
 )
 
 target_include_directories(test_filter_ui PRIVATE
@@ -669,6 +675,7 @@ add_executable(test_crop
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
 )
 
 target_include_directories(test_crop PRIVATE
@@ -788,6 +795,7 @@ add_executable(test_tiff_import
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
 )
 
 target_include_directories(test_tiff_import PRIVATE
@@ -846,6 +854,7 @@ add_executable(test_export
     src/bm3d/bm3d_group.cpp
     src/bm3d/bm3d_stage1.cpp
     src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
     src/edit_history.cpp
     src/sidecar.cpp
     src/mask.cpp

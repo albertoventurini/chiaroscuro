@@ -1,0 +1,449 @@
+#include "bm3d_gpu/bm3d_gpu.h"
+
+#if HAS_PREVIEW
+
+#include "bm3d_gpu_shaders.h"
+
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace raw_mono {
+
+// ── Constants ────────────────────────────────────────────────────────────
+
+static constexpr int SWIN_RADIUS = 16;
+static constexpr float SCALE_FACTOR = 262144.0f;  // 2^18
+static constexpr float INV_SCALE = 1.0f / SCALE_FACTOR;
+
+// ── Lazy GPU singleton ───────────────────────────────────────────────────
+
+struct BM3DGpuState {
+    SDL_GPUDevice* device = nullptr;
+    SDL_GPUComputePipeline* clear_pipeline = nullptr;
+    SDL_GPUComputePipeline* normalize_pipeline = nullptr;
+    // Future phases will add: block_match, filter_s1, filter_s2
+    bool init_attempted = false;
+    bool init_ok = false;
+};
+
+static BM3DGpuState& gpu_state()
+{
+    static BM3DGpuState s;
+    return s;
+}
+
+static void cleanup_gpu_state()
+{
+    auto& s = gpu_state();
+    if (s.clear_pipeline) {
+        SDL_ReleaseGPUComputePipeline(s.device, s.clear_pipeline);
+        s.clear_pipeline = nullptr;
+    }
+    if (s.normalize_pipeline) {
+        SDL_ReleaseGPUComputePipeline(s.device, s.normalize_pipeline);
+        s.normalize_pipeline = nullptr;
+    }
+    if (s.device) {
+        SDL_DestroyGPUDevice(s.device);
+        s.device = nullptr;
+    }
+}
+
+static bool ensure_gpu_device()
+{
+    auto& s = gpu_state();
+    if (s.init_attempted) return s.init_ok;
+    s.init_attempted = true;
+
+    // SDL3 GPU requires the video subsystem even for headless compute.
+    // SDL_Init is idempotent, so safe if preview already initialised it.
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "BM3D GPU: SDL_Init(VIDEO) failed: %s\n", SDL_GetError());
+        return false;
+    }
+
+    s.device = SDL_CreateGPUDevice(
+        SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL,
+        false, nullptr);
+    if (!s.device) {
+        std::fprintf(stderr, "BM3D GPU: SDL_CreateGPUDevice failed: %s\n",
+                     SDL_GetError());
+        return false;
+    }
+
+    std::atexit(cleanup_gpu_state);
+    s.init_ok = true;
+    return true;
+}
+
+// ── Pipeline creation ────────────────────────────────────────────────────
+
+static SDL_GPUComputePipeline* create_compute_pipeline(
+    SDL_GPUDevice* device,
+    const uint8_t* spv, size_t spv_len,
+    const char* msl, size_t msl_len,
+    int num_readonly_storage_buffers,
+    int num_readwrite_storage_buffers,
+    int num_uniform_buffers,
+    int tx, int ty, int tz)
+{
+    SDL_GPUShaderFormat fmts = SDL_GetGPUShaderFormats(device);
+    bool use_msl = !(fmts & SDL_GPU_SHADERFORMAT_SPIRV)
+                && (fmts & SDL_GPU_SHADERFORMAT_MSL);
+
+    SDL_GPUComputePipelineCreateInfo info = {};
+    if (use_msl) {
+        info.code = reinterpret_cast<const uint8_t*>(msl);
+        info.code_size = msl_len;
+        info.entrypoint = "main0";
+        info.format = SDL_GPU_SHADERFORMAT_MSL;
+    } else {
+        info.code = spv;
+        info.code_size = spv_len;
+        info.entrypoint = "main";
+        info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    }
+    info.num_readonly_storage_buffers = num_readonly_storage_buffers;
+    info.num_readwrite_storage_buffers = num_readwrite_storage_buffers;
+    info.num_uniform_buffers = num_uniform_buffers;
+    info.threadcount_x = tx;
+    info.threadcount_y = ty;
+    info.threadcount_z = tz;
+
+    SDL_GPUComputePipeline* p = SDL_CreateGPUComputePipeline(device, &info);
+    if (!p)
+        std::fprintf(stderr, "BM3D GPU: pipeline creation failed: %s\n",
+                     SDL_GetError());
+    return p;
+}
+
+static bool ensure_pipelines()
+{
+    auto& s = gpu_state();
+    if (s.clear_pipeline && s.normalize_pipeline)
+        return true;
+
+    if (!s.clear_pipeline) {
+        // clear: 0 readonly, 1 RW buffer, 1 uniform
+        s.clear_pipeline = create_compute_pipeline(
+            s.device,
+            bm3d_clear_comp_spv, bm3d_clear_comp_spv_len,
+            bm3d_clear_comp_msl, sizeof(bm3d_clear_comp_msl),
+            0, 1, 1,
+            256, 1, 1);
+        if (!s.clear_pipeline) return false;
+    }
+
+    if (!s.normalize_pipeline) {
+        // normalize: 3 readonly, 1 RW buffer, 1 uniform
+        s.normalize_pipeline = create_compute_pipeline(
+            s.device,
+            bm3d_normalize_comp_spv, bm3d_normalize_comp_spv_len,
+            bm3d_normalize_comp_msl, sizeof(bm3d_normalize_comp_msl),
+            3, 1, 1,
+            16, 16, 1);
+        if (!s.normalize_pipeline) return false;
+    }
+
+    return true;
+}
+
+// ── Buffer helpers ───────────────────────────────────────────────────────
+
+static SDL_GPUBuffer* create_buffer(SDL_GPUDevice* device, size_t size,
+                                     SDL_GPUBufferUsageFlags usage)
+{
+    SDL_GPUBufferCreateInfo info = {};
+    info.usage = usage;
+    info.size = static_cast<Uint32>(size);
+    SDL_GPUBuffer* buf = SDL_CreateGPUBuffer(device, &info);
+    if (!buf)
+        std::fprintf(stderr, "BM3D GPU: buffer creation failed (%zu bytes): %s\n",
+                     size, SDL_GetError());
+    return buf;
+}
+
+static bool upload_buffer(SDL_GPUDevice* device, const void* data,
+                           SDL_GPUBuffer* dst, size_t size)
+{
+    SDL_GPUTransferBufferCreateInfo tbci = {};
+    tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbci.size = static_cast<Uint32>(size);
+    SDL_GPUTransferBuffer* tbuf = SDL_CreateGPUTransferBuffer(device, &tbci);
+    if (!tbuf) return false;
+
+    void* mapped = SDL_MapGPUTransferBuffer(device, tbuf, false);
+    if (!mapped) {
+        SDL_ReleaseGPUTransferBuffer(device, tbuf);
+        return false;
+    }
+    std::memcpy(mapped, data, size);
+    SDL_UnmapGPUTransferBuffer(device, tbuf);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation src = {};
+    src.transfer_buffer = tbuf;
+    SDL_GPUBufferRegion dst_region = {};
+    dst_region.buffer = dst;
+    dst_region.size = static_cast<Uint32>(size);
+    SDL_UploadToGPUBuffer(cp, &src, &dst_region, false);
+    SDL_EndGPUCopyPass(cp);
+    SDL_SubmitGPUCommandBuffer(cmd);
+
+    SDL_ReleaseGPUTransferBuffer(device, tbuf);
+    return true;
+}
+
+static bool download_buffer(SDL_GPUDevice* device, SDL_GPUBuffer* src,
+                              void* data, size_t size)
+{
+    SDL_GPUTransferBufferCreateInfo tbci = {};
+    tbci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    tbci.size = static_cast<Uint32>(size);
+    SDL_GPUTransferBuffer* tbuf = SDL_CreateGPUTransferBuffer(device, &tbci);
+    if (!tbuf) return false;
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUBufferRegion src_region = {};
+    src_region.buffer = src;
+    src_region.size = static_cast<Uint32>(size);
+    SDL_GPUTransferBufferLocation dst_loc = {};
+    dst_loc.transfer_buffer = tbuf;
+    SDL_DownloadFromGPUBuffer(cp, &src_region, &dst_loc);
+    SDL_EndGPUCopyPass(cp);
+
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) {
+        SDL_ReleaseGPUTransferBuffer(device, tbuf);
+        return false;
+    }
+    SDL_WaitForGPUFences(device, true, &fence, 1);
+    SDL_ReleaseGPUFence(device, fence);
+
+    void* mapped = SDL_MapGPUTransferBuffer(device, tbuf, false);
+    if (!mapped) {
+        SDL_ReleaseGPUTransferBuffer(device, tbuf);
+        return false;
+    }
+    std::memcpy(data, mapped, size);
+    SDL_UnmapGPUTransferBuffer(device, tbuf);
+    SDL_ReleaseGPUTransferBuffer(device, tbuf);
+    return true;
+}
+
+// ── Compute dispatch helpers ─────────────────────────────────────────────
+
+struct ClearParams { int count; };
+
+static void dispatch_clear(SDL_GPUCommandBuffer* cmd,
+                            SDL_GPUComputePipeline* pipeline,
+                            SDL_GPUBuffer* buf, int count)
+{
+    SDL_GPUStorageBufferReadWriteBinding rw = {};
+    rw.buffer = buf;
+    rw.cycle = false;
+
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+    SDL_BindGPUComputePipeline(cp, pipeline);
+    ClearParams params = { count };
+    SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
+    SDL_DispatchGPUCompute(cp, (count + 255) / 256, 1, 1);
+    SDL_EndGPUComputePass(cp);
+}
+
+struct NormalizeParams {
+    int pw, ph, width, height, pad, output_padded;
+    float inv_scale;
+};
+
+static void dispatch_normalize(SDL_GPUCommandBuffer* cmd,
+                                SDL_GPUComputePipeline* pipeline,
+                                SDL_GPUBuffer* numer_buf,
+                                SDL_GPUBuffer* denom_buf,
+                                SDL_GPUBuffer* fallback_buf,
+                                SDL_GPUBuffer* output_buf,
+                                int pw, int ph,
+                                int width, int height,
+                                int pad, bool padded_output)
+{
+    // RW output buffer
+    SDL_GPUStorageBufferReadWriteBinding rw = {};
+    rw.buffer = output_buf;
+    rw.cycle = false;
+
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+    SDL_BindGPUComputePipeline(cp, pipeline);
+
+    // Readonly storage buffers (set 0)
+    SDL_GPUBuffer* ro_bufs[3] = { numer_buf, denom_buf, fallback_buf };
+    SDL_BindGPUComputeStorageBuffers(cp, 0, ro_bufs, 3);
+
+    // Uniforms
+    NormalizeParams params = {};
+    params.pw = pw;
+    params.ph = ph;
+    params.width = width;
+    params.height = height;
+    params.pad = pad;
+    params.output_padded = padded_output ? 1 : 0;
+    params.inv_scale = INV_SCALE;
+    SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
+
+    int dispatch_w = padded_output ? pw : width;
+    int dispatch_h = padded_output ? ph : height;
+    SDL_DispatchGPUCompute(cp, (dispatch_w + 15) / 16, (dispatch_h + 15) / 16, 1);
+    SDL_EndGPUComputePass(cp);
+}
+
+// ── Main entry point ─────────────────────────────────────────────────────
+
+MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
+{
+    if (sigma <= 0.0f || input.data.empty())
+        return {};
+
+    if (!ensure_gpu_device() || !ensure_pipelines())
+        return {};
+
+    auto& s = gpu_state();
+    SDL_GPUDevice* dev = s.device;
+
+    const int w = input.width;
+    const int h = input.height;
+    const int pad = SWIN_RADIUS;
+    const int pw = w + 2 * pad;
+    const int ph = h + 2 * pad;
+    const size_t buf_size = static_cast<size_t>(pw) * ph;
+    const float inv_wl = (input.white_level > 0.0f) ? 1.0f / input.white_level : 1.0f;
+
+    // Pad and normalize to [0,1] on CPU
+    std::vector<float> padded(buf_size);
+    for (int r = 0; r < ph; r++) {
+        int sr = std::clamp(r - pad, 0, h - 1);
+        for (int c = 0; c < pw; c++) {
+            int sc = std::clamp(c - pad, 0, w - 1);
+            padded[r * pw + c] = input.data[sr * w + sc] * inv_wl;
+        }
+    }
+
+    // Normalize sigma to [0,1] range too
+    float sigma_norm = sigma * inv_wl;
+    (void)sigma_norm;  // used in future phases
+    (void)pstep;       // used in future phases
+
+    // --- Create GPU buffers ---
+    const size_t float_bytes = buf_size * sizeof(float);
+    const size_t int_bytes = buf_size * sizeof(int);
+    const size_t out_bytes = static_cast<size_t>(w) * h * sizeof(float);
+
+    SDL_GPUBuffer* padded_noisy_buf = create_buffer(dev, float_bytes,
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
+    SDL_GPUBuffer* numer_buf = create_buffer(dev, int_bytes,
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
+        | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+    SDL_GPUBuffer* denom_buf = create_buffer(dev, int_bytes,
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
+        | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+    SDL_GPUBuffer* output_buf = create_buffer(dev, out_bytes,
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+
+    if (!padded_noisy_buf || !numer_buf || !denom_buf || !output_buf) {
+        if (padded_noisy_buf) SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
+        if (numer_buf) SDL_ReleaseGPUBuffer(dev, numer_buf);
+        if (denom_buf) SDL_ReleaseGPUBuffer(dev, denom_buf);
+        if (output_buf) SDL_ReleaseGPUBuffer(dev, output_buf);
+        return {};
+    }
+
+    // Upload padded image
+    if (!upload_buffer(dev, padded.data(), padded_noisy_buf, float_bytes)) {
+        SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
+        SDL_ReleaseGPUBuffer(dev, numer_buf);
+        SDL_ReleaseGPUBuffer(dev, denom_buf);
+        SDL_ReleaseGPUBuffer(dev, output_buf);
+        return {};
+    }
+
+    // --- Phase 1 identity pipeline ---
+    // For now: clear numer/denom, then normalize (which falls back to the
+    // input since denom is all zeros). This is a round-trip identity test.
+    // Future phases will insert block_match + filter passes between
+    // clear and normalize.
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
+
+    // Clear numer and denom
+    dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
+    dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
+
+    // Normalize: with denom=0 everywhere, falls back to padded_noisy (identity)
+    dispatch_normalize(cmd, s.normalize_pipeline,
+                       numer_buf, denom_buf, padded_noisy_buf, output_buf,
+                       pw, ph, w, h, pad, false);
+
+    // Submit and wait
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) {
+        SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
+        SDL_ReleaseGPUBuffer(dev, numer_buf);
+        SDL_ReleaseGPUBuffer(dev, denom_buf);
+        SDL_ReleaseGPUBuffer(dev, output_buf);
+        return {};
+    }
+    SDL_WaitForGPUFences(dev, true, &fence, 1);
+    SDL_ReleaseGPUFence(dev, fence);
+
+    // Download result
+    std::vector<float> result(static_cast<size_t>(w) * h);
+    bool ok = download_buffer(dev, output_buf, result.data(), out_bytes);
+
+    // Release GPU buffers
+    SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
+    SDL_ReleaseGPUBuffer(dev, numer_buf);
+    SDL_ReleaseGPUBuffer(dev, denom_buf);
+    SDL_ReleaseGPUBuffer(dev, output_buf);
+
+    if (!ok) return {};
+
+    // Denormalize and clamp
+    MonoImage out;
+    out.width = w;
+    out.height = h;
+    out.white_level = input.white_level;
+    out.data.resize(result.size());
+    for (size_t i = 0; i < result.size(); i++)
+        out.data[i] = std::clamp(result[i] * input.white_level,
+                                  0.0f, input.white_level);
+    return out;
+}
+
+bool bm3d_gpu_available()
+{
+    return ensure_gpu_device() && ensure_pipelines();
+}
+
+} // namespace raw_mono
+
+#else // !HAS_PREVIEW
+
+namespace raw_mono {
+
+MonoImage denoise_bm3d_gpu(const MonoImage&, float, int)
+{
+    return {};
+}
+
+bool bm3d_gpu_available()
+{
+    return false;
+}
+
+} // namespace raw_mono
+
+#endif // HAS_PREVIEW

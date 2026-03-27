@@ -9,7 +9,8 @@ namespace raw_mono {
 enum class DenoiseMode {
     wavelet,   // A-trous wavelet + BayesShrink (fast, default)
     nlm,       // Non-Local Means with integral images
-    bm3d       // Block-Matching and 3D Filtering (slow, highest quality)
+    bm3d,      // Block-Matching and 3D Filtering (slow, highest quality)
+    bm3d_gpu   // GPU-accelerated BM3D via SDL3 compute (falls back to bm3d)
 };
 
 struct DenoiseParams {

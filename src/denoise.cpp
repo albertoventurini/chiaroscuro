@@ -3,6 +3,7 @@
 #include "raw_mono/denoise_nlm.h"
 #include "bm3d/bm3d_stage1.h"
 #include "bm3d/bm3d_stage2.h"
+#include "bm3d_gpu/bm3d_gpu.h"
 #include "wavelet_utils.h"
 
 #include <algorithm>
@@ -166,6 +167,14 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
     }
     case DenoiseMode::bm3d:
         return denoise_bm3d(input, params);
+    case DenoiseMode::bm3d_gpu: {
+        MonoImage result = denoise_bm3d_gpu(input, sigma, params.pstep);
+        if (result.data.empty()) {
+            std::fprintf(stderr, "Warning: GPU BM3D unavailable, falling back to CPU BM3D\n");
+            return denoise_bm3d(input, params);
+        }
+        return result;
+    }
     }
 
     return copy_image(input);  // unreachable, but keeps compiler happy

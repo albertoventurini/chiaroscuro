@@ -793,6 +793,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         const char* mode_str = "wavelet";
         if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
         else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
+        else if (dp.mode == raw_mono::DenoiseMode::bm3d_gpu) mode_str = "BM3D (GPU)";
         if (!opts.quiet) {
             std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
                         mode_str, dp.strength,
@@ -972,6 +973,7 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         const char* mode_str = "wavelet";
         if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
         else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
+        else if (dp.mode == raw_mono::DenoiseMode::bm3d_gpu) mode_str = "BM3D (GPU)";
         if (!opts.quiet) {
             std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
                         mode_str, dp.strength,

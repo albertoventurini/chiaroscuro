@@ -1,5 +1,25 @@
 # Development Log
 
+## 2026-03-27 — GPU BM3D Phase 1: scaffold + buffer pipeline
+
+Added `--denoise-mode bm3d_gpu` (SDL3 GPU compute). Phase 1 is scaffold only:
+headless GPU device, buffer upload/download, clear + normalize compute shaders.
+Currently produces an identity transform (passthrough); actual BM3D algorithm
+in future phases.
+
+Key decisions:
+- `SDL_Init(SDL_INIT_VIDEO)` required even for headless compute (Vulkan backend needs it).
+- Storage buffers (SSBOs) with `std430` layout, not storage textures — needed for
+  `atomicAdd` in future aggregation shaders.
+- Fixed-point int32 aggregation planned (scale 2^18), since GLSL 450 has no float atomics.
+- SDL3 SPIR-V binding convention: set 0 = readonly (samplers + storage textures + storage buffers),
+  set 1 = read-write, set 2 = uniforms. Verified against `/usr/include/SDL3/SDL_gpu.h`.
+- Graceful fallback: returns empty MonoImage on any GPU failure, denoise.cpp catches
+  and falls back to CPU BM3D with a warning.
+
+Files: `src/bm3d_gpu/bm3d_gpu.{h,cpp}`, `src/shaders/bm3d_{clear,normalize}.comp`,
+`src/shaders/compile_bm3d_shaders.sh`, `src/bm3d_gpu_shaders.h` (generated).
+
 ## 2026-03-18 — Denoise & capture sharpen UI controls
 
 Ported interactive UI controls for denoise strength (0–2) and capture sharpen

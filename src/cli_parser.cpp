@@ -152,7 +152,8 @@ static void print_help(const char* prog)
 "DENOISE:\n"
 "  --denoise [strength]         Enable denoising (optional strength 0-2,\n"
 "                               default: 1.0)\n"
-"  --denoise-mode <mode>        Algorithm: wavelet (default) | nlm | bm3d\n"
+"  --denoise-mode <mode>        Algorithm: wavelet (default) | nlm | bm3d |\n"
+"                               bm3d_gpu\n"
 "  --denoise-sigma <value>      Explicit noise sigma (implies --denoise).\n"
 "                               Default: auto-estimated from noise profile or MAD.\n"
 "  --nlm-patch <n>              NLM patch radius (default: 3, NLM mode only)\n"
@@ -939,9 +940,11 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.denoise_mode = raw_mono::DenoiseMode::nlm;
             else if (std::strcmp(val, "bm3d") == 0)
                 opts.denoise_mode = raw_mono::DenoiseMode::bm3d;
+            else if (std::strcmp(val, "bm3d_gpu") == 0)
+                opts.denoise_mode = raw_mono::DenoiseMode::bm3d_gpu;
             else {
                 std::fprintf(stderr, "Error: unknown --denoise-mode '%s'"
-                             " (use: wavelet, nlm, bm3d).\n", val);
+                             " (use: wavelet, nlm, bm3d, bm3d_gpu).\n", val);
                 return false;
             }
             opts.denoise = true;  // implies --denoise

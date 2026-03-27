@@ -1,0 +1,21 @@
+#version 450
+
+// BM3D GPU: Clear an int32 buffer to zero.
+// Dispatch: ((count + 255) / 256, 1, 1)
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 1, binding = 0) writeonly buffer ClearBuf {
+    int data_buf[];
+};
+
+layout(set = 2, binding = 0) uniform Params {
+    int count;
+};
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx < uint(count))
+        data_buf[idx] = 0;
+}
