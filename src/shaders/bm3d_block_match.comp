@@ -1,0 +1,157 @@
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+// Set 0: readonly storage buffers
+layout(std430, set = 0, binding = 0) readonly buffer ImageBuf {
+    float img[];
+};
+
+// Set 1: read-write storage buffers
+layout(std430, set = 1, binding = 0) buffer MatchBuf {
+    int matches[];
+};
+
+// Set 2: uniform buffers
+layout(set = 2, binding = 0) uniform Params {
+    int pw;
+    int ph;
+    int num_refs_x;
+    int num_refs_y;
+    int pad;
+    int pstep;
+    float max_dist;
+};
+
+const int PSIZE = 8;
+const int SWIN_RADIUS = 16;
+const int SWIN_DIAM = 2 * SWIN_RADIUS + 1;      // 33
+const int NUM_CANDIDATES = SWIN_DIAM * SWIN_DIAM; // 1089
+const int MAX_MATCHES = 16;
+const float FLT_HUGE = 3.402823e+38;
+
+// Shared memory (~11 KB total)
+shared float s_dist[NUM_CANDIDATES];   // SSD per candidate
+shared int   s_off[NUM_CANDIDATES];    // packed offset per candidate
+shared float s_red_val[256];           // reduction: per-thread min values
+shared int   s_red_idx[256];           // reduction: per-thread min indices
+shared float s_top_dist[MAX_MATCHES];  // final sorted top-16 distances
+shared int   s_top_off[MAX_MATCHES];   // final sorted top-16 packed offsets
+shared int   s_found_count;            // number of valid matches found
+
+void main()
+{
+    int tid = int(gl_LocalInvocationID.x);
+
+    // Reference patch position
+    int rx = int(gl_WorkGroupID.x) * pstep + pad;
+    int ry = int(gl_WorkGroupID.y) * pstep + pad;
+
+    // Initialize found count
+    if (tid == 0)
+        s_found_count = 0;
+    barrier();
+
+    // ── Phase A: Cooperative distance computation ──
+    // 256 threads evaluate 1089 candidates (each thread handles ~4-5)
+    for (int i = tid; i < NUM_CANDIDATES; i += 256) {
+        int dx = (i % SWIN_DIAM) - SWIN_RADIUS;
+        int dy = (i / SWIN_DIAM) - SWIN_RADIUS;
+
+        // Pack offset regardless (cheap, ignored if invalid)
+        s_off[i] = (dy << 16) | (dx & 0xFFFF);
+
+        // Skip self-match
+        if (dx == 0 && dy == 0) {
+            s_dist[i] = FLT_HUGE;
+            continue;
+        }
+
+        int sx = rx + dx;
+        int sy = ry + dy;
+
+        // Bounds check: candidate patch must fit in padded image
+        if (sx < 0 || sx + PSIZE > pw || sy < 0 || sy + PSIZE > ph) {
+            s_dist[i] = FLT_HUGE;
+            continue;
+        }
+
+        // Compute 8x8 SSD with per-row early exit
+        float dist = 0.0;
+        bool exceeded = false;
+        for (int r = 0; r < PSIZE; r++) {
+            int ref_base = (ry + r) * pw + rx;
+            int cand_base = (sy + r) * pw + sx;
+            for (int c = 0; c < PSIZE; c++) {
+                float d = img[ref_base + c] - img[cand_base + c];
+                dist += d * d;
+            }
+            if (dist > max_dist) {
+                exceeded = true;
+                break;
+            }
+        }
+
+        s_dist[i] = exceeded ? FLT_HUGE : dist;
+    }
+    barrier();
+
+    // ── Phase B: 16-pass parallel min-reduce ──
+    // Each pass finds the global minimum, extracts it, invalidates it.
+    for (int k = 0; k < MAX_MATCHES; k++) {
+        // B1: Each thread finds its local minimum across assigned candidates
+        float local_min = FLT_HUGE;
+        int local_idx = -1;
+        for (int i = tid; i < NUM_CANDIDATES; i += 256) {
+            if (s_dist[i] < local_min) {
+                local_min = s_dist[i];
+                local_idx = i;
+            }
+        }
+        s_red_val[tid] = local_min;
+        s_red_idx[tid] = local_idx;
+        barrier();
+
+        // B2: Tree reduction (8 stages: 256 -> 128 -> ... -> 1)
+        for (int stride = 128; stride >= 1; stride >>= 1) {
+            if (tid < stride) {
+                if (s_red_val[tid + stride] < s_red_val[tid]) {
+                    s_red_val[tid] = s_red_val[tid + stride];
+                    s_red_idx[tid] = s_red_idx[tid + stride];
+                }
+            }
+            barrier();
+        }
+
+        // B3: Thread 0 extracts winner
+        if (tid == 0) {
+            if (s_red_val[0] <= max_dist && s_red_idx[0] >= 0) {
+                s_top_dist[s_found_count] = s_red_val[0];
+                s_top_off[s_found_count] = s_off[s_red_idx[0]];
+                s_dist[s_red_idx[0]] = FLT_HUGE; // invalidate winner
+                s_found_count++;
+            }
+        }
+        barrier();
+    }
+
+    // ── Phase C: Power-of-2 truncation + output (thread 0 only) ──
+    if (tid == 0) {
+        int total = s_found_count + 1; // +1 for reference patch
+
+        // Truncate to power of 2
+        int p2 = 1;
+        while (p2 * 2 <= total)
+            p2 *= 2;
+        int count = p2;
+
+        // Write to match table
+        int ref_idx = int(gl_WorkGroupID.y) * num_refs_x + int(gl_WorkGroupID.x);
+        int base = ref_idx * 17;
+        matches[base] = count;
+
+        // Write count-1 packed offsets (non-reference matches)
+        int n_matches = count - 1;
+        for (int i = 0; i < n_matches; i++)
+            matches[base + 1 + i] = s_top_off[i];
+    }
+}
