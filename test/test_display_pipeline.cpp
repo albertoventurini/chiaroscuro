@@ -525,6 +525,10 @@ struct MaskChainParams {
     MaskGainEntry gains[4];
 };
 
+struct SplitToneUBO {
+    float zones[25][4];
+};
+
 struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
 
@@ -621,7 +625,7 @@ static bool init_gpu_harness(int w, int h)
     SDL_GPUShader* vert = create_shader(gpu.device, SDL_GPU_SHADERSTAGE_VERTEX,
         preview_vert_spv, preview_vert_spv_len, 0, 1);
     SDL_GPUShader* frag = create_shader(gpu.device, SDL_GPU_SHADERSTAGE_FRAGMENT,
-        preview_frag_spv, preview_frag_spv_len, 7, 3);
+        preview_frag_spv, preview_frag_spv_len, 7, 4);
     if (!vert || !frag) {
         if (vert) SDL_ReleaseGPUShader(gpu.device, vert);
         if (frag) SDL_ReleaseGPUShader(gpu.device, frag);
@@ -1101,6 +1105,10 @@ static std::vector<uint8_t> render_gpu(
     for (int i = 0; i < rp.mask_count; ++i)
         mc.gains[i].gain = rp.mask_gains[i];
     SDL_PushGPUFragmentUniformData(cmd, 2, &mc, sizeof(mc));
+
+    // Fragment UBO 3 (set 3, binding 3): SplitTone (inactive — all zeros)
+    SplitToneUBO st = {};
+    SDL_PushGPUFragmentUniformData(cmd, 3, &st, sizeof(st));
 
     SDL_DrawGPUPrimitives(rpass, 4, 1, 0, 0);
     SDL_EndGPURenderPass(rpass);
