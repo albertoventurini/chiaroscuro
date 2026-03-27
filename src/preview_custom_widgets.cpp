@@ -203,7 +203,7 @@ bool StyledSection(const char* label, bool default_open)
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.22f, 0.22f, 0.22f, 1.0f));
 
-    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_CollapsingHeader;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_CollapsingHeader | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (default_open) flags |= ImGuiTreeNodeFlags_DefaultOpen;
 
     bool open = ImGui::CollapsingHeader(label, flags);
