@@ -1,0 +1,215 @@
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// Set 0: readonly storage buffers
+layout(std430, set = 0, binding = 0) readonly buffer NoisyBuf {
+    float noisy[];
+};
+layout(std430, set = 0, binding = 1) readonly buffer MatchBuf {
+    int matches[];
+};
+
+// Set 1: read-write storage buffers
+layout(std430, set = 1, binding = 0) buffer NumerBuf {
+    int numer[];
+};
+layout(std430, set = 1, binding = 1) buffer DenomBuf {
+    int denom[];
+};
+
+// Set 2: uniform buffers
+layout(set = 2, binding = 0) uniform Params {
+    int pw;
+    int ph;
+    int pstep;
+    int pad;
+    int num_refs_x;
+    float base_threshold;
+    float scale;
+};
+
+const int PSIZE = 8;
+const int MAX_PATCHES = 16;
+
+// Orthonormal 8x8 DCT-II matrix: DCT[k][n] = alpha_k * cos(pi*(n+0.5)*k/8)
+const float DCT[8][8] = {
+    { 0.353553,  0.353553,  0.353553,  0.353553,  0.353553,  0.353553,  0.353553,  0.353553},
+    { 0.490393,  0.415735,  0.277785,  0.097545, -0.097545, -0.277785, -0.415735, -0.490393},
+    { 0.461940,  0.191342, -0.191342, -0.461940, -0.461940, -0.191342,  0.191342,  0.461940},
+    { 0.415735, -0.097545, -0.490393, -0.277785,  0.277785,  0.490393,  0.097545, -0.415735},
+    { 0.353553, -0.353553, -0.353553,  0.353553,  0.353553, -0.353553, -0.353553,  0.353553},
+    { 0.277785, -0.490393,  0.097545,  0.415735, -0.415735, -0.097545,  0.490393, -0.277785},
+    { 0.191342, -0.461940,  0.461940, -0.191342, -0.191342,  0.461940, -0.461940,  0.191342},
+    { 0.097545, -0.277785,  0.415735, -0.490393,  0.490393, -0.415735,  0.277785, -0.097545}
+};
+
+// 8x8 Kaiser window (beta=2.0, from IPOL reference)
+const float Kaiser[64] = {
+    0.1924, 0.2989, 0.3846, 0.4325, 0.4325, 0.3845, 0.2989, 0.1924,
+    0.2989, 0.4642, 0.5974, 0.6717, 0.6717, 0.5974, 0.4642, 0.2989,
+    0.3846, 0.5974, 0.7688, 0.8644, 0.8644, 0.7689, 0.5974, 0.3846,
+    0.4325, 0.6717, 0.8644, 0.9718, 0.9718, 0.8644, 0.6717, 0.4325,
+    0.4325, 0.6717, 0.8644, 0.9718, 0.9718, 0.8644, 0.6717, 0.4325,
+    0.3846, 0.5974, 0.7688, 0.8644, 0.8644, 0.7689, 0.5974, 0.3846,
+    0.2989, 0.4642, 0.5974, 0.6717, 0.6717, 0.5974, 0.4642, 0.2989,
+    0.1924, 0.2989, 0.3846, 0.4325, 0.4325, 0.3845, 0.2989, 0.1924
+};
+
+// Shared memory
+shared float patches[MAX_PATCHES][64];
+shared int s_count;
+shared int s_log_count;
+shared int s_nonzeros;
+// Per-patch offsets (dx, dy) decoded from match table
+shared int s_dx[MAX_PATCHES];
+shared int s_dy[MAX_PATCHES];
+
+void main()
+{
+    int t = int(gl_LocalInvocationID.x);  // 0..63
+    int row = t / 8;
+    int col = t % 8;
+
+    // Reference patch position
+    int rx = int(gl_WorkGroupID.x) * pstep + pad;
+    int ry = int(gl_WorkGroupID.y) * pstep + pad;
+
+    // ── Step 1: Read match table, decode offsets ──
+    if (t == 0) {
+        int ref_idx = int(gl_WorkGroupID.y) * num_refs_x + int(gl_WorkGroupID.x);
+        int base = ref_idx * 17;
+        s_count = matches[base];
+
+        // Compute log2(count)
+        int n = s_count;
+        int lg = 0;
+        while (n > 1) { n >>= 1; lg++; }
+        s_log_count = lg;
+
+        // Decode offsets: patch 0 is reference (0,0)
+        s_dx[0] = 0;
+        s_dy[0] = 0;
+        for (int i = 1; i < s_count; i++) {
+            int packed = matches[base + i];
+            s_dx[i] = (packed << 16) >> 16;  // sign-extend low 16 bits
+            s_dy[i] = packed >> 16;            // arithmetic shift
+        }
+    }
+    barrier();
+
+    int count = s_count;
+    int log_count = s_log_count;
+
+    // ── Step 1b: Load patches from noisy image ──
+    for (int p = 0; p < count; p++) {
+        int px = rx + s_dx[p];
+        int py = ry + s_dy[p];
+        patches[p][t] = noisy[(py + row) * pw + px + col];
+    }
+    barrier();
+
+    // ── Step 2: Forward 2D DCT-II (rows then columns) ──
+    for (int p = 0; p < count; p++) {
+        // Row DCT: thread t computes coefficient [row][col]
+        float sum = 0.0;
+        for (int n = 0; n < 8; n++)
+            sum += DCT[col][n] * patches[p][row * 8 + n];
+        barrier();
+        patches[p][t] = sum;
+        barrier();
+
+        // Column DCT: thread t computes coefficient [row][col]
+        sum = 0.0;
+        for (int n = 0; n < 8; n++)
+            sum += DCT[row][n] * patches[p][n * 8 + col];
+        barrier();
+        patches[p][t] = sum;
+        barrier();
+    }
+
+    // ── Step 3: Hadamard along stack dimension ──
+    if (count > 1) {
+        for (int stage = 0; stage < log_count; stage++) {
+            int hlen = 1 << stage;
+            int full = hlen << 1;
+            for (int b = 0; b < count; b += full) {
+                for (int k = 0; k < hlen; k++) {
+                    float va = patches[b + k][t];
+                    float vb = patches[b + k + hlen][t];
+                    patches[b + k][t] = va + vb;
+                    patches[b + k + hlen][t] = va - vb;
+                }
+            }
+            barrier();
+        }
+    }
+
+    // ── Step 4: Hard threshold ──
+    float threshold = base_threshold * sqrt(float(count));
+
+    if (t == 0) s_nonzeros = 0;
+    barrier();
+
+    for (int p = 0; p < count; p++) {
+        float v = patches[p][t];
+        if (v >= threshold || v <= -threshold)
+            atomicAdd(s_nonzeros, 1);
+        else
+            patches[p][t] = 0.0;
+    }
+    barrier();
+
+    // ── Step 5: Inverse Hadamard + scale ──
+    if (count > 1) {
+        for (int stage = 0; stage < log_count; stage++) {
+            int hlen = 1 << stage;
+            int full = hlen << 1;
+            for (int b = 0; b < count; b += full) {
+                for (int k = 0; k < hlen; k++) {
+                    float va = patches[b + k][t];
+                    float vb = patches[b + k + hlen][t];
+                    patches[b + k][t] = va + vb;
+                    patches[b + k + hlen][t] = va - vb;
+                }
+            }
+            barrier();
+        }
+
+        float inv_count = 1.0 / float(count);
+        for (int p = 0; p < count; p++)
+            patches[p][t] *= inv_count;
+        barrier();
+    }
+
+    // ── Step 6: Inverse 2D DCT-II (columns then rows) ──
+    for (int p = 0; p < count; p++) {
+        // Column IDCT: out[row][col] = sum_k DCT[k][row] * in[k][col]
+        float sum = 0.0;
+        for (int k = 0; k < 8; k++)
+            sum += DCT[k][row] * patches[p][k * 8 + col];
+        barrier();
+        patches[p][t] = sum;
+        barrier();
+
+        // Row IDCT: out[row][col] = sum_k DCT[k][col] * in[row][k]
+        sum = 0.0;
+        for (int k = 0; k < 8; k++)
+            sum += DCT[k][col] * patches[p][row * 8 + k];
+        barrier();
+        patches[p][t] = sum;
+        barrier();
+    }
+
+    // ── Step 7: Scatter with Kaiser window + atomicAdd ──
+    float weight = (s_nonzeros > 0) ? 1.0 / float(s_nonzeros) : 1.0;
+    float kw = Kaiser[t] * weight;
+
+    for (int p = 0; p < count; p++) {
+        int px = rx + s_dx[p];
+        int py = ry + s_dy[p];
+        int idx = (py + row) * pw + px + col;
+        float val = patches[p][t];
+        atomicAdd(numer[idx], int(round(kw * val * scale)));
+        atomicAdd(denom[idx], int(round(kw * scale)));
+    }
+}

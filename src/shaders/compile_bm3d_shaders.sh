@@ -24,6 +24,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 SHADERS=(
     "bm3d_block_match_comp:bm3d_block_match.comp:comp"
     "bm3d_clear_comp:bm3d_clear.comp:comp"
+    "bm3d_filter_s1_comp:bm3d_filter_s1.comp:comp"
     "bm3d_normalize_comp:bm3d_normalize.comp:comp"
 )
 
@@ -66,7 +67,7 @@ emit_msl_string() {
     echo "// Auto-generated from BM3D GLSL compute sources. Do not edit manually."
     echo "// Regenerate with: cd src/shaders && ./compile_bm3d_shaders.sh"
     echo "//"
-    echo "// Sources: bm3d_block_match.comp, bm3d_clear.comp, bm3d_normalize.comp"
+    echo "// Sources: bm3d_block_match.comp, bm3d_clear.comp, bm3d_filter_s1.comp, bm3d_normalize.comp"
     echo ""
     echo "#include <cstddef>"
     echo "#include <cstdint>"
