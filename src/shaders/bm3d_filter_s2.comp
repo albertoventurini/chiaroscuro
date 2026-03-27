@@ -1,0 +1,378 @@
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer NoisyBuf { float noisy[]; };
+layout(std430, set = 0, binding = 1) readonly buffer BasicBuf { float basic[]; };
+layout(std430, set = 0, binding = 2) readonly buffer MatchBuf { int matches[]; };
+
+layout(std430, set = 1, binding = 0) buffer NumerBuf { int numer[]; };
+layout(std430, set = 1, binding = 1) buffer DenomBuf { int denom[]; };
+
+layout(set = 2, binding = 0) uniform Params {
+    int pw; int ph; int pstep; int pad; int num_refs_x;
+    float sigma_sq; float scale;
+};
+
+const int MAX_PATCHES = 16;
+
+const float Kaiser[64] = {
+    0.1924, 0.2989, 0.3846, 0.4325, 0.4325, 0.3845, 0.2989, 0.1924,
+    0.2989, 0.4642, 0.5974, 0.6717, 0.6717, 0.5974, 0.4642, 0.2989,
+    0.3846, 0.5974, 0.7688, 0.8644, 0.8644, 0.7689, 0.5974, 0.3846,
+    0.4325, 0.6717, 0.8644, 0.9718, 0.9718, 0.8644, 0.6717, 0.4325,
+    0.4325, 0.6717, 0.8644, 0.9718, 0.9718, 0.8644, 0.6717, 0.4325,
+    0.3846, 0.5974, 0.7688, 0.8644, 0.8644, 0.7689, 0.5974, 0.3846,
+    0.2989, 0.4642, 0.5974, 0.6717, 0.6717, 0.5974, 0.4642, 0.2989,
+    0.1924, 0.2989, 0.3846, 0.4325, 0.4325, 0.3845, 0.2989, 0.1924
+};
+
+shared float patches[MAX_PATCHES][64];
+shared float basic_coeffs[MAX_PATCHES][64];
+shared int s_count, s_log_count;
+shared int s_dx[MAX_PATCHES], s_dy[MAX_PATCHES];
+shared float s_wie_wgt_sum;
+shared float s_red[64];
+
+// ── Bior-1.5 Level 1 helpers ──
+
+// Forward L1: compute one output position from 8 input values
+float fwd_bior_L1(float v[8], int pos)
+{
+    float d0 = v[0]-v[1], d1 = v[2]-v[3], d2 = v[4]-v[5], d3 = v[6]-v[7];
+    if (pos < 4) {
+        float diffs[4] = {d0, d1, d2, d3};
+        return 64.0*(v[2*pos]+v[2*pos+1]) + 11.0*(diffs[(pos+1)%4]-diffs[(pos+3)%4]);
+    } else {
+        float diffs[4] = {d0, d1, d2, d3};
+        return diffs[pos-4] * 64.0;
+    }
+}
+
+// Inverse L1: compute one output position from 8 wavelet coefficients
+// v[0..3]=low, v[4..7]=high. Result NOT divided by 8192.
+float inv_bior_L1(float v[8], int pos)
+{
+    float c1 = (v[5]-v[7]) * 11.0;
+    float c2 = (v[6]-v[4]) * 11.0;
+    int k = pos / 2;
+    float s = (v[k] + v[k+4]) * 64.0;
+    float d = (v[k] - v[k+4]) * 64.0;
+    float cross = (pos < 4) ? -1.0 : 1.0;
+    float ct = ((k & 1) == 0) ? c1 : c2;
+    return ((pos & 1) == 0) ? (s + cross*ct) : (d + cross*ct);
+}
+
+// ── Haar helpers ──
+
+float fwd_haar4(float v[4], int pos) {
+    return (pos < 2) ? v[2*pos]+v[2*pos+1] : v[2*(pos-2)]-v[2*(pos-2)+1];
+}
+
+float inv_haar4(float v[4], int pos) {
+    switch (pos) {
+        case 0: return v[0]+v[2]; case 1: return v[0]-v[2];
+        case 2: return v[1]+v[3]; default: return v[1]-v[3];
+    }
+}
+
+float haar2(float a, float b, int pos) {
+    return (pos == 0) ? a+b : a-b;
+}
+
+// ── Batch Bior-1.5 transforms ──
+// Process all count patches through each step, with only 2 barriers per step.
+
+void batch_forward_bior(int count, int t, int row, int col)
+{
+    float tmp[MAX_PATCHES];
+
+    // L1 horizontal: read all patches' rows, compute
+    for (int p = 0; p < count; p++) {
+        float v[8]; for (int n = 0; n < 8; n++) v[n] = patches[p][row*8+n];
+        tmp[p] = fwd_bior_L1(v, col);
+    }
+    barrier();
+    for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // L1 vertical
+    for (int p = 0; p < count; p++) {
+        float v[8]; for (int n = 0; n < 8; n++) v[n] = patches[p][n*8+col];
+        tmp[p] = fwd_bior_L1(v, row);
+    }
+    barrier();
+    for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Normalize L1
+    for (int p = 0; p < count; p++) patches[p][t] /= 8192.0;
+    barrier();
+
+    // L2 horizontal (Haar, top-left 4x4 only)
+    if (row < 4 && col < 4) {
+        for (int p = 0; p < count; p++) {
+            float v[4]; for (int n = 0; n < 4; n++) v[n] = patches[p][row*8+n];
+            tmp[p] = fwd_haar4(v, col);
+        }
+    }
+    barrier();
+    if (row < 4 && col < 4)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // L2 vertical
+    if (row < 4 && col < 4) {
+        for (int p = 0; p < count; p++) {
+            float v[4]; for (int n = 0; n < 4; n++) v[n] = patches[p][n*8+col];
+            tmp[p] = fwd_haar4(v, row);
+        }
+    }
+    barrier();
+    if (row < 4 && col < 4)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Normalize L2
+    if (row < 4 && col < 4)
+        for (int p = 0; p < count; p++) patches[p][t] /= 2.0;
+    barrier();
+
+    // L3 horizontal (Haar, top-left 2x2)
+    if (row < 2 && col < 2) {
+        for (int p = 0; p < count; p++)
+            tmp[p] = haar2(patches[p][row*8], patches[p][row*8+1], col);
+    }
+    barrier();
+    if (row < 2 && col < 2)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // L3 vertical
+    if (row < 2 && col < 2) {
+        for (int p = 0; p < count; p++)
+            tmp[p] = haar2(patches[p][col], patches[p][8+col], row);
+    }
+    barrier();
+    if (row < 2 && col < 2)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Normalize L3
+    if (row < 2 && col < 2)
+        for (int p = 0; p < count; p++) patches[p][t] /= 2.0;
+    barrier();
+}
+
+void batch_inverse_bior(int count, int t, int row, int col)
+{
+    float tmp[MAX_PATCHES];
+
+    // Inv L3 vertical
+    if (row < 2 && col < 2) {
+        for (int p = 0; p < count; p++)
+            tmp[p] = haar2(patches[p][col], patches[p][8+col], row);
+    }
+    barrier();
+    if (row < 2 && col < 2)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Inv L3 horizontal
+    if (row < 2 && col < 2) {
+        for (int p = 0; p < count; p++)
+            tmp[p] = haar2(patches[p][row*8], patches[p][row*8+1], col);
+    }
+    barrier();
+    if (row < 2 && col < 2)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Normalize L3: /2
+    if (row < 2 && col < 2)
+        for (int p = 0; p < count; p++) patches[p][t] /= 2.0;
+    barrier();
+
+    // Inv L2 vertical
+    if (row < 4 && col < 4) {
+        for (int p = 0; p < count; p++) {
+            float v[4]; for (int n = 0; n < 4; n++) v[n] = patches[p][n*8+col];
+            tmp[p] = inv_haar4(v, row);
+        }
+    }
+    barrier();
+    if (row < 4 && col < 4)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Inv L2 horizontal
+    if (row < 4 && col < 4) {
+        for (int p = 0; p < count; p++) {
+            float v[4]; for (int n = 0; n < 4; n++) v[n] = patches[p][row*8+n];
+            tmp[p] = inv_haar4(v, col);
+        }
+    }
+    barrier();
+    if (row < 4 && col < 4)
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Normalize L2: /2
+    if (row < 4 && col < 4)
+        for (int p = 0; p < count; p++) patches[p][t] /= 2.0;
+    barrier();
+
+    // Inv L1 vertical
+    for (int p = 0; p < count; p++) {
+        float v[8]; for (int n = 0; n < 8; n++) v[n] = patches[p][n*8+col];
+        tmp[p] = inv_bior_L1(v, row);
+    }
+    barrier();
+    for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Inv L1 horizontal
+    for (int p = 0; p < count; p++) {
+        float v[8]; for (int n = 0; n < 8; n++) v[n] = patches[p][row*8+n];
+        tmp[p] = inv_bior_L1(v, col);
+    }
+    barrier();
+    for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
+    barrier();
+
+    // Normalize L1: /8192
+    for (int p = 0; p < count; p++) patches[p][t] /= 8192.0;
+    barrier();
+}
+
+void main()
+{
+    int t = int(gl_LocalInvocationID.x);
+    int row = t / 8, col = t % 8;
+
+    int rx = int(gl_WorkGroupID.x) * pstep + pad;
+    int ry = int(gl_WorkGroupID.y) * pstep + pad;
+
+    // Read match table
+    if (t == 0) {
+        int ref_idx = int(gl_WorkGroupID.y) * num_refs_x + int(gl_WorkGroupID.x);
+        int base_off = ref_idx * 17;
+        s_count = matches[base_off];
+        int n = s_count; int lg = 0;
+        while (n > 1) { n >>= 1; lg++; }
+        s_log_count = lg;
+        s_dx[0] = 0; s_dy[0] = 0;
+        for (int i = 1; i < s_count; i++) {
+            int packed = matches[base_off + i];
+            s_dx[i] = (packed << 16) >> 16;
+            s_dy[i] = packed >> 16;
+        }
+    }
+    barrier();
+
+    int count = s_count;
+    int log_count = s_log_count;
+
+    // ── Load basic patches ──
+    for (int p = 0; p < count; p++) {
+        int px = rx + s_dx[p], py = ry + s_dy[p];
+        patches[p][t] = basic[(py + row) * pw + px + col];
+    }
+    barrier();
+
+    // ── Forward Bior-1.5 on basic ──
+    batch_forward_bior(count, t, row, col);
+
+    // ── Hadamard on basic ──
+    if (count > 1) {
+        for (int stage = 0; stage < log_count; stage++) {
+            int hlen = 1 << stage;
+            int full = hlen << 1;
+            for (int b = 0; b < count; b += full)
+                for (int k = 0; k < hlen; k++) {
+                    float va = patches[b+k][t], vb = patches[b+k+hlen][t];
+                    patches[b+k][t] = va+vb; patches[b+k+hlen][t] = va-vb;
+                }
+            barrier();
+        }
+    }
+
+    // ── Store basic coefficients ──
+    for (int p = 0; p < count; p++)
+        basic_coeffs[p][t] = patches[p][t];
+    barrier();
+
+    // ── Load noisy patches ──
+    for (int p = 0; p < count; p++) {
+        int px = rx + s_dx[p], py = ry + s_dy[p];
+        patches[p][t] = noisy[(py + row) * pw + px + col];
+    }
+    barrier();
+
+    // ── Forward Bior-1.5 on noisy ──
+    batch_forward_bior(count, t, row, col);
+
+    // ── Hadamard on noisy ──
+    if (count > 1) {
+        for (int stage = 0; stage < log_count; stage++) {
+            int hlen = 1 << stage;
+            int full = hlen << 1;
+            for (int b = 0; b < count; b += full)
+                for (int k = 0; k < hlen; k++) {
+                    float va = patches[b+k][t], vb = patches[b+k+hlen][t];
+                    patches[b+k][t] = va+vb; patches[b+k+hlen][t] = va-vb;
+                }
+            barrier();
+        }
+    }
+
+    // ── Wiener filtering ──
+    float local_wgt_sq = 0.0;
+    float ssn = sigma_sq * float(count);
+    for (int p = 0; p < count; p++) {
+        float bval = basic_coeffs[p][t];
+        float power = bval * bval;
+        float wie = power / (power + ssn);
+        patches[p][t] *= wie;
+        local_wgt_sq += wie * wie;
+    }
+
+    // Reduce wie_wgt_sum
+    s_red[t] = local_wgt_sq;
+    barrier();
+    for (int stride = 32; stride >= 1; stride >>= 1) {
+        if (t < stride) s_red[t] += s_red[t + stride];
+        barrier();
+    }
+    if (t == 0) s_wie_wgt_sum = s_red[0];
+    barrier();
+
+    // ── Inverse Hadamard + scale ──
+    if (count > 1) {
+        for (int stage = 0; stage < log_count; stage++) {
+            int hlen = 1 << stage;
+            int full = hlen << 1;
+            for (int b = 0; b < count; b += full)
+                for (int k = 0; k < hlen; k++) {
+                    float va = patches[b+k][t], vb = patches[b+k+hlen][t];
+                    patches[b+k][t] = va+vb; patches[b+k+hlen][t] = va-vb;
+                }
+            barrier();
+        }
+        float ic = 1.0 / float(count);
+        for (int p = 0; p < count; p++) patches[p][t] *= ic;
+        barrier();
+    }
+
+    // ── Inverse Bior-1.5 ──
+    batch_inverse_bior(count, t, row, col);
+
+    // ── Scatter ──
+    float weight = (s_wie_wgt_sum > 0.0) ? 1.0 / s_wie_wgt_sum : 1.0;
+    float kw = Kaiser[t] * weight;
+    for (int p = 0; p < count; p++) {
+        int px = rx + s_dx[p], py = ry + s_dy[p];
+        int idx = (py + row) * pw + px + col;
+        atomicAdd(numer[idx], int(round(kw * patches[p][t] * scale)));
+        atomicAdd(denom[idx], int(round(kw * scale)));
+    }
+}

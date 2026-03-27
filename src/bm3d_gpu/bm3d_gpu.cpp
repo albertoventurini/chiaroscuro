@@ -27,7 +27,7 @@ struct BM3DGpuState {
     SDL_GPUComputePipeline* normalize_pipeline = nullptr;
     SDL_GPUComputePipeline* block_match_pipeline = nullptr;
     SDL_GPUComputePipeline* filter_s1_pipeline = nullptr;
-    // Future phases will add: filter_s2
+    SDL_GPUComputePipeline* filter_s2_pipeline = nullptr;
     bool init_attempted = false;
     bool init_ok = false;
 };
@@ -56,6 +56,10 @@ static void cleanup_gpu_state()
     if (s.filter_s1_pipeline) {
         SDL_ReleaseGPUComputePipeline(s.device, s.filter_s1_pipeline);
         s.filter_s1_pipeline = nullptr;
+    }
+    if (s.filter_s2_pipeline) {
+        SDL_ReleaseGPUComputePipeline(s.device, s.filter_s2_pipeline);
+        s.filter_s2_pipeline = nullptr;
     }
     if (s.device) {
         SDL_DestroyGPUDevice(s.device);
@@ -135,7 +139,7 @@ static bool ensure_pipelines()
 {
     auto& s = gpu_state();
     if (s.clear_pipeline && s.normalize_pipeline && s.block_match_pipeline
-        && s.filter_s1_pipeline)
+        && s.filter_s1_pipeline && s.filter_s2_pipeline)
         return true;
 
     if (!s.clear_pipeline) {
@@ -180,6 +184,17 @@ static bool ensure_pipelines()
             2, 2, 1,
             64, 1, 1);
         if (!s.filter_s1_pipeline) return false;
+    }
+
+    if (!s.filter_s2_pipeline) {
+        // filter_s2: 3 readonly (noisy+basic+matches), 2 RW (numer+denom), 1 uniform
+        s.filter_s2_pipeline = create_compute_pipeline(
+            s.device,
+            bm3d_filter_s2_comp_spv, bm3d_filter_s2_comp_spv_len,
+            bm3d_filter_s2_comp_msl, sizeof(bm3d_filter_s2_comp_msl),
+            3, 2, 1,
+            64, 1, 1);
+        if (!s.filter_s2_pipeline) return false;
     }
 
     return true;
@@ -417,6 +432,49 @@ static void dispatch_filter_s1(SDL_GPUCommandBuffer* cmd,
     SDL_EndGPUComputePass(cp);
 }
 
+struct FilterS2Params {
+    int pw, ph, pstep, pad, num_refs_x;
+    float sigma_sq, scale;
+};
+
+static void dispatch_filter_s2(SDL_GPUCommandBuffer* cmd,
+                                SDL_GPUComputePipeline* pipeline,
+                                SDL_GPUBuffer* noisy_buf,
+                                SDL_GPUBuffer* basic_buf,
+                                SDL_GPUBuffer* match_buf,
+                                SDL_GPUBuffer* numer_buf,
+                                SDL_GPUBuffer* denom_buf,
+                                int pw, int ph, int pstep, int pad,
+                                int num_refs_x, int num_refs_y,
+                                float sigma_sq, float scale_factor)
+{
+    SDL_GPUStorageBufferReadWriteBinding rw[2] = {};
+    rw[0].buffer = numer_buf;
+    rw[0].cycle = false;
+    rw[1].buffer = denom_buf;
+    rw[1].cycle = false;
+
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, rw, 2);
+    SDL_BindGPUComputePipeline(cp, pipeline);
+
+    // Readonly: noisy + basic + match table
+    SDL_GPUBuffer* ro_bufs[3] = { noisy_buf, basic_buf, match_buf };
+    SDL_BindGPUComputeStorageBuffers(cp, 0, ro_bufs, 3);
+
+    FilterS2Params params = {};
+    params.pw = pw;
+    params.ph = ph;
+    params.pstep = pstep;
+    params.pad = pad;
+    params.num_refs_x = num_refs_x;
+    params.sigma_sq = sigma_sq;
+    params.scale = scale_factor;
+    SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
+
+    SDL_DispatchGPUCompute(cp, num_refs_x, num_refs_y, 1);
+    SDL_EndGPUComputePass(cp);
+}
+
 // ── Main entry point ─────────────────────────────────────────────────────
 
 MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
@@ -460,10 +518,14 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
 
     // Distance thresholds (sigma normalized to [0,1])
     float max_dist_s1 = 4.0f * sigma_norm * sigma_norm * PSIZE * PSIZE;
+    float max_dist_s2 = 2.0f * sigma_norm * sigma_norm * PSIZE * PSIZE;
 
     // Hard threshold base: 2.7 * sigma (scaled by sqrt(count) in shader)
     static constexpr float HARD_THRES_MUL = 2.7f;
     float base_threshold_s1 = HARD_THRES_MUL * sigma_norm;
+
+    // Wiener sigma^2 for Stage 2
+    float sigma_sq = sigma_norm * sigma_norm;
 
     // --- Create GPU buffers ---
     const size_t float_bytes = buf_size * sizeof(float);
@@ -483,14 +545,18 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
     SDL_GPUBuffer* match_table_buf = create_buffer(dev, match_table_bytes,
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
         | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+    SDL_GPUBuffer* padded_basic_buf = create_buffer(dev, float_bytes,
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
+        | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
 
     if (!padded_noisy_buf || !numer_buf || !denom_buf || !output_buf
-        || !match_table_buf) {
+        || !match_table_buf || !padded_basic_buf) {
         if (padded_noisy_buf) SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
         if (numer_buf) SDL_ReleaseGPUBuffer(dev, numer_buf);
         if (denom_buf) SDL_ReleaseGPUBuffer(dev, denom_buf);
         if (output_buf) SDL_ReleaseGPUBuffer(dev, output_buf);
         if (match_table_buf) SDL_ReleaseGPUBuffer(dev, match_table_buf);
+        if (padded_basic_buf) SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
         return {};
     }
 
@@ -501,52 +567,77 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
         SDL_ReleaseGPUBuffer(dev, denom_buf);
         SDL_ReleaseGPUBuffer(dev, output_buf);
         SDL_ReleaseGPUBuffer(dev, match_table_buf);
+        SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
         return {};
     }
 
     // --- GPU compute pipeline ---
-    // Stage 1: clear accumulators, block match on noisy, (filter_s1 in future),
-    // normalize. Without filter_s1, denom stays zero and normalize falls back
-    // to the input (identity). The match table is computed correctly and ready
-    // for Phase 3.
+    // Split into separate submissions per stage to avoid GPU timeout.
 
+    // Helper: submit command buffer and wait for completion
+    auto submit_and_wait = [&](SDL_GPUCommandBuffer* cmd) -> bool {
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (!fence) return false;
+        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        SDL_ReleaseGPUFence(dev, fence);
+        return true;
+    };
+
+    // ── Stage 1: DCT + hard threshold ──
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
-
-    // Clear numer and denom
     dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
     dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
-
-    // Block matching on noisy image (Stage 1)
     dispatch_block_match(cmd, s.block_match_pipeline,
                          padded_noisy_buf, match_table_buf,
                          pw, ph, num_refs_x, num_refs_y,
                          pad, pstep, max_dist_s1);
-
-    // Stage 1 filter: DCT + hard threshold + scatter
     dispatch_filter_s1(cmd, s.filter_s1_pipeline,
                        padded_noisy_buf, match_table_buf,
                        numer_buf, denom_buf,
                        pw, ph, pstep, pad,
                        num_refs_x, num_refs_y,
                        base_threshold_s1, SCALE_FACTOR);
-
-    // Normalize Stage 1 result (basic estimate)
     dispatch_normalize(cmd, s.normalize_pipeline,
-                       numer_buf, denom_buf, padded_noisy_buf, output_buf,
-                       pw, ph, w, h, pad, false);
+                       numer_buf, denom_buf, padded_noisy_buf, padded_basic_buf,
+                       pw, ph, w, h, pad, true);  // padded output for Stage 2
 
-    // Submit and wait
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-    if (!fence) {
+    if (!submit_and_wait(cmd)) {
         SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
         SDL_ReleaseGPUBuffer(dev, numer_buf);
         SDL_ReleaseGPUBuffer(dev, denom_buf);
         SDL_ReleaseGPUBuffer(dev, output_buf);
         SDL_ReleaseGPUBuffer(dev, match_table_buf);
+        SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
         return {};
     }
-    SDL_WaitForGPUFences(dev, true, &fence, 1);
-    SDL_ReleaseGPUFence(dev, fence);
+
+    // ── Stage 2: Bior-1.5 + Wiener ──
+    cmd = SDL_AcquireGPUCommandBuffer(dev);
+    dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
+    dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
+    dispatch_block_match(cmd, s.block_match_pipeline,
+                         padded_basic_buf, match_table_buf,
+                         pw, ph, num_refs_x, num_refs_y,
+                         pad, pstep, max_dist_s2);
+    dispatch_filter_s2(cmd, s.filter_s2_pipeline,
+                       padded_noisy_buf, padded_basic_buf, match_table_buf,
+                       numer_buf, denom_buf,
+                       pw, ph, pstep, pad,
+                       num_refs_x, num_refs_y,
+                       sigma_sq, SCALE_FACTOR);
+    dispatch_normalize(cmd, s.normalize_pipeline,
+                       numer_buf, denom_buf, padded_noisy_buf, output_buf,
+                       pw, ph, w, h, pad, false);  // unpadded final output
+
+    if (!submit_and_wait(cmd)) {
+        SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
+        SDL_ReleaseGPUBuffer(dev, numer_buf);
+        SDL_ReleaseGPUBuffer(dev, denom_buf);
+        SDL_ReleaseGPUBuffer(dev, output_buf);
+        SDL_ReleaseGPUBuffer(dev, match_table_buf);
+        SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
+        return {};
+    }
 
     // Download result
     std::vector<float> result(static_cast<size_t>(w) * h);
@@ -558,6 +649,7 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
     SDL_ReleaseGPUBuffer(dev, denom_buf);
     SDL_ReleaseGPUBuffer(dev, output_buf);
     SDL_ReleaseGPUBuffer(dev, match_table_buf);
+    SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
 
     if (!ok) return {};
 
