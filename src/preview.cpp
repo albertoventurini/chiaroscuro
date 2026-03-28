@@ -223,6 +223,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     }
 
     // Reset upstream cache
+    es.cached_smooth_gain.clear();
     es.denoised_cache = MonoImage{};
     es.applied_denoise_strength = -1.0f;
     es.applied_denoise_mode     = DenoiseMode::wavelet;
