@@ -773,6 +773,27 @@ if(SDL3_FOUND)
     )
     target_link_libraries(test_file_dialogs PRIVATE PkgConfig::SDL3)
     add_test(NAME file_dialogs COMMAND test_file_dialogs)
+
+    add_executable(test_bm3d_gpu
+        test/test_bm3d_gpu.cpp
+        src/bm3d/bm3d_transform.cpp
+        src/bm3d/bm3d_patch.cpp
+        src/bm3d/bm3d_group.cpp
+        src/bm3d/bm3d_stage1.cpp
+        src/bm3d/bm3d_stage2.cpp
+        src/bm3d_gpu/bm3d_gpu.cpp
+    )
+    target_include_directories(test_bm3d_gpu PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_compile_definitions(test_bm3d_gpu PRIVATE HAS_PREVIEW=1)
+    target_link_libraries(test_bm3d_gpu PRIVATE PkgConfig::SDL3)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(test_bm3d_gpu PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    add_test(NAME bm3d_gpu COMMAND test_bm3d_gpu)
+    set_tests_properties(bm3d_gpu PROPERTIES LABELS "slow")
 endif()
 
 add_executable(test_tiff_import
