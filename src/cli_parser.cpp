@@ -1087,6 +1087,15 @@ bool parse_args(int argc, char* argv[], Options& opts)
         opts.input_path = argv[i];
     }
 
+    // Infer --jpeg from output file extension if not explicitly set
+    if (!opts.output_jpeg && opts.output_path) {
+        const char* dot = std::strrchr(opts.output_path, '.');
+        if (dot && (std::strcmp(dot, ".jpg") == 0 || std::strcmp(dot, ".jpeg") == 0 ||
+                    std::strcmp(dot, ".JPG") == 0 || std::strcmp(dot, ".JPEG") == 0)) {
+            opts.output_jpeg = true;
+        }
+    }
+
     return true;
 }
 
