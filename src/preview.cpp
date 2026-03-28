@@ -181,8 +181,8 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.ds->has_image = true;
     std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
 
-    // Sidecar state
-    if (file_path)
+    // Sidecar state (--no-sidecar disables both loading and saving)
+    if (file_path && !pi.opts.no_sidecar)
         es.ds->sidecar_input_path = file_path;
     es.ds->sidecar_opts = &pi.opts;
 
