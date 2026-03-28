@@ -21,7 +21,8 @@ static bool s_edit_just_opened = false;
 // Shared implementation for float and int sliders.
 // Returns true if value changed.
 static bool styled_slider_impl(const char* label, float* value, float min, float max,
-                                float default_value, const char* format)
+                                float default_value, const char* format,
+                                const char* tooltip)
 {
     bool changed = false;
     ImGuiID id = ImGui::GetID(label);
@@ -48,8 +49,10 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
         std::snprintf(val_text, sizeof(val_text), format, *value);
         float val_text_w = ImGui::CalcTextSize(val_text).x;
 
-        // Label on the left
+        // Label on the left (tooltip shown here, not on the track)
         ImGui::TextUnformatted(display_label);
+        if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", tooltip);
         ImGui::SameLine(avail_w - val_text_w);
 
         // Value on the right — click to edit
@@ -168,19 +171,19 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
 }
 
 bool StyledSlider(const char* label, float* value, float min, float max,
-                  float default_value, const char* format)
+                  float default_value, const char* format, const char* tooltip)
 {
-    return styled_slider_impl(label, value, min, max, default_value, format);
+    return styled_slider_impl(label, value, min, max, default_value, format, tooltip);
 }
 
 bool StyledSliderInt(const char* label, int* value, int min, int max,
-                     int default_value)
+                     int default_value, const char* tooltip)
 {
     float fval = static_cast<float>(*value);
     float fmin = static_cast<float>(min);
     float fmax = static_cast<float>(max);
     float fdef = static_cast<float>(default_value);
-    bool changed = styled_slider_impl(label, &fval, fmin, fmax, fdef, "%.0f");
+    bool changed = styled_slider_impl(label, &fval, fmin, fmax, fdef, "%.0f", tooltip);
     if (changed) {
         *value = static_cast<int>(std::round(fval));
         *value = std::clamp(*value, min, max);
