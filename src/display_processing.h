@@ -1,6 +1,7 @@
 #pragma once
 
 #include "raw_mono/bayer_to_mono.h"
+#include "raw_mono/denoise.h"
 #include "raw_mono/presets.h"
 
 #include <string>
@@ -36,6 +37,7 @@ struct UserParams {
     float channel_brightness[3] = {0.0f, 0.0f, 0.0f};  // per-channel EV offset
     bool  denoise_enabled     = false;  // master toggle for denoise
     float denoise_strength    = 1.0f;   // range 0.0–2.0 (applied when enabled)
+    DenoiseMode denoise_mode  = DenoiseMode::wavelet;
     bool  sharpen_enabled     = false;  // master toggle for sharpening
     float sharpen_sigma       = 1.0f;   // range 0.0–3.0 (applied when enabled)
     int   sharpen_iterations  = 5;      // range 1–20

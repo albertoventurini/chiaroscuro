@@ -225,6 +225,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     // Reset upstream cache
     es.denoised_cache = MonoImage{};
     es.applied_denoise_strength = -1.0f;
+    es.applied_denoise_mode     = DenoiseMode::wavelet;
     es.applied_sharpen_sigma    = -1.0f;
     es.applied_sharpen_iters    = -1;
     es.applied_sharpen_mask     = true;
@@ -435,7 +436,9 @@ static void reprocess_if_dirty(EngineState& es)
 
         // Step 1: Denoise (skip during interaction)
         float eff_denoise = es.ds->dp.user.denoise_enabled ? es.ds->dp.user.denoise_strength : 0.0f;
-        bool denoise_changed = (eff_denoise != es.applied_denoise_strength);
+        auto eff_mode = es.ds->dp.user.denoise_mode;
+        bool denoise_changed = (eff_denoise != es.applied_denoise_strength)
+                             || (eff_mode != es.applied_denoise_mode);
         if (denoise_changed && !es.ds->interacting && es.ds->neutral_mono) {
             SDL_SetCursor(es.wait_cursor);
             SDL_PumpEvents();
@@ -443,11 +446,13 @@ static void reprocess_if_dirty(EngineState& es)
             if (str > 0.0f) {
                 raw_mono::DenoiseParams dp_dn;
                 dp_dn.strength = str;
+                dp_dn.mode = eff_mode;
                 es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
             } else {
                 es.denoised_cache = MonoImage{};
             }
             es.applied_denoise_strength = str;
+            es.applied_denoise_mode = eff_mode;
             upstream_rebuilt = true;
             es.sharpen_stale = true;
             SDL_SetCursor(SDL_GetDefaultCursor());

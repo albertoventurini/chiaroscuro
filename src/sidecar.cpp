@@ -253,6 +253,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"channel_brightness", {up.channel_brightness[0], up.channel_brightness[1], up.channel_brightness[2]}},
         {"denoise_enabled",    up.denoise_enabled},
         {"denoise_strength",   up.denoise_strength},
+        {"denoise_mode",       denoise_mode_str(up.denoise_mode)},
         {"sharpen_enabled",    up.sharpen_enabled},
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
@@ -324,6 +325,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     }
     if (j.contains("denoise_enabled"))    up.denoise_enabled    = j["denoise_enabled"].get<bool>();
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
+    if (j.contains("denoise_mode"))       up.denoise_mode       = parse_denoise_mode(j["denoise_mode"].get<std::string>());
     // Backward compat: old sidecars with strength > 0 but no enabled flag
     if (!j.contains("denoise_enabled") && up.denoise_strength > 0.0f)
         up.denoise_enabled = true;

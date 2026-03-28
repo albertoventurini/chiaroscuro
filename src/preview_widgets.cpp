@@ -804,6 +804,20 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
             any_active |= ImGui::IsItemActive();
             SliderTooltip("Noise reduction intensity. Higher = smoother but may lose fine detail.");
+
+            const char* denoise_mode_labels[] = { "Wavelet", "BM3D" };
+            int mode_idx = (s.dp.user.denoise_mode == raw_mono::DenoiseMode::bm3d_gpu) ? 1 : 0;
+            if (ImGui::Combo("Algorithm##denoise", &mode_idx, denoise_mode_labels, 2)) {
+                s.dp.user.denoise_mode = (mode_idx == 1)
+                    ? raw_mono::DenoiseMode::bm3d_gpu
+                    : raw_mono::DenoiseMode::wavelet;
+                s.dirty = true;
+                s.hist_dirty = true;
+                s.history.push(capture_snapshot(s), "denoise_mode");
+                s.sidecar_save_pending = true;
+            }
+            SliderTooltip("Wavelet is fast. BM3D is slower but preserves more detail.");
+
             ImGui::TreePop();
         }
     }
