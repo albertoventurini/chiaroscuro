@@ -55,6 +55,16 @@ void apply_display_chain_masked(const MonoImage& scene,
         if (mask.adjustments.structure.radius != 10.0f)
             mask_dp.user.structure.radius = mask.adjustments.structure.radius;
 
+        // Merge fine details
+        mask_dp.user.fine_details.global += mask.adjustments.fine_details.global;
+        for (int z = 0; z < 4; ++z)
+            mask_dp.user.fine_details[z] += mask.adjustments.fine_details[z];
+
+        // Merge local contrast
+        mask_dp.user.local_contrast.global += mask.adjustments.local_contrast.global;
+        for (int z = 0; z < 4; ++z)
+            mask_dp.user.local_contrast[z] += mask.adjustments.local_contrast[z];
+
         // Process mask result
         MonoImage mask_result = scene;
         apply_display_chain(mask_result, mask_dp);
@@ -126,6 +136,16 @@ RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
             mask_dp.user.structure[z] += mask.adjustments.structure[z];
         if (mask.adjustments.structure.radius != 10.0f)
             mask_dp.user.structure.radius = mask.adjustments.structure.radius;
+
+        // Merge fine details
+        mask_dp.user.fine_details.global += mask.adjustments.fine_details.global;
+        for (int z = 0; z < 4; ++z)
+            mask_dp.user.fine_details[z] += mask.adjustments.fine_details[z];
+
+        // Merge local contrast
+        mask_dp.user.local_contrast.global += mask.adjustments.local_contrast.global;
+        for (int z = 0; z < 4; ++z)
+            mask_dp.user.local_contrast[z] += mask.adjustments.local_contrast[z];
 
         // Process mask mono
         MonoImage mask_result = scene;

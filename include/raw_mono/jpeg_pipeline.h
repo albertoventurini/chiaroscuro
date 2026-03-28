@@ -59,6 +59,15 @@ void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& p
 // Operates on display-referred [0, 1] data (post-tone-curve, pre-gamma).
 void apply_structure(MonoImage& img, const StructureParams& params);
 
+// ── Fine details / local contrast (Local Laplacian) ─────────────────
+// Halo-free multi-scale detail enhancement via Local Laplacian filters.
+// Fine details operates on the finest pyramid levels (micro-texture).
+// Local contrast operates on coarser levels (medium-scale tonal depth).
+// Both accept per-zone tonal weighting (shadows/darks/lights/highlights).
+// Operates on display-referred [0, 1] data. No-op when params.is_zero().
+void apply_fine_details(MonoImage& img, const FineDetailsParams& params);
+void apply_local_contrast(MonoImage& img, const LocalContrastParams& params);
+
 // ── Stage 12: Local contrast / clarity ────────────────────────────────
 // Large-radius unsharp mask for local contrast enhancement.
 //   amount > 0: increases local contrast ("pop")

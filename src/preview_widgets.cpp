@@ -718,6 +718,50 @@ void draw_effects_section(DrawState& s, bool mask_mode,
             any_active |= ImGui::IsItemActive();
         }
     }
+
+    // Fine Details (Local Laplacian, fine pyramid levels)
+    ImGui::Spacing();
+    ImGui::Text("Fine Details");
+
+    {
+        FineDetailsParams* fdp = (mask_mode && ma) ? &ma->fine_details : &s.dp.user.fine_details;
+        if (StyledSlider("Amount##fine_det", &fdp->global, -1.0f, 1.0f, 0.0f, "%+.2f",
+                         "Halo-free micro-texture enhancement. Positive sharpens, negative smooths."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Fine Details" : "Fine Details";
+        any_active |= ImGui::IsItemActive();
+
+        static const char* fd_zone_labels[] = { "Shadows##fd", "Darks##fd", "Lights##fd", "Highlights##fd" };
+        for (int z = 0; z < 4; ++z) {
+            if (StyledSlider(fd_zone_labels[z], &(*fdp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
+                             "Bias fine detail strength toward this tonal range."))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Fine Details" : "Fine Details";
+            any_active |= ImGui::IsItemActive();
+        }
+    }
+
+    // Local Contrast (Local Laplacian, coarse pyramid levels)
+    ImGui::Spacing();
+    ImGui::Text("Local Contrast");
+
+    {
+        LocalContrastParams* lcp = (mask_mode && ma) ? &ma->local_contrast : &s.dp.user.local_contrast;
+        if (StyledSlider("Amount##loc_con", &lcp->global, -1.0f, 1.0f, 0.0f, "%+.2f",
+                         "Halo-free medium-scale contrast. Positive adds depth, negative flattens."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Local Contrast" : "Local Contrast";
+        any_active |= ImGui::IsItemActive();
+
+        static const char* lc_zone_labels[] = { "Shadows##lc", "Darks##lc", "Lights##lc", "Highlights##lc" };
+        for (int z = 0; z < 4; ++z) {
+            if (StyledSlider(lc_zone_labels[z], &(*lcp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
+                             "Bias local contrast strength toward this tonal range."))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Local Contrast" : "Local Contrast";
+            any_active |= ImGui::IsItemActive();
+        }
+    }
 }
 
 void draw_grain_section(DrawState& s, bool& any_active)

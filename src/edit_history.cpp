@@ -16,6 +16,18 @@ static bool operator==(const StructureParams& a, const StructureParams& b) {
         && a.radius == b.radius;
 }
 
+static bool operator==(const FineDetailsParams& a, const FineDetailsParams& b) {
+    return a.global == b.global
+        && a.shadows == b.shadows && a.darks == b.darks
+        && a.lights == b.lights && a.highlights == b.highlights;
+}
+
+static bool operator==(const LocalContrastParams& a, const LocalContrastParams& b) {
+    return a.global == b.global
+        && a.shadows == b.shadows && a.darks == b.darks
+        && a.lights == b.lights && a.highlights == b.highlights;
+}
+
 static bool operator==(const GrainParams& a, const GrainParams& b) {
     return a.enabled == b.enabled
         && a.amount == b.amount && a.size == b.size
@@ -62,6 +74,8 @@ static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
         && a.clarity == b.clarity
         && a.clarity_radius == b.clarity_radius
         && a.structure == b.structure
+        && a.fine_details == b.fine_details
+        && a.local_contrast == b.local_contrast
         && a.split_tone == b.split_tone;
 }
 
@@ -94,6 +108,8 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.clarity_enabled == b.clarity_enabled
         && a.clarity_radius == b.clarity_radius
         && a.structure == b.structure
+        && a.fine_details == b.fine_details
+        && a.local_contrast == b.local_contrast
         && a.split_tone == b.split_tone
         && a.filter_name == b.filter_name
         && a.filter_strength == b.filter_strength

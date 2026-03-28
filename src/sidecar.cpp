@@ -173,6 +173,48 @@ static raw_mono::StructureParams structure_from_json(const json& j) {
     return s;
 }
 
+static json fine_details_to_json(const raw_mono::FineDetailsParams& p) {
+    return {
+        {"global",     p.global},
+        {"shadows",    p.shadows},
+        {"darks",      p.darks},
+        {"lights",     p.lights},
+        {"highlights", p.highlights}
+    };
+}
+
+static raw_mono::FineDetailsParams fine_details_from_json(const json& j) {
+    raw_mono::FineDetailsParams p;
+    if (!j.is_object()) return p;
+    if (j.contains("global"))     p.global     = j["global"].get<float>();
+    if (j.contains("shadows"))    p.shadows    = j["shadows"].get<float>();
+    if (j.contains("darks"))      p.darks      = j["darks"].get<float>();
+    if (j.contains("lights"))     p.lights     = j["lights"].get<float>();
+    if (j.contains("highlights")) p.highlights = j["highlights"].get<float>();
+    return p;
+}
+
+static json local_contrast_to_json(const raw_mono::LocalContrastParams& p) {
+    return {
+        {"global",     p.global},
+        {"shadows",    p.shadows},
+        {"darks",      p.darks},
+        {"lights",     p.lights},
+        {"highlights", p.highlights}
+    };
+}
+
+static raw_mono::LocalContrastParams local_contrast_from_json(const json& j) {
+    raw_mono::LocalContrastParams p;
+    if (!j.is_object()) return p;
+    if (j.contains("global"))     p.global     = j["global"].get<float>();
+    if (j.contains("shadows"))    p.shadows    = j["shadows"].get<float>();
+    if (j.contains("darks"))      p.darks      = j["darks"].get<float>();
+    if (j.contains("lights"))     p.lights     = j["lights"].get<float>();
+    if (j.contains("highlights")) p.highlights = j["highlights"].get<float>();
+    return p;
+}
+
 static json split_tone_zone_to_json(const raw_mono::SplitToneZone& z) {
     return {{"hue", z.hue}, {"saturation", z.saturation}};
 }
@@ -247,6 +289,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"clarity_enabled", up.clarity_enabled},
         {"clarity_radius",  up.clarity_radius},
         {"structure",       structure_to_json(up.structure)},
+        {"fine_details",    fine_details_to_json(up.fine_details)},
+        {"local_contrast",  local_contrast_to_json(up.local_contrast)},
         {"filter_name",     up.filter_name},
         {"filter_strength", up.filter_strength},
         {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
@@ -293,7 +337,9 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("clarity_enabled")) up.clarity_enabled = j["clarity_enabled"].get<bool>();
     else                               up.clarity_enabled = (up.clarity != 0.0f);
     if (j.contains("clarity_radius")) up.clarity_radius  = j["clarity_radius"].get<float>();
-    if (j.contains("structure"))     up.structure       = structure_from_json(j["structure"]);
+    if (j.contains("structure"))      up.structure       = structure_from_json(j["structure"]);
+    if (j.contains("fine_details"))   up.fine_details    = fine_details_from_json(j["fine_details"]);
+    if (j.contains("local_contrast")) up.local_contrast  = local_contrast_from_json(j["local_contrast"]);
     if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
     if (j.contains("filter_strength")) up.filter_strength = j["filter_strength"].get<float>();
     if (j.contains("filter_weights") && j["filter_weights"].is_array()
@@ -444,7 +490,9 @@ static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
         {"deepen_blacks",  ma.deepen_blacks},
         {"clarity",        ma.clarity},
         {"clarity_radius", ma.clarity_radius},
-        {"structure",      structure_to_json(ma.structure)}
+        {"structure",      structure_to_json(ma.structure)},
+        {"fine_details",   fine_details_to_json(ma.fine_details)},
+        {"local_contrast", local_contrast_to_json(ma.local_contrast)}
     };
     if (ma.split_tone.is_active())
         j["split_tone"] = split_tone_to_json(ma.split_tone);
@@ -462,7 +510,9 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     if (j.contains("deepen_blacks"))  ma.deepen_blacks   = j["deepen_blacks"].get<float>();
     if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_radius")) ma.clarity_radius  = j["clarity_radius"].get<float>();
-    if (j.contains("structure"))      ma.structure       = structure_from_json(j["structure"]);
+    if (j.contains("structure"))       ma.structure       = structure_from_json(j["structure"]);
+    if (j.contains("fine_details"))    ma.fine_details    = fine_details_from_json(j["fine_details"]);
+    if (j.contains("local_contrast")) ma.local_contrast  = local_contrast_from_json(j["local_contrast"]);
     if (j.contains("split_tone"))     ma.split_tone      = split_tone_from_json(j["split_tone"]);
     return ma;
 }

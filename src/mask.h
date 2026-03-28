@@ -103,6 +103,8 @@ struct MaskAdjustments {
     float clarity = 0.0f;
     float clarity_radius = 60.0f;
     StructureParams structure;
+    FineDetailsParams fine_details;
+    LocalContrastParams local_contrast;
     SplitToneParams split_tone;
 
     bool is_zero() const {
@@ -114,6 +116,8 @@ struct MaskAdjustments {
             && lift_whites == 0.0f && deepen_blacks == 0.0f
             && clarity == 0.0f
             && structure.is_zero()
+            && fine_details.is_zero()
+            && local_contrast.is_zero()
             && !split_tone.is_active();
     }
 };

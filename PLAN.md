@@ -632,9 +632,11 @@ JPEG artistic controls (each adds one visual knob, any order):
   CLI: `--exposure <EV>` (manual), `--no-auto-exposure` (disable).
 - [ ] Auto levels (histogram-based black/white point stretch)
 - [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility.
-  Local Laplacian Filters also available as a halo-free alternative
-  (code implemented in `src/local_laplacian.cpp`, `src/pyramid.{h,cpp}`;
-  apply in display-referred space after tone curve + gamma)
+- [x] Fine Details & Local Contrast (Local Laplacian, halo-free).
+  Per-zone tonal weighting via `apply_local_laplacian_zoned()`.
+  Fine Details = fine pyramid levels (0–2), Local Contrast = coarse levels (3+).
+  GUI sliders, CLI `--fine-details`/`--local-contrast`, sidecar, per-mask support.
+  See `src/local_laplacian.cpp`, `src/jpeg_pipeline.cpp`.
 - [x] Film grain (noise + blur + luminance modulation) — `src/grain.cpp`, `include/raw_mono/grain.h`
 - [ ] Vignette (radial falloff)
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)

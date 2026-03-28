@@ -86,7 +86,9 @@ static void print_help(const char* prog)
 "  --deepen-blacks <amount>     Deepen local shadows (0.0 to 2.0, default: 0)\n"
 "\n"
 "LOCAL CONTRAST:\n"
-"  --clarity <amount>           Local contrast (-1.0 to +1.0, default: from preset)\n"
+"  --fine-details <amount>      Fine detail enhancement (-1.0 to +1.0, halo-free)\n"
+"  --local-contrast <amount>    Local contrast enhancement (-1.0 to +1.0, halo-free)\n"
+"  --clarity <amount>           Local contrast / USM (-1.0 to +1.0, default: from preset)\n"
 "  --clarity-radius <px>        Clarity blur radius (20-100, default: 60)\n"
 "  --structure <amount>         Micro-contrast / structure (-1.0 to +1.0, default: 0)\n"
 "  --structure-radius <px>      Structure blur radius (5-20, default: 10)\n"
@@ -748,6 +750,30 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.has_manual_deepen_blacks = true;
+            continue;
+        }
+        if (arg == "--fine-details") {
+            const char* val = next_arg(argc, argv, i, "--fine-details");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.fine_details = std::strtof(val, &end);
+            if (end == val || opts.fine_details < -1.0f || opts.fine_details > 1.0f) {
+                std::fprintf(stderr, "Error: --fine-details must be -1.0 to +1.0.\n");
+                return false;
+            }
+            opts.has_manual_fine_details = true;
+            continue;
+        }
+        if (arg == "--local-contrast") {
+            const char* val = next_arg(argc, argv, i, "--local-contrast");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.local_contrast = std::strtof(val, &end);
+            if (end == val || opts.local_contrast < -1.0f || opts.local_contrast > 1.0f) {
+                std::fprintf(stderr, "Error: --local-contrast must be -1.0 to +1.0.\n");
+                return false;
+            }
+            opts.has_manual_local_contrast = true;
             continue;
         }
         if (arg == "--clarity") {

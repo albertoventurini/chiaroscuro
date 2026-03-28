@@ -216,10 +216,13 @@ add_executable(test_metadata
     src/metadata.cpp
     src/gaussian_blur.cpp
     src/jpeg_pipeline.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
 )
 
 target_include_directories(test_metadata PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
 )
 
 target_link_libraries(test_metadata PRIVATE
@@ -242,10 +245,13 @@ add_executable(test_jpeg_pipeline
     test/test_jpeg_pipeline.cpp
     src/gaussian_blur.cpp
     src/jpeg_pipeline.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
 )
 
 target_include_directories(test_jpeg_pipeline PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
 )
 
 target_link_libraries(test_jpeg_pipeline PRIVATE
@@ -264,10 +270,13 @@ add_executable(test_presets
     test/test_presets.cpp
     src/gaussian_blur.cpp
     src/jpeg_pipeline.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
 )
 
 target_include_directories(test_presets PRIVATE
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
 )
 
 target_link_libraries(test_presets PRIVATE
@@ -585,6 +594,8 @@ add_executable(test_mask_composite
     src/guided_filter.cpp
     src/jpeg_pipeline.cpp
     src/auto_exposure.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
 )
 
 target_include_directories(test_mask_composite PRIVATE
@@ -624,6 +635,8 @@ add_executable(test_filter_ui
     src/denoise.cpp
     src/denoise_wavelet.cpp
     src/denoise_nlm.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
     src/bm3d/bm3d_transform.cpp
     src/bm3d/bm3d_patch.cpp
     src/bm3d/bm3d_group.cpp
@@ -658,6 +671,8 @@ add_executable(test_crop
     src/grain.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
     src/jpeg_pipeline.cpp
     src/auto_exposure.cpp
     src/demosaic_common.cpp
@@ -712,11 +727,13 @@ if(SDL3_FOUND)
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
         src/display_processing.cpp
-    src/lift_whites_deepen_blacks.cpp
+        src/lift_whites_deepen_blacks.cpp
         src/grain.cpp
         src/mask.cpp
         src/mask_composite.cpp
         src/guided_filter.cpp
+        src/pyramid.cpp
+        src/local_laplacian.cpp
     )
     target_include_directories(test_display_pipeline PRIVATE
         ${CMAKE_SOURCE_DIR}/include
@@ -749,6 +766,8 @@ if(SDL3_FOUND)
         src/gaussian_blur.cpp
         src/guided_filter.cpp
         src/auto_exposure.cpp
+        src/pyramid.cpp
+        src/local_laplacian.cpp
     )
     target_include_directories(test_crop_viewport PRIVATE
         ${CMAKE_SOURCE_DIR}/include

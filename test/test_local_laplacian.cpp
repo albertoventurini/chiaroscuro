@@ -340,6 +340,177 @@ void test_smoothing()
     ASSERT(var_after < var_before);
 }
 
+// ── Test 8: Zoned identity (all-zero sliders) ───────────────────────────
+
+void test_zoned_identity()
+{
+    const int w = 64, h = 64;
+
+    raw_mono::MonoImage img;
+    img.width = w;
+    img.height = h;
+    img.white_level = 1.0f;  // display-referred
+    img.data.resize(w * h);
+
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            img.data[y * w + x] = static_cast<float>(x + y) / (w + h) * 0.9f;
+
+    std::vector<float> original = img.data;
+
+    raw_mono::ZonedAlpha alpha;  // all zeros = identity
+    int levels = raw_mono::auto_levels(w, h);
+    raw_mono::apply_local_laplacian_zoned(img, alpha, 0, levels);
+
+    // All sliders zero → all alphas are 1.0 → every sample is skipped.
+    // With the W==0 fallback to L_orig, we still go through a pyramid
+    // build + reconstruct cycle, so allow for small float round-trip error.
+    float max_err = 0.0f;
+    for (int i = 0; i < w * h; ++i)
+        max_err = std::max(max_err, std::abs(img.data[i] - original[i]));
+
+    float tol = 1e-4f;  // pyramid round-trip tolerance
+    if (max_err > tol) {
+        char msg[256];
+        std::snprintf(msg, sizeof(msg),
+            "Zoned identity max_error=%.8f > tol=%.8f", max_err, tol);
+        throw std::runtime_error(msg);
+    }
+}
+
+// ── Test 9: Fine-only enhancement ───────────────────────────────────────
+
+void test_zoned_fine_only()
+{
+    const int w = 64, h = 64;
+
+    raw_mono::MonoImage img;
+    img.width = w;
+    img.height = h;
+    img.white_level = 1.0f;
+    img.data.resize(w * h);
+
+    // Fine texture + coarse gradient
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            img.data[y * w + x] = (static_cast<float>(x) / w) * 0.8f + 0.1f
+                                + std::sin(x * 1.5f) * 0.02f;
+
+    std::vector<float> original = img.data;
+
+    // Measure variance in a small ROI (captures fine detail)
+    auto local_variance = [&](const std::vector<float>& data, int x0, int y0, int sz) {
+        float sum = 0.0f, sum2 = 0.0f;
+        int n = 0;
+        for (int y = y0; y < y0 + sz && y < h; ++y) {
+            for (int x = x0; x < x0 + sz && x < w; ++x) {
+                float v = data[y * w + x];
+                sum += v; sum2 += v * v; ++n;
+            }
+        }
+        float mean = sum / n;
+        return sum2 / n - mean * mean;
+    };
+
+    float var_before = local_variance(img.data, 8, 8, 16);
+
+    raw_mono::ZonedAlpha alpha;
+    alpha.global = 0.8f;  // strong enhancement
+    raw_mono::apply_local_laplacian_zoned(img, alpha, 0, 3);  // fine levels only
+
+    float var_after = local_variance(img.data, 8, 8, 16);
+
+    // Fine detail should be enhanced
+    ASSERT(var_after > var_before);
+}
+
+// ── Test 10: Coarse-only enhancement ────────────────────────────────────
+
+void test_zoned_coarse_only()
+{
+    // Need a larger image so auto_levels > FINE_DETAIL_LEVELS (3)
+    const int w = 256, h = 256;
+
+    raw_mono::MonoImage img;
+    img.width = w;
+    img.height = h;
+    img.white_level = 1.0f;
+    img.data.resize(w * h);
+
+    // Step function (coarse structure)
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float base = (x < 128) ? 0.3f : 0.7f;
+            img.data[y * w + x] = base;
+        }
+
+    std::vector<float> original = img.data;
+
+    int levels = raw_mono::auto_levels(w, h);
+    ASSERT(levels > 3);  // need coarse levels to exist
+    raw_mono::ZonedAlpha alpha;
+    alpha.global = 0.8f;
+    raw_mono::apply_local_laplacian_zoned(img, alpha, 3, levels);  // coarse only
+
+    // Image should change (coarse structure enhanced)
+    float max_diff = 0.0f;
+    for (int i = 0; i < w * h; ++i)
+        max_diff = std::max(max_diff, std::abs(img.data[i] - original[i]));
+
+    ASSERT(max_diff > 0.001f);
+}
+
+// ── Test 11: Per-zone tonal targeting ───────────────────────────────────
+
+void test_zoned_per_zone()
+{
+    const int w = 128, h = 128;
+
+    raw_mono::MonoImage img;
+    img.width = w;
+    img.height = h;
+    img.white_level = 1.0f;
+    img.data.resize(w * h);
+
+    // Left half dark (0.1), right half bright (0.9), with fine texture
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float base = (x < w / 2) ? 0.1f : 0.9f;
+            float tex = std::sin(x * 1.5f + y * 0.7f) * 0.02f;
+            img.data[y * w + x] = base + tex;
+        }
+
+    std::vector<float> original = img.data;
+
+    // Only enhance shadows (zone 0, centre ~0.10)
+    raw_mono::ZonedAlpha alpha;
+    alpha.global = 0.0f;     // no global enhancement
+    alpha.zones[0] = 0.8f;   // shadows only
+    raw_mono::apply_local_laplacian_zoned(img, alpha, 0, 3);
+
+    // Dark side should change more than bright side
+    // Use interior regions away from the edge to avoid pyramid boundary effects
+    float dark_change = 0.0f, bright_change = 0.0f;
+    int dark_n = 0, bright_n = 0;
+    for (int y = 8; y < h - 8; ++y) {
+        for (int x = 8; x < w / 2 - 16; ++x) {
+            dark_change += std::abs(img.data[y * w + x] - original[y * w + x]);
+            ++dark_n;
+        }
+        for (int x = w / 2 + 16; x < w - 8; ++x) {
+            bright_change += std::abs(img.data[y * w + x] - original[y * w + x]);
+            ++bright_n;
+        }
+    }
+
+    // Normalise by pixel count for fair comparison
+    float dark_avg = dark_change / dark_n;
+    float bright_avg = bright_change / bright_n;
+
+    // Dark regions should change significantly more
+    ASSERT(dark_avg > bright_avg * 2.0f);
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────
 
 int main()
@@ -353,6 +524,10 @@ int main()
     RUN_TEST(test_auto_levels);
     RUN_TEST(test_downsample_upsample_dims);
     RUN_TEST(test_smoothing);
+    RUN_TEST(test_zoned_identity);
+    RUN_TEST(test_zoned_fine_only);
+    RUN_TEST(test_zoned_coarse_only);
+    RUN_TEST(test_zoned_per_zone);
 
     std::printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return tests_passed == tests_run ? 0 : 1;

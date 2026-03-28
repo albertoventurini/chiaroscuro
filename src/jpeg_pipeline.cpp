@@ -1,6 +1,8 @@
 #include "raw_mono/jpeg_pipeline.h"
 #include "raw_mono/gaussian_blur.h"
+#include "raw_mono/local_laplacian.h"
 #include "mask_composite.h"
+#include "pyramid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -274,6 +276,31 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     }
 
     img.white_level = 1.0f;
+}
+
+// ── Fine details / local contrast (Local Laplacian) ─────────────────────
+
+static constexpr int FINE_DETAIL_LEVELS = 3;  // levels 0-2
+
+void apply_fine_details(MonoImage& img, const FineDetailsParams& params)
+{
+    if (params.is_zero()) return;
+    ZonedAlpha za;
+    za.global = params.global;
+    for (int z = 0; z < 4; ++z)
+        za.zones[z] = params[z];
+    apply_local_laplacian_zoned(img, za, 0, FINE_DETAIL_LEVELS);
+}
+
+void apply_local_contrast(MonoImage& img, const LocalContrastParams& params)
+{
+    if (params.is_zero()) return;
+    ZonedAlpha za;
+    za.global = params.global;
+    for (int z = 0; z < 4; ++z)
+        za.zones[z] = params[z];
+    int total = auto_levels(img.width, img.height);
+    apply_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
 }
 
 // ── Structure (mid-frequency micro-contrast) ────────────────────────────

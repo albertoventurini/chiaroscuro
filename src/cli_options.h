@@ -105,6 +105,14 @@ struct Options {
     float structure_radius    = 10.0f;   // Gaussian sigma in pixels (5-20)
     bool  has_manual_structure = false;  // true when --structure was given
 
+    // Fine details (Local Laplacian, fine levels)
+    float fine_details             = 0.0f;    // -1.0 to +1.0
+    bool  has_manual_fine_details  = false;
+
+    // Local contrast (Local Laplacian, coarse levels)
+    float local_contrast             = 0.0f;    // -1.0 to +1.0
+    bool  has_manual_local_contrast  = false;
+
     // Film grain
     float grain_amount        = 0.0f;    // 0.0 (off) – 1.0 (heavy)
     float grain_size          = 1.0f;    // blur sigma in pixels (0.3–3.0)

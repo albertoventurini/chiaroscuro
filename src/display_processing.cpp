@@ -36,8 +36,10 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     dp.user.clarity     = preset->clarity;
     dp.user.clarity_enabled = (preset->clarity != 0.0f);
     dp.user.clarity_radius = preset->clarity_radius;
-    dp.user.structure   = preset->structure;
-    dp.user.split_tone  = preset->split_tone;
+    dp.user.structure      = preset->structure;
+    dp.user.fine_details   = preset->fine_details;
+    dp.user.local_contrast = preset->local_contrast;
+    dp.user.split_tone     = preset->split_tone;
 
     // Manual contrast overrides preset
     if (opts.has_manual_contrast)
@@ -69,6 +71,14 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
         dp.user.structure.global = opts.structure;
         dp.user.structure.radius = opts.structure_radius;
     }
+
+    // Manual fine details overrides preset
+    if (opts.has_manual_fine_details)
+        dp.user.fine_details.global = opts.fine_details;
+
+    // Manual local contrast overrides preset
+    if (opts.has_manual_local_contrast)
+        dp.user.local_contrast.global = opts.local_contrast;
 
     // Manual grain overrides
     if (opts.has_manual_grain) {
@@ -127,6 +137,12 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
 
     if (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f)
         apply_lift_whites_deepen_blacks(working, dp.user.lift_whites, dp.user.deepen_blacks);
+
+    if (!dp.user.fine_details.is_zero())
+        apply_fine_details(working, dp.user.fine_details);
+
+    if (!dp.user.local_contrast.is_zero())
+        apply_local_contrast(working, dp.user.local_contrast);
 
     if (!dp.user.structure.is_zero())
         apply_structure(working, dp.user.structure);

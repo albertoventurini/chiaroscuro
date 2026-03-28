@@ -30,6 +30,8 @@ struct UserParams {
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;
     StructureParams structure;
+    FineDetailsParams fine_details;
+    LocalContrastParams local_contrast;
     SplitToneParams split_tone;
     std::string filter_name = "neutral";
     float filter_strength = 1.0f;

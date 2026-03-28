@@ -585,7 +585,9 @@ static void reprocess_if_dirty(EngineState& es)
 
         bool need_cpu = dp.user.grain.is_active()
                      || dp.user.lift_whites != 0.0f
-                     || dp.user.deepen_blacks != 0.0f;
+                     || dp.user.deepen_blacks != 0.0f
+                     || !dp.user.fine_details.is_zero()
+                     || !dp.user.local_contrast.is_zero();
         int gpu_mask_count = 0;
         struct ActiveMask { int idx; };
         std::vector<ActiveMask> active_masks;
@@ -593,7 +595,8 @@ static void reprocess_if_dirty(EngineState& es)
         for (int mi = 0; !need_cpu && mi < static_cast<int>(es.ds->masks.masks.size()); ++mi) {
             auto& m = es.ds->masks.masks[mi];
             if (!m.enabled || m.shapes.empty() || m.adjustments.is_zero()) continue;
-            if (m.adjustments.clarity != 0.0f || !m.adjustments.structure.is_zero()) { need_cpu = true; break; }
+            if (m.adjustments.clarity != 0.0f || !m.adjustments.structure.is_zero()
+                || !m.adjustments.fine_details.is_zero() || !m.adjustments.local_contrast.is_zero()) { need_cpu = true; break; }
             active_masks.push_back({mi});
         }
         if (!need_cpu) gpu_mask_count = static_cast<int>(active_masks.size());
