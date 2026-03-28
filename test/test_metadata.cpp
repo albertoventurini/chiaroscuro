@@ -17,7 +17,9 @@
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/tone_curve.h"
+#include "raw_mono/display_effects.h"
+#include "raw_mono/jpeg_writer.h"
 #endif
 
 // ── Test helpers ─────────────────────────────────────────────────────

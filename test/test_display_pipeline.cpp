@@ -8,7 +8,8 @@
 // GPU tests skip gracefully if no GPU is available.
 
 #include "raw_mono/bayer_to_mono.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/tone_curve.h"
+#include "raw_mono/display_effects.h"
 #include "raw_mono/presets.h"
 #include "display_processing.h"
 

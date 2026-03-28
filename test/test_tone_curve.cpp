@@ -3,7 +3,10 @@
 #include <stdexcept>
 #include <vector>
 
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/tone_curve.h"
+#include "raw_mono/display_effects.h"
+#include "raw_mono/jpeg_writer.h"
+#include "raw_mono/gaussian_blur.h"
 #include "raw_mono/presets.h"
 
 // =========================================================================

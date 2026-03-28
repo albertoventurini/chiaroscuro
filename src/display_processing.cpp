@@ -4,7 +4,8 @@
 #include "lift_whites_deepen_blacks.h"
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/grain.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/tone_curve.h"
+#include "raw_mono/display_effects.h"
 
 #include <algorithm>
 #include <cmath>

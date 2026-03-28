@@ -1,5 +1,6 @@
 #include "raw_mono/preview.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/tone_curve.h"
+#include "raw_mono/jpeg_writer.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/capture_sharpen.h"

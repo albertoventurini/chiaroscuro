@@ -1,6 +1,6 @@
 #pragma once
 
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/jpeg_writer.h"
 #include "raw_mono/demosaic_common.h"
 #include "display_processing.h"
 #include "edit_history.h"

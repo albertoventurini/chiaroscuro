@@ -1,0 +1,185 @@
+#include "raw_mono/display_effects.h"
+#include "raw_mono/gaussian_blur.h"
+#include "raw_mono/local_laplacian.h"
+#include "pyramid.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+namespace raw_mono {
+
+// ── Fine details / local contrast (Local Laplacian) ─────────────────────
+
+static constexpr int FINE_DETAIL_LEVELS = 3;  // levels 0-2
+
+void apply_fine_details(MonoImage& img, const FineDetailsParams& params)
+{
+    if (params.is_zero()) return;
+    ZonedAlpha za;
+    za.global = params.global;
+    for (int z = 0; z < 4; ++z)
+        za.zones[z] = params[z];
+    apply_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
+}
+
+void apply_local_contrast(MonoImage& img, const LocalContrastParams& params)
+{
+    if (params.is_zero()) return;
+    ZonedAlpha za;
+    za.global = params.global;
+    for (int z = 0; z < 4; ++z)
+        za.zones[z] = params[z];
+    int total = auto_levels(img.width, img.height);
+    apply_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
+}
+
+// ── Structure (mid-frequency micro-contrast) ────────────────────────────
+
+void apply_structure(MonoImage& img, const StructureParams& params)
+{
+    if (params.is_zero()) return;
+
+    int n = img.width * img.height;
+    std::vector<float> blurred(n);
+    gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, params.radius);
+
+    constexpr float pi = 3.14159265f;
+
+    #pragma omp parallel for schedule(static)
+    for (int i = 0; i < n; ++i) {
+        float v = img.data[i];
+        float detail = v - blurred[i];
+        float strength = params.global;
+        for (int z = 0; z < 4; ++z) {
+            float dist = std::abs(v - structure_zone_centres[z]) / structure_zone_half_width;
+            if (dist < 1.0f)
+                strength += params[z] * 0.5f * (1.0f + std::cos(pi * dist));
+        }
+        // Clamp combined strength to [-1, +1] to prevent halo artifacts
+        // from excessive USM when global + zone contributions stack up.
+        strength = std::clamp(strength, -1.0f, 1.0f);
+        img.data[i] = std::clamp(v + strength * detail, 0.0f, 1.0f);
+    }
+}
+
+// ── Local contrast / clarity ────────────────────────────────────────────
+
+void apply_clarity(MonoImage& img, float amount, float radius)
+{
+    if (amount == 0.0f)
+        return;
+
+    int n = img.width * img.height;
+    std::vector<float> blurred(n);
+    gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, radius);
+
+    for (int i = 0; i < n; ++i) {
+        float detail = img.data[i] - blurred[i];
+        img.data[i] = std::clamp(img.data[i] + amount * detail, 0.0f, 1.0f);
+    }
+}
+
+// ── sRGB gamma encoding ─────────────────────────────────────────────────
+
+static float srgb_transfer(float x)
+{
+    if (x <= 0.0031308f)
+        return 12.92f * x;
+    else
+        return 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
+}
+
+void apply_srgb_gamma(MonoImage& img)
+{
+    // Build LUT for [0, 1] → [0, 1]
+    constexpr int LUT_SIZE = 4096;
+    float lut[LUT_SIZE];
+    for (int i = 0; i < LUT_SIZE; ++i) {
+        float x = static_cast<float>(i) / (LUT_SIZE - 1);
+        lut[i] = srgb_transfer(x);
+    }
+
+    float scale = LUT_SIZE - 1;
+
+    for (float& px : img.data) {
+        float idx_f = std::clamp(px, 0.0f, 1.0f) * scale;
+        int idx = static_cast<int>(idx_f);
+        if (idx >= LUT_SIZE - 1) {
+            px = lut[LUT_SIZE - 1];
+        } else {
+            float frac = idx_f - idx;
+            px = lut[idx] + frac * (lut[idx + 1] - lut[idx]);
+        }
+    }
+}
+
+// ── Split tone helpers ──────────────────────────────────────────────────
+
+static void hsv_to_rgb_cpu(float h, float s, float v,
+                           float& r, float& g, float& b)
+{
+    if (s <= 0.0f) { r = g = b = v; return; }
+    float hh = h / 60.0f;
+    if (hh >= 6.0f) hh = 0.0f;
+    int i = static_cast<int>(hh);
+    float f = hh - i;
+    float p = v * (1.0f - s);
+    float q = v * (1.0f - s * f);
+    float t = v * (1.0f - s * (1.0f - f));
+    switch (i) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default:r = v; g = p; b = q; break;
+    }
+}
+
+void apply_split_tone_rgb(float v, const SplitToneParams& st,
+                          float& r, float& g, float& b)
+{
+    constexpr float pi = 3.14159265358979f;
+    constexpr float two_pi = 6.28318530717959f;
+    constexpr float centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
+    constexpr float hw = 0.25f;
+
+    float sx = 0.0f, sy = 0.0f, sw = 0.0f;
+
+    for (int z = 0; z < 5; ++z) {
+        float sat = st.zone(z).saturation;
+        if (sat <= 0.0f) continue;
+        float weight;
+        if (z == 0) {
+            weight = sat;  // global: flat weight
+        } else {
+            float dist = std::fabs(v - centres[z - 1]) / hw;
+            if (dist >= 1.0f) continue;
+            weight = 0.5f * (1.0f + std::cos(pi * dist)) * sat;
+        }
+        float hue_rad = st.zone(z).hue / 360.0f * two_pi;
+        sx += weight * std::cos(hue_rad);
+        sy += weight * std::sin(hue_rad);
+        sw += weight;
+    }
+
+    if (sw > 0.0f) {
+        float avg_hue = std::atan2(sy, sx) / two_pi;
+        if (avg_hue < 0.0f) avg_hue += 1.0f;
+        float blend = std::min(sw, 1.0f);
+        float tr, tg, tb;
+        hsv_to_rgb_cpu(avg_hue * 360.0f, 1.0f, v, tr, tg, tb);
+        r = v + blend * (tr - v);
+        g = v + blend * (tg - v);
+        b = v + blend * (tb - v);
+    } else {
+        r = g = b = v;
+    }
+}
+
+} // namespace raw_mono

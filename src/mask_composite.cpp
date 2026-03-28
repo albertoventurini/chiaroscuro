@@ -1,7 +1,8 @@
 #include "mask_composite.h"
 
 #include "raw_mono/auto_exposure.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/display_effects.h"
+#include "raw_mono/jpeg_writer.h"
 
 #include <algorithm>
 #include <cmath>

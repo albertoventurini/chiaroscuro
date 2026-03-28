@@ -33,7 +33,9 @@ add_executable(raw-mono
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/noise_profile.cpp
     src/wavelet_utils.cpp
@@ -215,7 +217,9 @@ add_executable(test_metadata
     src/dng_writer.cpp
     src/metadata.cpp
     src/gaussian_blur.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
 )
@@ -241,35 +245,39 @@ endif()
 add_test(NAME metadata COMMAND test_metadata)
 set_tests_properties(metadata PROPERTIES LABELS "slow")
 
-add_executable(test_jpeg_pipeline
-    test/test_jpeg_pipeline.cpp
+add_executable(test_tone_curve
+    test/test_tone_curve.cpp
     src/gaussian_blur.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
 )
 
-target_include_directories(test_jpeg_pipeline PRIVATE
+target_include_directories(test_tone_curve PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src
 )
 
-target_link_libraries(test_jpeg_pipeline PRIVATE
+target_link_libraries(test_tone_curve PRIVATE
     PkgConfig::LIBJPEG
 )
 
 if(TEST_RAW_FILE)
-    target_compile_definitions(test_jpeg_pipeline PRIVATE
+    target_compile_definitions(test_tone_curve PRIVATE
         TEST_RAW_FILE="${TEST_RAW_FILE}"
     )
 endif()
 
-add_test(NAME jpeg_pipeline COMMAND test_jpeg_pipeline)
+add_test(NAME tone_curve COMMAND test_tone_curve)
 
 add_executable(test_presets
     test/test_presets.cpp
     src/gaussian_blur.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
 )
@@ -592,7 +600,9 @@ add_executable(test_mask_composite
     src/grain.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
@@ -626,7 +636,9 @@ add_executable(test_filter_ui
     src/raw_import.cpp
     src/guided_filter.cpp
     src/gaussian_blur.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/display_processing.cpp
     src/lift_whites_deepen_blacks.cpp
@@ -673,7 +685,9 @@ add_executable(test_crop
     src/guided_filter.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
@@ -723,7 +737,9 @@ if(SDL3_FOUND)
 
     add_executable(test_display_pipeline
         test/test_display_pipeline.cpp
-        src/jpeg_pipeline.cpp
+        src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
         src/display_processing.cpp
@@ -762,7 +778,9 @@ if(SDL3_FOUND)
         src/display_processing.cpp
         src/lift_whites_deepen_blacks.cpp
         src/grain.cpp
-        src/jpeg_pipeline.cpp
+        src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
         src/gaussian_blur.cpp
         src/guided_filter.cpp
         src/auto_exposure.cpp
@@ -870,7 +888,9 @@ add_executable(test_export
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp
-    src/jpeg_pipeline.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/noise_profile.cpp
     src/wavelet_utils.cpp

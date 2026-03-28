@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "raw_mono/presets.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/tone_curve.h"
 
 // =========================================================================
 // Helpers

@@ -23,7 +23,7 @@
 #include "raw_mono/auto_radius.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
-#include "raw_mono/jpeg_pipeline.h"
+#include "raw_mono/jpeg_writer.h"
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/tiff_import.h"
 #include "display_processing.h"

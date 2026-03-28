@@ -5,6 +5,7 @@
 
 #include "raw_mono/presets.h"
 #include "raw_mono/filters.h"
+#include "raw_mono/tone_curve.h"
 
 #include "imgui.h"
 
