@@ -38,6 +38,7 @@ struct UserParams {
     bool  denoise_enabled     = false;  // master toggle for denoise
     float denoise_strength    = 1.0f;   // range 0.0–2.0 (applied when enabled)
     DenoiseMode denoise_mode  = DenoiseMode::wavelet;
+    bool  denoise_edge_aware  = true;   // edge-aware wavelet decomposition
     bool  sharpen_enabled     = false;  // master toggle for sharpening
     float sharpen_sigma       = 1.0f;   // range 0.0–3.0 (applied when enabled)
     int   sharpen_iterations  = 5;      // range 1–20

@@ -314,6 +314,7 @@ void export_image(ProcessedImage& pi,
         if (pi.display_params.user.denoise_enabled && pi.display_params.user.denoise_strength > 0.0f) {
             raw_mono::DenoiseParams dp_dn;
             dp_dn.strength = pi.display_params.user.denoise_strength;
+            dp_dn.edge_aware = pi.display_params.user.denoise_edge_aware;
             pi.mono = raw_mono::denoise(pi.mono, dp_dn);
         }
 
@@ -782,6 +783,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         dp.mode = opts.denoise_mode;
         dp.sigma = opts.denoise_sigma;
         dp.strength = opts.denoise_strength;
+        dp.edge_aware = opts.denoise_edge_aware;
         dp.nlm_patch = opts.nlm_patch;
         dp.nlm_search = opts.nlm_search;
         if (noise_profile_loaded) {
@@ -968,6 +970,7 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         dp.mode = opts.denoise_mode;
         dp.sigma = opts.denoise_sigma;
         dp.strength = opts.denoise_strength;
+        dp.edge_aware = opts.denoise_edge_aware;
         dp.nlm_patch = opts.nlm_patch;
         dp.nlm_search = opts.nlm_search;
         const char* mode_str = "wavelet";

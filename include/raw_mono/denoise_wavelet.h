@@ -9,6 +9,7 @@ namespace raw_mono {
 struct WaveletDenoiseParams {
     int num_scales = 0;       // 0 = auto (from image dimensions)
     float strength = 1.0f;    // scales sigma
+    bool edge_aware = true;   // edge-aware (bilateral) à trous decomposition
 
     // Signal-dependent noise (optional).
     // When noise_coeffs != nullptr, BayesShrink uses per-pixel thresholds

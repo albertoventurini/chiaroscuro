@@ -43,6 +43,7 @@ struct EngineState {
     MonoImage denoised_cache;
     float applied_denoise_strength = -1.0f;
     DenoiseMode applied_denoise_mode = DenoiseMode::wavelet;
+    bool  applied_denoise_edge_aware = true;
     float applied_sharpen_sigma    = -1.0f;
     int   applied_sharpen_iters    = -1;
     bool  applied_sharpen_mask     = true;

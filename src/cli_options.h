@@ -66,6 +66,7 @@ struct Options {
     float denoise_strength    = 1.0f;   // 0.0-2.0
     float denoise_sigma       = 0.0f;   // explicit sigma (0 = auto)
     raw_mono::DenoiseMode denoise_mode = raw_mono::DenoiseMode::wavelet;
+    bool  denoise_edge_aware  = true;   // edge-aware wavelet decomposition
     int   nlm_patch           = 3;      // NLM patch radius
     int   nlm_search          = 10;     // NLM search radius
 

@@ -86,10 +86,18 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
         lowpass.resize(num_scales);
 
     // Decompose: compute detail bands
+    float decomp_cascade = 1.0f;
     for (int s = 0; s < num_scales; s++) {
         int spacing = 1 << s;
-        detail::atrous_blur(current.data(), smoothed.data(), tmp.data(),
-                            w, h, spacing);
+        if (params.edge_aware) {
+            float range_sigma = sigma * decomp_cascade;
+            float inv_rs2 = 1.0f / (range_sigma * range_sigma);
+            detail::atrous_blur_eaw(current.data(), smoothed.data(),
+                                    w, h, spacing, inv_rs2);
+        } else {
+            detail::atrous_blur(current.data(), smoothed.data(), tmp.data(),
+                                w, h, spacing);
+        }
 
         // Detail = current - smoothed
         details[s].resize(n);
@@ -103,6 +111,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
 
         // Current becomes the smoothed version for the next scale
         std::swap(current, smoothed);
+        decomp_cascade *= VARF;
     }
     // After the loop, 'current' holds the lowpass residual
 

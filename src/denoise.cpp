@@ -144,6 +144,7 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
     case DenoiseMode::wavelet: {
         WaveletDenoiseParams wp;
         wp.strength = params.strength;
+        wp.edge_aware = params.edge_aware;
         if (params.noise_coeffs) {
             wp.noise_coeffs = params.noise_coeffs;
             wp.raw_white_level = params.raw_white_level;

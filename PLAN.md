@@ -542,6 +542,8 @@ Further upstream improvements. Lower urgency but still benefit core quality.
   (slow, highest quality). Now operates in RGB domain (`denoise_rgb()`) before
   desaturation — eliminates gain map mismatch. CLI: `--denoise`,
   `--denoise-mode wavelet|nlm|bm3d`, `--nlm-patch`, `--nlm-search`.
+  Edge-aware (bilateral) à trous decomposition prevents smoothing across edges
+  (darktable-style), enabled by default. CLI: `--no-denoise-edge-aware` to disable.
   See `src/denoise.cpp`, `src/denoise_wavelet.cpp`, `src/denoise_nlm.cpp`.
 - [ ] **GPU-accelerated BM3D denoising** — SDL3 GPU compute implementation of
   BM3D for 15-30x speedup over CPU (minutes → seconds on 16MP). Same algorithm

@@ -154,6 +154,7 @@ static void print_help(const char* prog)
 "                               default: 1.0)\n"
 "  --denoise-mode <mode>        Algorithm: wavelet (default) | nlm | bm3d |\n"
 "                               bm3d_gpu\n"
+"  --no-denoise-edge-aware      Disable edge-aware wavelet decomposition\n"
 "  --denoise-sigma <value>      Explicit noise sigma (implies --denoise).\n"
 "                               Default: auto-estimated from noise profile or MAD.\n"
 "  --nlm-patch <n>              NLM patch radius (default: 3, NLM mode only)\n"
@@ -950,6 +951,16 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.denoise = true;  // implies --denoise
             opts.cli_set.insert("denoise");
             opts.cli_set.insert("denoise_mode");
+            continue;
+        }
+        if (arg == "--denoise-edge-aware") {
+            opts.denoise_edge_aware = true;
+            opts.cli_set.insert("denoise_edge_aware");
+            continue;
+        }
+        if (arg == "--no-denoise-edge-aware") {
+            opts.denoise_edge_aware = false;
+            opts.cli_set.insert("denoise_edge_aware");
             continue;
         }
         if (arg == "--nlm-patch") {

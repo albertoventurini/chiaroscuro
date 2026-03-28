@@ -97,6 +97,52 @@ void atrous_blur(const float* src, float* dst, float* tmp,
     }
 }
 
+// 2D B3-spline product kernel: K2D[dy+2][dx+2] = K1D[|dy|] * K1D[|dx|].
+// K1D = [1/16, 4/16, 6/16, 4/16, 1/16].
+static constexpr float K2D[5][5] = {
+    { K0*K0, K0*K1, K0*K2, K0*K1, K0*K0 },
+    { K1*K0, K1*K1, K1*K2, K1*K1, K1*K0 },
+    { K2*K0, K2*K1, K2*K2, K2*K1, K2*K0 },
+    { K1*K0, K1*K1, K1*K2, K1*K1, K1*K0 },
+    { K0*K0, K0*K1, K0*K2, K0*K1, K0*K0 },
+};
+
+// 3-sigma cutoff squared: pixels within 3× range_sigma get full weight.
+static constexpr float EAW_CUTOFF_SQ = 9.0f;
+
+void atrous_blur_eaw(const float* src, float* dst,
+                     int width, int height, int spacing,
+                     float inv_range_sigma_sq)
+{
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const float g0 = src[y * width + x];
+            float vsum = 0.0f;
+            float wsum = 0.0f;
+
+            for (int dy = -2; dy <= 2; ++dy) {
+                int ny = mirror(y + dy * spacing, height);
+                for (int dx = -2; dx <= 2; ++dx) {
+                    int nx = mirror(x + dx * spacing, width);
+                    float gn = src[ny * width + nx];
+
+                    // Range weight: flat-top Gaussian with 3-sigma cutoff
+                    float diff = g0 - gn;
+                    float dsq = diff * diff * inv_range_sigma_sq;
+                    float wr = std::exp(-std::max(0.0f, dsq - EAW_CUTOFF_SQ));
+
+                    float w = K2D[dy + 2][dx + 2] * wr;
+                    vsum += w * gn;
+                    wsum += w;
+                }
+            }
+
+            dst[y * width + x] = vsum / wsum;
+        }
+    }
+}
+
 void compute_alpha_map(const ProcessingBuffer& buf,
                        float* alpha_map,
                        float lo, float hi, float eps,

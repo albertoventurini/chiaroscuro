@@ -18,6 +18,16 @@ float smoothstep(float lo, float hi, float x);
 void atrous_blur(const float* src, float* dst, float* tmp,
                  int width, int height, int spacing);
 
+// Edge-aware à trous convolution with bilateral range weights.
+// Non-separable 2D B3-spline kernel (5×5 taps at dyadic spacing).
+// Each tap is weighted by a range penalty based on intensity distance
+// between centre and neighbour, preventing smoothing across edges.
+// inv_range_sigma_sq = 1 / (range_sigma^2), where range_sigma is the
+// noise sigma at the current decomposition scale.
+void atrous_blur_eaw(const float* src, float* dst,
+                     int width, int height, int spacing,
+                     float inv_range_sigma_sq);
+
 // Separable 3-tap notch filter: [1/4, 1/2, 1/4].
 // Unity gain at DC, zero at Nyquist (π).
 // src → horizontal pass → tmp → vertical pass → dst.

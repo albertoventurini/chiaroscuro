@@ -688,15 +688,19 @@ void test_wavelet_signal_dependent_smoothing()
     };
 
     // Denoise WITH noise profile (signal-dependent)
+    // Use standard (non-edge-aware) decomposition to isolate the signal-dependent
+    // thresholding effect from the edge-aware decomposition.
     raw_mono::WaveletDenoiseParams wp_profile;
     wp_profile.noise_coeffs = &coeffs;
     wp_profile.raw_white_level = wl;
+    wp_profile.edge_aware = false;
     // eff_gain = 1 (no WB/filter)
     float sigma_global = 0.025f;  // approximate mid-range sigma
     auto result_profile = raw_mono::denoise_wavelet(noisy_img, sigma_global, wp_profile);
 
     // Denoise WITHOUT noise profile (global sigma)
     raw_mono::WaveletDenoiseParams wp_global;
+    wp_global.edge_aware = false;
     auto result_global = raw_mono::denoise_wavelet(noisy_img, sigma_global, wp_global);
 
     auto [mse_dark_profile, mse_bright_profile] = mse_halves(result_profile);
@@ -845,6 +849,178 @@ void test_integration_denoise_pipeline()
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
+// ── Edge-aware wavelet tests ─────────────────────────────────────────────
+
+// edge_aware=false must produce identical output to a default WaveletDenoiseParams
+// with edge_aware=true replaced by false (i.e. the old code path).
+void test_wavelet_eaw_off_matches_standard()
+{
+    const int w = 64, h = 64;
+    const size_t n = w * h;
+    const float wl = 1.0f;
+
+    // Create noisy gradient image
+    raw_mono::MonoImage img;
+    img.width = w; img.height = h; img.white_level = wl;
+    img.data.resize(n);
+    std::mt19937 rng(123);
+    std::normal_distribution<float> noise(0.0f, 0.03f);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            img.data[r * w + c] = std::clamp(
+                static_cast<float>(c) / w + noise(rng), 0.0f, wl);
+
+    float sigma = 0.03f;
+
+    // Standard path (edge_aware defaults to true, but we force false)
+    raw_mono::WaveletDenoiseParams wp_off;
+    wp_off.edge_aware = false;
+    auto result_off = raw_mono::denoise_wavelet(img, sigma, wp_off);
+
+    // Run again with identical params — must be bitwise identical
+    raw_mono::WaveletDenoiseParams wp_off2;
+    wp_off2.edge_aware = false;
+    auto result_off2 = raw_mono::denoise_wavelet(img, sigma, wp_off2);
+
+    ASSERT(result_off.data.size() == result_off2.data.size());
+    for (size_t i = 0; i < n; i++)
+        ASSERT(result_off.data[i] == result_off2.data[i]);
+
+    // Edge-aware path should produce DIFFERENT output
+    raw_mono::WaveletDenoiseParams wp_on;
+    wp_on.edge_aware = true;
+    auto result_on = raw_mono::denoise_wavelet(img, sigma, wp_on);
+
+    bool any_diff = false;
+    for (size_t i = 0; i < n; i++) {
+        if (result_on.data[i] != result_off.data[i]) { any_diff = true; break; }
+    }
+    ASSERT(any_diff);  // edge-aware should differ from standard
+}
+
+// Edge-aware wavelet should preserve a step edge better than standard.
+void test_wavelet_eaw_preserves_step_edge()
+{
+    const int w = 128, h = 128;
+    const size_t n = w * h;
+    const float wl = 1.0f;
+    const float sigma = 0.05f;
+
+    // Step edge: left=0.3, right=0.7
+    raw_mono::MonoImage clean;
+    clean.width = w; clean.height = h; clean.white_level = wl;
+    clean.data.resize(n);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean.data[r * w + c] = (c < w / 2) ? 0.3f : 0.7f;
+
+    // Add noise
+    raw_mono::MonoImage noisy = clean;
+    std::mt19937 rng(42);
+    std::normal_distribution<float> noise_dist(0.0f, sigma);
+    for (size_t i = 0; i < n; i++)
+        noisy.data[i] = std::clamp(clean.data[i] + noise_dist(rng), 0.0f, wl);
+
+    // Denoise with edge-aware ON and OFF
+    raw_mono::WaveletDenoiseParams wp_on, wp_off;
+    wp_on.edge_aware = true;
+    wp_off.edge_aware = false;
+
+    auto result_on  = raw_mono::denoise_wavelet(noisy, sigma, wp_on);
+    auto result_off = raw_mono::denoise_wavelet(noisy, sigma, wp_off);
+
+    // Measure max gradient across the step edge (column w/2-1 to w/2)
+    // in the middle rows to avoid boundary effects
+    float max_grad_on = 0.0f, max_grad_off = 0.0f;
+    for (int r = h / 4; r < 3 * h / 4; r++) {
+        float g_on  = result_on.data[r * w + w/2] - result_on.data[r * w + w/2 - 1];
+        float g_off = result_off.data[r * w + w/2] - result_off.data[r * w + w/2 - 1];
+        max_grad_on  = std::max(max_grad_on,  g_on);
+        max_grad_off = std::max(max_grad_off, g_off);
+    }
+
+    std::printf("[edge gradient: EAW=%.4f, standard=%.4f] ", max_grad_on, max_grad_off);
+
+    // Edge-aware should produce sharper edges (higher gradient)
+    ASSERT(max_grad_on > max_grad_off);
+
+    // Both should still reduce noise in flat regions
+    double mse_on = 0, mse_off = 0;
+    int count = 0;
+    for (int r = h / 4; r < 3 * h / 4; r++) {
+        // Left flat region (columns 10..50)
+        for (int c = 10; c < w / 2 - 10; c++) {
+            double d_on  = result_on.data[r * w + c] - clean.data[r * w + c];
+            double d_off = result_off.data[r * w + c] - clean.data[r * w + c];
+            mse_on  += d_on * d_on;
+            mse_off += d_off * d_off;
+            count++;
+        }
+    }
+    mse_on  /= count;
+    mse_off /= count;
+
+    std::printf("[flat MSE: EAW=%.6f, standard=%.6f] ", mse_on, mse_off);
+
+    // Flat-region denoising should be comparable (EAW shouldn't be much worse)
+    ASSERT(mse_on < mse_off * 1.5);  // allow 50% tolerance
+}
+
+// Edge-aware wavelet should achieve equal or better PSNR on step-edge images.
+void test_wavelet_eaw_psnr()
+{
+    const int w = 128, h = 128;
+    const size_t n = w * h;
+    const float wl = 1.0f;
+    const float sigma = 0.05f;
+
+    // Step edge + noise (same as above)
+    raw_mono::MonoImage clean;
+    clean.width = w; clean.height = h; clean.white_level = wl;
+    clean.data.resize(n);
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            clean.data[r * w + c] = (c < w / 2) ? 0.3f : 0.7f;
+
+    raw_mono::MonoImage noisy = clean;
+    std::mt19937 rng(42);
+    std::normal_distribution<float> noise_dist(0.0f, sigma);
+    for (size_t i = 0; i < n; i++)
+        noisy.data[i] = std::clamp(clean.data[i] + noise_dist(rng), 0.0f, wl);
+
+    raw_mono::WaveletDenoiseParams wp_on, wp_off;
+    wp_on.edge_aware = true;
+    wp_off.edge_aware = false;
+
+    auto result_on  = raw_mono::denoise_wavelet(noisy, sigma, wp_on);
+    auto result_off = raw_mono::denoise_wavelet(noisy, sigma, wp_off);
+
+    // Compute PSNR for both
+    auto compute_psnr = [&](const raw_mono::MonoImage& result) {
+        double mse = 0;
+        for (size_t i = 0; i < n; i++) {
+            double d = result.data[i] - clean.data[i];
+            mse += d * d;
+        }
+        mse /= n;
+        return 10.0 * std::log10(1.0 / mse);
+    };
+
+    double psnr_on  = compute_psnr(result_on);
+    double psnr_off = compute_psnr(result_off);
+    double psnr_noisy = compute_psnr(noisy);
+
+    std::printf("[PSNR: noisy=%.1f, standard=%.1f, EAW=%.1f] ",
+                psnr_noisy, psnr_off, psnr_on);
+
+    // Edge-aware should improve over noisy
+    ASSERT(psnr_on > psnr_noisy);
+
+    // Edge-aware should beat standard (standard may actually hurt PSNR on
+    // pure step edges by smearing the edge more than noise contributes)
+    ASSERT(psnr_on > psnr_off);
+}
+
 int main()
 {
     std::printf("=== test_denoise ===\n");
@@ -890,6 +1066,12 @@ int main()
     std::printf("\nSignal-dependent noise tests:\n");
     RUN_TEST(test_wavelet_signal_dependent_smoothing);
     RUN_TEST(test_nlm_signal_dependent_smoothing);
+
+    // Edge-aware wavelet tests
+    std::printf("\nEdge-aware wavelet tests:\n");
+    RUN_TEST(test_wavelet_eaw_off_matches_standard);
+    RUN_TEST(test_wavelet_eaw_preserves_step_edge);
+    RUN_TEST(test_wavelet_eaw_psnr);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests:\n");

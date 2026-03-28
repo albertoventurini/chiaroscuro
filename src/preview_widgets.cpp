@@ -818,6 +818,16 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             }
             SliderTooltip("Wavelet is fast. BM3D is slower but preserves more detail.");
 
+            if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::wavelet) {
+                if (ImGui::Checkbox("Edge-aware##denoise", &s.dp.user.denoise_edge_aware)) {
+                    s.dirty = true;
+                    s.hist_dirty = true;
+                    s.history.push(capture_snapshot(s), "denoise_edge_aware");
+                    s.sidecar_save_pending = true;
+                }
+                SliderTooltip("Preserves sharp edges during noise reduction. Disable for faster processing.");
+            }
+
             ImGui::TreePop();
         }
     }

@@ -1,5 +1,38 @@
 # Development Log
 
+## 2026-03-28 — Edge-aware (bilateral) à trous wavelet decomposition
+
+Added bilateral range weights to the à trous wavelet blur used in the
+decomposition step of wavelet denoising (darktable's "EAW" technique).
+Each kernel tap is now weighted by a range penalty based on intensity
+distance between centre and neighbour, preventing the lowpass from
+smoothing across edges.
+
+Key decisions:
+- Non-separable 2D implementation (5×5 B3-spline product kernel × range weight).
+  Bilateral weights couple x and y, making true separability impossible. A
+  separable approximation creates directional artifacts on diagonals.
+- Range sigma = noise sigma at the current decomposition scale (sigma × cascade),
+  computed from the same VARF cascade factor used for BayesShrink.
+- Flat-top Gaussian weight: full weight within 3σ of noise, exponential
+  falloff beyond (matches darktable's `dn_weight()` design).
+- Default on everywhere (CLI + GUI). `--no-denoise-edge-aware` to disable.
+- No user-facing edge sensitivity knob — 3σ cutoff is hardcoded.
+
+Synthetic test results (128×128 step edge + Gaussian noise σ=0.05):
+- Edge gradient: 0.41 (EAW) vs 0.017 (standard) — 24× sharper edges
+- Flat region MSE: 3e-6 (EAW) vs 1.7e-4 (standard) — 58× better
+- PSNR: 53.9 dB (EAW) vs 25.6 dB (standard)
+
+Both denoise paths benefit automatically: main mono denoise and
+chroma_denoise_rgb (Y/Cb/Cr for gain map stability).
+
+Performance: ~2.5× slower decomposition (25 taps + expf vs 10 separable taps).
+Acceptable since wavelet is the "fast" mode; BM3D is 10-100× slower.
+
+Files: `src/wavelet_utils.cpp` (`atrous_blur_eaw()`), `src/denoise_wavelet.cpp`,
+parameter structs, CLI/GUI/sidecar plumbing.
+
 ## 2026-03-27 — GPU BM3D Phase 1: scaffold + buffer pipeline
 
 Added `--denoise-mode bm3d_gpu` (SDL3 GPU compute). Phase 1 is scaffold only:
