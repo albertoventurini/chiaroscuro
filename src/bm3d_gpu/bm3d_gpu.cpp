@@ -38,34 +38,9 @@ static BM3DGpuState& gpu_state()
     return s;
 }
 
-static void cleanup_gpu_state()
-{
-    auto& s = gpu_state();
-    if (s.clear_pipeline) {
-        SDL_ReleaseGPUComputePipeline(s.device, s.clear_pipeline);
-        s.clear_pipeline = nullptr;
-    }
-    if (s.normalize_pipeline) {
-        SDL_ReleaseGPUComputePipeline(s.device, s.normalize_pipeline);
-        s.normalize_pipeline = nullptr;
-    }
-    if (s.block_match_pipeline) {
-        SDL_ReleaseGPUComputePipeline(s.device, s.block_match_pipeline);
-        s.block_match_pipeline = nullptr;
-    }
-    if (s.filter_s1_pipeline) {
-        SDL_ReleaseGPUComputePipeline(s.device, s.filter_s1_pipeline);
-        s.filter_s1_pipeline = nullptr;
-    }
-    if (s.filter_s2_pipeline) {
-        SDL_ReleaseGPUComputePipeline(s.device, s.filter_s2_pipeline);
-        s.filter_s2_pipeline = nullptr;
-    }
-    if (s.device) {
-        SDL_DestroyGPUDevice(s.device);
-        s.device = nullptr;
-    }
-}
+// No explicit cleanup needed -- the OS reclaims all GPU resources on process
+// exit. An atexit handler would race with SDL_Quit (called by the preview
+// window on close), causing use-after-free on the GPU device.
 
 static bool ensure_gpu_device()
 {
@@ -89,7 +64,6 @@ static bool ensure_gpu_device()
         return false;
     }
 
-    std::atexit(cleanup_gpu_state);
     s.init_ok = true;
     return true;
 }
@@ -584,15 +558,6 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
         return SDL_GetTicksNS() - t0;
     };
 
-    Uint64 t_total = SDL_GetTicksNS();
-
-    // Helper: dispatch a single pass and measure GPU time
-    auto timed_pass = [&](auto dispatch_fn) -> Uint64 {
-        SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
-        dispatch_fn(cb);
-        return submit_and_wait(cb);
-    };
-
     auto release_all = [&]() {
         SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
         SDL_ReleaseGPUBuffer(dev, numer_buf);
@@ -602,7 +567,59 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
         SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
     };
 
-    // ── Stage 1: DCT + hard threshold ──
+#ifdef NDEBUG
+    // ── Release build: 2 submissions (one per stage) ──
+
+    // Stage 1
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
+    dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
+    dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
+    dispatch_block_match(cmd, s.block_match_pipeline,
+                         padded_noisy_buf, match_table_buf,
+                         pw, ph, num_refs_x, num_refs_y,
+                         pad, pstep, max_dist_s1);
+    dispatch_filter_s1(cmd, s.filter_s1_pipeline,
+                       padded_noisy_buf, match_table_buf,
+                       numer_buf, denom_buf,
+                       pw, ph, pstep, pad,
+                       num_refs_x, num_refs_y,
+                       base_threshold_s1, SCALE_FACTOR);
+    dispatch_normalize(cmd, s.normalize_pipeline,
+                       numer_buf, denom_buf, padded_noisy_buf, padded_basic_buf,
+                       pw, ph, w, h, pad, true);
+    if (!submit_and_wait(cmd)) { release_all(); return {}; }
+
+    // Stage 2
+    cmd = SDL_AcquireGPUCommandBuffer(dev);
+    dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
+    dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
+    dispatch_block_match(cmd, s.block_match_pipeline,
+                         padded_basic_buf, match_table_buf,
+                         pw, ph, num_refs_x, num_refs_y,
+                         pad, pstep, max_dist_s2);
+    dispatch_filter_s2(cmd, s.filter_s2_pipeline,
+                       padded_noisy_buf, padded_basic_buf, match_table_buf,
+                       numer_buf, denom_buf,
+                       pw, ph, pstep, pad,
+                       num_refs_x, num_refs_y,
+                       sigma_sq, SCALE_FACTOR);
+    dispatch_normalize(cmd, s.normalize_pipeline,
+                       numer_buf, denom_buf, padded_noisy_buf, output_buf,
+                       pw, ph, w, h, pad, false);
+    if (!submit_and_wait(cmd)) { release_all(); return {}; }
+
+#else
+    // ── Debug build: per-pass submissions with timing ──
+
+    Uint64 t_total = SDL_GetTicksNS();
+
+    auto timed_pass = [&](auto dispatch_fn) -> Uint64 {
+        SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
+        dispatch_fn(cb);
+        return submit_and_wait(cb);
+    };
+
+    // Stage 1
     Uint64 t_s1_clear = timed_pass([&](SDL_GPUCommandBuffer* cb) {
         dispatch_clear(cb, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
         dispatch_clear(cb, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
@@ -634,7 +651,7 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
     });
     if (!t_s1_norm) { release_all(); return {}; }
 
-    // ── Stage 2: Bior-1.5 + Wiener ──
+    // Stage 2
     Uint64 t_s2_clear = timed_pass([&](SDL_GPUCommandBuffer* cb) {
         dispatch_clear(cb, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
         dispatch_clear(cb, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
@@ -666,30 +683,22 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
     });
     if (!t_s2_norm) { release_all(); return {}; }
 
-    // Download result
-    std::vector<float> result(static_cast<size_t>(w) * h);
-    bool ok = download_buffer(dev, output_buf, result.data(), out_bytes);
-
-    // Release GPU buffers
-    SDL_ReleaseGPUBuffer(dev, padded_noisy_buf);
-    SDL_ReleaseGPUBuffer(dev, numer_buf);
-    SDL_ReleaseGPUBuffer(dev, denom_buf);
-    SDL_ReleaseGPUBuffer(dev, output_buf);
-    SDL_ReleaseGPUBuffer(dev, match_table_buf);
-    SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
-
-    Uint64 t_end = SDL_GetTicksNS();
-
     Uint64 t_s1 = t_s1_clear + t_s1_match + t_s1_filter + t_s1_norm;
     Uint64 t_s2 = t_s2_clear + t_s2_match + t_s2_filter + t_s2_norm;
-
     std::fprintf(stderr,
         "  BM3D GPU timing (%dx%d, %.0f ms total):\n"
         "    Stage 1: match %4.0f ms  filter %4.0f ms  norm %4.0f ms  = %4.0f ms\n"
         "    Stage 2: match %4.0f ms  filter %4.0f ms  norm %4.0f ms  = %4.0f ms\n",
-        w, h, (t_end - t_total) / 1e6,
+        w, h, (SDL_GetTicksNS() - t_total) / 1e6,
         t_s1_match / 1e6, t_s1_filter / 1e6, t_s1_norm / 1e6, t_s1 / 1e6,
         t_s2_match / 1e6, t_s2_filter / 1e6, t_s2_norm / 1e6, t_s2 / 1e6);
+#endif
+
+    // Download result
+    std::vector<float> result(static_cast<size_t>(w) * h);
+    bool ok = download_buffer(dev, output_buf, result.data(), out_bytes);
+
+    release_all();
 
     if (!ok) return {};
 

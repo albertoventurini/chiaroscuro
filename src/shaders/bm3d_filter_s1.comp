@@ -108,22 +108,30 @@ void main()
     }
     barrier();
 
-    // ── Step 2: Forward 2D DCT-II (rows then columns) ──
-    for (int p = 0; p < count; p++) {
-        // Row DCT: thread t computes coefficient [row][col]
-        float sum = 0.0;
-        for (int n = 0; n < 8; n++)
-            sum += DCT[col][n] * patches[p][row * 8 + n];
+    // ── Step 2: Forward 2D DCT-II (batched: all patches per step) ──
+    {
+        float tmp[MAX_PATCHES];
+
+        // Row DCT: all patches
+        for (int p = 0; p < count; p++) {
+            float sum = 0.0;
+            for (int n = 0; n < 8; n++)
+                sum += DCT[col][n] * patches[p][row * 8 + n];
+            tmp[p] = sum;
+        }
         barrier();
-        patches[p][t] = sum;
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
         barrier();
 
-        // Column DCT: thread t computes coefficient [row][col]
-        sum = 0.0;
-        for (int n = 0; n < 8; n++)
-            sum += DCT[row][n] * patches[p][n * 8 + col];
+        // Column DCT: all patches
+        for (int p = 0; p < count; p++) {
+            float sum = 0.0;
+            for (int n = 0; n < 8; n++)
+                sum += DCT[row][n] * patches[p][n * 8 + col];
+            tmp[p] = sum;
+        }
         barrier();
-        patches[p][t] = sum;
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
         barrier();
     }
 
@@ -181,22 +189,30 @@ void main()
         barrier();
     }
 
-    // ── Step 6: Inverse 2D DCT-II (columns then rows) ──
-    for (int p = 0; p < count; p++) {
-        // Column IDCT: out[row][col] = sum_k DCT[k][row] * in[k][col]
-        float sum = 0.0;
-        for (int k = 0; k < 8; k++)
-            sum += DCT[k][row] * patches[p][k * 8 + col];
+    // ── Step 6: Inverse 2D DCT-II (batched: all patches per step) ──
+    {
+        float tmp[MAX_PATCHES];
+
+        // Column IDCT: all patches
+        for (int p = 0; p < count; p++) {
+            float sum = 0.0;
+            for (int k = 0; k < 8; k++)
+                sum += DCT[k][row] * patches[p][k * 8 + col];
+            tmp[p] = sum;
+        }
         barrier();
-        patches[p][t] = sum;
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
         barrier();
 
-        // Row IDCT: out[row][col] = sum_k DCT[k][col] * in[row][k]
-        sum = 0.0;
-        for (int k = 0; k < 8; k++)
-            sum += DCT[k][col] * patches[p][row * 8 + k];
+        // Row IDCT: all patches
+        for (int p = 0; p < count; p++) {
+            float sum = 0.0;
+            for (int k = 0; k < 8; k++)
+                sum += DCT[k][col] * patches[p][row * 8 + k];
+            tmp[p] = sum;
+        }
         barrier();
-        patches[p][t] = sum;
+        for (int p = 0; p < count; p++) patches[p][t] = tmp[p];
         barrier();
     }
 
