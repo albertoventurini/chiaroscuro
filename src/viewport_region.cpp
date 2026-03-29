@@ -212,4 +212,77 @@ MonoImage trim_viewport_padding(const MonoImage& processed, const ViewportRegion
     return result;
 }
 
+void apply_geometry_viewport(MonoImage& img, const ViewportRegion& vr,
+                             int full_w, int full_h,
+                             const GeometryParams& params)
+{
+    if (params.is_identity()) return;
+
+    int w = img.width;
+    int h = img.height;
+    if (w <= 0 || h <= 0) return;
+
+    float inv[3][3];
+    build_inverse_homography(params, full_w, full_h, inv);
+
+    // The viewport image covers source region [vr.x0, vr.x0+vr.src_w) × [vr.y0, vr.y0+vr.src_h)
+    // at output resolution out_w × out_h.  Map each output pixel to full-image UV,
+    // apply the inverse homography, then map back to viewport-local coordinates.
+    float inv_full_w = 1.0f / full_w;
+    float inv_full_h = 1.0f / full_h;
+    float scale_x = static_cast<float>(vr.src_w) / w;  // source pixels per output pixel
+    float scale_y = static_cast<float>(vr.src_h) / h;
+
+    std::vector<float> dst(static_cast<size_t>(w) * h);
+
+    #pragma omp parallel for schedule(dynamic, 16)
+    for (int oy = 0; oy < h; ++oy) {
+        for (int ox = 0; ox < w; ++ox) {
+            // Output pixel → full-image UV
+            float src_px = vr.x0 + (static_cast<float>(ox) + 0.5f) * scale_x;
+            float src_py = vr.y0 + (static_cast<float>(oy) + 0.5f) * scale_y;
+            float ou = src_px * inv_full_w;
+            float ov = src_py * inv_full_h;
+
+            // Apply inverse homography (centred UV)
+            float cu = ou - 0.5f;
+            float cv = ov - 0.5f;
+            float sw = inv[2][0] * cu + inv[2][1] * cv + inv[2][2];
+            float su = (inv[0][0] * cu + inv[0][1] * cv + inv[0][2]) / sw + 0.5f;
+            float sv = (inv[1][0] * cu + inv[1][1] * cv + inv[1][2]) / sw + 0.5f;
+
+            // Source full-image pixel → viewport-local pixel
+            float local_x = (su * full_w - vr.x0) / scale_x - 0.5f;
+            float local_y = (sv * full_h - vr.y0) / scale_y - 0.5f;
+
+            if (local_x < -0.5f || local_x >= w - 0.5f ||
+                local_y < -0.5f || local_y >= h - 0.5f) {
+                dst[oy * w + ox] = 0.0f;
+                continue;
+            }
+
+            // Bilinear interpolation
+            int ix = static_cast<int>(std::floor(local_x));
+            int iy = static_cast<int>(std::floor(local_y));
+            float fx = local_x - ix;
+            float fy = local_y - iy;
+
+            int x0 = std::clamp(ix, 0, w - 1);
+            int x1 = std::clamp(ix + 1, 0, w - 1);
+            int y0 = std::clamp(iy, 0, h - 1);
+            int y1 = std::clamp(iy + 1, 0, h - 1);
+
+            float v00 = img.data[y0 * w + x0];
+            float v10 = img.data[y0 * w + x1];
+            float v01 = img.data[y1 * w + x0];
+            float v11 = img.data[y1 * w + x1];
+
+            dst[oy * w + ox] = (1-fx)*(1-fy)*v00 + fx*(1-fy)*v10
+                              + (1-fx)*fy*v01 + fx*fy*v11;
+        }
+    }
+
+    img.data = std::move(dst);
+}
+
 } // namespace raw_mono

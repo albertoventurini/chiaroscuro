@@ -365,6 +365,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         if (s.crop_mode) {
             ImGui::Separator();
             draw_crop_panel(s, slider_w, scene_w, scene_h);
+            any_active |= ImGui::IsAnyItemActive();
         } else if (s.mask_mode) {
             // Mask mode: mask list + selected mask adjustments
             ImGui::Separator();

@@ -73,6 +73,11 @@ struct EngineState {
     bool viewport_region_active = false;
     ViewportRegion active_viewport = {};
 
+    // Cached viewport extraction (reused across frames while viewport is stable)
+    MonoImage cached_viewport_scene;
+    ViewportRegion cached_viewport_vr = {};
+    bool viewport_cache_valid = false;
+
     // GPU change tracking
     float prev_compute_gain = -1.0f;
     float prev_clarity_radius = -1.0f;

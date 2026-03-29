@@ -36,6 +36,11 @@ void build_inverse_homography(const GeometryParams& params,
 // No-op if params.is_identity().
 void apply_geometry(MonoImage& mono, const GeometryParams& params);
 
+// Apply geometry transform to a mono image in-place (CPU, bilinear).
+// Faster than Lanczos-3; suitable for interactive preview during drag.
+// No-op if params.is_identity().
+void apply_geometry_bilinear(MonoImage& mono, const GeometryParams& params);
+
 // Apply geometry transform to an RGB image in-place (CPU, Lanczos-3).
 // No-op if params.is_identity().
 void apply_geometry(DemosaicRgbImage& rgb, const GeometryParams& params);

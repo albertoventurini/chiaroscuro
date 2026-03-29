@@ -176,6 +176,63 @@ void apply_geometry(MonoImage& mono, const GeometryParams& params)
     mono.data = std::move(dst);
 }
 
+void apply_geometry_bilinear(MonoImage& mono, const GeometryParams& params)
+{
+    if (params.is_identity()) return;
+
+    int w = mono.width;
+    int h = mono.height;
+    if (w <= 0 || h <= 0) return;
+
+    float inv[3][3];
+    build_inverse_homography(params, w, h, inv);
+
+    std::vector<float> dst(static_cast<size_t>(w) * h);
+
+    #pragma omp parallel for schedule(dynamic, 16)
+    for (int oy = 0; oy < h; ++oy) {
+        for (int ox = 0; ox < w; ++ox) {
+            float ou = (static_cast<float>(ox) + 0.5f) / w;
+            float ov = (static_cast<float>(oy) + 0.5f) / h;
+
+            float cu = ou - 0.5f;
+            float cv = ov - 0.5f;
+            float sw = inv[2][0] * cu + inv[2][1] * cv + inv[2][2];
+            float su = (inv[0][0] * cu + inv[0][1] * cv + inv[0][2]) / sw + 0.5f;
+            float sv = (inv[1][0] * cu + inv[1][1] * cv + inv[1][2]) / sw + 0.5f;
+
+            float sx = su * w - 0.5f;
+            float sy = sv * h - 0.5f;
+
+            if (sx < -0.5f || sx >= w - 0.5f || sy < -0.5f || sy >= h - 0.5f) {
+                dst[oy * w + ox] = 0.0f;
+                continue;
+            }
+
+            // Bilinear interpolation
+            int ix = static_cast<int>(std::floor(sx));
+            int iy = static_cast<int>(std::floor(sy));
+            float fx = sx - ix;
+            float fy = sy - iy;
+
+            int x0 = std::clamp(ix, 0, w - 1);
+            int x1 = std::clamp(ix + 1, 0, w - 1);
+            int y0 = std::clamp(iy, 0, h - 1);
+            int y1 = std::clamp(iy + 1, 0, h - 1);
+
+            float v00 = mono.data[y0 * w + x0];
+            float v10 = mono.data[y0 * w + x1];
+            float v01 = mono.data[y1 * w + x0];
+            float v11 = mono.data[y1 * w + x1];
+
+            dst[oy * w + ox] = (1-fx)*(1-fy)*v00 + fx*(1-fy)*v10
+                              + (1-fx)*fy*v01 + fx*fy*v11;
+        }
+    }
+
+    mono.data = std::move(dst);
+}
+
 void apply_geometry(DemosaicRgbImage& rgb, const GeometryParams& params)
 {
     if (params.is_identity()) return;

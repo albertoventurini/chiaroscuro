@@ -576,6 +576,7 @@ static void reprocess_if_dirty(EngineState& es)
             }
             es.ds->dirty = true;
             es.ds->hist_dirty = true;
+            es.viewport_cache_valid = false;
             if (es.gpu_chain_active) {
                 upload_texture(es.gpu, es.filtered_scene.data.data(), false);
                 es.applied_geometry_gpu = {};  // force geometry re-dispatch
@@ -802,57 +803,114 @@ static void reprocess_if_dirty(EngineState& es)
         } else {
             // CPU fallback path
             if (es.ds->interacting) {
-                // Viewport-based interactive preview: process only the visible
-                // region at display resolution (similar to darktable's pixelpipe).
-                ViewportRegion vr = compute_viewport_region(es.view,
-                    es.filtered_scene.width, es.filtered_scene.height);
+                // Geometry-only fast path: if only rotation/perspective changed,
+                // skip the entire CPU display chain and just GPU-warp the
+                // existing full-res texture (bilinear, ~1ms).
+                bool geo_changed = (dp.user.geometry != es.applied_geometry_gpu);
 
-                MonoImage vr_scene = extract_viewport_region(es.filtered_scene, vr);
-
-                // Skip grain during interactive preview (position-dependent)
-                DisplayParams dp_interactive = dp;
-                dp_interactive.user.grain = {};
-
-                MonoImage vr_working;
-                if (es.ds->masks.has_active_masks()) {
-                    AlphaViewportInfo avp{es.filtered_scene.width, es.filtered_scene.height,
-                                          vr.x0, vr.y0, vr.src_w, vr.src_h};
-                    vr_working.width = vr_scene.width;
-                    vr_working.height = vr_scene.height;
-                    vr_working.white_level = vr_scene.white_level;
-                    vr_working.data.resize(vr_scene.data.size());
-                    apply_display_chain_masked(vr_scene, vr_working,
-                                              dp_interactive, es.ds->masks, &avp);
+                if (geo_changed && es.gpu.texture) {
+                    // Ensure the full-res texture has the scene uploaded
+                    // (it should from the last non-interacting CPU pass)
+                    ensure_warped_texture(es.gpu);
+                    if (!dp.user.geometry.is_identity()) {
+                        float inv[3][3];
+                        raw_mono::build_inverse_homography(dp.user.geometry,
+                                                          es.gpu.full_w, es.gpu.full_h, inv);
+                        SDL_GPUCommandBuffer* warp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
+                        if (warp_cmd) {
+                            dispatch_geometry_warp(es.gpu, warp_cmd, inv, false);
+                            SDL_SubmitGPUCommandBuffer(warp_cmd);
+                        }
+                    } else if (es.gpu.warped_texture) {
+                        SDL_ReleaseGPUTexture(es.gpu.device, es.gpu.warped_texture);
+                        es.gpu.warped_texture = nullptr;
+                    }
+                    es.applied_geometry_gpu = dp.user.geometry;
+                    es.geometry_lanczos_done = false;
+                    // Use full-res texture + warped overlay with standard UVs
+                    es.active_texture = es.gpu.texture;
+                    es.viewport_region_active = false;
+                    es.dc.bypass = 1.0f;
+                    es.mc = {};
+                    es.mc.overlay_idx = -1;
+                    es.overlay_spare_mask_idx = -1;
+                    es.gpu_chain_active = false;
                 } else {
-                    vr_working = vr_scene;
-                    apply_display_chain(vr_working, dp_interactive);
+                    // Non-geometry change: viewport-based interactive preview
+                    ViewportRegion vr = compute_viewport_region(es.view,
+                        es.filtered_scene.width, es.filtered_scene.height);
+
+                    // Reuse cached extraction if viewport geometry hasn't changed
+                    if (!es.viewport_cache_valid
+                        || !viewport_region_same_geometry(vr, es.cached_viewport_vr)) {
+                        es.cached_viewport_scene = extract_viewport_region(es.filtered_scene, vr);
+                        es.cached_viewport_vr = vr;
+                        es.viewport_cache_valid = true;
+                    }
+
+                    MonoImage vr_working = es.cached_viewport_scene;
+
+                    // Skip grain during interactive preview (position-dependent)
+                    DisplayParams dp_interactive = dp;
+                    dp_interactive.user.grain = {};
+
+                    if (es.ds->masks.has_active_masks()) {
+                        AlphaViewportInfo avp{es.filtered_scene.width, es.filtered_scene.height,
+                                              vr.x0, vr.y0, vr.src_w, vr.src_h};
+                        MonoImage vr_input = vr_working;
+                        vr_working.width = vr_input.width;
+                        vr_working.height = vr_input.height;
+                        vr_working.white_level = vr_input.white_level;
+                        vr_working.data.resize(vr_input.data.size());
+                        apply_display_chain_masked(vr_input, vr_working,
+                                                  dp_interactive, es.ds->masks, &avp);
+                    } else {
+                        apply_display_chain(vr_working, dp_interactive);
+                    }
+
+                    MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
+
+                    ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
+                    upload_texture(es.gpu, viewport_buf.data.data(), true);
+                    es.active_texture = es.gpu.small_texture;
+
+                    es.viewport_region_active = true;
+                    es.active_viewport = vr;
                 }
-
-                MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
-
-                ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
-                upload_texture(es.gpu, viewport_buf.data.data(), true);
-                es.active_texture = es.gpu.small_texture;
-
-                es.viewport_region_active = true;
-                es.active_viewport = vr;
             } else {
                 es.viewport_region_active = false;
+                es.viewport_cache_valid = false;
                 SDL_SetCursor(es.wait_cursor);
                 SDL_PumpEvents();
+
+                // Apply CPU geometry warp (Lanczos-3 for release quality)
+                MonoImage scene_for_chain = es.filtered_scene;
+                if (!dp.user.geometry.is_identity())
+                    apply_geometry(scene_for_chain, dp.user.geometry);
+
+                DisplayParams dp_release = dp;
+                dp_release.user.geometry = {};  // already applied
+
                 if (es.ds->masks.has_active_masks()) {
-                    es.working.width = es.filtered_scene.width;
-                    es.working.height = es.filtered_scene.height;
-                    es.working.white_level = es.filtered_scene.white_level;
-                    es.working.data.resize(es.filtered_scene.data.size());
-                    apply_display_chain_masked(es.filtered_scene, es.working,
-                                               dp, es.ds->masks);
+                    es.working.width = scene_for_chain.width;
+                    es.working.height = scene_for_chain.height;
+                    es.working.white_level = scene_for_chain.white_level;
+                    es.working.data.resize(scene_for_chain.data.size());
+                    apply_display_chain_masked(scene_for_chain, es.working,
+                                               dp_release, es.ds->masks);
                 } else {
-                    es.working = es.filtered_scene;
-                    apply_display_chain(es.working, dp);
+                    es.working = scene_for_chain;
+                    apply_display_chain(es.working, dp_release);
                 }
                 upload_texture(es.gpu, es.working.data.data(), false);
                 es.active_texture = es.gpu.texture;
+                // Clear GPU warped texture — geometry is baked into the upload
+                if (es.gpu.warped_texture) {
+                    SDL_ReleaseGPUTexture(es.gpu.device, es.gpu.warped_texture);
+                    es.gpu.warped_texture = nullptr;
+                }
+                es.applied_geometry_gpu = dp.user.geometry;
+                es.geometry_lanczos_done = false;
                 SDL_SetCursor(SDL_GetDefaultCursor());
             }
             es.dc.bypass = 1.0f;

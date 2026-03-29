@@ -127,6 +127,7 @@ void draw_crop_panel(DrawState& s, float slider_w, int img_w, int img_h)
         s.dirty = true;
         s.hist_dirty = true;
     }
+    if (ImGui::IsItemActive()) s.last_active_control = "Rotation";
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -139,6 +140,7 @@ void draw_crop_panel(DrawState& s, float slider_w, int img_w, int img_h)
         s.dirty = true;
         s.hist_dirty = true;
     }
+    if (ImGui::IsItemActive()) s.last_active_control = "Perspective V";
 
     if (StyledSlider("Horizontal##persp", &s.dp.user.geometry.perspective_h,
                      -100.0f, 100.0f, 0.0f, "%.0f",
@@ -146,6 +148,7 @@ void draw_crop_panel(DrawState& s, float slider_w, int img_w, int img_h)
         s.dirty = true;
         s.hist_dirty = true;
     }
+    if (ImGui::IsItemActive()) s.last_active_control = "Perspective H";
 }
 
 void draw_crop_overlay(DrawState& s, const ViewState& view)
