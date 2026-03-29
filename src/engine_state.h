@@ -6,6 +6,7 @@
 #include "preview_gpu.h"
 #include "pipeline_runner.h"
 #include "raw_mono/geometry.h"
+#include "viewport_region.h"
 
 #include <memory>
 #include <string>
@@ -31,7 +32,7 @@ struct EngineState {
     // Per-image pixel buffers
     ViewState view = {};
     MonoImage filtered_scene;
-    MonoImage preview_scene;
+    MonoImage hist_scene;  // quarter-res, used only for histogram during interaction
     MonoImage working;
 
     // Filter cache
@@ -67,6 +68,10 @@ struct EngineState {
     SplitToneUBO st = {};
     int overlay_spare_mask_idx = -1;
     SDL_GPUTexture* active_texture = nullptr;
+
+    // Viewport-based interactive preview state
+    bool viewport_region_active = false;
+    ViewportRegion active_viewport = {};
 
     // GPU change tracking
     float prev_compute_gain = -1.0f;

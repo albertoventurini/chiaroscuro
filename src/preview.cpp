@@ -9,6 +9,7 @@
 #include "raw_mono/geometry.h"
 #include "display_processing.h"
 #include "mask_composite.h"
+#include "viewport_region.h"
 #include "pipeline_runner.h"
 #include "pyramid.h"
 #include "sidecar.h"
@@ -254,15 +255,15 @@ static void init_image_state(EngineState& es, const char* file_path)
 
     es.half_w = (pi.mono.width + 1) / 2;
     es.half_h = (pi.mono.height + 1) / 2;
-    es.preview_scene.width = es.gpu.quarter_w;
-    es.preview_scene.height = es.gpu.quarter_h;
-    es.preview_scene.white_level = pi.mono.white_level;
-    es.preview_scene.data.resize(es.gpu.quarter_w * es.gpu.quarter_h);
+    es.hist_scene.width = es.gpu.quarter_w;
+    es.hist_scene.height = es.gpu.quarter_h;
+    es.hist_scene.white_level = pi.mono.white_level;
+    es.hist_scene.data.resize(es.gpu.quarter_w * es.gpu.quarter_h);
     {
         std::vector<float> half_buf(es.half_w * es.half_h);
         downsample_2x(pi.mono.data.data(), half_buf.data(),
                       pi.mono.width, pi.mono.height, es.half_w, es.half_h);
-        downsample_2x(half_buf.data(), es.preview_scene.data.data(),
+        downsample_2x(half_buf.data(), es.hist_scene.data.data(),
                       es.half_w, es.half_h, es.gpu.quarter_w, es.gpu.quarter_h);
     }
 
@@ -570,7 +571,7 @@ static void reprocess_if_dirty(EngineState& es)
                 downsample_2x(es.filtered_scene.data.data(), half_buf.data(),
                               es.filtered_scene.width, es.filtered_scene.height,
                               es.half_w, es.half_h);
-                downsample_2x(half_buf.data(), es.preview_scene.data.data(),
+                downsample_2x(half_buf.data(), es.hist_scene.data.data(),
                               es.half_w, es.half_h, es.gpu.quarter_w, es.gpu.quarter_h);
             }
             es.ds->dirty = true;
@@ -606,6 +607,7 @@ static void reprocess_if_dirty(EngineState& es)
         if (!need_cpu) gpu_mask_count = static_cast<int>(active_masks.size());
 
         if (!need_cpu) {
+            es.viewport_region_active = false;
             bool first_gpu_frame = !es.gpu_chain_active;
             if (first_gpu_frame) {
                 upload_texture(es.gpu, es.filtered_scene.data.data(), false);
@@ -800,21 +802,42 @@ static void reprocess_if_dirty(EngineState& es)
         } else {
             // CPU fallback path
             if (es.ds->interacting) {
-                MonoImage small_working;
-                small_working.width = es.preview_scene.width;
-                small_working.height = es.preview_scene.height;
-                small_working.white_level = es.preview_scene.white_level;
-                small_working.data.resize(es.preview_scene.data.size());
+                // Viewport-based interactive preview: process only the visible
+                // region at display resolution (similar to darktable's pixelpipe).
+                ViewportRegion vr = compute_viewport_region(es.view,
+                    es.filtered_scene.width, es.filtered_scene.height);
+
+                MonoImage vr_scene = extract_viewport_region(es.filtered_scene, vr);
+
+                // Skip grain during interactive preview (position-dependent)
+                DisplayParams dp_interactive = dp;
+                dp_interactive.user.grain = {};
+
+                MonoImage vr_working;
                 if (es.ds->masks.has_active_masks()) {
-                    apply_display_chain_masked(es.preview_scene, small_working,
-                                              dp, es.ds->masks);
+                    AlphaViewportInfo avp{es.filtered_scene.width, es.filtered_scene.height,
+                                          vr.x0, vr.y0, vr.src_w, vr.src_h};
+                    vr_working.width = vr_scene.width;
+                    vr_working.height = vr_scene.height;
+                    vr_working.white_level = vr_scene.white_level;
+                    vr_working.data.resize(vr_scene.data.size());
+                    apply_display_chain_masked(vr_scene, vr_working,
+                                              dp_interactive, es.ds->masks, &avp);
                 } else {
-                    small_working = es.preview_scene;
-                    apply_display_chain(small_working, dp);
+                    vr_working = vr_scene;
+                    apply_display_chain(vr_working, dp_interactive);
                 }
-                upload_texture(es.gpu, small_working.data.data(), true);
+
+                MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
+
+                ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
+                upload_texture(es.gpu, viewport_buf.data.data(), true);
                 es.active_texture = es.gpu.small_texture;
+
+                es.viewport_region_active = true;
+                es.active_viewport = vr;
             } else {
+                es.viewport_region_active = false;
                 SDL_SetCursor(es.wait_cursor);
                 SDL_PumpEvents();
                 if (es.ds->masks.has_active_masks()) {
@@ -848,7 +871,7 @@ static void reprocess_if_dirty(EngineState& es)
         std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
 
         float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-        const MonoImage& hist_src = es.ds->interacting ? es.preview_scene : es.filtered_scene;
+        const MonoImage& hist_src = es.ds->interacting ? es.hist_scene : es.filtered_scene;
         float inv_wl = total_gain / hist_src.white_level;
         int hist_npx = hist_src.width * hist_src.height;
 
@@ -1595,7 +1618,14 @@ static void render_gpu_frame(EngineState& es)
         DisplayParams& dp = es.image->display_params;
         ViewportRect& viewport = es.ds->viewport;
 
-        UVParams uv = compute_uv(es.view);
+        UVParams uv;
+        if (es.viewport_region_active) {
+            uv = compute_uv_for_viewport(es.view,
+                es.active_viewport.disp_x0, es.active_viewport.disp_y0,
+                es.active_viewport.disp_w, es.active_viewport.disp_h);
+        } else {
+            uv = compute_uv(es.view);
+        }
         SDL_PushGPUVertexUniformData(cmd, 0, &uv, sizeof(uv));
 
         // Clip to viewport

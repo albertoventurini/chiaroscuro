@@ -12,7 +12,8 @@ namespace raw_mono {
 void apply_display_chain_masked(const MonoImage& scene,
                                 MonoImage& output,
                                 const DisplayParams& dp,
-                                MaskList& masks)
+                                MaskList& masks,
+                                const AlphaViewportInfo* vp)
 {
     // Global result
     output = scene;
@@ -32,7 +33,7 @@ void apply_display_chain_masked(const MonoImage& scene,
         // Ensure alpha is generated at scene resolution
         SceneRef ref{scene.data.data(), scene.width, scene.height,
                      scene.white_level};
-        generate_mask_alpha(mask, scene.width, scene.height, &ref);
+        generate_mask_alpha(mask, scene.width, scene.height, &ref, vp);
 
         // Build per-mask display params by adding deltas
         DisplayParams mask_dp = dp;

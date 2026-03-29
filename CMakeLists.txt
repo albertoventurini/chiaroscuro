@@ -72,6 +72,7 @@ add_executable(raw-mono
     src/preview_custom_widgets.cpp
     src/preview_layout.cpp
     src/preview_crop.cpp
+    src/viewport_region.cpp
     src/display_processing.cpp
     src/lift_whites_deepen_blacks.cpp
     src/file_dialogs.cpp

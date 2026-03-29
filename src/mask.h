@@ -152,20 +152,36 @@ struct MaskList {
     }
 };
 
+// Optional viewport info for generating mask alpha on a viewport region.
+// When provided, normalized [0,1] shape coordinates are mapped to full-image
+// pixel positions, then offset to viewport-local coordinates.
+struct AlphaViewportInfo {
+    int full_w, full_h;              // full image dimensions (sensor pixels)
+    int viewport_x0, viewport_y0;   // viewport origin in full-image sensor pixels
+    int viewport_src_w, viewport_src_h; // source viewport size before downsampling
+};
+
 // Alpha generation
 void generate_linear_gradient(float* alpha, int w, int h,
-                              const LinearGradientParams& params);
+                              const LinearGradientParams& params,
+                              const AlphaViewportInfo* vp = nullptr);
 void generate_radial_gradient(float* alpha, int w, int h,
-                              const RadialGradientParams& params);
+                              const RadialGradientParams& params,
+                              const AlphaViewportInfo* vp = nullptr);
 void generate_luminance_selection(float* alpha, int w, int h,
                                   const LuminanceSelectionParams& params,
-                                  const SceneRef* scene);
-void generate_path(float* alpha, int w, int h, const PathParams& params);
+                                  const SceneRef* scene,
+                                  const AlphaViewportInfo* vp = nullptr);
+void generate_path(float* alpha, int w, int h, const PathParams& params,
+                   const AlphaViewportInfo* vp = nullptr);
 
 // Tessellate a closed path (Catmull-Rom splines for smooth vertices) into a dense polyline.
-std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h);
+// When vp is provided, vertex coordinates are mapped to viewport-local pixel positions.
+std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h,
+                                                     const AlphaViewportInfo* vp = nullptr);
 
 void generate_mask_alpha(Mask& mask, int w, int h,
-                         const SceneRef* scene = nullptr);
+                         const SceneRef* scene = nullptr,
+                         const AlphaViewportInfo* vp = nullptr);
 
 } // namespace raw_mono

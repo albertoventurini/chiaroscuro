@@ -57,6 +57,55 @@ UVParams compute_uv(const ViewState& v) {
     return p;
 }
 
+UVParams compute_uv_for_viewport(const ViewState& v,
+                                  float vr_disp_x0, float vr_disp_y0,
+                                  float vr_disp_w, float vr_disp_h)
+{
+    UVParams p = {};
+
+    // Viewport extent as fraction of the viewport region
+    float vw = static_cast<float>(v.win_w) / (v.zoom * vr_disp_w);
+    float vh = static_cast<float>(v.win_h) / (v.zoom * vr_disp_h);
+
+    // Pan centre relative to the viewport region (normalised 0..1)
+    float cx = (v.pan_x - vr_disp_x0) / vr_disp_w;
+    float cy = (v.pan_y - vr_disp_y0) / vr_disp_h;
+
+    // Same orientation-aware matrix construction as compute_uv()
+    switch (v.orientation) {
+    default:
+    case 1:
+        p.col0[0] = vw;   p.col0[1] = 0.0f;
+        p.col1[0] = 0.0f; p.col1[1] = vh;
+        p.uv_offset[0] = cx - vw * 0.5f;
+        p.uv_offset[1] = cy - vh * 0.5f;
+        break;
+
+    case 3:
+        p.col0[0] = -vw;  p.col0[1] = 0.0f;
+        p.col1[0] = 0.0f; p.col1[1] = -vh;
+        p.uv_offset[0] = 1.0f - cx + vw * 0.5f;
+        p.uv_offset[1] = 1.0f - cy + vh * 0.5f;
+        break;
+
+    case 6:
+        p.col0[0] = 0.0f;  p.col0[1] = -vw;
+        p.col1[0] = vh;    p.col1[1] = 0.0f;
+        p.uv_offset[0] = cy - vh * 0.5f;
+        p.uv_offset[1] = 1.0f - cx + vw * 0.5f;
+        break;
+
+    case 8:
+        p.col0[0] = 0.0f;  p.col0[1] = vw;
+        p.col1[0] = -vh;   p.col1[1] = 0.0f;
+        p.uv_offset[0] = 1.0f - cy + vh * 0.5f;
+        p.uv_offset[1] = cx - vw * 0.5f;
+        break;
+    }
+
+    return p;
+}
+
 SDL_GPUShader* create_shader(SDL_GPUDevice* device,
                              SDL_GPUShaderStage stage,
                              const uint8_t* spv, size_t spv_size,
@@ -352,27 +401,13 @@ bool init_gpu_textures(PreviewGPU& gpu, int width, int height) {
     tbuf_info.size = static_cast<Uint32>(gpu.tex_bytes);
     gpu.reup_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
 
-    // --- Quarter-res texture + transfer buffer ---
+    // --- Quarter-res dimensions (used for hist_scene) ---
     int half_w = (width + 1) / 2;
     int half_h = (height + 1) / 2;
     gpu.quarter_w = (half_w + 1) / 2;
     gpu.quarter_h = (half_h + 1) / 2;
-    gpu.small_tex_bytes = static_cast<size_t>(gpu.quarter_w) * gpu.quarter_h * sizeof(float);
 
-    SDL_GPUTextureCreateInfo small_tex_info = {};
-    small_tex_info.type = SDL_GPU_TEXTURETYPE_2D;
-    small_tex_info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-    small_tex_info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    small_tex_info.width = gpu.quarter_w;
-    small_tex_info.height = gpu.quarter_h;
-    small_tex_info.layer_count_or_depth = 1;
-    small_tex_info.num_levels = 1;
-    gpu.small_texture = SDL_CreateGPUTexture(gpu.device, &small_tex_info);
-
-    SDL_GPUTransferBufferCreateInfo small_tbuf_info = {};
-    small_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    small_tbuf_info.size = static_cast<Uint32>(gpu.small_tex_bytes);
-    gpu.small_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &small_tbuf_info);
+    // Viewport texture (small_texture) is created on demand by ensure_viewport_texture()
 
     // --- Alpha array texture (initially image-res, resized to viewport-res on first frame) ---
     ensure_alpha_texture(gpu, width, height);
@@ -406,7 +441,7 @@ void release_image_textures(PreviewGPU& gpu) {
     gpu.alpha_w = 0;
     gpu.alpha_h = 0;
 
-    // Quarter-res
+    // Viewport / quarter-res texture
     if (gpu.small_tbuf) { SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.small_tbuf); gpu.small_tbuf = nullptr; }
     if (gpu.small_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.small_texture); gpu.small_texture = nullptr; }
 
@@ -418,6 +453,8 @@ void release_image_textures(PreviewGPU& gpu) {
     gpu.full_h = 0;
     gpu.quarter_w = 0;
     gpu.quarter_h = 0;
+    gpu.viewport_tex_w = 0;
+    gpu.viewport_tex_h = 0;
     gpu.tex_bytes = 0;
     gpu.small_tex_bytes = 0;
 }
@@ -436,8 +473,9 @@ void upload_texture(PreviewGPU& gpu, const float* data, bool small) {
     SDL_GPUTransferBuffer* tbuf = small ? gpu.small_tbuf : gpu.reup_tbuf;
     SDL_GPUTexture* tex = small ? gpu.small_texture : gpu.texture;
     size_t bytes = small ? gpu.small_tex_bytes : gpu.tex_bytes;
-    int w = small ? gpu.quarter_w : gpu.full_w;
-    int h = small ? gpu.quarter_h : gpu.full_h;
+    // Use viewport texture dimensions when available, else fall back to quarter-res
+    int w = small ? (gpu.viewport_tex_w > 0 ? gpu.viewport_tex_w : gpu.quarter_w) : gpu.full_w;
+    int h = small ? (gpu.viewport_tex_h > 0 ? gpu.viewport_tex_h : gpu.quarter_h) : gpu.full_h;
 
     void* mapped = SDL_MapGPUTransferBuffer(gpu.device, tbuf, false);
     std::memcpy(mapped, data, bytes);
@@ -544,6 +582,36 @@ void ensure_alpha_texture(PreviewGPU& gpu, int w, int h) {
 
     gpu.alpha_w = w;
     gpu.alpha_h = h;
+}
+
+void ensure_viewport_texture(PreviewGPU& gpu, int w, int h) {
+    if (gpu.viewport_tex_w == w && gpu.viewport_tex_h == h && gpu.small_texture)
+        return;
+
+    if (gpu.small_texture)
+        SDL_ReleaseGPUTexture(gpu.device, gpu.small_texture);
+    if (gpu.small_tbuf)
+        SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.small_tbuf);
+
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = w;
+    info.height = h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    gpu.small_texture = SDL_CreateGPUTexture(gpu.device, &info);
+
+    size_t bytes = static_cast<size_t>(w) * h * sizeof(float);
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(bytes);
+    gpu.small_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
+
+    gpu.viewport_tex_w = w;
+    gpu.viewport_tex_h = h;
+    gpu.small_tex_bytes = bytes;
 }
 
 void ensure_clarity_textures(PreviewGPU& gpu) {

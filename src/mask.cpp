@@ -10,11 +10,22 @@
 namespace raw_mono {
 
 void generate_linear_gradient(float* alpha, int w, int h,
-                              const LinearGradientParams& params)
+                              const LinearGradientParams& params,
+                              const AlphaViewportInfo* vp)
 {
     // Convert normalised coords to pixel coords
-    float px0 = params.x0 * w, py0 = params.y0 * h;
-    float px1 = params.x1 * w, py1 = params.y1 * h;
+    float px0, py0, px1, py1;
+    if (vp) {
+        float sx = static_cast<float>(w) / vp->viewport_src_w;
+        float sy = static_cast<float>(h) / vp->viewport_src_h;
+        px0 = (params.x0 * vp->full_w - vp->viewport_x0) * sx;
+        py0 = (params.y0 * vp->full_h - vp->viewport_y0) * sy;
+        px1 = (params.x1 * vp->full_w - vp->viewport_x0) * sx;
+        py1 = (params.y1 * vp->full_h - vp->viewport_y0) * sy;
+    } else {
+        px0 = params.x0 * w; py0 = params.y0 * h;
+        px1 = params.x1 * w; py1 = params.y1 * h;
+    }
 
     float dx = px1 - px0, dy = py1 - py0;
     float len2 = dx * dx + dy * dy;
@@ -47,11 +58,23 @@ void generate_linear_gradient(float* alpha, int w, int h,
 }
 
 void generate_radial_gradient(float* alpha, int w, int h,
-                              const RadialGradientParams& params)
+                              const RadialGradientParams& params,
+                              const AlphaViewportInfo* vp)
 {
-    float pcx = params.cx * w;
-    float pcy = params.cy * h;
-    float diag = std::sqrt(static_cast<float>(w) * w + static_cast<float>(h) * h);
+    float pcx, pcy, diag;
+    if (vp) {
+        float sx = static_cast<float>(w) / vp->viewport_src_w;
+        float sy = static_cast<float>(h) / vp->viewport_src_h;
+        pcx = (params.cx * vp->full_w - vp->viewport_x0) * sx;
+        pcy = (params.cy * vp->full_h - vp->viewport_y0) * sy;
+        // Use full-image diagonal for consistent radius
+        diag = std::sqrt(static_cast<float>(vp->full_w) * vp->full_w
+                       + static_cast<float>(vp->full_h) * vp->full_h) * sx;
+    } else {
+        pcx = params.cx * w;
+        pcy = params.cy * h;
+        diag = std::sqrt(static_cast<float>(w) * w + static_cast<float>(h) * h);
+    }
     float pixel_radius = params.radius * diag;
 
     if (pixel_radius < 1e-6f) {
@@ -82,7 +105,8 @@ void generate_radial_gradient(float* alpha, int w, int h,
 
 void generate_luminance_selection(float* alpha, int w, int h,
                                   const LuminanceSelectionParams& params,
-                                  const SceneRef* scene)
+                                  const SceneRef* scene,
+                                  const AlphaViewportInfo* vp)
 {
     std::fill(alpha, alpha + w * h, 0.0f);
 
@@ -96,8 +120,16 @@ void generate_luminance_selection(float* alpha, int w, int h,
     float max_dist = params.range_ev + params.feather_ev;
 
     // Map normalised sample position to alpha grid coords
-    int sx = std::clamp(static_cast<int>(params.sample_x * w), 0, w - 1);
-    int sy = std::clamp(static_cast<int>(params.sample_y * h), 0, h - 1);
+    int sx, sy;
+    if (vp) {
+        float scale_x = static_cast<float>(w) / vp->viewport_src_w;
+        float scale_y = static_cast<float>(h) / vp->viewport_src_h;
+        sx = std::clamp(static_cast<int>((params.sample_x * vp->full_w - vp->viewport_x0) * scale_x), 0, w - 1);
+        sy = std::clamp(static_cast<int>((params.sample_y * vp->full_h - vp->viewport_y0) * scale_y), 0, h - 1);
+    } else {
+        sx = std::clamp(static_cast<int>(params.sample_x * w), 0, w - 1);
+        sy = std::clamp(static_cast<int>(params.sample_y * h), 0, h - 1);
+    }
 
     // Visited bitmap
     std::vector<bool> visited(w * h, false);
@@ -158,7 +190,27 @@ void generate_luminance_selection(float* alpha, int w, int h,
     }
 }
 
-std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h)
+// Map a normalised coordinate to pixel coordinate, accounting for optional viewport.
+static inline float vp_map_x(float norm_x, int w, const AlphaViewportInfo* vp)
+{
+    if (vp) {
+        float sx = static_cast<float>(w) / vp->viewport_src_w;
+        return (norm_x * vp->full_w - vp->viewport_x0) * sx;
+    }
+    return norm_x * w;
+}
+
+static inline float vp_map_y(float norm_y, int h, const AlphaViewportInfo* vp)
+{
+    if (vp) {
+        float sy = static_cast<float>(h) / vp->viewport_src_h;
+        return (norm_y * vp->full_h - vp->viewport_y0) * sy;
+    }
+    return norm_y * h;
+}
+
+std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h,
+                                                     const AlphaViewportInfo* vp)
 {
     std::vector<std::pair<float,float>> poly;
     const auto& verts = params.vertices;
@@ -171,15 +223,15 @@ std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, in
 
         if (either_sharp) {
             // Straight segment — emit endpoint
-            poly.push_back({verts[i1].x * w, verts[i1].y * h});
+            poly.push_back({vp_map_x(verts[i1].x, w, vp), vp_map_y(verts[i1].y, h, vp)});
         } else {
             // Catmull-Rom cubic between P1=verts[i] and P2=verts[i1]
             int i0 = (i - 1 + n) % n;
             int i2 = (i + 2) % n;
-            float p0x = verts[i0].x * w, p0y = verts[i0].y * h;
-            float p1x = verts[i].x * w,  p1y = verts[i].y * h;
-            float p2x = verts[i1].x * w, p2y = verts[i1].y * h;
-            float p3x = verts[i2].x * w, p3y = verts[i2].y * h;
+            float p0x = vp_map_x(verts[i0].x, w, vp), p0y = vp_map_y(verts[i0].y, h, vp);
+            float p1x = vp_map_x(verts[i].x, w, vp),  p1y = vp_map_y(verts[i].y, h, vp);
+            float p2x = vp_map_x(verts[i1].x, w, vp), p2y = vp_map_y(verts[i1].y, h, vp);
+            float p3x = vp_map_x(verts[i2].x, w, vp), p3y = vp_map_y(verts[i2].y, h, vp);
 
             constexpr int STEPS = 20;
             for (int s = 1; s <= STEPS; ++s) {
@@ -198,14 +250,15 @@ std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, in
     return poly;
 }
 
-void generate_path(float* alpha, int w, int h, const PathParams& params)
+void generate_path(float* alpha, int w, int h, const PathParams& params,
+                   const AlphaViewportInfo* vp)
 {
     std::fill(alpha, alpha + w * h, 0.0f);
 
     if (!params.closed || params.vertices.size() < 3)
         return;
 
-    auto poly = tessellate_path(params, w, h);
+    auto poly = tessellate_path(params, w, h, vp);
     int n = static_cast<int>(poly.size());
     if (n < 3) return;
 
@@ -243,19 +296,21 @@ void generate_path(float* alpha, int w, int h, const PathParams& params)
 }
 
 static void generate_shape(float* alpha, int w, int h, const Shape& shape,
-                            const SceneRef* scene)
+                            const SceneRef* scene,
+                            const AlphaViewportInfo* vp = nullptr)
 {
     if (auto* p = std::get_if<LinearGradientParams>(&shape.params))
-        generate_linear_gradient(alpha, w, h, *p);
+        generate_linear_gradient(alpha, w, h, *p, vp);
     else if (auto* p = std::get_if<RadialGradientParams>(&shape.params))
-        generate_radial_gradient(alpha, w, h, *p);
+        generate_radial_gradient(alpha, w, h, *p, vp);
     else if (auto* p = std::get_if<LuminanceSelectionParams>(&shape.params))
-        generate_luminance_selection(alpha, w, h, *p, scene);
+        generate_luminance_selection(alpha, w, h, *p, scene, vp);
     else if (auto* p = std::get_if<PathParams>(&shape.params))
-        generate_path(alpha, w, h, *p);
+        generate_path(alpha, w, h, *p, vp);
 }
 
-void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene)
+void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
+                         const AlphaViewportInfo* vp)
 {
     if (!mask.alpha_dirty && mask.alpha_w == w && mask.alpha_h == h)
         return;
@@ -271,7 +326,7 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene)
     }
 
     // Generate first shape (invert per-shape before combining)
-    generate_shape(mask.alpha.data(), w, h, mask.shapes[0], scene);
+    generate_shape(mask.alpha.data(), w, h, mask.shapes[0], scene, vp);
     if (mask.inverted) {
         for (int j = 0; j < w * h; ++j)
             mask.alpha[j] = 1.0f - mask.alpha[j];
@@ -280,7 +335,7 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene)
     // Combine additional shapes
     for (size_t i = 1; i < mask.shapes.size(); ++i) {
         std::vector<float> tmp(w * h);
-        generate_shape(tmp.data(), w, h, mask.shapes[i], scene);
+        generate_shape(tmp.data(), w, h, mask.shapes[i], scene, vp);
         if (mask.inverted) {
             for (int j = 0; j < w * h; ++j)
                 tmp[j] = 1.0f - tmp[j];

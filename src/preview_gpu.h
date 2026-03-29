@@ -106,6 +106,9 @@ struct PreviewGPU {
     int quarter_w = 0, quarter_h = 0;
     size_t tex_bytes = 0;
     size_t small_tex_bytes = 0;
+
+    // Dynamic viewport texture dimensions (for interactive viewport-based preview)
+    int viewport_tex_w = 0, viewport_tex_h = 0;
 };
 
 // Compute shader uniform structs (std140 layout).
@@ -157,6 +160,16 @@ void upload_alpha_layer(PreviewGPU& gpu, const float* alpha, int layer);
 
 // Ensure alpha array texture matches the given dimensions (viewport-res).
 void ensure_alpha_texture(PreviewGPU& gpu, int w, int h);
+
+// Ensure the viewport texture (small_texture/small_tbuf) matches the given
+// dimensions. Recreates if needed. Used for interactive viewport-based preview.
+void ensure_viewport_texture(PreviewGPU& gpu, int w, int h);
+
+// Compute UV transform for a viewport region (subset of the full image).
+// The crop rect is in display-space pixel coordinates.
+UVParams compute_uv_for_viewport(const ViewState& v,
+                                  float vr_disp_x0, float vr_disp_y0,
+                                  float vr_disp_w, float vr_disp_h);
 
 // Ensure clarity compute textures are allocated (lazy — only on first use).
 void ensure_clarity_textures(PreviewGPU& gpu);
