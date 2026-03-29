@@ -237,7 +237,9 @@ static void test_rotation_roundtrip_psnr() {
 // --- Perspective ---
 
 static void test_perspective_v_symmetry() {
-    // perspective_v = +50 and -50 should produce results related by vertical flip
+    // perspective_v = +50 and -50 should produce results related by vertical flip.
+    // Check multiple columns (not just centre) to verify the effect is on the
+    // correct axis — the y-dependent projective term must vary with y, not x.
     int w = 32, h = 32;
     auto img_pos = make_test_mono(w, h);
     auto img_neg = img_pos;
@@ -248,15 +250,29 @@ static void test_perspective_v_symmetry() {
     raw_mono::apply_geometry(img_pos, gp);
     raw_mono::apply_geometry(img_neg, gn);
 
-    // Compare row y of img_pos with row (h-1-y) of img_neg at the centre column
-    int cx = w / 2;
-    float max_diff = 0.0f;
-    for (int y = 4; y < h - 4; ++y) {
-        float diff = std::fabs(img_pos.data[y * w + cx]
-                             - img_neg.data[(h - 1 - y) * w + cx]);
-        max_diff = std::max(max_diff, diff);
+    // Check symmetry across several columns including off-centre ones
+    int cols[] = { w / 4, w / 2, 3 * w / 4 };
+    for (int cx : cols) {
+        float max_diff = 0.0f;
+        for (int y = 4; y < h - 4; ++y) {
+            float diff = std::fabs(img_pos.data[y * w + cx]
+                                 - img_neg.data[(h - 1 - y) * w + cx]);
+            max_diff = std::max(max_diff, diff);
+        }
+        assert(max_diff < 0.1f);  // approximate symmetry
     }
-    assert(max_diff < 0.1f);  // approximate symmetry
+
+    // Verify that perspective_v actually changes pixels along the vertical axis:
+    // At the top and bottom rows, the image should differ from the original.
+    auto img_orig = make_test_mono(w, h);
+    bool has_vertical_effect = false;
+    for (int x = 4; x < w - 4; ++x) {
+        if (std::fabs(img_pos.data[2 * w + x] - img_orig.data[2 * w + x]) > 0.01f) {
+            has_vertical_effect = true;
+            break;
+        }
+    }
+    assert(has_vertical_effect);
 }
 
 // --- Boundary handling ---

@@ -80,14 +80,14 @@ void build_inverse_homography(const GeometryParams& params,
     };
 
     // Perspective (keystone): third row introduces projective terms.
-    // H[2][0] shifts the horizontal vanishing point → vertical lines converge
-    // H[2][1] shifts the vertical vanishing point → horizontal lines converge
+    // P[2][0] is the x-dependent projective term → horizontal keystone (left/right)
+    // P[2][1] is the y-dependent projective term → vertical keystone (top/bottom)
     float pv = params.perspective_v * 0.003f;
     float ph = params.perspective_h * 0.003f;
     float P[3][3] = {
         {1,  0,  0},
         {0,  1,  0},
-        {pv, ph, 1}
+        {ph, pv, 1}
     };
 
     // S2: scale back from aspect-corrected space
