@@ -82,8 +82,8 @@ void build_inverse_homography(const GeometryParams& params,
     // Perspective (keystone): third row introduces projective terms.
     // H[2][0] shifts the horizontal vanishing point → vertical lines converge
     // H[2][1] shifts the vertical vanishing point → horizontal lines converge
-    float pv = params.perspective_v * 0.001f;
-    float ph = params.perspective_h * 0.001f;
+    float pv = params.perspective_v * 0.003f;
+    float ph = params.perspective_h * 0.003f;
     float P[3][3] = {
         {1,  0,  0},
         {0,  1,  0},
@@ -256,64 +256,74 @@ CropRect auto_inscribed_crop(int width, int height,
     if (params.is_identity())
         return CropRect{};
 
-    // Build the FORWARD homography (source UV → output UV) so we can map
-    // the 4 source edges into output space and find the inner bounding box.
-    float inv[3][3];
-    build_inverse_homography(params, width, height, inv);
-    // inv maps output→source.  We need forward (source→output) = inv's inverse.
-    float fwd[3][3];
-    if (!invert3x3(inv, fwd))
-        return CropRect{};
+    // Largest inscribed rectangle that preserves the original aspect ratio.
+    //
+    // In aspect-corrected space the image is (ax, ay).  After rotation by θ,
+    // a scaled copy (s·ax, s·ay) must fit inside the rotated original.
+    // The constraint from matching the rotated rectangle's half-extents:
+    //   s·(ax·cosθ + ay·sinθ) ≤ ax    (x-axis)
+    //   s·(ax·sinθ + ay·cosθ) ≤ ay    (y-axis)
+    // So s = min(ax / (ax·cosθ + ay·sinθ), ay / (ax·sinθ + ay·cosθ)).
+    // The result in UV space is a uniform scale: crop margin = (1−s)/2.
 
-    // Map a point through the forward homography (centred coords).
-    auto map_fwd = [&](float u, float v, float& ou, float& ov) {
-        float cu = u - 0.5f, cv = v - 0.5f;
-        float w = fwd[2][0] * cu + fwd[2][1] * cv + fwd[2][2];
-        ou = (fwd[0][0] * cu + fwd[0][1] * cv + fwd[0][2]) / w + 0.5f;
-        ov = (fwd[1][0] * cu + fwd[1][1] * cv + fwd[1][2]) / w + 0.5f;
-    };
+    float theta = std::abs(params.rotation) * static_cast<float>(M_PI) / 180.0f;
+    float ct = std::cos(theta);
+    float st = std::sin(theta);
 
-    // Sample each source edge densely and find the tightest inner bounds.
-    // Left edge (u=0): constrains crop.left (max output-x along this edge)
-    // Right edge (u=1): constrains crop.right (min output-x along this edge)
-    // Top edge (v=0): constrains crop.top (max output-y along this edge)
-    // Bottom edge (v=1): constrains crop.bottom (min output-y along this edge)
-    constexpr int N = 100;
-    float max_left = 0.0f, min_right = 1.0f;
-    float max_top = 0.0f, min_bottom = 1.0f;
-
-    for (int i = 0; i <= N; ++i) {
-        float t = static_cast<float>(i) / N;
-        float ox, oy;
-
-        // Left source edge (u=0, v=t)
-        map_fwd(0.0f, t, ox, oy);
-        max_left = std::max(max_left, ox);
-
-        // Right source edge (u=1, v=t)
-        map_fwd(1.0f, t, ox, oy);
-        min_right = std::min(min_right, ox);
-
-        // Top source edge (u=t, v=0)
-        map_fwd(t, 0.0f, ox, oy);
-        max_top = std::max(max_top, oy);
-
-        // Bottom source edge (u=t, v=1)
-        map_fwd(t, 1.0f, ox, oy);
-        min_bottom = std::min(min_bottom, oy);
+    float aspect = static_cast<float>(width) / std::max(height, 1);
+    float ax, ay;
+    if (width >= height) {
+        ax = aspect;
+        ay = 1.0f;
+    } else {
+        ax = 1.0f;
+        ay = 1.0f / aspect;
     }
 
-    // Clamp to valid range
-    max_left   = std::clamp(max_left,   0.0f, 0.49f);
-    min_right  = std::clamp(min_right,  0.51f, 1.0f);
-    max_top    = std::clamp(max_top,    0.0f, 0.49f);
-    min_bottom = std::clamp(min_bottom, 0.51f, 1.0f);
+    float s1 = ax / (ax * ct + ay * st);
+    float s2 = ay / (ax * st + ay * ct);
+    float s = std::clamp(std::min(s1, s2), 0.0f, 1.0f);
+
+    float margin = (1.0f - s) * 0.5f;
 
     CropRect crop;
-    crop.left   = max_left;
-    crop.top    = max_top;
-    crop.right  = min_right;
-    crop.bottom = min_bottom;
+    crop.left   = margin;
+    crop.top    = margin;
+    crop.right  = 1.0f - margin;
+    crop.bottom = 1.0f - margin;
+
+    // If perspective is also active, verify the crop corners map to valid
+    // source pixels and shrink uniformly if needed.
+    if (params.perspective_v != 0.0f || params.perspective_h != 0.0f) {
+        float inv[3][3];
+        build_inverse_homography(params, width, height, inv);
+
+        // Check if a crop corner maps to a valid source UV.
+        auto corner_valid = [&](float u, float v) -> bool {
+            float cu = u - 0.5f, cv = v - 0.5f;
+            float sw = inv[2][0] * cu + inv[2][1] * cv + inv[2][2];
+            float su = (inv[0][0] * cu + inv[0][1] * cv + inv[0][2]) / sw + 0.5f;
+            float sv = (inv[1][0] * cu + inv[1][1] * cv + inv[1][2]) / sw + 0.5f;
+            return su >= 0.0f && su <= 1.0f && sv >= 0.0f && sv <= 1.0f;
+        };
+
+        // Shrink crop uniformly until all 4 corners are valid
+        for (int iter = 0; iter < 50; ++iter) {
+            bool ok = corner_valid(crop.left, crop.top)
+                   && corner_valid(crop.right, crop.top)
+                   && corner_valid(crop.left, crop.bottom)
+                   && corner_valid(crop.right, crop.bottom);
+            if (ok) break;
+            // Shrink by 1% of remaining size toward centre
+            float shrink = 0.01f;
+            float cw = crop.width(), ch = crop.height();
+            crop.left   += cw * shrink;
+            crop.right  -= cw * shrink;
+            crop.top    += ch * shrink;
+            crop.bottom -= ch * shrink;
+        }
+    }
+
     return crop;
 }
 
