@@ -14,6 +14,26 @@ namespace raw_mono {
 
 static constexpr float MIN_CROP_SIZE = 0.02f; // minimum normalised crop dimension
 
+// Map screen-space handle IDs to texture-space handle IDs based on EXIF orientation.
+// Handle IDs: edges L=0, T=1, R=2, B=3; corners TL=4, TR=5, BR=6, BL=7.
+// For orientation 1, screen and texture IDs are identical.
+// For rotated orientations, the screen edges/corners map to different texture edges/corners.
+static int screen_edge_to_tex_edge(int screen_edge, int orientation) {
+    // Orientation 3 (180°): L↔R, T↔B, TL↔BR, TR↔BL
+    static const int remap_3[8] = {2, 3, 0, 1, 6, 7, 4, 5};
+    // Orientation 6 (90° CW): L→B, T→L, R→T, B→R, TL→BL, TR→TL, BR→TR, BL→BR
+    static const int remap_6[8] = {3, 0, 1, 2, 7, 4, 5, 6};
+    // Orientation 8 (90° CCW): L→T, T→R, R→B, B→L, TL→TR, TR→BR, BR→BL, BL→TL
+    static const int remap_8[8] = {1, 2, 3, 0, 5, 6, 7, 4};
+
+    switch (orientation) {
+    case 3:  return remap_3[screen_edge];
+    case 6:  return remap_6[screen_edge];
+    case 8:  return remap_8[screen_edge];
+    default: return screen_edge;
+    }
+}
+
 static const char* aspect_labels[] = {
     "Free", "Original", "1:1", "4:3", "3:2", "16:9"
 };
@@ -218,14 +238,19 @@ int hit_test_crop_handle(const DrawState& s, const ViewState& view,
     sx0 += s.viewport.x; sy0 += s.viewport.y;
     sx1 += s.viewport.x; sy1 += s.viewport.y;
 
-    float mx = (sx0 + sx1) * 0.5f;
-    float my = (sy0 + sy1) * 0.5f;
+    // Normalize to screen order so IDs match visual positions.
+    // For rotated images, (sx0,sy0) and (sx1,sy1) may be flipped.
+    float sl = std::min(sx0, sx1), sr = std::max(sx0, sx1);
+    float st = std::min(sy0, sy1), sb = std::max(sy0, sy1);
+    float mx = (sl + sr) * 0.5f;
+    float my = (st + sb) * 0.5f;
 
-    // 8 handles: 4 corners (TL=4, TR=5, BR=6, BL=7), 4 edges (L=0, T=1, R=2, B=3)
+    // 8 handles with SCREEN-SPACE IDs:
+    // Edges: L=0, T=1, R=2, B=3. Corners: TL=4, TR=5, BR=6, BL=7.
     struct Handle { float x, y; int id; };
     Handle handles[] = {
-        {sx0, sy0, 4}, {sx1, sy0, 5}, {sx1, sy1, 6}, {sx0, sy1, 7}, // corners
-        {sx0, my, 0}, {mx, sy0, 1}, {sx1, my, 2}, {mx, sy1, 3},     // edges
+        {sl, st, 4}, {sr, st, 5}, {sr, sb, 6}, {sl, sb, 7}, // corners
+        {sl, my, 0}, {mx, st, 1}, {sr, my, 2}, {mx, sb, 3},     // edges
     };
 
     float radius = 10.0f; // hit-test radius in screen pixels
@@ -247,7 +272,10 @@ bool point_inside_crop(const DrawState& s, const ViewState& view,
     image_norm_to_screen(view, c.right, c.bottom, sx1, sy1);
     sx0 += s.viewport.x; sy0 += s.viewport.y;
     sx1 += s.viewport.x; sy1 += s.viewport.y;
-    return mouse_x >= sx0 && mouse_x <= sx1 && mouse_y >= sy0 && mouse_y <= sy1;
+    // Normalize for rotated images where coordinates may be flipped
+    float sl = std::min(sx0, sx1), sr = std::max(sx0, sx1);
+    float st = std::min(sy0, sy1), sb = std::max(sy0, sy1);
+    return mouse_x >= sl && mouse_x <= sr && mouse_y >= st && mouse_y <= sb;
 }
 
 void apply_crop_drag(DrawState& s, const ViewState& view,
@@ -289,7 +317,8 @@ void apply_crop_drag(DrawState& s, const ViewState& view,
         c.right  = new_left + w;
         c.bottom = new_top + h;
     } else if (s.crop_drag_edge >= 0) {
-        int edge = s.crop_drag_edge;
+        // crop_drag_edge is a screen-space ID; remap to texture-space
+        int edge = screen_edge_to_tex_edge(s.crop_drag_edge, view.orientation);
         float ar = aspect_ratio(s.dp.user.crop_aspect, img_w, img_h);
 
         // Start from the drag-start state
