@@ -320,6 +320,13 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         if (up.crop_aspect != 0)
             j["crop_aspect"] = up.crop_aspect;
     }
+    if (!up.geometry.is_identity()) {
+        j["geometry"] = {
+            {"rotation",      up.geometry.rotation},
+            {"perspective_v", up.geometry.perspective_v},
+            {"perspective_h", up.geometry.perspective_h}
+        };
+    }
     return j;
 }
 
@@ -396,6 +403,12 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
         if (c.contains("bottom")) up.crop.bottom = c["bottom"].get<float>();
     }
     if (j.contains("crop_aspect")) up.crop_aspect = j["crop_aspect"].get<int>();
+    if (j.contains("geometry") && j["geometry"].is_object()) {
+        auto& g = j["geometry"];
+        if (g.contains("rotation"))      up.geometry.rotation      = g["rotation"].get<float>();
+        if (g.contains("perspective_v")) up.geometry.perspective_v = g["perspective_v"].get<float>();
+        if (g.contains("perspective_h")) up.geometry.perspective_h = g["perspective_h"].get<float>();
+    }
     return up;
 }
 

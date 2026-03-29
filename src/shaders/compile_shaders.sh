@@ -26,6 +26,7 @@ SHADERS=(
     "preview_frag:preview.frag:frag"
     "tone_comp:tone.comp:comp"
     "box_blur_comp:box_blur.comp:comp"
+    "geometry_warp_comp:geometry_warp.comp:comp"
 )
 
 # Compile GLSL -> SPIR-V -> MSL
@@ -67,7 +68,7 @@ emit_msl_string() {
     echo "// Auto-generated from GLSL sources. Do not edit manually."
     echo "// Regenerate with: cd src/shaders && ./compile_shaders.sh"
     echo "//"
-    echo "// Sources: preview.vert, preview.frag, tone.comp, box_blur.comp"
+    echo "// Sources: preview.vert, preview.frag, tone.comp, box_blur.comp, geometry_warp.comp"
     echo ""
     echo "#include <cstddef>"
     echo "#include <cstdint>"

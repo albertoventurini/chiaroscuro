@@ -19,6 +19,7 @@
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/lens_correction.h"
+#include "raw_mono/geometry.h"
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/auto_radius.h"
 #include "raw_mono/dng_writer.h"
@@ -306,8 +307,15 @@ void export_image(ProcessedImage& pi,
                   raw_mono::ClipMode clip,
                   int output_bits)
 {
-    // Re-apply upstream chain at full resolution: denoise → filter → sharpen
+    // Re-apply upstream chain at full resolution: geometry → denoise → filter → sharpen
     if (pi.has_rgb) {
+        // Geometry correction: base_rgb/filter_neutral are pre-geometry during
+        // preview (geometry is GPU-only).  Bake it in for export.
+        if (!pi.display_params.user.geometry.is_identity()) {
+            raw_mono::apply_geometry(pi.base_rgb, pi.display_params.user.geometry);
+            pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
+        }
+
         pi.mono = pi.filter_neutral;
 
         // Denoise
@@ -401,6 +409,8 @@ static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
     dp.user.base_curve = snap.params.base_curve;
     dp.user.parametric = snap.params.parametric;
     dp.user.crop = snap.params.crop;
+    if (opts.cli_set.find("geometry") == opts.cli_set.end())
+        dp.user.geometry = snap.params.geometry;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -749,11 +759,20 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     }
 
-    // A. Cache base RGB BEFORE chroma denoise (after lens correction)
+    // A. Geometry correction (rotation + perspective) on demosaiced RGB
+    if (out.has_rgb && !opts.geometry.is_identity()) {
+        raw_mono::apply_geometry(result.rgb, opts.geometry);
+        if (opts.verbose)
+            std::printf("  Geometry:   rotate=%.2f° perspective_v=%.1f perspective_h=%.1f\n",
+                        opts.geometry.rotation, opts.geometry.perspective_v,
+                        opts.geometry.perspective_h);
+    }
+
+    // B. Cache base RGB BEFORE chroma denoise (after lens + geometry correction)
     if (out.has_rgb)
         out.base_rgb = result.rgb;  // deep copy
 
-    // B. Chroma denoise RGB in-place (for gain map only)
+    // C. Chroma denoise RGB in-place (for gain map only)
     if (out.has_rgb)
         raw_mono::chroma_denoise_rgb(result.rgb);
 
@@ -948,6 +967,10 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
                             lcr.lens_name.c_str(), lcr.camera_name.c_str());
         }
     }
+
+    // Geometry correction (rotation + perspective) on demosaiced RGB
+    if (out.has_rgb && !opts.geometry.is_identity())
+        raw_mono::apply_geometry(result.rgb, opts.geometry);
 
     // Cache base RGB before chroma denoise
     if (out.has_rgb)

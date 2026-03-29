@@ -85,6 +85,10 @@ struct PreviewGPU {
     SDL_GPUSampler* alpha_sampler = nullptr;     // linear filtering, clamp-to-edge
     int alpha_w = 0, alpha_h = 0;               // current alpha texture dimensions
 
+    // Geometry warp compute pipeline
+    SDL_GPUComputePipeline* geometry_warp_pipeline = nullptr;
+    SDL_GPUTexture* warped_texture = nullptr;  // R32F, full-res (geometry-corrected scene)
+
     // Compute pipelines for GPU clarity
     SDL_GPUComputePipeline* tone_pipeline = nullptr;
     SDL_GPUComputePipeline* blur_pipeline = nullptr;
@@ -107,6 +111,15 @@ struct PreviewGPU {
 // Compute shader uniform structs (std140 layout).
 struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
+
+// Geometry warp uniform (std140 layout).
+// mat3 in std140 = 3 × vec4 (12 floats due to column padding).
+struct GeometryWarpParams {
+    float inv_homography[12];  // mat3: col0[4], col1[4], col2[4]
+    int width, height;
+    int use_lanczos;
+    float _pad;
+};
 
 // Compute UV transform uniforms from view state.
 UVParams compute_uv(const ViewState& v);
@@ -150,6 +163,15 @@ void ensure_clarity_textures(PreviewGPU& gpu);
 
 // Ensure structure compute textures are allocated (lazy — only on first use).
 void ensure_structure_textures(PreviewGPU& gpu);
+
+// Ensure geometry warp texture is allocated (lazy — only on first use).
+void ensure_warped_texture(PreviewGPU& gpu);
+
+// Dispatch geometry warp compute pass (scene_tex -> warped_texture).
+// use_lanczos: true = Lanczos-3 (quality), false = bilinear (fast preview during drag).
+void dispatch_geometry_warp(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                            const float inv_homography[3][3],
+                            bool use_lanczos);
 
 // Dispatch tone mapping compute pass only (scene + LUT -> toned_texture).
 void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain);

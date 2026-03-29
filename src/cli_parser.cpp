@@ -174,6 +174,11 @@ static void print_help(const char* prog)
 "  --no-lens-correction         Disable LensFun profiled lens correction\n"
 "  --lens-correction            Enable lens correction (default: on)\n"
 "\n"
+"GEOMETRY:\n"
+"  --rotate <degrees>           Rotation angle, range -45 to +45\n"
+"  --perspective-v <value>      Vertical keystone, range -100 to +100\n"
+"  --perspective-h <value>      Horizontal keystone, range -100 to +100\n"
+"\n"
 "PREVIEW:\n"
 "  --no-gui                     Skip the preview window and write output\n"
 "                               directly (headless mode).\n"
@@ -304,6 +309,29 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--lens-correction") {
             opts.lens_correction = true;
             opts.cli_set.insert("lens_correction");
+            continue;
+        }
+
+        // ── Geometry flags ──
+        if (arg == "--rotate") {
+            const char* val = next_arg(argc, argv, i, "--rotate");
+            if (!val) return false;
+            opts.geometry.rotation = static_cast<float>(std::atof(val));
+            opts.cli_set.insert("geometry");
+            continue;
+        }
+        if (arg == "--perspective-v") {
+            const char* val = next_arg(argc, argv, i, "--perspective-v");
+            if (!val) return false;
+            opts.geometry.perspective_v = static_cast<float>(std::atof(val));
+            opts.cli_set.insert("geometry");
+            continue;
+        }
+        if (arg == "--perspective-h") {
+            const char* val = next_arg(argc, argv, i, "--perspective-h");
+            if (!val) return false;
+            opts.geometry.perspective_h = static_cast<float>(std::atof(val));
+            opts.cli_set.insert("geometry");
             continue;
         }
 

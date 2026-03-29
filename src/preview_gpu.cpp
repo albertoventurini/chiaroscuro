@@ -295,6 +295,31 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             std::fprintf(stderr, "Preview: blur compute pipeline failed: %s\n",
                          SDL_GetError());
         }
+
+        // Geometry warp pipeline
+        SDL_GPUComputePipelineCreateInfo warp_info = {};
+        if (use_msl) {
+            warp_info.code = reinterpret_cast<const uint8_t*>(geometry_warp_comp_msl);
+            warp_info.code_size = sizeof(geometry_warp_comp_msl);
+            warp_info.entrypoint = "main0";
+            warp_info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            warp_info.code = geometry_warp_comp_spv;
+            warp_info.code_size = geometry_warp_comp_spv_len;
+            warp_info.entrypoint = "main";
+            warp_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
+        warp_info.num_samplers = 1;
+        warp_info.num_readwrite_storage_textures = 1;
+        warp_info.num_uniform_buffers = 1;
+        warp_info.threadcount_x = 16;
+        warp_info.threadcount_y = 16;
+        warp_info.threadcount_z = 1;
+        gpu.geometry_warp_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &warp_info);
+        if (!gpu.geometry_warp_pipeline) {
+            std::fprintf(stderr, "Preview: geometry warp compute pipeline failed: %s\n",
+                         SDL_GetError());
+        }
     }
 
     return true;
@@ -357,6 +382,9 @@ bool init_gpu_textures(PreviewGPU& gpu, int width, int height) {
 
 void release_image_textures(PreviewGPU& gpu) {
     if (!gpu.device) return;
+
+    // Geometry warp texture
+    if (gpu.warped_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.warped_texture); gpu.warped_texture = nullptr; }
 
     // Clarity/structure compute textures
     if (gpu.structure_blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b); gpu.structure_blur_b = nullptr; }
@@ -635,6 +663,59 @@ void dispatch_blur_passes(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
     }
 }
 
+void ensure_warped_texture(PreviewGPU& gpu) {
+    if (gpu.warped_texture) return;
+    if (gpu.full_w <= 0 || gpu.full_h <= 0) return;
+
+    SDL_GPUTextureCreateInfo ci = {};
+    ci.type = SDL_GPU_TEXTURETYPE_2D;
+    ci.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    ci.width = gpu.full_w;
+    ci.height = gpu.full_h;
+    ci.layer_count_or_depth = 1;
+    ci.num_levels = 1;
+    ci.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+             | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    gpu.warped_texture = SDL_CreateGPUTexture(gpu.device, &ci);
+}
+
+void dispatch_geometry_warp(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                            const float inv_homography[3][3],
+                            bool use_lanczos) {
+    ensure_warped_texture(gpu);
+    if (!gpu.geometry_warp_pipeline || !gpu.warped_texture) return;
+
+    int w = gpu.full_w, h = gpu.full_h;
+
+    SDL_GPUStorageTextureReadWriteBinding rw_bind = {};
+    rw_bind.texture = gpu.warped_texture;
+    rw_bind.cycle = true;
+
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw_bind, 1, nullptr, 0);
+    SDL_BindGPUComputePipeline(cp, gpu.geometry_warp_pipeline);
+
+    SDL_GPUTextureSamplerBinding samp = {};
+    samp.texture = gpu.texture;   // source: un-warped scene
+    samp.sampler = gpu.sampler;
+    SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+    // Pack mat3 into std140 layout: 3 columns, each padded to vec4
+    GeometryWarpParams wp = {};
+    for (int col = 0; col < 3; ++col) {
+        wp.inv_homography[col * 4 + 0] = inv_homography[0][col];
+        wp.inv_homography[col * 4 + 1] = inv_homography[1][col];
+        wp.inv_homography[col * 4 + 2] = inv_homography[2][col];
+        wp.inv_homography[col * 4 + 3] = 0.0f;  // padding
+    }
+    wp.width = w;
+    wp.height = h;
+    wp.use_lanczos = use_lanczos ? 1 : 0;
+    SDL_PushGPUComputeUniformData(cmd, 0, &wp, sizeof(wp));
+
+    SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+    SDL_EndGPUComputePass(cp);
+}
+
 void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) {
     ensure_clarity_textures(gpu);
     if (!gpu.tone_pipeline || !gpu.toned_texture) return;
@@ -648,8 +729,11 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) 
     SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw_bind, 1, nullptr, 0);
     SDL_BindGPUComputePipeline(cp, gpu.tone_pipeline);
 
+    // Use warped_texture if geometry warp produced one, otherwise raw scene
+    SDL_GPUTexture* scene_src = gpu.warped_texture ? gpu.warped_texture : gpu.texture;
+
     SDL_GPUTextureSamplerBinding samplers[2] = {};
-    samplers[0].texture = gpu.texture;
+    samplers[0].texture = scene_src;
     samplers[0].sampler = gpu.sampler;
     samplers[1].texture = gpu.lut_texture;
     samplers[1].sampler = gpu.lut_sampler;
@@ -667,6 +751,8 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) 
 
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (!gpu.device) return;
+    if (gpu.warped_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.warped_texture);
+    if (gpu.geometry_warp_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.geometry_warp_pipeline);
     if (gpu.structure_blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b);
     if (gpu.structure_blur_a) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_a);
     if (gpu.blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b);

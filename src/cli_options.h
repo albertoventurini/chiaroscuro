@@ -3,6 +3,7 @@
 #include "raw_mono/pipeline.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/dng_writer.h"
+#include "raw_mono/geometry.h"
 
 #include "raw_mono/libraw_hybrid_wavelet.h"
 #include "raw_mono/native_demosaic.h"
@@ -125,6 +126,9 @@ struct Options {
 
     // Lens correction
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
+
+    // Geometry correction
+    raw_mono::GeometryParams geometry;
 
     // Actions
     bool  info_only           = false;

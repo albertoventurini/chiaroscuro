@@ -2,6 +2,7 @@
 
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/denoise.h"
+#include "raw_mono/geometry.h"
 #include "raw_mono/presets.h"
 
 #include <string>
@@ -47,6 +48,7 @@ struct UserParams {
     bool  sharpen_mask        = false;  // noise-aware blend mask
     float chroma_denoise      = 1.5f;   // gain-map smoothing, range 0.0–3.0
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
+    GeometryParams geometry;
     GrainParams grain;
     CropRect crop;
     int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9

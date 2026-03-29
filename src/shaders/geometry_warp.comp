@@ -1,0 +1,74 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// set 0: samplers
+layout(set = 0, binding = 0) uniform sampler2D scene_tex;
+
+// set 1: read-write storage textures
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D warped_img;
+
+// set 2: uniform buffers
+layout(set = 2, binding = 0) uniform WarpParams {
+    mat3 inv_homography;   // maps output UV -> source UV (centred)
+    int width;
+    int height;
+    int use_lanczos;       // >0 = Lanczos-3, 0 = bilinear
+    float _pad;
+};
+
+float lanczos3(float x) {
+    if (abs(x) < 1e-6) return 1.0;
+    if (abs(x) >= 3.0) return 0.0;
+    float pi_x = 3.14159265 * x;
+    return (sin(pi_x) / pi_x) * (sin(pi_x / 3.0) / (pi_x / 3.0));
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    // Output pixel in normalised UV
+    vec2 out_uv = (vec2(gid) + 0.5) / vec2(width, height);
+
+    // Map through inverse homography to source UV (centred on 0.5)
+    vec2 c = out_uv - 0.5;
+    vec3 h = inv_homography * vec3(c, 1.0);
+    vec2 src_uv = h.xy / h.z + 0.5;
+
+    // Bounds check
+    if (src_uv.x < 0.0 || src_uv.x > 1.0 ||
+        src_uv.y < 0.0 || src_uv.y > 1.0) {
+        imageStore(warped_img, gid, vec4(0.0));
+        return;
+    }
+
+    float result;
+
+    if (use_lanczos > 0) {
+        // Lanczos-3: 6x6 kernel (full quality, used on slider release)
+        vec2 src_px = src_uv * vec2(width, height) - 0.5;
+        int ix = int(floor(src_px.x));
+        int iy = int(floor(src_px.y));
+        float fx = src_px.x - float(ix);
+        float fy = src_px.y - float(iy);
+
+        float sum = 0.0, wsum = 0.0;
+        for (int dy = -2; dy <= 3; dy++) {
+            float wy = lanczos3(float(dy) - fy);
+            for (int dx = -2; dx <= 3; dx++) {
+                float wx = lanczos3(float(dx) - fx);
+                float w = wx * wy;
+                vec2 tap_uv = (vec2(ix + dx, iy + dy) + 0.5) / vec2(width, height);
+                tap_uv = clamp(tap_uv, 0.0, 1.0);
+                sum += w * texture(scene_tex, tap_uv).r;
+                wsum += w;
+            }
+        }
+        result = sum / max(wsum, 1e-6);
+    } else {
+        // Bilinear: single hardware texture sample (fast, used during drag)
+        result = texture(scene_tex, src_uv).r;
+    }
+
+    imageStore(warped_img, gid, vec4(result, 0.0, 0.0, 0.0));
+}

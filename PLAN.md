@@ -447,6 +447,7 @@ raw_monochrome/
 - [x] Stage 5.5: Per-channel noise variance equalisation
 - [x] ~~Stage 7 Level 2: Noise-aware adaptive fusion thresholds~~ — removed (adaptive fusion removed)
 - [x] TIFF input: load 8/16/32-bit RGB or grayscale TIFF, bypass RAW stages, enter at post-fusion pipeline (for Lightroom integration)
+- [x] Geometry tools: rotation (±45°, crop panel) + vertical/horizontal perspective correction (Geometry panel). Single 3×3 homography, Lanczos-3 interpolation. GPU compute warp for real-time preview (bilinear during drag, Lanczos-3 on release), CPU Lanczos-3 for export. Lens correction relocated to Geometry panel. See `include/raw_mono/geometry.h`, `src/geometry.cpp`, `src/shaders/geometry_warp.comp`.
 
 ### Priority 1 — Core Quality (Information Extraction)
 

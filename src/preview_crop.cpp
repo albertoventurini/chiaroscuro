@@ -3,6 +3,8 @@
 #if HAS_PREVIEW
 
 #include "preview_state.h"
+#include "preview_custom_widgets.h"
+#include "raw_mono/geometry.h"
 #include "imgui.h"
 
 #include <algorithm>
@@ -92,6 +94,37 @@ void draw_crop_panel(DrawState& s, float slider_w, int img_w, int img_h)
         s.render_dirty = true;
         s.history.push(capture_snapshot(s), "Crop Reset");
         s.sidecar_save_pending = true;
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Text("Straighten");
+    ImGui::Spacing();
+
+    if (StyledSlider("Rotation##crop", &s.dp.user.geometry.rotation,
+                     -45.0f, 45.0f, 0.0f, "%.2f\xc2\xb0",
+                     "Rotate the image to align the horizon.")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Text("Perspective");
+    ImGui::Spacing();
+
+    if (StyledSlider("Vertical##persp", &s.dp.user.geometry.perspective_v,
+                     -100.0f, 100.0f, 0.0f, "%.0f",
+                     "Correct converging vertical lines (e.g. looking up at buildings).")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+
+    if (StyledSlider("Horizontal##persp", &s.dp.user.geometry.perspective_h,
+                     -100.0f, 100.0f, 0.0f, "%.0f",
+                     "Correct converging horizontal lines (e.g. shooting a wall at an angle).")) {
+        s.dirty = true;
+        s.hist_dirty = true;
     }
 }
 

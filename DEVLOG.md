@@ -1,5 +1,26 @@
 # Development Log
 
+## 2026-03-29 — Geometry tools: rotation + perspective correction
+
+Added rotation and perspective correction via composited 3×3 homography.
+
+Architecture:
+- Single homography matrix composes rotation + vertical/horizontal keystone.
+  Applied in normalised UV [0,1] space (centred on 0.5, 0.5).
+- CPU path (export/CLI): Lanczos-3 (6×6 kernel), OpenMP parallel over rows.
+  ~200–500ms on desktop for 16MP image.
+- GPU path (preview): `geometry_warp.comp` compute shader dispatches at
+  full resolution. Two modes via `use_lanczos` uniform: bilinear during
+  slider drag (~1–2ms any GPU), Lanczos-3 on release (~5–80ms depending on GPU).
+- `tone.comp` and `preview.frag` read from `warped_texture` instead of
+  `scene_tex` when geometry is active (texture binding swap, no shader changes).
+- Geometry is applied to scene-referred (linear) data, before tone curve.
+  Interpolation in linear light avoids tone-curve interaction artifacts.
+
+UI: rotation slider in crop panel (Lightroom-style crop+rotate coupling),
+perspective V/H sliders in new "Geometry" section. Lens correction relocated
+from "Processing" to "Geometry" section.
+
 ## 2026-03-28 — Edge-aware (bilateral) à trous wavelet decomposition
 
 Added bilateral range weights to the à trous wavelet blur used in the

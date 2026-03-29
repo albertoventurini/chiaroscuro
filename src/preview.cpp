@@ -6,6 +6,7 @@
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/lens_correction.h"
+#include "raw_mono/geometry.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "pipeline_runner.h"
@@ -576,6 +577,8 @@ static void reprocess_if_dirty(EngineState& es)
             es.ds->hist_dirty = true;
             if (es.gpu_chain_active) {
                 upload_texture(es.gpu, es.filtered_scene.data.data(), false);
+                es.applied_geometry_gpu = {};  // force geometry re-dispatch
+                es.geometry_lanczos_done = false;
             }
         }
     }
@@ -608,6 +611,8 @@ static void reprocess_if_dirty(EngineState& es)
                 upload_texture(es.gpu, es.filtered_scene.data.data(), false);
                 es.active_texture = es.gpu.texture;
                 es.gpu_chain_active = true;
+                es.applied_geometry_gpu = {};  // force geometry re-dispatch
+                es.geometry_lanczos_done = false;
             }
 
             build_tone_lut(es.lut_atlas, GPU_LUT_SIZE,
@@ -695,6 +700,37 @@ static void reprocess_if_dirty(EngineState& es)
             cs.prev_clarity_radius = es.prev_clarity_radius;
             cs.structure_radius = dp.user.structure.radius;
             cs.prev_structure_radius = es.prev_structure_radius;
+
+            // Geometry warp dispatch (GPU Lanczos-3 or bilinear)
+            {
+                bool geo_changed = (es.ds->dp.user.geometry != es.applied_geometry_gpu);
+                bool need_quality_upgrade = !es.ds->interacting && !es.geometry_lanczos_done;
+                if (geo_changed || (need_quality_upgrade && !es.ds->dp.user.geometry.is_identity())) {
+                    if (!es.ds->dp.user.geometry.is_identity()) {
+                        bool lanczos = !es.ds->interacting;
+                        float inv[3][3];
+                        raw_mono::build_inverse_homography(es.ds->dp.user.geometry,
+                                                          es.gpu.full_w, es.gpu.full_h, inv);
+                        SDL_GPUCommandBuffer* warp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
+                        if (warp_cmd) {
+                            dispatch_geometry_warp(es.gpu, warp_cmd, inv, lanczos);
+                            SDL_SubmitGPUCommandBuffer(warp_cmd);
+                        }
+                        es.geometry_lanczos_done = lanczos;
+                    } else {
+                        // Geometry reset to identity — release warped texture so
+                        // tone/frag read from scene_tex directly
+                        if (es.gpu.warped_texture) {
+                            SDL_ReleaseGPUTexture(es.gpu.device, es.gpu.warped_texture);
+                            es.gpu.warped_texture = nullptr;
+                        }
+                        es.geometry_lanczos_done = false;
+                    }
+                    es.applied_geometry_gpu = es.ds->dp.user.geometry;
+                    // Force tone re-dispatch (reads from warped or scene texture)
+                    es.prev_lut_dirty = true;
+                }
+            }
 
             ComputeAction action = decide_compute_dispatch(cs, es.deferred_compute);
 
@@ -1409,6 +1445,21 @@ static void build_imgui_frame(EngineState& es)
 
         // Crop mode transition
         if (es.ds->crop_mode != es.prev_crop_mode) {
+            // Leaving crop mode: ensure crop avoids geometry black borders
+            if (!es.ds->crop_mode && !dp.user.geometry.is_identity()) {
+                auto safe = raw_mono::auto_inscribed_crop(
+                    es.view.img_w, es.view.img_h,
+                    dp.user.geometry);
+                // Tighten the crop to at least the inscribed rectangle
+                dp.user.crop.left   = std::max(dp.user.crop.left,   safe.left);
+                dp.user.crop.top    = std::max(dp.user.crop.top,    safe.top);
+                dp.user.crop.right  = std::min(dp.user.crop.right,  safe.right);
+                dp.user.crop.bottom = std::min(dp.user.crop.bottom, safe.bottom);
+                dp.user.crop_aspect = 0;
+                es.ds->render_dirty = true;
+                es.ds->dirty = true;
+                es.ds->sidecar_save_pending = true;
+            }
             es.prev_crop_mode = es.ds->crop_mode;
             fit_view(es.view, dp.user.crop, es.ds->crop_mode);
         }
@@ -1573,7 +1624,11 @@ static void render_gpu_frame(EngineState& es)
         SDL_BindGPUVertexBuffers(pass, 0, &vb_bind, 1);
 
         SDL_GPUTextureSamplerBinding ts_binds[7] = {};
-        ts_binds[0].texture = es.active_texture;
+        // Use geometry-warped texture when available and active texture is full-res
+        SDL_GPUTexture* scene_for_frag = es.active_texture;
+        if (es.gpu.warped_texture && es.active_texture == es.gpu.texture)
+            scene_for_frag = es.gpu.warped_texture;
+        ts_binds[0].texture = scene_for_frag;
         ts_binds[0].sampler = es.gpu.sampler;
         ts_binds[1].texture = es.gpu.lut_texture;
         ts_binds[1].sampler = es.gpu.lut_sampler;

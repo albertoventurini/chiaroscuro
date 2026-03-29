@@ -77,6 +77,7 @@ add_executable(raw-mono
     src/file_dialogs.cpp
     src/tiff_import.cpp
     src/grain.cpp
+    src/geometry.cpp
 )
 set_target_properties(raw-mono PROPERTIES OUTPUT_NAME chiaroscuro)
 
@@ -923,6 +924,7 @@ add_executable(test_export
     src/lift_whites_deepen_blacks.cpp
     src/grain.cpp
     src/lens_correction.cpp
+    src/geometry.cpp
 )
 
 target_include_directories(test_export PRIVATE
@@ -971,6 +973,37 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 add_test(NAME grain COMMAND test_grain)
+
+add_executable(test_geometry
+    test/test_geometry.cpp
+    src/geometry.cpp
+    src/display_processing.cpp
+    src/lift_whites_deepen_blacks.cpp
+    src/grain.cpp
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
+    src/auto_exposure.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
+)
+
+target_include_directories(test_geometry PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_geometry PRIVATE
+    PkgConfig::LIBJPEG
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_geometry PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME geometry COMMAND test_geometry)
 
 # --- Installation ---
 install(TARGETS raw-mono DESTINATION bin)

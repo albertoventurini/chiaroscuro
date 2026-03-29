@@ -5,6 +5,7 @@
 #include "preview_state.h"
 #include "preview_gpu.h"
 #include "pipeline_runner.h"
+#include "raw_mono/geometry.h"
 
 #include <memory>
 #include <string>
@@ -50,6 +51,10 @@ struct EngineState {
     bool  sharpen_stale            = false;
     float applied_chroma_denoise   = -1.0f;
     bool  applied_lens_correction  = false;
+
+    // Geometry warp GPU tracking
+    raw_mono::GeometryParams applied_geometry_gpu;
+    bool geometry_lanczos_done = false;
 
     // Dimensions
     int half_w = 0, half_h = 0;

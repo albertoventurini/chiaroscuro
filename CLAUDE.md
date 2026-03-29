@@ -1,13 +1,5 @@
 # Project Instructions
 
-## Naming
-
-The project's user-facing name is **Chiaroscuro** (uppercase C in GUI, lowercase
-in CLI). The internal C++ namespace, include paths, and build targets remain
-`raw_mono` / `raw-mono`. Any user-visible string (window titles, CLI banners,
-`--version` output, documentation shown to end users) MUST use the Chiaroscuro
-name, never the internal name.
-
 ## Mission
 
 Chiaroscuro is a dedicated black-and-white photo editor built from the ground up for
@@ -38,16 +30,6 @@ medium.
 - UI/UX decisions are evaluated against: *does this help the photographer
   express their artistic intent in B&W?*
 - Prefer solid solutions based on fundamentals rather than band-aids.
-
-## Plan File
-- **Always read `PLAN.md` before starting any implementation task.** It contains the full pipeline design, algorithms, API details, and references.
-- **Update `PLAN.md` after completing each task.** Mark the corresponding checklist item as `[x]` and note any design changes that emerged during implementation.
-- **Compact completed stages.** Once a stage is implemented, collapse its detailed algorithm/pseudocode to a 3–6 line summary: purpose in one sentence, pointer to source file, and only critical notes that affect future work (gotchas, parameter tables referenced elsewhere). The code is the source of truth for completed work.
-- If a task reveals that the plan needs revision (new gotcha, changed approach, additional step), update the relevant section of `PLAN.md` — not just the checklist.
-
-## Dev Log
-- Record non-obvious implementation decisions, dependency quirks, and gotchas in `DEVLOG.md`.
-- Keep entries short and factual. Date each entry.
 
 ## Architecture Principle: Independent Tasks
 - All implementation tasks in the roadmap (PLAN.md §8) are independent unless an explicit dependency is noted.
@@ -112,3 +94,11 @@ medium.
 - SDL3 + Dear ImGui (real-time preview window, optional — build auto-detects SDL3). ImGui is bundled in `third_party/imgui`.
 - On Arch Linux: `libtiff` pkg-config module is `libtiff-4`, not `libtiff`.
 - On Arch Linux: `libjpeg-turbo` pkg-config module is `libjpeg`.
+
+## Naming
+
+The project's user-facing name is **Chiaroscuro** (uppercase C in GUI, lowercase
+in CLI). The internal C++ namespace, include paths, and build targets remain
+`raw_mono` / `raw-mono`. Any user-visible string (window titles, CLI banners,
+`--version` output, documentation shown to end users) MUST use the Chiaroscuro
+name, never the internal name.
