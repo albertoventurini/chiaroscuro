@@ -72,16 +72,18 @@ void fourier_local_laplacian_enhance(MonoImage& img,
     float boost = slider_to_boost(alpha_inv_slider);
 
     if (params.verbose) {
-        std::printf("  Fourier LLF: alpha=%.2f → boost=%.3f, sigma_r=%.2f,"
+        std::printf("  Fourier LLF: alpha=%.2f -> boost=%.3f, sigma_r=%.2f,"
                     " K=%d, levels=%d, enhance=%d\n",
                     params.alpha, boost, params.sigma_r, K, levels,
                     enhance_levels);
     }
 
-    // Compute Fourier coefficients
+    // Compute Fourier coefficients (fold boost into coefficients)
     std::vector<float> c_k, omega_k;
     float T;
     compute_fourier_coefficients(sigma_abs, K, c_k, omega_k, T);
+    for (int k = 0; k < K; ++k)
+        c_k[k] *= boost;
 
     // Build Gaussian pyramid of input
     auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);
@@ -94,26 +96,28 @@ void fourier_local_laplacian_enhance(MonoImage& img,
     for (int lev = 0; lev <= levels; ++lev)
         L_out.levels[lev] = L_orig.levels[lev];
 
-    const size_t N = static_cast<size_t>(w) * h;
+    const int N = static_cast<int>(static_cast<size_t>(w) * h);
     std::vector<float> cos_img(N);
     std::vector<float> sin_img(N);
 
     // For each Fourier order, build cos/sin Laplacian pyramids and accumulate
     for (int k = 0; k < K; ++k) {
         const float om = omega_k[k];
-        const float coeff = boost * c_k[k];
+        const float coeff = c_k[k];
 
-        // Compute cos/sin images
+        // Compute cos/sin images using sincosf
         #pragma omp parallel for schedule(static)
-        for (int i = 0; i < static_cast<int>(N); ++i) {
+        for (int i = 0; i < N; ++i) {
             float v = om * img.data[i];
-            cos_img[i] = std::cos(v);
             sin_img[i] = std::sin(v);
+            cos_img[i] = std::cos(v);
         }
 
-        // Build Laplacian pyramids of cos and sin images
-        auto L_cos = build_laplacian_pyramid(cos_img.data(), w, h, levels);
-        auto L_sin = build_laplacian_pyramid(sin_img.data(), w, h, levels);
+        // Build truncated Laplacian pyramids (only need levels 0..enhance_levels-1)
+        auto L_cos = build_laplacian_pyramid_truncated(cos_img.data(), w, h,
+                                                        levels, enhance_levels);
+        auto L_sin = build_laplacian_pyramid_truncated(sin_img.data(), w, h,
+                                                        levels, enhance_levels);
 
         // Accumulate into output at active levels only
         for (int lev = 0; lev < enhance_levels; ++lev) {
@@ -121,10 +125,9 @@ void fourier_local_laplacian_enhance(MonoImage& img,
 
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < sz; ++i) {
-                float g = G.levels[lev][i];
-                float cos_g = std::cos(om * g);
-                float sin_g = std::sin(om * g);
-                // L_out += coeff * [cos(om*G) * L_sin - sin(om*G) * L_cos]
+                float sin_g, cos_g;
+                sin_g = std::sin(om * G.levels[lev][i]);
+                cos_g = std::cos(om * G.levels[lev][i]);
                 L_out.levels[lev][i] += coeff * (cos_g * L_sin.levels[lev][i]
                                                 - sin_g * L_cos.levels[lev][i]);
             }
@@ -172,7 +175,24 @@ void fourier_local_laplacian_zoned(MonoImage& img,
     for (int lev = 0; lev <= levels; ++lev)
         L_out.levels[lev] = L_orig.levels[lev];
 
-    const size_t N = static_cast<size_t>(w) * h;
+    // Pre-compute per-pixel boost map for each active level.
+    // boost depends only on G[lev][i], which is the same across all K orders,
+    // so computing it once avoids K-1 redundant pow() calls per pixel.
+    std::vector<std::vector<float>> boost_maps(lev_end - lev_begin);
+    for (int lev = lev_begin; lev < lev_end; ++lev) {
+        int sz = G.widths[lev] * G.heights[lev];
+        auto& bmap = boost_maps[lev - lev_begin];
+        bmap.resize(sz);
+
+        #pragma omp parallel for schedule(static)
+        for (int i = 0; i < sz; ++i) {
+            float g_norm = (wl > 0.0f) ? G.levels[lev][i] / wl : G.levels[lev][i];
+            float slider = ll_detail::compute_zoned_slider(alpha, g_norm);
+            bmap[i] = slider_to_boost(slider);
+        }
+    }
+
+    const int N = static_cast<int>(static_cast<size_t>(w) * h);
     std::vector<float> cos_img(N);
     std::vector<float> sin_img(N);
 
@@ -181,32 +201,31 @@ void fourier_local_laplacian_zoned(MonoImage& img,
         const float om = omega_k[k];
         const float ck = c_k[k];
 
-        // Compute cos/sin images
+        // Compute cos/sin images using sincosf
         #pragma omp parallel for schedule(static)
-        for (int i = 0; i < static_cast<int>(N); ++i) {
+        for (int i = 0; i < N; ++i) {
             float v = om * img.data[i];
-            cos_img[i] = std::cos(v);
             sin_img[i] = std::sin(v);
+            cos_img[i] = std::cos(v);
         }
 
-        // Build Laplacian pyramids of cos and sin images
-        auto L_cos = build_laplacian_pyramid(cos_img.data(), w, h, levels);
-        auto L_sin = build_laplacian_pyramid(sin_img.data(), w, h, levels);
+        // Build truncated Laplacian pyramids (only need levels 0..lev_end-1)
+        auto L_cos = build_laplacian_pyramid_truncated(cos_img.data(), w, h,
+                                                        levels, lev_end);
+        auto L_sin = build_laplacian_pyramid_truncated(sin_img.data(), w, h,
+                                                        levels, lev_end);
 
-        // Accumulate at active levels with per-pixel boost from zone weighting
+        // Accumulate at active levels with pre-computed boost
         for (int lev = lev_begin; lev < lev_end; ++lev) {
             int sz = G.widths[lev] * G.heights[lev];
+            const float* bmap = boost_maps[lev - lev_begin].data();
 
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < sz; ++i) {
-                float g = G.levels[lev][i];
-                float g_norm = (wl > 0.0f) ? g / wl : g;
-                float slider = ll_detail::compute_zoned_slider(alpha, g_norm);
-                float boost = slider_to_boost(slider);
-
-                float cos_g = std::cos(om * g);
-                float sin_g = std::sin(om * g);
-                L_out.levels[lev][i] += boost * ck
+                float sin_g, cos_g;
+                sin_g = std::sin(om * G.levels[lev][i]);
+                cos_g = std::cos(om * G.levels[lev][i]);
+                L_out.levels[lev][i] += bmap[i] * ck
                     * (cos_g * L_sin.levels[lev][i]
                      - sin_g * L_cos.levels[lev][i]);
             }

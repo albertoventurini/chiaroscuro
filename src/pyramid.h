@@ -41,6 +41,14 @@ GaussianPyramid build_gaussian_pyramid(const float* image, int w, int h,
 LaplacianPyramid build_laplacian_pyramid(const float* image, int w, int h,
                                           int num_levels);
 
+// Build a truncated Laplacian pyramid: only computes detail bands 0..max_level-1
+// and a residual at max_level.  Levels beyond max_level are left empty.
+// Faster than a full build when only a subset of levels is needed.
+LaplacianPyramid build_laplacian_pyramid_truncated(const float* image,
+                                                     int w, int h,
+                                                     int num_levels,
+                                                     int max_level);
+
 // Reconstruct image from Laplacian pyramid.
 // Output buffer must have space for widths[0] * heights[0] floats.
 void reconstruct_from_laplacian(const LaplacianPyramid& pyr, float* output);

@@ -195,6 +195,55 @@ LaplacianPyramid build_laplacian_pyramid(const float* image, int w, int h,
     return lap;
 }
 
+LaplacianPyramid build_laplacian_pyramid_truncated(const float* image,
+                                                     int w, int h,
+                                                     int num_levels,
+                                                     int max_level)
+{
+    // Clamp: build at most num_levels detail bands
+    int ml = std::min(max_level, num_levels);
+
+    // Build Gaussian pyramid only to depth ml + 1 (need G[ml+1] for L[ml])
+    auto g = build_gaussian_pyramid(image, w, h, ml);
+
+    LaplacianPyramid lap;
+    lap.num_levels = num_levels;  // report full depth for compatibility
+    lap.levels.resize(num_levels + 1);
+    lap.widths.resize(num_levels + 1, 0);
+    lap.heights.resize(num_levels + 1, 0);
+
+    // Copy dimensions for the levels we computed
+    for (int lev = 0; lev <= ml; ++lev) {
+        lap.widths[lev] = g.widths[lev];
+        lap.heights[lev] = g.heights[lev];
+    }
+
+    // Detail bands 0..ml-1
+    for (int lev = 0; lev < ml; ++lev) {
+        int lw = g.widths[lev];
+        int lh = g.heights[lev];
+        int cw = g.widths[lev + 1];
+        int ch = g.heights[lev + 1];
+
+        std::vector<float> upsampled(static_cast<size_t>(lw) * lh);
+        upsample_2x(g.levels[lev + 1].data(), upsampled.data(),
+                     cw, ch, lw, lh);
+
+        lap.levels[lev].resize(static_cast<size_t>(lw) * lh);
+        size_t n = static_cast<size_t>(lw) * lh;
+        for (size_t i = 0; i < n; ++i)
+            lap.levels[lev][i] = g.levels[lev][i] - upsampled[i];
+    }
+
+    // Residual at ml (coarsest computed Gaussian level)
+    lap.widths[ml] = g.widths[ml];
+    lap.heights[ml] = g.heights[ml];
+    lap.levels[ml] = std::move(g.levels[ml]);
+
+    // Levels beyond ml are left empty (zero-size vectors)
+    return lap;
+}
+
 void reconstruct_from_laplacian(const LaplacianPyramid& pyr, float* output)
 {
     int n = pyr.num_levels;
