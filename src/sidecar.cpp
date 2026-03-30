@@ -48,6 +48,7 @@ static const char* fusion_mode_str(Options::FusionMode m) {
     case Options::FusionMode::amaze_native:          return "amaze-native";
     case Options::FusionMode::ahd_native:            return "ahd-native";
     case Options::FusionMode::native:                return "native";
+    case Options::FusionMode::jddcnn:                return "jddcnn";
     }
     return "libraw-hybrid-wavelet";
 }
@@ -58,6 +59,7 @@ static Options::FusionMode parse_fusion_mode(const std::string& s) {
     if (s == "amaze-native")          return Options::FusionMode::amaze_native;
     if (s == "ahd-native")            return Options::FusionMode::ahd_native;
     if (s == "native")                return Options::FusionMode::native;
+    if (s == "jddcnn")               return Options::FusionMode::jddcnn;
     return Options::FusionMode::libraw_hybrid_wavelet;
 }
 

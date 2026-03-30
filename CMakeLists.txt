@@ -43,6 +43,8 @@ add_executable(raw-mono
     src/cnn_conv.cpp
     src/direction_cnn.cpp
     src/cfa_denoise_cnn.cpp
+    src/jddcnn.cpp
+    src/jddcnn_weights.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
@@ -939,6 +941,8 @@ add_executable(test_export
     src/cnn_conv.cpp
     src/direction_cnn.cpp
     src/cfa_denoise_cnn.cpp
+    src/jddcnn.cpp
+    src/jddcnn_weights.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp

@@ -15,6 +15,8 @@
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
 #include "raw_mono/libraw_hybrid_wavelet.h"
+#include "jddcnn.h"
+#include "jddcnn_weights.h"
 
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
@@ -716,6 +718,27 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                         np.zipper_threshold,
                         np.zipper_iters);
         }
+    } else if (opts.fusion == Options::FusionMode::jddcnn) {
+        std::string wpath = raw_mono::find_jddcnn_weights(
+            opts.jddcnn_weights_path);
+        if (!wpath.empty())
+            result = raw_mono::jddcnn_demosaic(buf, wpath);
+
+        if (result.rgb.data.empty()) {
+            // Weights not found or non-RGGB CFA — fall back to native.
+            if (!opts.quiet)
+                std::fprintf(stderr, "Warning: jddcnn unavailable"
+                             " (weights not found or non-RGGB CFA),"
+                             " falling back to native.\n");
+            auto np = opts.native_params;
+            np.cam_xyz = img.cam_xyz;
+            if (noise_profile_loaded)
+                np.noise_aware = &noise_aware;
+            result = raw_mono::bayer_to_mono_native(buf, np);
+        }
+
+        if (opts.verbose)
+            std::printf("  Fusion:     jddcnn (joint demosaic+denoise CNN)\n");
     }
 
     // Crop demosaic output to active area (non-libraw modes process the

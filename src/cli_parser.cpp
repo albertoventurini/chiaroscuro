@@ -111,7 +111,8 @@ static void print_help(const char* prog)
 "  --brightness <R,G,B>         Per-channel brightness EV offsets (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: native (default) |\n"
 "                               libraw-hybrid-wavelet | ahd-native |\n"
-"                               amaze-native | libraw\n"
+"                               amaze-native | libraw | jddcnn\n"
+"  --jddcnn-weights <path>     Path to jddcnn weight file (.dat)\n"
 "  --hybrid-strength <f>       Hybrid wavelet: detail injection 0-2 (default: 1.0)\n"
 "  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
@@ -447,14 +448,23 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::ahd_native;
             else if (std::strcmp(val, "native") == 0)
                 opts.fusion = Options::FusionMode::native;
+            else if (std::strcmp(val, "jddcnn") == 0)
+                opts.fusion = Options::FusionMode::jddcnn;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
                              " (use: libraw,"
                              " libraw-hybrid-wavelet, amaze-native,"
-                             " ahd-native, native).\n", val);
+                             " ahd-native, native, jddcnn).\n", val);
                 return false;
             }
             opts.cli_set.insert("fusion");
+            continue;
+        }
+        if (arg == "--jddcnn-weights") {
+            const char* val = next_arg(argc, argv, i, "--jddcnn-weights");
+            if (!val) return false;
+            opts.jddcnn_weights_path = val;
+            opts.cli_set.insert("jddcnn_weights_path");
             continue;
         }
         if (arg == "--hybrid-strength") {

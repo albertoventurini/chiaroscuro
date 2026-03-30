@@ -41,11 +41,14 @@ struct Options {
         amaze_native,
         // Native AHD (buffer-based, smooth base for hybrid-wavelet)
         ahd_native,
-        native
+        native,
+        // Joint demosaic + denoise CNN (loads weights from file at runtime)
+        jddcnn
     };
     FusionMode fusion         = FusionMode::native;
     raw_mono::HybridWaveletParams hybrid_wavelet_params;
     raw_mono::NativeDemosaicParams native_params;
+    const char* jddcnn_weights_path = nullptr;
 
     // Noise profile
     const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
@@ -150,6 +153,7 @@ struct Options {
             || fusion == FusionMode::libraw_hybrid_wavelet
             || fusion == FusionMode::amaze_native
             || fusion == FusionMode::ahd_native
-            || fusion == FusionMode::native;
+            || fusion == FusionMode::native
+            || fusion == FusionMode::jddcnn;
     }
 };
