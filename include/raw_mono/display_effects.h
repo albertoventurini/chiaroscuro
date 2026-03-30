@@ -12,8 +12,11 @@ namespace raw_mono {
 // Local contrast operates on coarser levels (medium-scale tonal depth).
 // Both accept per-zone tonal weighting (shadows/darks/lights/highlights).
 // Operates on display-referred [0, 1] data. No-op when params.is_zero().
-void apply_fine_details(MonoImage& img, const FineDetailsParams& params);
-void apply_local_contrast(MonoImage& img, const LocalContrastParams& params);
+// llf_mode: 0=FLLF (default), 1=naive, 2=Fourier
+void apply_fine_details(MonoImage& img, const FineDetailsParams& params,
+                        int llf_mode = 0);
+void apply_local_contrast(MonoImage& img, const LocalContrastParams& params,
+                          int llf_mode = 0);
 
 // ── Structure (mid-frequency micro-contrast with per-zone weighting) ────
 // Same USM formula as clarity but at smaller radius (~10px), with per-pixel

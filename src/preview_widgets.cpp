@@ -763,6 +763,17 @@ void draw_effects_section(DrawState& s, bool mask_mode,
             any_active |= ImGui::IsItemActive();
         }
     }
+
+    // DEBUG toggle: LLF implementation selector
+    if (!mask_mode) {
+        ImGui::Spacing();
+        ImGui::Text("LLF Mode");
+        if (ImGui::RadioButton("Fast##llf", &s.dp.llf_mode, 0)) s.dirty = true;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Naive##llf", &s.dp.llf_mode, 1)) s.dirty = true;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Fourier##llf", &s.dp.llf_mode, 2)) s.dirty = true;
+    }
 }
 
 void draw_grain_section(DrawState& s, bool& any_active)

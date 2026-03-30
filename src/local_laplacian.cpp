@@ -1,5 +1,5 @@
 #include "raw_mono/local_laplacian.h"
-#include "raw_mono/presets.h"
+#include "ll_common.h"
 #include "pyramid.h"
 
 #include <algorithm>
@@ -12,23 +12,6 @@
 #endif
 
 namespace raw_mono {
-
-// Detail enhancement remapping function
-static inline float remap(float x, float ref, float sigma_r_abs, float alpha)
-{
-    float delta = x - ref;
-    float abs_delta = std::abs(delta);
-
-    if (abs_delta <= sigma_r_abs) {
-        // Detail range: enhance
-        float frac = abs_delta / sigma_r_abs;
-        float enhanced = sigma_r_abs * std::pow(frac, alpha);
-        return ref + std::copysign(enhanced, delta);
-    } else {
-        // Edge range: linear extrapolation beyond sigma_r
-        return ref + std::copysign(sigma_r_abs + (abs_delta - sigma_r_abs), delta);
-    }
-}
 
 void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
 {
@@ -83,7 +66,7 @@ void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
         // Remap input image around this intensity level
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < w * h; ++i)
-            remapped[i] = remap(img.data[i], g_s, sigma_r_abs, alpha);
+            remapped[i] = ll_detail::remap(img.data[i], g_s, sigma_r_abs, alpha);
 
         // Build Laplacian pyramid of remapped image
         auto L_s = build_laplacian_pyramid(remapped.data(), w, h, levels);
@@ -127,31 +110,6 @@ void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
         v = std::clamp(v, 0.0f, wl);
 }
 
-// Compute effective slider value at a given intensity from ZonedAlpha.
-// Uses the same raised-cosine zone weighting as structure.
-static inline float compute_zoned_slider(const ZonedAlpha& alpha, float intensity)
-{
-    float slider = alpha.global;
-    constexpr float pi = 3.14159265358979f;
-    for (int z = 0; z < 4; ++z) {
-        if (alpha.zones[z] == 0.0f) continue;
-        float dist = std::abs(intensity - structure_zone_centres[z])
-                   / structure_zone_half_width;
-        if (dist < 1.0f)
-            slider += alpha.zones[z] * 0.5f * (1.0f + std::cos(pi * dist));
-    }
-    return std::clamp(slider, -1.0f, 1.0f);
-}
-
-// Map slider value [-1,+1] to Local Laplacian alpha.
-// slider 0 → alpha 1.0 (identity)
-// slider +1 → alpha ~0.354 (strong enhancement)
-// slider -1 → alpha ~2.83 (smoothing)
-static inline float slider_to_alpha(float slider)
-{
-    return std::pow(2.0f, -1.5f * slider);
-}
-
 void apply_local_laplacian_zoned(MonoImage& img,
                                   const ZonedAlpha& alpha,
                                   int level_begin, int level_end,
@@ -192,8 +150,8 @@ void apply_local_laplacian_zoned(MonoImage& img,
         // For display-referred data, g_s is in [0, wl] where wl is
         // typically 1.0; zone centres are in [0,1].
         float g_norm = (wl > 0.0f) ? g_s / wl : g_s;
-        float eff_slider = compute_zoned_slider(alpha, g_norm);
-        float eff_alpha = slider_to_alpha(eff_slider);
+        float eff_slider = ll_detail::compute_zoned_slider(alpha, g_norm);
+        float eff_alpha = ll_detail::slider_to_alpha(eff_slider);
 
         // Skip if effectively identity
         if (std::abs(eff_alpha - 1.0f) < 1e-4f)
@@ -202,7 +160,7 @@ void apply_local_laplacian_zoned(MonoImage& img,
         // Remap input image around this intensity level
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < w * h; ++i)
-            remapped[i] = remap(img.data[i], g_s, sigma_r_abs, eff_alpha);
+            remapped[i] = ll_detail::remap(img.data[i], g_s, sigma_r_abs, eff_alpha);
 
         // Build Laplacian pyramid of remapped image
         auto L_s = build_laplacian_pyramid(remapped.data(), w, h, levels);

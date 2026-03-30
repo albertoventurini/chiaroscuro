@@ -1,0 +1,224 @@
+#include "raw_mono/fourier_local_laplacian.h"
+#include "ll_common.h"
+#include "pyramid.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+namespace raw_mono {
+
+// Map our slider value [-1,+1] to GFP boost parameter.
+// Matches the gain of the power-curve remap at delta = sigma_r * 0.5.
+static inline float slider_to_boost(float slider)
+{
+    float alpha = std::pow(2.0f, -1.5f * slider);
+    float target_gain = std::pow(2.0f, 1.0f - alpha);
+    // GFP gain at delta = sigma/2: 1 + boost * exp(-0.125)
+    return (target_gain - 1.0f) / std::exp(-0.125f);
+}
+
+// Compute Fourier sine coefficients for the Gaussian-derivative remap.
+// f(delta) = boost * delta * exp(-delta^2 / (2*sigma^2))
+// Returns normalised coefficients c_k (without boost factor).
+static void compute_fourier_coefficients(float sigma, int K,
+                                          std::vector<float>& c_k,
+                                          std::vector<float>& omega_k,
+                                          float& T)
+{
+    constexpr float two_pi = 6.28318530717959f;
+    constexpr float sqrt_two_pi = 2.50662827463f;
+
+    T = two_pi * sigma * std::sqrt(2.0f * K + 1.0f);
+
+    c_k.resize(K);
+    omega_k.resize(K);
+
+    for (int k = 0; k < K; ++k) {
+        float kk = static_cast<float>(k + 1);  // 1-based
+        omega_k[k] = two_pi * kk / T;
+        float om = omega_k[k];
+        // c_k = (2/T) * omega * sigma^3 * sqrt(2*pi) * exp(-omega^2 * sigma^2 / 2)
+        c_k[k] = (2.0f / T) * om * sigma * sigma * sigma * sqrt_two_pi
+                 * std::exp(-0.5f * om * om * sigma * sigma);
+    }
+}
+
+void fourier_local_laplacian_enhance(MonoImage& img,
+                                      const LocalLaplacianParams& params)
+{
+    // Map alpha to boost; no-op when alpha == 1.0
+    if (std::abs(params.alpha - 1.0f) < 1e-6f)
+        return;
+
+    const int w = img.width;
+    const int h = img.height;
+    const float wl = img.white_level;
+    const int levels = (params.num_levels > 0)
+                       ? params.num_levels
+                       : auto_levels(w, h);
+    const int K = std::clamp(params.num_samples, 2, 12);
+    const float sigma_abs = params.sigma_r * wl;
+    const int enhance_levels = std::min(levels, params.detail_levels);
+
+    // Compute boost from alpha
+    float alpha_inv_slider = -std::log2(params.alpha) / 1.5f;
+    float boost = slider_to_boost(alpha_inv_slider);
+
+    if (params.verbose) {
+        std::printf("  Fourier LLF: alpha=%.2f → boost=%.3f, sigma_r=%.2f,"
+                    " K=%d, levels=%d, enhance=%d\n",
+                    params.alpha, boost, params.sigma_r, K, levels,
+                    enhance_levels);
+    }
+
+    // Compute Fourier coefficients
+    std::vector<float> c_k, omega_k;
+    float T;
+    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k, T);
+
+    // Build Gaussian pyramid of input
+    auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);
+
+    // Build Laplacian pyramid of input (identity term + unmodified levels)
+    auto L_orig = build_laplacian_pyramid(img.data.data(), w, h, levels);
+
+    // Output Laplacian: start with original (identity term)
+    auto L_out = zero_laplacian_pyramid(G);
+    for (int lev = 0; lev <= levels; ++lev)
+        L_out.levels[lev] = L_orig.levels[lev];
+
+    const size_t N = static_cast<size_t>(w) * h;
+    std::vector<float> cos_img(N);
+    std::vector<float> sin_img(N);
+
+    // For each Fourier order, build cos/sin Laplacian pyramids and accumulate
+    for (int k = 0; k < K; ++k) {
+        const float om = omega_k[k];
+        const float coeff = boost * c_k[k];
+
+        // Compute cos/sin images
+        #pragma omp parallel for schedule(static)
+        for (int i = 0; i < static_cast<int>(N); ++i) {
+            float v = om * img.data[i];
+            cos_img[i] = std::cos(v);
+            sin_img[i] = std::sin(v);
+        }
+
+        // Build Laplacian pyramids of cos and sin images
+        auto L_cos = build_laplacian_pyramid(cos_img.data(), w, h, levels);
+        auto L_sin = build_laplacian_pyramid(sin_img.data(), w, h, levels);
+
+        // Accumulate into output at active levels only
+        for (int lev = 0; lev < enhance_levels; ++lev) {
+            int sz = G.widths[lev] * G.heights[lev];
+
+            #pragma omp parallel for schedule(static)
+            for (int i = 0; i < sz; ++i) {
+                float g = G.levels[lev][i];
+                float cos_g = std::cos(om * g);
+                float sin_g = std::sin(om * g);
+                // L_out += coeff * [cos(om*G) * L_sin - sin(om*G) * L_cos]
+                L_out.levels[lev][i] += coeff * (cos_g * L_sin.levels[lev][i]
+                                                - sin_g * L_cos.levels[lev][i]);
+            }
+        }
+    }
+
+    // Reconstruct
+    reconstruct_from_laplacian(L_out, img.data.data());
+
+    // Clamp
+    for (auto& v : img.data)
+        v = std::clamp(v, 0.0f, wl);
+}
+
+void fourier_local_laplacian_zoned(MonoImage& img,
+                                    const ZonedAlpha& alpha,
+                                    int level_begin, int level_end,
+                                    float sigma_r,
+                                    int fourier_order)
+{
+    const int w = img.width;
+    const int h = img.height;
+    const float wl = img.white_level;
+    const int levels = auto_levels(w, h);
+    const int K = std::clamp(fourier_order, 2, 12);
+    const float sigma_abs = sigma_r * wl;
+
+    const int lev_begin = std::clamp(level_begin, 0, levels);
+    const int lev_end   = std::clamp(level_end, 0, levels);
+    if (lev_begin >= lev_end) return;
+
+    // Compute Fourier coefficients (without boost — boost varies per pixel)
+    std::vector<float> c_k, omega_k;
+    float T;
+    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k, T);
+
+    // Build Gaussian pyramid of input
+    auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);
+
+    // Build Laplacian pyramid of input (identity term + unmodified levels)
+    auto L_orig = build_laplacian_pyramid(img.data.data(), w, h, levels);
+
+    // Output Laplacian: start with original
+    auto L_out = zero_laplacian_pyramid(G);
+    for (int lev = 0; lev <= levels; ++lev)
+        L_out.levels[lev] = L_orig.levels[lev];
+
+    const size_t N = static_cast<size_t>(w) * h;
+    std::vector<float> cos_img(N);
+    std::vector<float> sin_img(N);
+
+    // For each Fourier order, build cos/sin pyramids and accumulate
+    for (int k = 0; k < K; ++k) {
+        const float om = omega_k[k];
+        const float ck = c_k[k];
+
+        // Compute cos/sin images
+        #pragma omp parallel for schedule(static)
+        for (int i = 0; i < static_cast<int>(N); ++i) {
+            float v = om * img.data[i];
+            cos_img[i] = std::cos(v);
+            sin_img[i] = std::sin(v);
+        }
+
+        // Build Laplacian pyramids of cos and sin images
+        auto L_cos = build_laplacian_pyramid(cos_img.data(), w, h, levels);
+        auto L_sin = build_laplacian_pyramid(sin_img.data(), w, h, levels);
+
+        // Accumulate at active levels with per-pixel boost from zone weighting
+        for (int lev = lev_begin; lev < lev_end; ++lev) {
+            int sz = G.widths[lev] * G.heights[lev];
+
+            #pragma omp parallel for schedule(static)
+            for (int i = 0; i < sz; ++i) {
+                float g = G.levels[lev][i];
+                float g_norm = (wl > 0.0f) ? g / wl : g;
+                float slider = ll_detail::compute_zoned_slider(alpha, g_norm);
+                float boost = slider_to_boost(slider);
+
+                float cos_g = std::cos(om * g);
+                float sin_g = std::sin(om * g);
+                L_out.levels[lev][i] += boost * ck
+                    * (cos_g * L_sin.levels[lev][i]
+                     - sin_g * L_cos.levels[lev][i]);
+            }
+        }
+    }
+
+    // Reconstruct
+    reconstruct_from_laplacian(L_out, img.data.data());
+
+    // Clamp
+    for (auto& v : img.data)
+        v = std::clamp(v, 0.0f, wl);
+}
+
+} // namespace raw_mono

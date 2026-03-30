@@ -1,0 +1,26 @@
+#ifndef RAW_MONO_FOURIER_LOCAL_LAPLACIAN_H
+#define RAW_MONO_FOURIER_LOCAL_LAPLACIAN_H
+
+#include "raw_mono/local_laplacian.h"
+
+namespace raw_mono {
+
+// Gaussian Fourier Pyramid Local Laplacian filter (Sumiya et al. 2022).
+// Uses Fourier series approximation of a Gaussian-derivative remap function.
+// Different visual character from the power-curve remap used by the naive
+// and FLLF implementations, but avoids the FLLF commutation error because
+// cos/sin pyramids are independent of the remap parameters.
+//
+// The num_samples parameter in LocalLaplacianParams controls the Fourier
+// order K (clamped to [2, 12]). Default 6 gives good quality.
+void fourier_local_laplacian_enhance(MonoImage& img,
+                                      const LocalLaplacianParams& params = {});
+
+void fourier_local_laplacian_zoned(MonoImage& img,
+                                    const ZonedAlpha& alpha,
+                                    int level_begin, int level_end,
+                                    float sigma_r = 0.2f,
+                                    int fourier_order = 6);
+
+} // namespace raw_mono
+#endif

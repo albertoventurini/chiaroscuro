@@ -140,10 +140,10 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp)
         apply_lift_whites_deepen_blacks(working, dp.user.lift_whites, dp.user.deepen_blacks);
 
     if (!dp.user.fine_details.is_zero())
-        apply_fine_details(working, dp.user.fine_details);
+        apply_fine_details(working, dp.user.fine_details, dp.llf_mode);
 
     if (!dp.user.local_contrast.is_zero())
-        apply_local_contrast(working, dp.user.local_contrast);
+        apply_local_contrast(working, dp.user.local_contrast, dp.llf_mode);
 
     if (!dp.user.structure.is_zero())
         apply_structure(working, dp.user.structure);

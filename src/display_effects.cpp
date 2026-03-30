@@ -1,6 +1,8 @@
 #include "raw_mono/display_effects.h"
 #include "raw_mono/gaussian_blur.h"
+#include "raw_mono/fast_local_laplacian.h"
 #include "raw_mono/local_laplacian.h"
+#include "raw_mono/fourier_local_laplacian.h"
 #include "pyramid.h"
 
 #include <algorithm>
@@ -17,17 +19,24 @@ namespace raw_mono {
 
 static constexpr int FINE_DETAIL_LEVELS = 3;  // levels 0-2
 
-void apply_fine_details(MonoImage& img, const FineDetailsParams& params)
+void apply_fine_details(MonoImage& img, const FineDetailsParams& params,
+                        int llf_mode)
 {
     if (params.is_zero()) return;
     ZonedAlpha za;
     za.global = params.global;
     for (int z = 0; z < 4; ++z)
         za.zones[z] = params[z];
-    apply_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
+    if (llf_mode == 1)
+        apply_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
+    else if (llf_mode == 2)
+        fourier_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
+    else
+        fast_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
 }
 
-void apply_local_contrast(MonoImage& img, const LocalContrastParams& params)
+void apply_local_contrast(MonoImage& img, const LocalContrastParams& params,
+                          int llf_mode)
 {
     if (params.is_zero()) return;
     ZonedAlpha za;
@@ -35,7 +44,12 @@ void apply_local_contrast(MonoImage& img, const LocalContrastParams& params)
     for (int z = 0; z < 4; ++z)
         za.zones[z] = params[z];
     int total = auto_levels(img.width, img.height);
-    apply_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
+    if (llf_mode == 1)
+        apply_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
+    else if (llf_mode == 2)
+        fourier_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
+    else
+        fast_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
 }
 
 // ── Structure (mid-frequency micro-contrast) ────────────────────────────

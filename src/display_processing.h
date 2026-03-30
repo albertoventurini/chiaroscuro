@@ -59,6 +59,7 @@ struct DisplayParams {
     float black_point    = 0.0f;  // preset output black
     float white_point    = 1.0f;  // preset output white
     uint64_t image_seed  = 0;     // filename hash for deterministic grain
+    int llf_mode         = 0;    // DEBUG: 0=FLLF, 1=naive, 2=Fourier
     UserParams user;
 };
 

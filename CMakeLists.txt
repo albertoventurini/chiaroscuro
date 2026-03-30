@@ -54,6 +54,8 @@ add_executable(raw-mono
     src/denoise_nlm.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     src/bm3d/bm3d_transform.cpp
     src/bm3d/bm3d_patch.cpp
     src/bm3d/bm3d_group.cpp
@@ -224,6 +226,8 @@ add_executable(test_metadata
     src/jpeg_writer.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
 )
 
 target_include_directories(test_metadata PRIVATE
@@ -255,6 +259,8 @@ add_executable(test_tone_curve
     src/jpeg_writer.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
 )
 
 target_include_directories(test_tone_curve PRIVATE
@@ -282,6 +288,8 @@ add_executable(test_presets
     src/jpeg_writer.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
 )
 
 target_include_directories(test_presets PRIVATE
@@ -393,6 +401,8 @@ set_tests_properties(denoise PROPERTIES LABELS "slow")
 add_executable(test_local_laplacian
     test/test_local_laplacian.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     src/pyramid.cpp
 )
 
@@ -406,6 +416,25 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 add_test(NAME local_laplacian COMMAND test_local_laplacian)
+
+add_executable(test_fast_local_laplacian
+    test/test_fast_local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
+    src/local_laplacian.cpp
+    src/pyramid.cpp
+)
+
+target_include_directories(test_fast_local_laplacian PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_fast_local_laplacian PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME fast_local_laplacian COMMAND test_fast_local_laplacian)
 
 add_executable(test_guided_filter
     test/test_guided_filter.cpp
@@ -608,6 +637,8 @@ add_executable(test_mask_composite
     src/auto_exposure.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
 )
 
 target_include_directories(test_mask_composite PRIVATE
@@ -651,6 +682,8 @@ add_executable(test_filter_ui
     src/denoise_nlm.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     src/bm3d/bm3d_transform.cpp
     src/bm3d/bm3d_patch.cpp
     src/bm3d/bm3d_group.cpp
@@ -687,6 +720,8 @@ add_executable(test_crop
     src/guided_filter.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     src/tone_curve.cpp
     src/display_effects.cpp
     src/jpeg_writer.cpp
@@ -752,6 +787,8 @@ if(SDL3_FOUND)
         src/guided_filter.cpp
         src/pyramid.cpp
         src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     )
     target_include_directories(test_display_pipeline PRIVATE
         ${CMAKE_SOURCE_DIR}/include
@@ -788,6 +825,8 @@ if(SDL3_FOUND)
         src/auto_exposure.cpp
         src/pyramid.cpp
         src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     )
     target_include_directories(test_crop_viewport PRIVATE
         ${CMAKE_SOURCE_DIR}/include
@@ -911,6 +950,8 @@ add_executable(test_export
     src/denoise_nlm.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
     src/bm3d/bm3d_transform.cpp
     src/bm3d/bm3d_patch.cpp
     src/bm3d/bm3d_group.cpp
@@ -989,6 +1030,8 @@ add_executable(test_geometry
     src/auto_exposure.cpp
     src/pyramid.cpp
     src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
 )
 
 target_include_directories(test_geometry PRIVATE
