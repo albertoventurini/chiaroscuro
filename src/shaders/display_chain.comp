@@ -32,6 +32,15 @@ layout(set = 2, binding = 0) uniform DisplayChainComp {
     vec4 mask_gains[4];        // .x = per-mask gain
 };
 
+// Soft-clip detail signal to reduce halo artifacts at strong edges.
+// Reinhard-style compression: linear near zero, asymptotes to ±knee.
+// Preserves fine texture while suppressing large overshoots.
+const float USM_KNEE = 0.2;
+
+float soft_clip_detail(float d) {
+    return d / (1.0 + abs(d) / USM_KNEE);
+}
+
 float srgb_gamma(float x) {
     return x <= 0.0031308
         ? 12.92 * x
@@ -62,7 +71,7 @@ void main() {
         // Structure USM (per-zone weighted)
         if (structure_enabled > 0.5) {
             float sblur = texture(structure_blurred_tex, uv).r;
-            float detail = toned - sblur;
+            float detail = soft_clip_detail(toned - sblur);
             float strength = structure_global;
             vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
             float hw = 0.25;
@@ -78,7 +87,8 @@ void main() {
         // Clarity USM
         if (clarity_amount != 0.0) {
             float cblur = texture(blurred_tex, uv).r;
-            toned = clamp(toned + clarity_amount * (toned - cblur), 0.0, 1.0);
+            float cdetail = soft_clip_detail(toned - cblur);
+            toned = clamp(toned + clarity_amount * cdetail, 0.0, 1.0);
         }
 
         v = clamp(srgb_gamma(toned), 0.0, 1.0);

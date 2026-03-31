@@ -78,6 +78,16 @@ void apply_fine_details_and_local_contrast(MonoImage& img,
     }
 }
 
+// ── USM halo suppression ────────────────────────────────────────────────
+// Reinhard-style soft-clip: linear near zero, asymptotes to ±knee.
+// Preserves fine texture while compressing large edge overshoots.
+static constexpr float USM_KNEE = 0.2f;
+
+static inline float soft_clip_detail(float d)
+{
+    return d / (1.0f + std::abs(d) / USM_KNEE);
+}
+
 // ── Structure (mid-frequency micro-contrast) ────────────────────────────
 
 void apply_structure(MonoImage& img, const StructureParams& params)
@@ -93,7 +103,7 @@ void apply_structure(MonoImage& img, const StructureParams& params)
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < n; ++i) {
         float v = img.data[i];
-        float detail = v - blurred[i];
+        float detail = soft_clip_detail(v - blurred[i]);
         float strength = params.global;
         for (int z = 0; z < 4; ++z) {
             float dist = std::abs(v - structure_zone_centres[z]) / structure_zone_half_width;
@@ -119,7 +129,7 @@ void apply_clarity(MonoImage& img, float amount, float radius)
     gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, radius);
 
     for (int i = 0; i < n; ++i) {
-        float detail = img.data[i] - blurred[i];
+        float detail = soft_clip_detail(img.data[i] - blurred[i]);
         img.data[i] = std::clamp(img.data[i] + amount * detail, 0.0f, 1.0f);
     }
 }
