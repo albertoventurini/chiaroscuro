@@ -555,6 +555,7 @@ static void reprocess_if_dirty(EngineState& es)
             es.ds->dirty = true;
             es.ds->hist_dirty = true;
             es.viewport_cache_valid = false;
+            es.display_cache.invalidate();
             if (es.gpu_chain_active) {
                 upload_texture(es.gpu, es.filtered_scene.data.data(), false);
                 es.applied_geometry_gpu = {};  // force geometry re-dispatch
@@ -569,11 +570,7 @@ static void reprocess_if_dirty(EngineState& es)
         es.ds->hist_dirty = true;
         es.prev_lut_dirty = es.ds->curve_lut_dirty || es.ds->hist_dirty;
 
-        bool need_cpu = dp.user.grain.is_active()
-                     || dp.user.lift_whites != 0.0f
-                     || dp.user.deepen_blacks != 0.0f
-                     || !dp.user.fine_details.is_zero()
-                     || !dp.user.local_contrast.is_zero();
+        bool need_cpu = needs_cpu_fallback(dp);
         int gpu_mask_count = 0;
         struct ActiveMask { int idx; };
         std::vector<ActiveMask> active_masks;
@@ -866,7 +863,8 @@ static void reprocess_if_dirty(EngineState& es)
                         apply_display_chain_masked(vr_input, vr_working,
                                                   dp_interactive, es.ds->masks, &avp);
                     } else {
-                        apply_display_chain(vr_working, dp_interactive);
+                        apply_display_chain(vr_working, dp_interactive,
+                                            &es.display_cache);
                     }
 
                     MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
@@ -881,6 +879,7 @@ static void reprocess_if_dirty(EngineState& es)
             } else {
                 es.viewport_region_active = false;
                 es.viewport_cache_valid = false;
+                es.display_cache.invalidate();
                 SDL_SetCursor(es.wait_cursor);
                 SDL_PumpEvents();
 

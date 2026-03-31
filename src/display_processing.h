@@ -71,6 +71,11 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
 // Total gain = base_gain * 2^user.ev.
 void apply_display_chain(MonoImage& working, const DisplayParams& dp);
 
+// Cached overload: reuses intermediate results when only downstream params change.
+struct PipelineCache;
+void apply_display_chain(MonoImage& working, const DisplayParams& dp,
+                         PipelineCache* cache);
+
 // Crop a MonoImage to the region specified by a normalised CropRect.
 MonoImage crop_image(const MonoImage& src, const CropRect& crop);
 

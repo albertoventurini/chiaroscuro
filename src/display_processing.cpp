@@ -1,4 +1,5 @@
 #include "display_processing.h"
+#include "display_module.h"
 #include "cli_options.h"
 
 #include "lift_whites_deepen_blacks.h"
@@ -127,34 +128,220 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     return dp;
 }
 
+// ── Module definitions ──────────────────────────────────────────────────
+
+const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
+    // 0: Exposure
+    {
+        "Exposure", false, false,
+        [](const DisplayParams& dp) -> bool {
+            return dp.base_gain * std::pow(2.0f, dp.user.ev) != 1.0f;
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            return hash_combine(hash_float(dp.base_gain), hash_float(dp.user.ev));
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            float total = dp.base_gain * std::pow(2.0f, dp.user.ev);
+            apply_exposure(w, total);
+        },
+    },
+    // 1: Tone Curve
+    {
+        "Tone Curve", false, false,
+        [](const DisplayParams&) -> bool { return true; },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = 0;
+            for (int i = 0; i < dp.user.base_curve.num_points; ++i) {
+                h = hash_combine(h, hash_float(dp.user.base_curve.points[i].input));
+                h = hash_combine(h, hash_float(dp.user.base_curve.points[i].output));
+            }
+            for (int r = 0; r < NUM_REGIONS; ++r)
+                h = hash_combine(h, hash_float(dp.user.parametric[r]));
+            h = hash_combine(h, hash_float(dp.user.contrast));
+            h = hash_combine(h, hash_float(dp.black_point));
+            h = hash_combine(h, hash_float(dp.white_point));
+            h = hash_combine(h, hash_float(dp.user.soft_contrast));
+            h = hash_combine(h, hash_float(dp.user.tonal_shift));
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            apply_tone_curve(w, dp.user.base_curve, dp.user.parametric,
+                             dp.user.contrast, dp.black_point, dp.white_point,
+                             dp.user.soft_contrast, dp.user.tonal_shift);
+        },
+    },
+    // 2: Lift Whites / Deepen Blacks
+    {
+        "Lift/Deepen", true, false,
+        [](const DisplayParams& dp) -> bool {
+            return dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f;
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            return hash_combine(hash_float(dp.user.lift_whites),
+                                hash_float(dp.user.deepen_blacks));
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f)
+                apply_lift_whites_deepen_blacks(w, dp.user.lift_whites,
+                                                dp.user.deepen_blacks);
+        },
+    },
+    // 3: Fine Details
+    {
+        "Fine Details", true, true,
+        [](const DisplayParams& dp) -> bool {
+            return !dp.user.fine_details.is_zero();
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = hash_float(dp.user.fine_details.global);
+            for (int z = 0; z < 4; ++z)
+                h = hash_combine(h, hash_float(dp.user.fine_details[z]));
+            h = hash_combine(h, static_cast<uint64_t>(dp.llf_mode));
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (!dp.user.fine_details.is_zero())
+                apply_fine_details(w, dp.user.fine_details, dp.llf_mode);
+        },
+    },
+    // 4: Local Contrast
+    {
+        "Local Contrast", true, true,
+        [](const DisplayParams& dp) -> bool {
+            return !dp.user.local_contrast.is_zero();
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = hash_float(dp.user.local_contrast.global);
+            for (int z = 0; z < 4; ++z)
+                h = hash_combine(h, hash_float(dp.user.local_contrast[z]));
+            h = hash_combine(h, static_cast<uint64_t>(dp.llf_mode));
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (!dp.user.local_contrast.is_zero())
+                apply_local_contrast(w, dp.user.local_contrast, dp.llf_mode);
+        },
+    },
+    // 5: Structure
+    {
+        "Structure", false, false,
+        [](const DisplayParams& dp) -> bool {
+            return !dp.user.structure.is_zero();
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = hash_float(dp.user.structure.global);
+            for (int z = 0; z < 4; ++z)
+                h = hash_combine(h, hash_float(dp.user.structure[z]));
+            h = hash_combine(h, hash_float(dp.user.structure.radius));
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (!dp.user.structure.is_zero())
+                apply_structure(w, dp.user.structure);
+        },
+    },
+    // 6: Clarity
+    {
+        "Clarity", false, false,
+        [](const DisplayParams& dp) -> bool {
+            return dp.user.clarity_enabled && dp.user.clarity != 0.0f;
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            return hash_combine(hash_float(dp.user.clarity),
+                                hash_float(dp.user.clarity_radius));
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (dp.user.clarity_enabled && dp.user.clarity != 0.0f)
+                apply_clarity(w, dp.user.clarity, dp.user.clarity_radius);
+        },
+    },
+    // 7: sRGB Gamma
+    {
+        "sRGB Gamma", false, false,
+        [](const DisplayParams&) -> bool { return true; },
+        [](const DisplayParams&) -> uint64_t { return 0; },
+        [](MonoImage& w, const DisplayParams&) {
+            apply_srgb_gamma(w);
+        },
+    },
+    // 8: Grain
+    {
+        "Grain", true, false,
+        [](const DisplayParams& dp) -> bool {
+            return dp.user.grain.is_active();
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = hash_float(dp.user.grain.amount);
+            h = hash_combine(h, hash_float(dp.user.grain.size));
+            h = hash_combine(h, hash_float(dp.user.grain.roughness));
+            h = hash_combine(h, hash_float(dp.user.grain.response_center));
+            h = hash_combine(h, hash_float(dp.user.grain.response_width));
+            h = hash_combine(h, static_cast<uint64_t>(dp.user.grain.seed));
+            h = hash_combine(h, dp.image_seed);
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (dp.user.grain.is_active())
+                apply_grain(w, dp.user.grain, dp.image_seed);
+        },
+    },
+};
+
+// ── Display chain ───────────────────────────────────────────────────────
+
+void apply_display_chain(MonoImage& working, const DisplayParams& dp,
+                         PipelineCache* cache)
+{
+    if (!cache) {
+        for (int i = 0; i < NUM_DISPLAY_MODULES; ++i)
+            display_chain_modules[i].apply(working, dp);
+        return;
+    }
+
+    // Compute cumulative param hash at each module position
+    uint64_t cum_hashes[NUM_DISPLAY_MODULES];
+    {
+        uint64_t h = 0;
+        for (int i = 0; i < NUM_DISPLAY_MODULES; ++i) {
+            h = hash_combine(h, display_chain_modules[i].param_hash(dp));
+            cum_hashes[i] = h;
+        }
+    }
+
+    // Find latest valid cache hit
+    int resume_from = 0;
+    if (cache->cached_width != working.width
+        || cache->cached_height != working.height) {
+        cache->invalidate();
+        cache->cached_width = working.width;
+        cache->cached_height = working.height;
+    }
+
+    for (int i = NUM_DISPLAY_MODULES - 1; i >= 0; --i) {
+        if (display_chain_modules[i].cache_after
+            && cache->slots[i].valid
+            && cache->slots[i].cumulative_hash == cum_hashes[i]) {
+            working = cache->slots[i].snapshot;
+            resume_from = i + 1;
+            break;
+        }
+    }
+
+    // Execute modules from resume point
+    for (int i = resume_from; i < NUM_DISPLAY_MODULES; ++i) {
+        display_chain_modules[i].apply(working, dp);
+
+        if (display_chain_modules[i].cache_after) {
+            cache->slots[i].snapshot = working;
+            cache->slots[i].cumulative_hash = cum_hashes[i];
+            cache->slots[i].valid = true;
+        }
+    }
+}
+
 void apply_display_chain(MonoImage& working, const DisplayParams& dp)
 {
-    float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-    apply_exposure(working, total_gain);
-
-    apply_tone_curve(working, dp.user.base_curve, dp.user.parametric,
-                     dp.user.contrast, dp.black_point, dp.white_point,
-                     dp.user.soft_contrast, dp.user.tonal_shift);
-
-    if (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f)
-        apply_lift_whites_deepen_blacks(working, dp.user.lift_whites, dp.user.deepen_blacks);
-
-    if (!dp.user.fine_details.is_zero())
-        apply_fine_details(working, dp.user.fine_details, dp.llf_mode);
-
-    if (!dp.user.local_contrast.is_zero())
-        apply_local_contrast(working, dp.user.local_contrast, dp.llf_mode);
-
-    if (!dp.user.structure.is_zero())
-        apply_structure(working, dp.user.structure);
-
-    if (dp.user.clarity_enabled && dp.user.clarity != 0.0f)
-        apply_clarity(working, dp.user.clarity, dp.user.clarity_radius);
-
-    apply_srgb_gamma(working);
-
-    if (dp.user.grain.is_active())
-        apply_grain(working, dp.user.grain, dp.image_seed);
+    apply_display_chain(working, dp, nullptr);
 }
 
 MonoImage crop_image(const MonoImage& src, const CropRect& crop)

@@ -2,6 +2,7 @@
 
 #if HAS_PREVIEW
 
+#include "display_module.h"
 #include "preview_state.h"
 #include "preview_gpu.h"
 #include "pipeline_runner.h"
@@ -73,6 +74,9 @@ struct EngineState {
     MonoImage cached_viewport_scene;
     ViewportRegion cached_viewport_vr = {};
     bool viewport_cache_valid = false;
+
+    // Display chain intermediate cache (skips expensive modules on downstream changes)
+    PipelineCache display_cache;
 
     // GPU change tracking
     float prev_compute_gain = -1.0f;
