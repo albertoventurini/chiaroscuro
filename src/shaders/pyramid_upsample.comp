@@ -1,0 +1,90 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// 5-tap binomial upsample by 2x, matching CPU upsample_2x.
+// Zero-insert + [1,4,6,4,1]/16 * 4, applied as 2D separable weights.
+// Reads from coarse texture (src_w × src_h), writes to fine texture (dst_w × dst_h).
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D dst_img;
+
+layout(set = 2, binding = 0) uniform Params {
+    int src_w;
+    int src_h;
+    int dst_w;
+    int dst_h;
+};
+
+// Fetch from coarse texture with mirror-clamp boundary
+float fetch(int x, int y) {
+    x = clamp(x, 0, src_w - 1);
+    y = clamp(y, 0, src_h - 1);
+    vec2 uv = (vec2(x, y) + 0.5) / vec2(src_w, src_h);
+    return textureLod(src_tex, uv, 0.0).r;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= dst_w || gid.y >= dst_h) return;
+
+    int dx = gid.x;
+    int dy = gid.y;
+
+    // 1D weights for zero-insert + [1,4,6,4,1]/16 filter, scaled by 2:
+    //   even output pixel: K0*src[s-1] + K2*src[s] + K0*src[s+1], then *2
+    //   odd output pixel:  K1*src[s0]  + K1*src[s1],               then *2
+    // where K0=1/16, K1=4/16, K2=6/16
+
+    // Horizontal 1D weights
+    float hv;
+    int sx0, sx1, sx2;
+    float hw0, hw1, hw2;
+    int h_count;
+
+    if (dx % 2 == 0) {
+        // Even: 3 taps
+        int sx = dx / 2;
+        sx0 = sx - 1; sx1 = sx; sx2 = sx + 1;
+        hw0 = 1.0 / 16.0; hw1 = 6.0 / 16.0; hw2 = 1.0 / 16.0;
+        h_count = 3;
+    } else {
+        // Odd: 2 taps
+        sx0 = (dx - 1) / 2; sx1 = (dx + 1) / 2; sx2 = 0;
+        hw0 = 4.0 / 16.0; hw1 = 4.0 / 16.0; hw2 = 0.0;
+        h_count = 2;
+    }
+
+    // Vertical 1D weights
+    float vv;
+    int sy0, sy1, sy2;
+    float vw0, vw1, vw2;
+    int v_count;
+
+    if (dy % 2 == 0) {
+        int sy = dy / 2;
+        sy0 = sy - 1; sy1 = sy; sy2 = sy + 1;
+        vw0 = 1.0 / 16.0; vw1 = 6.0 / 16.0; vw2 = 1.0 / 16.0;
+        v_count = 3;
+    } else {
+        sy0 = (dy - 1) / 2; sy1 = (dy + 1) / 2; sy2 = 0;
+        vw0 = 4.0 / 16.0; vw1 = 4.0 / 16.0; vw2 = 0.0;
+        v_count = 2;
+    }
+
+    // 2D = outer product of 1D horizontal and vertical weights
+    // Scale by 4.0 (2.0 per dimension) to match CPU upsample_2x
+    float val = 0.0;
+    float vweights[3] = float[3](vw0, vw1, vw2);
+    float hweights[3] = float[3](hw0, hw1, hw2);
+    int syarr[3] = int[3](sy0, sy1, sy2);
+    int sxarr[3] = int[3](sx0, sx1, sx2);
+
+    for (int vi = 0; vi < v_count; ++vi) {
+        for (int hi = 0; hi < h_count; ++hi) {
+            val += vweights[vi] * hweights[hi] * fetch(sxarr[hi], syarr[vi]);
+        }
+    }
+
+    imageStore(dst_img, gid, vec4(val * 4.0, 0.0, 0.0, 0.0));
+}

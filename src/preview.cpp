@@ -7,6 +7,7 @@
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
+#include "raw_mono/fourier_local_laplacian.h"
 #include "display_processing.h"
 #include "mask_composite.h"
 #include "viewport_region.h"
@@ -571,6 +572,22 @@ static void reprocess_if_dirty(EngineState& es)
         es.prev_lut_dirty = es.ds->curve_lut_dirty || es.ds->hist_dirty;
 
         bool need_cpu = needs_cpu_fallback(dp);
+
+        // GPU Fourier LLF handles fine details + local contrast on GPU,
+        // so they no longer force CPU fallback in Fourier mode.
+        bool gpu_llf_available = dp.llf_mode == 2
+            && es.ds->gpu_llf
+            && es.gpu.fourier_accumulate_pipeline != nullptr;
+        std::printf("  [debug] need_cpu=%d gpu_llf_available=%d llf_mode=%d pipeline=%p\n",
+                    need_cpu, gpu_llf_available, dp.llf_mode,
+                    static_cast<void*>(es.gpu.fourier_accumulate_pipeline));
+        if (need_cpu && gpu_llf_available) {
+            // Re-check without fine details / local contrast
+            need_cpu = dp.user.grain.is_active()
+                    || dp.user.lift_whites != 0.0f
+                    || dp.user.deepen_blacks != 0.0f;
+            std::printf("  [debug] overridden need_cpu=%d\n", need_cpu);
+        }
         int gpu_mask_count = 0;
         struct ActiveMask { int idx; };
         std::vector<ActiveMask> active_masks;
@@ -714,6 +731,13 @@ static void reprocess_if_dirty(EngineState& es)
 
             ComputeAction action = decide_compute_dispatch(cs, es.deferred_compute);
 
+            // GPU Fourier LLF: force Full action whenever LLF is active
+            bool need_gpu_llf = gpu_llf_available
+                && (!dp.user.fine_details.is_zero() || !dp.user.local_contrast.is_zero());
+            if (need_gpu_llf && action != ComputeAction::Full) {
+                action = ComputeAction::Full;
+            }
+
             // Set up display chain parameters before dispatch
             if (need_structure || need_clarity) {
                 es.dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
@@ -741,6 +765,12 @@ static void reprocess_if_dirty(EngineState& es)
             dcp.width = es.gpu.full_w;
             dcp.height = es.gpu.full_h;
             dcp.clarity_amount = es.dc.clarity_amount;
+            // When GPU LLF is active, force display_chain shader to read from
+            // toned_tex (which contains the LLF result) instead of the simple
+            // scene_tex path. A tiny clarity_amount triggers the toned_tex path
+            // without visible USM effect.
+            if (need_gpu_llf && dcp.clarity_amount == 0.0f && dcp.structure_enabled <= 0.5f)
+                dcp.clarity_amount = 1e-30f;
             dcp.structure_global = es.dc.structure_global;
             dcp.structure_enabled = es.dc.structure_enabled;
             dcp.mask_count = es.mc.mask_count;
@@ -761,10 +791,50 @@ static void reprocess_if_dirty(EngineState& es)
                     SDL_SetCursor(es.wait_cursor);
                     SDL_PumpEvents();
                 }
+                // Tone pass (separate cmd so it completes before LLF)
+                {
+                    SDL_GPUCommandBuffer* tone_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
+                    if (tone_cmd) {
+                        ensure_clarity_textures(es.gpu);
+                        dispatch_tone_pass(es.gpu, tone_cmd, es.dc.gain);
+                        SDL_SubmitGPUCommandBuffer(tone_cmd);
+                    }
+                }
+
+                // GPU Fourier LLF: fine details + local contrast
+                // (manages its own cmd buffer with fence wait)
+                if (gpu_llf_available
+                    && (!dp.user.fine_details.is_zero() || !dp.user.local_contrast.is_zero())) {
+                    static constexpr int FINE_DETAIL_LEVELS = 3;
+                    float sigma_abs = 0.2f * es.filtered_scene.white_level;
+                    int K = 6;
+                    std::vector<float> c_k, omega_k;
+                    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
+
+                    ZonedAlpha za_fine{};
+                    za_fine.global = dp.user.fine_details.global;
+                    for (int z = 0; z < 4; ++z)
+                        za_fine.zones[z] = dp.user.fine_details[z];
+
+                    ZonedAlpha za_contrast{};
+                    za_contrast.global = dp.user.local_contrast.global;
+                    for (int z = 0; z < 4; ++z)
+                        za_contrast.zones[z] = dp.user.local_contrast[z];
+
+                    int total_levels = auto_levels(es.gpu.full_w, es.gpu.full_h);
+                    dispatch_fourier_llf(es.gpu,
+                        es.gpu.toned_texture, es.gpu.toned_texture,
+                        es.gpu.full_w, es.gpu.full_h,
+                        es.filtered_scene.white_level,
+                        za_fine, 1, FINE_DETAIL_LEVELS,
+                        za_contrast, FINE_DETAIL_LEVELS, total_levels,
+                        c_k.data(), omega_k.data(), K);
+                }
+
+                // Blur + display chain
                 SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
                 if (comp_cmd) {
                     ensure_clarity_textures(es.gpu);
-                    dispatch_tone_pass(es.gpu, comp_cmd, es.dc.gain);
 
                     if (need_clarity)
                         dispatch_blur_passes(es.gpu, comp_cmd, dp.user.clarity_radius,
@@ -798,6 +868,11 @@ static void reprocess_if_dirty(EngineState& es)
             es.prev_structure_radius = dp.user.structure.radius;
             es.prev_need_clarity = need_clarity;
             es.prev_need_structure = need_structure;
+            if (need_gpu_llf) {
+                es.gpu_llf_dirty = false;
+                es.prev_fine_details = dp.user.fine_details;
+                es.prev_local_contrast = dp.user.local_contrast;
+            }
         } else {
             // CPU fallback path
             if (es.ds->interacting) {

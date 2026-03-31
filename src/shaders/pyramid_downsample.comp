@@ -1,0 +1,52 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// 5-tap binomial downsample by 2x.
+// Separable kernel [1,4,6,4,1]/16 applied as a 2D convolution, then subsampled.
+// Reads from source at full resolution, writes to dst at half resolution.
+// Mirror-clamp boundary.
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D dst_img;
+
+layout(set = 2, binding = 0) uniform Params {
+    int src_w;
+    int src_h;
+    int dst_w;
+    int dst_h;
+};
+
+// 1D kernel weights
+const float K0 = 1.0 / 16.0;
+const float K1 = 4.0 / 16.0;
+const float K2 = 6.0 / 16.0;
+
+// 2D separable kernel = outer product of [K0, K1, K2, K1, K0]
+// w[dy+2][dx+2] for offsets dy,dx in [-2,+2]
+const float w[5] = float[5](K0, K1, K2, K1, K0);
+
+float fetch(ivec2 p) {
+    // Mirror-clamp boundary
+    p = clamp(p, ivec2(0), ivec2(src_w - 1, src_h - 1));
+    vec2 uv = (vec2(p) + 0.5) / vec2(src_w, src_h);
+    return texture(src_tex, uv).r;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= dst_w || gid.y >= dst_h) return;
+
+    // Source centre pixel for this output pixel
+    ivec2 sc = gid * 2;
+
+    // Apply separable 5-tap kernel
+    float sum = 0.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            sum += w[dy + 2] * w[dx + 2] * fetch(sc + ivec2(dx, dy));
+        }
+    }
+
+    imageStore(dst_img, gid, vec4(sum, 0.0, 0.0, 0.0));
+}

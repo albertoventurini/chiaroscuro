@@ -1,0 +1,52 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Fused Laplacian computation + accumulation for one Fourier order at one level.
+// cos/sin coarse levels are pre-upsampled to this level's resolution.
+//
+// Computes:
+//   L_cos = cos_fine - cos_coarse_up
+//   L_sin = sin_fine - sin_coarse_up
+//   sin_g = sin(omega * G[lev])
+//   cos_g = cos(omega * G[lev])
+//   L_out[lev] += boost[lev] * c_k * (cos_g * L_sin - sin_g * L_cos)
+
+layout(set = 0, binding = 0) uniform sampler2D cos_fine;      // cos mipchain at this level
+layout(set = 0, binding = 1) uniform sampler2D cos_coarse_up; // upsample(cos[lev+1])
+layout(set = 0, binding = 2) uniform sampler2D sin_fine;      // sin mipchain at this level
+layout(set = 0, binding = 3) uniform sampler2D sin_coarse_up; // upsample(sin[lev+1])
+layout(set = 0, binding = 4) uniform sampler2D g_level;       // Gaussian pyramid at this level
+layout(set = 0, binding = 5) uniform sampler2D boost_map;     // pre-computed boost at this level
+
+layout(set = 1, binding = 0, r32f) uniform image2D l_out;     // read-write accumulator
+
+layout(set = 2, binding = 0) uniform Params {
+    int width;
+    int height;
+    float omega;
+    float c_k;
+};
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+
+    // Laplacian of cos/sin at this level (fine - upsampled coarse)
+    float L_cos = texture(cos_fine, uv).r - texture(cos_coarse_up, uv).r;
+    float L_sin = texture(sin_fine, uv).r - texture(sin_coarse_up, uv).r;
+
+    // sin/cos of omega * G at this level
+    float g = texture(g_level, uv).r;
+    float angle = omega * g;
+    float sin_g = sin(angle);
+    float cos_g = cos(angle);
+
+    float boost = texture(boost_map, uv).r;
+
+    // Accumulate
+    float prev = imageLoad(l_out, gid).r;
+    float delta = boost * c_k * (cos_g * L_sin - sin_g * L_cos);
+    imageStore(l_out, gid, vec4(prev + delta, 0.0, 0.0, 0.0));
+}

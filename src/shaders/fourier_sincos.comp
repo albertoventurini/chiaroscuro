@@ -1,0 +1,28 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Compute cos(omega * v) and sin(omega * v) for each pixel.
+
+layout(set = 0, binding = 0) uniform sampler2D scene_tex;
+
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D cos_img;
+layout(set = 1, binding = 1, r32f) writeonly uniform image2D sin_img;
+
+layout(set = 2, binding = 0) uniform Params {
+    float omega;
+    int width;
+    int height;
+    float _pad;
+};
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+    float v = texture(scene_tex, uv).r;
+    float angle = omega * v;
+
+    imageStore(cos_img, gid, vec4(cos(angle), 0.0, 0.0, 0.0));
+    imageStore(sin_img, gid, vec4(sin(angle), 0.0, 0.0, 0.0));
+}

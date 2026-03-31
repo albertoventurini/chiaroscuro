@@ -29,6 +29,13 @@ SHADERS=(
     "geometry_warp_comp:geometry_warp.comp:comp"
     "display_chain_comp:display_chain.comp:comp"
     "histogram_comp:histogram.comp:comp"
+    "pyramid_downsample_comp:pyramid_downsample.comp:comp"
+    "pyramid_upsample_comp:pyramid_upsample.comp:comp"
+    "fourier_sincos_comp:fourier_sincos.comp:comp"
+    "fourier_init_laplacian_comp:fourier_init_laplacian.comp:comp"
+    "fourier_boost_comp:fourier_boost.comp:comp"
+    "fourier_accumulate_comp:fourier_accumulate.comp:comp"
+    "pyramid_reconstruct_comp:pyramid_reconstruct.comp:comp"
 )
 
 # Compile GLSL -> SPIR-V -> MSL

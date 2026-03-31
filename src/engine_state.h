@@ -87,6 +87,11 @@ struct EngineState {
     bool prev_need_structure = false;
     bool deferred_compute = false;
 
+    // GPU Fourier LLF change tracking
+    bool gpu_llf_dirty = true;  // force first dispatch
+    FineDetailsParams prev_fine_details;
+    LocalContrastParams prev_local_contrast;
+
     // File dialog + loading
     std::string pending_open;
     std::string pending_export;

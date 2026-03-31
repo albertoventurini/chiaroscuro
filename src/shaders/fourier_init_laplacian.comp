@@ -1,0 +1,29 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Initialize a Laplacian pyramid level: L[k] = G[k] - upsample(G[k+1])
+// Both inputs are at the same resolution (coarse was pre-upsampled).
+
+layout(set = 0, binding = 0) uniform sampler2D g_fine;      // G[k] at this level's resolution
+layout(set = 0, binding = 1) uniform sampler2D g_coarse_up; // upsample(G[k+1]) at this level's resolution
+
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D l_out;
+
+layout(set = 2, binding = 0) uniform Params {
+    int width;
+    int height;
+    float _pad0;
+    float _pad1;
+};
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+
+    float fine = texture(g_fine, uv).r;
+    float coarse_upsampled = texture(g_coarse_up, uv).r;
+
+    imageStore(l_out, gid, vec4(fine - coarse_upsampled, 0.0, 0.0, 0.0));
+}

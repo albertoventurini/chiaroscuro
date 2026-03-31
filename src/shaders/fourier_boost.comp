@@ -1,0 +1,54 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Pre-compute boost map at a pyramid level.
+// boost = slider_to_boost(compute_zoned_slider(alpha, G[lev] / white_level))
+
+layout(set = 0, binding = 0) uniform sampler2D g_level;  // Gaussian pyramid level
+
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D boost_out;
+
+layout(set = 2, binding = 0) uniform Params {
+    int width;
+    int height;
+    float white_level;
+    float alpha_global;
+    vec4 alpha_zones;    // .x=shadows, .y=darks, .z=lights, .w=highlights
+    vec4 zone_centres;   // .x=0.10, .y=0.30, .z=0.60, .w=0.85
+    float zone_half_width;
+    float _pad[3];
+};
+
+const float PI = 3.14159265358979;
+
+float compute_zoned_slider(float intensity) {
+    float slider = alpha_global;
+    for (int z = 0; z < 4; ++z) {
+        float az = alpha_zones[z];
+        if (az == 0.0) continue;
+        float dist = abs(intensity - zone_centres[z]) / zone_half_width;
+        if (dist < 1.0)
+            slider += az * 0.5 * (1.0 + cos(PI * dist));
+    }
+    return clamp(slider, -1.0, 1.0);
+}
+
+float slider_to_boost(float slider) {
+    float alpha = pow(2.0, -1.5 * slider);
+    float target_gain = pow(2.0, 1.0 - alpha);
+    return (target_gain - 1.0) / exp(-0.125);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+    float g = texture(g_level, uv).r;
+    float g_norm = (white_level > 0.0) ? g / white_level : g;
+
+    float slider = compute_zoned_slider(g_norm);
+    float boost = slider_to_boost(slider);
+
+    imageStore(boost_out, gid, vec4(boost, 0.0, 0.0, 0.0));
+}

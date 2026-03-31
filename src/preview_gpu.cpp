@@ -1,4 +1,7 @@
 #include "preview_gpu.h"
+#include "gpu_pyramid.h"
+#include "raw_mono/local_laplacian.h"
+#include "raw_mono/presets.h"
 
 #if HAS_PREVIEW
 
@@ -394,6 +397,100 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             std::fprintf(stderr, "Preview: display chain compute pipeline failed: %s\n",
                          SDL_GetError());
         }
+
+        // Pyramid downsample compute pipeline
+        SDL_GPUComputePipelineCreateInfo pyr_info = {};
+        if (use_msl) {
+            pyr_info.code = reinterpret_cast<const uint8_t*>(pyramid_downsample_comp_msl);
+            pyr_info.code_size = sizeof(pyramid_downsample_comp_msl);
+            pyr_info.entrypoint = "main0";
+            pyr_info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            pyr_info.code = pyramid_downsample_comp_spv;
+            pyr_info.code_size = pyramid_downsample_comp_spv_len;
+            pyr_info.entrypoint = "main";
+            pyr_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
+        pyr_info.num_samplers = 1;
+        pyr_info.num_readwrite_storage_textures = 1;
+        pyr_info.num_uniform_buffers = 1;
+        pyr_info.threadcount_x = 16;
+        pyr_info.threadcount_y = 16;
+        pyr_info.threadcount_z = 1;
+        gpu.pyramid_downsample_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &pyr_info);
+        if (!gpu.pyramid_downsample_pipeline) {
+            std::fprintf(stderr, "Preview: pyramid downsample pipeline failed: %s\n",
+                         SDL_GetError());
+        }
+
+        // Pyramid upsample compute pipeline (same shape as downsample)
+        SDL_GPUComputePipelineCreateInfo up_info = pyr_info;
+        if (use_msl) {
+            up_info.code = reinterpret_cast<const uint8_t*>(pyramid_upsample_comp_msl);
+            up_info.code_size = sizeof(pyramid_upsample_comp_msl);
+        } else {
+            up_info.code = pyramid_upsample_comp_spv;
+            up_info.code_size = pyramid_upsample_comp_spv_len;
+        }
+        gpu.pyramid_upsample_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &up_info);
+        if (!gpu.pyramid_upsample_pipeline) {
+            std::fprintf(stderr, "Preview: pyramid upsample pipeline failed: %s\n",
+                         SDL_GetError());
+        }
+
+        // Helper to create a 16x16 compute pipeline
+        auto make_pipeline_16x16 = [&](const uint8_t* spv, size_t spv_len,
+                                        const char* msl, size_t msl_len,
+                                        int samplers, int rw_textures,
+                                        const char* name) -> SDL_GPUComputePipeline* {
+            SDL_GPUComputePipelineCreateInfo ci = {};
+            if (use_msl) {
+                ci.code = reinterpret_cast<const uint8_t*>(msl);
+                ci.code_size = msl_len;
+                ci.entrypoint = "main0";
+                ci.format = SDL_GPU_SHADERFORMAT_MSL;
+            } else {
+                ci.code = spv;
+                ci.code_size = spv_len;
+                ci.entrypoint = "main";
+                ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+            }
+            ci.num_samplers = samplers;
+            ci.num_readwrite_storage_textures = rw_textures;
+            ci.num_uniform_buffers = 1;
+            ci.threadcount_x = 16;
+            ci.threadcount_y = 16;
+            ci.threadcount_z = 1;
+            auto* p = SDL_CreateGPUComputePipeline(gpu.device, &ci);
+            if (!p) std::fprintf(stderr, "Preview: %s pipeline failed: %s\n",
+                                 name, SDL_GetError());
+            return p;
+        };
+
+        gpu.fourier_sincos_pipeline = make_pipeline_16x16(
+            fourier_sincos_comp_spv, fourier_sincos_comp_spv_len,
+            fourier_sincos_comp_msl, sizeof(fourier_sincos_comp_msl),
+            1, 2, "fourier_sincos");
+
+        gpu.fourier_init_laplacian_pipeline = make_pipeline_16x16(
+            fourier_init_laplacian_comp_spv, fourier_init_laplacian_comp_spv_len,
+            fourier_init_laplacian_comp_msl, sizeof(fourier_init_laplacian_comp_msl),
+            2, 1, "fourier_init_laplacian");
+
+        gpu.fourier_boost_pipeline = make_pipeline_16x16(
+            fourier_boost_comp_spv, fourier_boost_comp_spv_len,
+            fourier_boost_comp_msl, sizeof(fourier_boost_comp_msl),
+            1, 1, "fourier_boost");
+
+        gpu.fourier_accumulate_pipeline = make_pipeline_16x16(
+            fourier_accumulate_comp_spv, fourier_accumulate_comp_spv_len,
+            fourier_accumulate_comp_msl, sizeof(fourier_accumulate_comp_msl),
+            6, 1, "fourier_accumulate");
+
+        gpu.pyramid_reconstruct_pipeline = make_pipeline_16x16(
+            pyramid_reconstruct_comp_spv, pyramid_reconstruct_comp_spv_len,
+            pyramid_reconstruct_comp_msl, sizeof(pyramid_reconstruct_comp_msl),
+            2, 1, "pyramid_reconstruct");
 
         // Histogram compute pipeline
         SDL_GPUComputePipelineCreateInfo hist_info = {};
@@ -929,6 +1026,415 @@ void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
     SDL_EndGPUComputePass(cp);
 }
 
+// ── GPU pyramid operations ──────────────────────────────────────────────
+
+void create_gpu_pyramid(PreviewGPU& gpu, GPUPyramid& pyr,
+                        int w, int h, int num_levels,
+                        SDL_GPUTexture* external_level0)
+{
+    pyr.num_levels = num_levels;
+    int lw = w, lh = h;
+    for (int lev = 0; lev <= num_levels; ++lev) {
+        pyr.widths[lev] = lw;
+        pyr.heights[lev] = lh;
+
+        if (lev == 0 && external_level0) {
+            pyr.levels[lev] = external_level0;
+        } else {
+            SDL_GPUTextureCreateInfo ti = {};
+            ti.type = SDL_GPU_TEXTURETYPE_2D;
+            ti.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+            ti.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+                     | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            ti.width = lw;
+            ti.height = lh;
+            ti.layer_count_or_depth = 1;
+            ti.num_levels = 1;
+            pyr.levels[lev] = SDL_CreateGPUTexture(gpu.device, &ti);
+        }
+
+        lw = (lw + 1) / 2;
+        lh = (lh + 1) / 2;
+    }
+}
+
+void release_gpu_pyramid(PreviewGPU& gpu, GPUPyramid& pyr, bool skip_level0)
+{
+    for (int lev = 0; lev <= pyr.num_levels; ++lev) {
+        if (lev == 0 && skip_level0) continue;
+        if (pyr.levels[lev]) {
+            SDL_ReleaseGPUTexture(gpu.device, pyr.levels[lev]);
+            pyr.levels[lev] = nullptr;
+        }
+    }
+    pyr.num_levels = 0;
+}
+
+void dispatch_pyramid_downsample_chain(PreviewGPU& gpu,
+                                       SDL_GPUCommandBuffer* cmd,
+                                       GPUPyramid& pyr)
+{
+    if (!gpu.pyramid_downsample_pipeline) return;
+
+    for (int lev = 0; lev < pyr.num_levels; ++lev) {
+        int sw = pyr.widths[lev], sh = pyr.heights[lev];
+        int dw = pyr.widths[lev + 1], dh = pyr.heights[lev + 1];
+
+        SDL_GPUStorageTextureReadWriteBinding rw_bind = {};
+        rw_bind.texture = pyr.levels[lev + 1];
+        rw_bind.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw_bind, 1,
+                                                          nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.pyramid_downsample_pipeline);
+
+        SDL_GPUTextureSamplerBinding samplers[1] = {};
+        samplers[0].texture = pyr.levels[lev];
+        samplers[0].sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, samplers, 1);
+
+        PyramidDownsampleParams dp = {};
+        dp.src_w = sw;
+        dp.src_h = sh;
+        dp.dst_w = dw;
+        dp.dst_h = dh;
+        SDL_PushGPUComputeUniformData(cmd, 0, &dp, sizeof(dp));
+
+        SDL_DispatchGPUCompute(cp, (dw + 15) / 16, (dh + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+}
+
+void dispatch_pyramid_upsample(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                               SDL_GPUTexture* coarse_tex, int src_w, int src_h,
+                               SDL_GPUTexture* dst_tex, int dst_w, int dst_h)
+{
+    if (!gpu.pyramid_upsample_pipeline) return;
+
+    SDL_GPUStorageTextureReadWriteBinding rw_bind = {};
+    rw_bind.texture = dst_tex;
+    rw_bind.cycle = true;
+
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw_bind, 1, nullptr, 0);
+    SDL_BindGPUComputePipeline(cp, gpu.pyramid_upsample_pipeline);
+
+    SDL_GPUTextureSamplerBinding samplers[1] = {};
+    samplers[0].texture = coarse_tex;
+    samplers[0].sampler = gpu.sampler;
+    SDL_BindGPUComputeSamplers(cp, 0, samplers, 1);
+
+    PyramidUpsampleParams up = {};
+    up.src_w = src_w;
+    up.src_h = src_h;
+    up.dst_w = dst_w;
+    up.dst_h = dst_h;
+    SDL_PushGPUComputeUniformData(cmd, 0, &up, sizeof(up));
+
+    SDL_DispatchGPUCompute(cp, (dst_w + 15) / 16, (dst_h + 15) / 16, 1);
+    SDL_EndGPUComputePass(cp);
+}
+
+// ── GPU Fourier LLF orchestration ───────────────────────────────────────
+
+void dispatch_fourier_llf(PreviewGPU& gpu,
+                          SDL_GPUTexture* src_tex, SDL_GPUTexture* dst_tex,
+                          int w, int h, float white_level,
+                          const ZonedAlpha& alpha_a, int a_begin, int a_end,
+                          const ZonedAlpha& alpha_b, int b_begin, int b_end,
+                          const float* c_k, const float* omega_k, int K)
+{
+    if (!gpu.pyramid_downsample_pipeline || !gpu.fourier_sincos_pipeline
+        || !gpu.fourier_accumulate_pipeline)
+        return;
+
+    std::printf("  [GPU LLF] dispatching: %dx%d, K=%d, levels a=[%d,%d) b=[%d,%d)\n",
+                w, h, K, a_begin, a_end, b_begin, b_end);
+
+    int levels = 1;
+    { int md = std::min(w, h); levels = std::max(1, static_cast<int>(std::floor(std::log2(md))) - 3); }
+
+    int lev_begin = std::min(std::clamp(a_begin, 0, levels), std::clamp(b_begin, 0, levels));
+    int lev_end   = std::max(std::clamp(a_end, 0, levels), std::clamp(b_end, 0, levels));
+    int lev_a_begin = std::clamp(a_begin, 0, levels);
+    int lev_a_end   = std::clamp(a_end, 0, levels);
+    int lev_b_begin = std::clamp(b_begin, 0, levels);
+    int lev_b_end   = std::clamp(b_end, 0, levels);
+
+    // Allocate pyramids
+    GPUPyramid g_pyr, l_out_pyr, cos_pyr, sin_pyr, scratch_pyr, scratch2_pyr;
+    create_gpu_pyramid(gpu, g_pyr, w, h, levels, src_tex);
+    create_gpu_pyramid(gpu, l_out_pyr, w, h, levels);
+    create_gpu_pyramid(gpu, cos_pyr, w, h, levels);
+    create_gpu_pyramid(gpu, sin_pyr, w, h, levels);
+    create_gpu_pyramid(gpu, scratch_pyr, w, h, levels);   // upsample scratch (cos)
+    create_gpu_pyramid(gpu, scratch2_pyr, w, h, levels);  // upsample scratch (sin)
+
+    // Boost maps — one per active level
+    SDL_GPUTexture* boost_tex[GPU_PYRAMID_MAX_LEVELS] = {};
+    for (int lev = lev_begin; lev < lev_end; ++lev) {
+        SDL_GPUTextureCreateInfo ti = {};
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = g_pyr.widths[lev];
+        ti.height = g_pyr.heights[lev];
+        ti.layer_count_or_depth = 1;
+        ti.num_levels = 1;
+        boost_tex[lev] = SDL_CreateGPUTexture(gpu.device, &ti);
+    }
+
+    // Scratch texture for reconstruction (ping-pong with l_out levels)
+    SDL_GPUTexture* recon_scratch = nullptr;
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+    if (!cmd) goto cleanup;
+
+    // ── Step 1: Build Gaussian pyramid of input ──
+    dispatch_pyramid_downsample_chain(gpu, cmd, g_pyr);
+
+    // ── Step 2: Initialize L_out from original Laplacian ──
+    // L_out[k] = G[k] - upsample(G[k+1])
+    for (int lev = 0; lev < levels; ++lev) {
+        // Upsample G[lev+1] → scratch_pyr[lev] (at level k resolution)
+        dispatch_pyramid_upsample(gpu, cmd,
+            g_pyr.levels[lev + 1], g_pyr.widths[lev + 1], g_pyr.heights[lev + 1],
+            scratch_pyr.levels[lev], g_pyr.widths[lev], g_pyr.heights[lev]);
+
+        // L_out[lev] = G[lev] - scratch[lev]
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = l_out_pyr.levels[lev];
+        rw.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.fourier_init_laplacian_pipeline);
+
+        SDL_GPUTextureSamplerBinding samps[2] = {};
+        samps[0].texture = g_pyr.levels[lev];
+        samps[0].sampler = gpu.sampler;
+        samps[1].texture = scratch_pyr.levels[lev];
+        samps[1].sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 2);
+
+        FourierInitLaplacianParams ip = {};
+        ip.width = g_pyr.widths[lev];
+        ip.height = g_pyr.heights[lev];
+        SDL_PushGPUComputeUniformData(cmd, 0, &ip, sizeof(ip));
+
+        SDL_DispatchGPUCompute(cp,
+            (ip.width + 15) / 16, (ip.height + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+    // Residual: L_out[levels] = G[levels] (copy via init_laplacian with self as coarse — just copy)
+    // Actually, we just need to copy g_pyr.levels[levels] to l_out_pyr.levels[levels].
+    // Use a blit/copy pass.
+    {
+        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation src_loc = {};
+        src_loc.texture = g_pyr.levels[levels];
+        SDL_GPUTextureLocation dst_loc = {};
+        dst_loc.texture = l_out_pyr.levels[levels];
+        SDL_GPUTextureRegion reg = {};
+        reg.texture = g_pyr.levels[levels];
+        reg.w = g_pyr.widths[levels];
+        reg.h = g_pyr.heights[levels];
+        reg.d = 1;
+        SDL_CopyGPUTextureToTexture(cp, &src_loc, &dst_loc,
+                                     g_pyr.widths[levels], g_pyr.heights[levels], 1, false);
+        SDL_EndGPUCopyPass(cp);
+    }
+
+    // ── Step 3: Pre-compute boost maps ──
+    for (int lev = lev_begin; lev < lev_end; ++lev) {
+        const ZonedAlpha& alpha = (lev >= lev_a_begin && lev < lev_a_end)
+                                    ? alpha_a : alpha_b;
+
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = boost_tex[lev];
+        rw.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.fourier_boost_pipeline);
+
+        SDL_GPUTextureSamplerBinding samps[1] = {};
+        samps[0].texture = g_pyr.levels[lev];
+        samps[0].sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 1);
+
+        FourierBoostParams bp = {};
+        bp.width = g_pyr.widths[lev];
+        bp.height = g_pyr.heights[lev];
+        bp.white_level = white_level;
+        bp.alpha_global = alpha.global;
+        for (int z = 0; z < 4; ++z) {
+            bp.alpha_zones[z] = alpha.zones[z];
+            bp.zone_centres[z] = structure_zone_centres[z];
+        }
+        bp.zone_half_width = structure_zone_half_width;
+        SDL_PushGPUComputeUniformData(cmd, 0, &bp, sizeof(bp));
+
+        SDL_DispatchGPUCompute(cp,
+            (bp.width + 15) / 16, (bp.height + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+
+    // ── Step 4: Fourier order loop ──
+    for (int k = 0; k < K; ++k) {
+        float om = omega_k[k];
+        float ck = c_k[k];
+
+        // 4a. Compute cos/sin at full resolution
+        {
+            SDL_GPUStorageTextureReadWriteBinding rw[2] = {};
+            rw[0].texture = cos_pyr.levels[0];
+            rw[0].cycle = true;
+            rw[1].texture = sin_pyr.levels[0];
+            rw[1].cycle = true;
+
+            SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, rw, 2, nullptr, 0);
+            SDL_BindGPUComputePipeline(cp, gpu.fourier_sincos_pipeline);
+
+            SDL_GPUTextureSamplerBinding samps[1] = {};
+            samps[0].texture = src_tex;
+            samps[0].sampler = gpu.sampler;
+            SDL_BindGPUComputeSamplers(cp, 0, samps, 1);
+
+            FourierSinCosParams sp = {};
+            sp.omega = om;
+            sp.width = w;
+            sp.height = h;
+            SDL_PushGPUComputeUniformData(cmd, 0, &sp, sizeof(sp));
+
+            SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+            SDL_EndGPUComputePass(cp);
+        }
+
+        // 4b. Downsample cos/sin to build mipchains
+        dispatch_pyramid_downsample_chain(gpu, cmd, cos_pyr);
+        dispatch_pyramid_downsample_chain(gpu, cmd, sin_pyr);
+
+        // 4c. Accumulate at each active level
+        for (int lev = lev_begin; lev < lev_end; ++lev) {
+            int lw = g_pyr.widths[lev], lh = g_pyr.heights[lev];
+            int cw = g_pyr.widths[lev + 1], ch = g_pyr.heights[lev + 1];
+
+            // Upsample cos[lev+1] -> scratch_pyr[lev]
+            dispatch_pyramid_upsample(gpu, cmd,
+                cos_pyr.levels[lev + 1], cw, ch,
+                scratch_pyr.levels[lev], lw, lh);
+
+            // Upsample sin[lev+1] -> scratch2_pyr[lev]
+            dispatch_pyramid_upsample(gpu, cmd,
+                sin_pyr.levels[lev + 1], cw, ch,
+                scratch2_pyr.levels[lev], lw, lh);
+
+
+            // Upsample sin[lev+1] -> scratch2_pyr[lev]
+            dispatch_pyramid_upsample(gpu, cmd,
+                sin_pyr.levels[lev + 1], cw, ch,
+                scratch2_pyr.levels[lev], lw, lh);
+
+            // Accumulate
+            SDL_GPUStorageTextureReadWriteBinding rw = {};
+            rw.texture = l_out_pyr.levels[lev];
+            rw.cycle = false;
+
+            SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+            SDL_BindGPUComputePipeline(cp, gpu.fourier_accumulate_pipeline);
+
+            SDL_GPUTextureSamplerBinding samps[6] = {};
+            samps[0].texture = cos_pyr.levels[lev];
+            samps[0].sampler = gpu.sampler;
+            samps[1].texture = scratch_pyr.levels[lev];
+            samps[1].sampler = gpu.sampler;
+            samps[2].texture = sin_pyr.levels[lev];
+            samps[2].sampler = gpu.sampler;
+            samps[3].texture = scratch2_pyr.levels[lev];
+            samps[3].sampler = gpu.sampler;
+            samps[4].texture = g_pyr.levels[lev];
+            samps[4].sampler = gpu.sampler;
+            samps[5].texture = boost_tex[lev];
+            samps[5].sampler = gpu.sampler;
+            SDL_BindGPUComputeSamplers(cp, 0, samps, 6);
+
+            FourierAccumulateParams ap = {};
+            ap.width = lw;
+            ap.height = lh;
+            ap.omega = om;
+            ap.c_k = ck;
+            SDL_PushGPUComputeUniformData(cmd, 0, &ap, sizeof(ap));
+
+            SDL_DispatchGPUCompute(cp, (lw + 15) / 16, (lh + 15) / 16, 1);
+            SDL_EndGPUComputePass(cp);
+        }
+    }
+
+    // ── Step 5: Reconstruct ──
+    // Bottom-up: start from l_out[levels], upsample + add l_out[levels-1], etc.
+    // We need a scratch texture at each level for the running result.
+    // Reuse cos_pyr levels as scratch (no longer needed).
+    // recon_scratch starts as l_out[levels] (the residual).
+    recon_scratch = l_out_pyr.levels[levels];
+
+    for (int lev = levels - 1; lev >= 0; --lev) {
+        int lw = g_pyr.widths[lev], lh = g_pyr.heights[lev];
+        int cw = g_pyr.widths[lev + 1], ch = g_pyr.heights[lev + 1];
+
+        // Upsample coarse result to this level's resolution
+        dispatch_pyramid_upsample(gpu, cmd,
+            recon_scratch, cw, ch,
+            scratch_pyr.levels[lev], lw, lh);
+
+        // result = upsampled_coarse + L_out[lev]
+        SDL_GPUTexture* out_tex = (lev == 0) ? dst_tex : cos_pyr.levels[lev];
+
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = out_tex;
+        rw.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.pyramid_reconstruct_pipeline);
+
+        SDL_GPUTextureSamplerBinding samps[2] = {};
+        samps[0].texture = scratch_pyr.levels[lev];
+        samps[0].sampler = gpu.sampler;
+        samps[1].texture = l_out_pyr.levels[lev];
+        samps[1].sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 2);
+
+        PyramidReconstructParams rp = {};
+        rp.width = lw;
+        rp.height = lh;
+        rp.white_level = white_level;
+        rp.is_final = (lev == 0) ? 1.0f : 0.0f;
+        SDL_PushGPUComputeUniformData(cmd, 0, &rp, sizeof(rp));
+
+        SDL_DispatchGPUCompute(cp, (lw + 15) / 16, (lh + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+
+        recon_scratch = out_tex;
+    }
+
+    // Submit and wait for GPU to finish before releasing textures
+    {
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (fence) {
+            SDL_WaitForGPUFences(gpu.device, true, &fence, 1);
+            SDL_ReleaseGPUFence(gpu.device, fence);
+        }
+    }
+
+cleanup:
+    release_gpu_pyramid(gpu, g_pyr, true);   // skip level 0 (src_tex, not ours)
+    release_gpu_pyramid(gpu, l_out_pyr, false);
+    release_gpu_pyramid(gpu, cos_pyr, false);
+    release_gpu_pyramid(gpu, sin_pyr, false);
+    release_gpu_pyramid(gpu, scratch_pyr, false);
+    release_gpu_pyramid(gpu, scratch2_pyr, false);
+    for (int lev = 0; lev < GPU_PYRAMID_MAX_LEVELS; ++lev)
+        if (boost_tex[lev])
+            SDL_ReleaseGPUTexture(gpu.device, boost_tex[lev]);
+}
+
 void dispatch_histogram(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                         SDL_GPUTexture* source_tex, int w, int h) {
     if (!gpu.histogram_pipeline || !gpu.histogram_buffer) return;
@@ -1026,6 +1532,13 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (gpu.blur_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.blur_pipeline);
     if (gpu.tone_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.tone_pipeline);
     if (gpu.display_chain_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.display_chain_pipeline);
+    if (gpu.pyramid_downsample_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.pyramid_downsample_pipeline);
+    if (gpu.pyramid_upsample_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.pyramid_upsample_pipeline);
+    if (gpu.fourier_sincos_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_sincos_pipeline);
+    if (gpu.fourier_init_laplacian_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_init_laplacian_pipeline);
+    if (gpu.fourier_boost_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_boost_pipeline);
+    if (gpu.fourier_accumulate_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_accumulate_pipeline);
+    if (gpu.pyramid_reconstruct_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.pyramid_reconstruct_pipeline);
     if (gpu.histogram_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.histogram_pipeline);
     if (gpu.histogram_buffer) SDL_ReleaseGPUBuffer(gpu.device, gpu.histogram_buffer);
     if (gpu.histogram_download_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.histogram_download_tbuf);

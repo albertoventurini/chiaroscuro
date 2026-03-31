@@ -24,18 +24,14 @@ static inline float slider_to_boost(float slider)
     return (target_gain - 1.0f) / std::exp(-0.125f);
 }
 
-// Compute Fourier sine coefficients for the Gaussian-derivative remap.
-// f(delta) = boost * delta * exp(-delta^2 / (2*sigma^2))
-// Returns normalised coefficients c_k (without boost factor).
-static void compute_fourier_coefficients(float sigma, int K,
-                                          std::vector<float>& c_k,
-                                          std::vector<float>& omega_k,
-                                          float& T)
+void compute_fourier_coefficients(float sigma, int K,
+                                   std::vector<float>& c_k,
+                                   std::vector<float>& omega_k)
 {
     constexpr float two_pi = 6.28318530717959f;
     constexpr float sqrt_two_pi = 2.50662827463f;
 
-    T = two_pi * sigma * std::sqrt(2.0f * K + 1.0f);
+    float T = two_pi * sigma * std::sqrt(2.0f * K + 1.0f);
 
     c_k.resize(K);
     omega_k.resize(K);
@@ -80,8 +76,7 @@ void fourier_local_laplacian_enhance(MonoImage& img,
 
     // Compute Fourier coefficients (fold boost into coefficients)
     std::vector<float> c_k, omega_k;
-    float T;
-    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k, T);
+    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
     for (int k = 0; k < K; ++k)
         c_k[k] *= boost;
 
@@ -161,8 +156,7 @@ void fourier_local_laplacian_zoned(MonoImage& img,
 
     // Compute Fourier coefficients (without boost — boost varies per pixel)
     std::vector<float> c_k, omega_k;
-    float T;
-    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k, T);
+    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
 
     // Build Gaussian pyramid of input
     auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);
@@ -264,8 +258,7 @@ void fourier_local_laplacian_zoned_fused(
 
     // Compute Fourier coefficients (without boost — boost varies per pixel)
     std::vector<float> c_k, omega_k;
-    float T;
-    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k, T);
+    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
 
     // Build Gaussian pyramid of input (once)
     auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);

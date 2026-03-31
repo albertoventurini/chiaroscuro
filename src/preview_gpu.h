@@ -98,6 +98,15 @@ struct PreviewGPU {
     SDL_GPUTexture* structure_blur_a = nullptr;  // R32F, full-res (ping-pong A for structure)
     SDL_GPUTexture* structure_blur_b = nullptr;  // R32F, full-res (ping-pong B for structure)
 
+    // GPU Fourier LLF compute pipelines
+    SDL_GPUComputePipeline* pyramid_downsample_pipeline = nullptr;
+    SDL_GPUComputePipeline* pyramid_upsample_pipeline = nullptr;
+    SDL_GPUComputePipeline* fourier_sincos_pipeline = nullptr;
+    SDL_GPUComputePipeline* fourier_init_laplacian_pipeline = nullptr;
+    SDL_GPUComputePipeline* fourier_boost_pipeline = nullptr;
+    SDL_GPUComputePipeline* fourier_accumulate_pipeline = nullptr;
+    SDL_GPUComputePipeline* pyramid_reconstruct_pipeline = nullptr;
+
     // Ping-pong intermediate textures for multi-pass (>4 masks)
     SDL_GPUTexture* intermediate[2] = {};        // swapchain format, SAMPLER | COLOR_TARGET
     int intermediate_w = 0, intermediate_h = 0;  // current size (recreated on resize)
@@ -144,6 +153,35 @@ struct DisplayChainCompParams {
     float structure_zones[4];  // shadows, darks, lights, highlights
     float mask_gains[4][4];    // [i][0] = per-mask gain, rest padding (std140 vec4 array)
 };
+
+// Pyramid downsample compute uniform (std140 layout).
+struct PyramidDownsampleParams { int src_w, src_h, dst_w, dst_h; };
+
+// Pyramid upsample compute uniform (std140 layout).
+struct PyramidUpsampleParams { int src_w, src_h, dst_w, dst_h; };
+
+// Fourier sin/cos compute uniform (std140 layout).
+struct FourierSinCosParams { float omega; int width, height; float _pad; };
+
+// Fourier init Laplacian uniform (std140 layout).
+struct FourierInitLaplacianParams { int width, height; float _pad0, _pad1; };
+
+// Fourier boost compute uniform (std140 layout).
+struct FourierBoostParams {
+    int width, height;
+    float white_level;
+    float alpha_global;
+    float alpha_zones[4];    // vec4 in shader
+    float zone_centres[4];   // vec4 in shader
+    float zone_half_width;
+    float _pad[3];
+};
+
+// Fourier accumulate compute uniform (std140 layout).
+struct FourierAccumulateParams { int width, height; float omega, c_k; };
+
+// Pyramid reconstruct compute uniform (std140 layout).
+struct PyramidReconstructParams { int width, height; float white_level, is_final; };
 
 // Histogram compute uniform (std140 layout).
 struct HistogramParams {
@@ -233,6 +271,18 @@ void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
 // Dispatch histogram compute (clear + accumulate passes) on source_tex.
 void dispatch_histogram(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                         SDL_GPUTexture* source_tex, int w, int h);
+
+// Dispatch full GPU Fourier LLF: reads from src_tex, writes result to dst_tex.
+// Both must be R32F at full_w × full_h. Allocates/reuses internal pyramid textures.
+// alpha_a/alpha_b are the two zoned alphas (fine details / local contrast).
+// c_k and omega_k are pre-computed Fourier coefficients (K elements each).
+struct ZonedAlpha;  // forward from local_laplacian.h
+void dispatch_fourier_llf(PreviewGPU& gpu,
+                          SDL_GPUTexture* src_tex, SDL_GPUTexture* dst_tex,
+                          int w, int h, float white_level,
+                          const ZonedAlpha& alpha_a, int a_begin, int a_end,
+                          const ZonedAlpha& alpha_b, int b_begin, int b_end,
+                          const float* c_k, const float* omega_k, int K);
 
 // Download histogram results from GPU to CPU. Returns false on failure.
 bool download_histogram(PreviewGPU& gpu, int* bins_out);

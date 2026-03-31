@@ -2,6 +2,7 @@
 #define RAW_MONO_FOURIER_LOCAL_LAPLACIAN_H
 
 #include "raw_mono/local_laplacian.h"
+#include <vector>
 
 namespace raw_mono {
 
@@ -30,6 +31,12 @@ void fourier_local_laplacian_zoned_fused(
     const ZonedAlpha& alpha_a, int a_begin, int a_end,
     const ZonedAlpha& alpha_b, int b_begin, int b_end,
     float sigma_r = 0.2f, int fourier_order = 6);
+
+// Compute Fourier sine coefficients for the Gaussian-derivative remap.
+// Used internally and by the GPU LLF dispatch.
+void compute_fourier_coefficients(float sigma, int K,
+                                   std::vector<float>& c_k,
+                                   std::vector<float>& omega_k);
 
 } // namespace raw_mono
 #endif

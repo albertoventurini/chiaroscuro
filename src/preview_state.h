@@ -193,6 +193,7 @@ struct DrawState {
     const DemosaicRgbImage* rgb_ref = nullptr;
     const MonoImage* neutral_mono = nullptr;
     bool filter_interactive = false;  // true when rgb_ref && neutral_mono are set
+    bool gpu_llf = true;             // use GPU Fourier LLF when available
     std::string current_filter;
 
     // Lens correction status (from pipeline)

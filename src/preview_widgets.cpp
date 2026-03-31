@@ -773,6 +773,10 @@ void draw_effects_section(DrawState& s, bool mask_mode,
         if (ImGui::RadioButton("Naive##llf", &s.dp.llf_mode, 1)) s.dirty = true;
         ImGui::SameLine();
         if (ImGui::RadioButton("Fourier##llf", &s.dp.llf_mode, 2)) s.dirty = true;
+        if (s.dp.llf_mode == 2) {
+            ImGui::SameLine();
+            if (ImGui::Checkbox("GPU##llf", &s.gpu_llf)) s.dirty = true;
+        }
     }
 }
 
