@@ -92,6 +92,10 @@ struct EngineState {
     FineDetailsParams prev_fine_details;
     LocalContrastParams prev_local_contrast;
 
+    // GPU wavelet CbDL change tracking
+    bool prev_need_wavelet_cbdl = false;
+    WaveletCbDLParams prev_wavelet_cbdl;
+
     // File dialog + loading
     std::string pending_open;
     std::string pending_export;

@@ -124,6 +124,26 @@ struct LocalContrastParams {
     }
 };
 
+// ── Wavelet CbDL (Contrast by Detail Levels) ──────────────────────────
+// À-trous wavelet decomposition with per-level gain control.
+// 5 levels from finest (~1-2px) to coarsest (~16-32px).
+// Slider range [-1, +1]; mapped to gain = 1 + 2*slider.
+
+inline constexpr int WAVELET_CBDL_LEVELS = 5;
+
+struct WaveletCbDLParams {
+    float levels[WAVELET_CBDL_LEVELS] = {0, 0, 0, 0, 0};
+
+    float  operator[](int i) const { return levels[i]; }
+    float& operator[](int i)       { return levels[i]; }
+
+    bool is_zero() const {
+        for (int i = 0; i < WAVELET_CBDL_LEVELS; ++i)
+            if (levels[i] != 0.0f) return false;
+        return true;
+    }
+};
+
 // Display-space zone centres for per-zone weighting (structure,
 // fine details, local contrast).
 // Zones defined in post-tone-curve [0,1] display space.

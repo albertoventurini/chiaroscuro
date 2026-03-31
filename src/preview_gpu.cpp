@@ -492,6 +492,17 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             pyramid_reconstruct_comp_msl, sizeof(pyramid_reconstruct_comp_msl),
             2, 1, "pyramid_reconstruct");
 
+        // Wavelet CbDL pipelines
+        gpu.atrous_b3_pipeline = make_pipeline_16x16(
+            atrous_b3_comp_spv, atrous_b3_comp_spv_len,
+            atrous_b3_comp_msl, sizeof(atrous_b3_comp_msl),
+            1, 1, "atrous_b3");
+
+        gpu.wavelet_detail_accum_pipeline = make_pipeline_16x16(
+            wavelet_detail_accum_comp_spv, wavelet_detail_accum_comp_spv_len,
+            wavelet_detail_accum_comp_msl, sizeof(wavelet_detail_accum_comp_msl),
+            2, 1, "wavelet_detail_accum");
+
         // Histogram compute pipeline
         SDL_GPUComputePipelineCreateInfo hist_info = {};
         if (use_msl) {
@@ -810,6 +821,138 @@ void ensure_structure_textures(PreviewGPU& gpu) {
     if (!gpu.structure_blur_a || !gpu.structure_blur_b) {
         std::fprintf(stderr, "Preview: structure texture creation failed: %s\n",
                      SDL_GetError());
+    }
+}
+
+void ensure_wavelet_textures(PreviewGPU& gpu) {
+    if (gpu.wavelet_a) return;
+
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+               | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ
+               | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = gpu.full_w;
+    info.height = gpu.full_h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+
+    gpu.wavelet_a = SDL_CreateGPUTexture(gpu.device, &info);
+    gpu.wavelet_b = SDL_CreateGPUTexture(gpu.device, &info);
+    gpu.wavelet_tmp = SDL_CreateGPUTexture(gpu.device, &info);
+
+    if (!gpu.wavelet_a || !gpu.wavelet_b || !gpu.wavelet_tmp) {
+        std::fprintf(stderr, "Preview: wavelet texture creation failed: %s\n",
+                     SDL_GetError());
+    }
+}
+
+void dispatch_wavelet_cbdl(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                            const float gains[5]) {
+    if (!gpu.atrous_b3_pipeline || !gpu.wavelet_detail_accum_pipeline
+        || !gpu.toned_texture)
+        return;
+
+    ensure_wavelet_textures(gpu);
+    if (!gpu.wavelet_a || !gpu.wavelet_b || !gpu.wavelet_tmp) return;
+
+    int w = gpu.full_w, h = gpu.full_h;
+
+    // Step 1: Copy toned_texture → wavelet_a (initial smooth_prev)
+    {
+        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation src_loc = {};
+        src_loc.texture = gpu.toned_texture;
+        SDL_GPUTextureLocation dst_loc = {};
+        dst_loc.texture = gpu.wavelet_a;
+        SDL_CopyGPUTextureToTexture(cp, &src_loc, &dst_loc, w, h, 1, false);
+        SDL_EndGPUCopyPass(cp);
+    }
+
+    // Step 2: Per-level decomposition + accumulation
+    SDL_GPUTexture* smooth_prev = gpu.wavelet_a;
+    SDL_GPUTexture* smooth_curr = gpu.wavelet_b;
+
+    for (int k = 0; k < 5; ++k) {
+        int spacing = 1 << k;
+
+        // H blur: smooth_prev → wavelet_tmp
+        {
+            SDL_GPUStorageTextureReadWriteBinding rw = {};
+            rw.texture = gpu.wavelet_tmp;
+            rw.cycle = true;
+            SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+            SDL_BindGPUComputePipeline(cp, gpu.atrous_b3_pipeline);
+
+            SDL_GPUTextureSamplerBinding samp = {};
+            samp.texture = smooth_prev;
+            samp.sampler = gpu.sampler;
+            SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+            AtrousB3Params bp = {};
+            bp.spacing = spacing;
+            bp.direction = 0;
+            bp.width = w;
+            bp.height = h;
+            SDL_PushGPUComputeUniformData(cmd, 0, &bp, sizeof(bp));
+
+            SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+            SDL_EndGPUComputePass(cp);
+        }
+
+        // V blur: wavelet_tmp → smooth_curr
+        {
+            SDL_GPUStorageTextureReadWriteBinding rw = {};
+            rw.texture = smooth_curr;
+            rw.cycle = true;
+            SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+            SDL_BindGPUComputePipeline(cp, gpu.atrous_b3_pipeline);
+
+            SDL_GPUTextureSamplerBinding samp = {};
+            samp.texture = gpu.wavelet_tmp;
+            samp.sampler = gpu.sampler;
+            SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+            AtrousB3Params bp = {};
+            bp.spacing = spacing;
+            bp.direction = 1;
+            bp.width = w;
+            bp.height = h;
+            SDL_PushGPUComputeUniformData(cmd, 0, &bp, sizeof(bp));
+
+            SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+            SDL_EndGPUComputePass(cp);
+        }
+
+        // Accumulate: toned_texture += (gain-1) * (smooth_prev - smooth_curr)
+        float gain_m1 = 2.0f * gains[k];
+        if (gain_m1 != 0.0f) {
+            SDL_GPUStorageTextureReadWriteBinding rw = {};
+            rw.texture = gpu.toned_texture;
+            rw.cycle = false;
+            SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+            SDL_BindGPUComputePipeline(cp, gpu.wavelet_detail_accum_pipeline);
+
+            SDL_GPUTextureSamplerBinding samps[2] = {};
+            samps[0].texture = smooth_prev;
+            samps[0].sampler = gpu.sampler;
+            samps[1].texture = smooth_curr;
+            samps[1].sampler = gpu.sampler;
+            SDL_BindGPUComputeSamplers(cp, 0, samps, 2);
+
+            WaveletAccumParams ap = {};
+            ap.width = w;
+            ap.height = h;
+            ap.gain_minus_one = gain_m1;
+            SDL_PushGPUComputeUniformData(cmd, 0, &ap, sizeof(ap));
+
+            SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+            SDL_EndGPUComputePass(cp);
+        }
+
+        // Swap: smooth_curr becomes smooth_prev for next level
+        std::swap(smooth_prev, smooth_curr);
     }
 }
 
@@ -1523,6 +1666,11 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (!gpu.device) return;
     if (gpu.warped_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.warped_texture);
     if (gpu.geometry_warp_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.geometry_warp_pipeline);
+    if (gpu.wavelet_tmp) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_tmp);
+    if (gpu.wavelet_b) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_b);
+    if (gpu.wavelet_a) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_a);
+    if (gpu.wavelet_detail_accum_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.wavelet_detail_accum_pipeline);
+    if (gpu.atrous_b3_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.atrous_b3_pipeline);
     if (gpu.structure_blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b);
     if (gpu.structure_blur_a) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_a);
     if (gpu.blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b);

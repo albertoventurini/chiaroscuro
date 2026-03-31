@@ -36,6 +36,8 @@ SHADERS=(
     "fourier_boost_comp:fourier_boost.comp:comp"
     "fourier_accumulate_comp:fourier_accumulate.comp:comp"
     "pyramid_reconstruct_comp:pyramid_reconstruct.comp:comp"
+    "atrous_b3_comp:atrous_b3.comp:comp"
+    "wavelet_detail_accum_comp:wavelet_detail_accum.comp:comp"
 )
 
 # Compile GLSL -> SPIR-V -> MSL

@@ -98,6 +98,13 @@ struct PreviewGPU {
     SDL_GPUTexture* structure_blur_a = nullptr;  // R32F, full-res (ping-pong A for structure)
     SDL_GPUTexture* structure_blur_b = nullptr;  // R32F, full-res (ping-pong B for structure)
 
+    // GPU wavelet CbDL compute pipelines + textures
+    SDL_GPUComputePipeline* atrous_b3_pipeline = nullptr;
+    SDL_GPUComputePipeline* wavelet_detail_accum_pipeline = nullptr;
+    SDL_GPUTexture* wavelet_a = nullptr;    // R32F, full-res (smooth ping)
+    SDL_GPUTexture* wavelet_b = nullptr;    // R32F, full-res (smooth pong)
+    SDL_GPUTexture* wavelet_tmp = nullptr;  // R32F, full-res (separable blur intermediate)
+
     // GPU Fourier LLF compute pipelines
     SDL_GPUComputePipeline* pyramid_downsample_pipeline = nullptr;
     SDL_GPUComputePipeline* pyramid_upsample_pipeline = nullptr;
@@ -131,6 +138,8 @@ struct PreviewGPU {
 // Compute shader uniform structs (std140 layout).
 struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
+struct AtrousB3Params { int spacing, direction, width, height; };
+struct WaveletAccumParams { int width, height; float gain_minus_one; float _pad; };
 
 // Geometry warp uniform (std140 layout).
 // mat3 in std140 = 3 × vec4 (12 floats due to column padding).
@@ -260,6 +269,14 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain);
 void dispatch_blur_passes(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                           float sigma, SDL_GPUTexture* src_tex,
                           SDL_GPUTexture* dst_a, SDL_GPUTexture* dst_b);
+
+// Ensure wavelet CbDL textures are allocated (lazy — only on first use).
+void ensure_wavelet_textures(PreviewGPU& gpu);
+
+// Dispatch GPU wavelet CbDL: modifies toned_texture in place.
+// gains[5] are the per-level slider values (gain = 1 + 2*slider).
+void dispatch_wavelet_cbdl(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                            const float gains[5]);
 
 // Ensure the final display chain output texture is allocated (lazy).
 void ensure_final_texture(PreviewGPU& gpu);

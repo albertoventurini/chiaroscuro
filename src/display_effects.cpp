@@ -134,6 +134,63 @@ void apply_clarity(MonoImage& img, float amount, float radius)
     }
 }
 
+// ── Wavelet CbDL (Contrast by Detail Levels) ───────────────────────────
+
+// B3-spline kernel: [1/16, 4/16, 6/16, 4/16, 1/16], separable.
+static void atrous_blur_cbdl(const float* src, float* dst, float* tmp,
+                              int w, int h, int spacing)
+{
+    constexpr float K0 = 1.0f / 16.0f, K1 = 4.0f / 16.0f, K2 = 6.0f / 16.0f;
+    auto mir = [](int p, int sz) { return p < 0 ? -p : (p >= sz ? 2*(sz-1)-p : p); };
+
+    // Horizontal: src → tmp
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            tmp[y*w + x] = K0*src[y*w + mir(x-2*spacing, w)]
+                         + K1*src[y*w + mir(x-spacing, w)]
+                         + K2*src[y*w + x]
+                         + K1*src[y*w + mir(x+spacing, w)]
+                         + K0*src[y*w + mir(x+2*spacing, w)];
+    // Vertical: tmp → dst
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < h; ++y) {
+        int y0 = mir(y-2*spacing, h), y1 = mir(y-spacing, h);
+        int y3 = mir(y+spacing, h),   y4 = mir(y+2*spacing, h);
+        for (int x = 0; x < w; ++x)
+            dst[y*w + x] = K0*tmp[y0*w+x] + K1*tmp[y1*w+x]
+                         + K2*tmp[y*w+x]
+                         + K1*tmp[y3*w+x] + K0*tmp[y4*w+x];
+    }
+}
+
+void apply_wavelet_cbdl(MonoImage& img, const WaveletCbDLParams& params)
+{
+    if (params.is_zero()) return;
+
+    int n = img.width * img.height;
+    std::vector<float> smooth_prev(img.data.begin(), img.data.end());
+    std::vector<float> smooth_curr(n);
+    std::vector<float> tmp(n);
+
+    for (int k = 0; k < WAVELET_CBDL_LEVELS; ++k) {
+        int spacing = 1 << k;
+        atrous_blur_cbdl(smooth_prev.data(), smooth_curr.data(), tmp.data(),
+                         img.width, img.height, spacing);
+
+        float gain_m1 = 2.0f * params[k];  // gain - 1 = (1 + 2*slider) - 1
+        if (gain_m1 != 0.0f) {
+            #pragma omp parallel for schedule(static)
+            for (int i = 0; i < n; ++i) {
+                float det = smooth_prev[i] - smooth_curr[i];
+                img.data[i] = std::clamp(img.data[i] + gain_m1 * det, 0.0f, 1.0f);
+            }
+        }
+
+        std::swap(smooth_prev, smooth_curr);
+    }
+}
+
 // ── sRGB gamma encoding ─────────────────────────────────────────────────
 
 static float srgb_transfer(float x)

@@ -738,6 +738,12 @@ static void reprocess_if_dirty(EngineState& es)
                 action = ComputeAction::Full;
             }
 
+            // GPU wavelet CbDL: force Full action when active
+            bool need_wavelet_cbdl = !dp.user.wavelet_cbdl.is_zero();
+            if (need_wavelet_cbdl && action != ComputeAction::Full) {
+                action = ComputeAction::Full;
+            }
+
             // Set up display chain parameters before dispatch
             if (need_structure || need_clarity) {
                 es.dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
@@ -769,7 +775,8 @@ static void reprocess_if_dirty(EngineState& es)
             // toned_tex (which contains the LLF result) instead of the simple
             // scene_tex path. A tiny clarity_amount triggers the toned_tex path
             // without visible USM effect.
-            if (need_gpu_llf && dcp.clarity_amount == 0.0f && dcp.structure_enabled <= 0.5f)
+            if ((need_gpu_llf || need_wavelet_cbdl)
+                && dcp.clarity_amount == 0.0f && dcp.structure_enabled <= 0.5f)
                 dcp.clarity_amount = 1e-30f;
             dcp.structure_global = es.dc.structure_global;
             dcp.structure_enabled = es.dc.structure_enabled;
@@ -831,6 +838,15 @@ static void reprocess_if_dirty(EngineState& es)
                         c_k.data(), omega_k.data(), K);
                 }
 
+                // GPU wavelet CbDL (modifies toned_texture in place)
+                if (need_wavelet_cbdl) {
+                    SDL_GPUCommandBuffer* wav_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
+                    if (wav_cmd) {
+                        dispatch_wavelet_cbdl(es.gpu, wav_cmd, dp.user.wavelet_cbdl.levels);
+                        SDL_SubmitGPUCommandBuffer(wav_cmd);
+                    }
+                }
+
                 // Blur + display chain
                 SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
                 if (comp_cmd) {
@@ -868,6 +884,9 @@ static void reprocess_if_dirty(EngineState& es)
             es.prev_structure_radius = dp.user.structure.radius;
             es.prev_need_clarity = need_clarity;
             es.prev_need_structure = need_structure;
+            es.prev_need_wavelet_cbdl = need_wavelet_cbdl;
+            if (need_wavelet_cbdl)
+                es.prev_wavelet_cbdl = dp.user.wavelet_cbdl;
             if (need_gpu_llf) {
                 es.gpu_llf_dirty = false;
                 es.prev_fine_details = dp.user.fine_details;

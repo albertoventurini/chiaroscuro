@@ -217,6 +217,19 @@ static raw_mono::LocalContrastParams local_contrast_from_json(const json& j) {
     return p;
 }
 
+static json wavelet_cbdl_to_json(const raw_mono::WaveletCbDLParams& p) {
+    return json::array({p[0], p[1], p[2], p[3], p[4]});
+}
+
+static raw_mono::WaveletCbDLParams wavelet_cbdl_from_json(const json& j) {
+    raw_mono::WaveletCbDLParams p;
+    if (j.is_array() && j.size() >= 5) {
+        for (int i = 0; i < 5; ++i)
+            p[i] = j[i].get<float>();
+    }
+    return p;
+}
+
 static json split_tone_zone_to_json(const raw_mono::SplitToneZone& z) {
     return {{"hue", z.hue}, {"saturation", z.saturation}};
 }
@@ -293,6 +306,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"structure",       structure_to_json(up.structure)},
         {"fine_details",    fine_details_to_json(up.fine_details)},
         {"local_contrast",  local_contrast_to_json(up.local_contrast)},
+        {"wavelet_cbdl",    wavelet_cbdl_to_json(up.wavelet_cbdl)},
         {"filter_name",     up.filter_name},
         {"filter_strength", up.filter_strength},
         {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
@@ -349,6 +363,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("structure"))      up.structure       = structure_from_json(j["structure"]);
     if (j.contains("fine_details"))   up.fine_details    = fine_details_from_json(j["fine_details"]);
     if (j.contains("local_contrast")) up.local_contrast  = local_contrast_from_json(j["local_contrast"]);
+    if (j.contains("wavelet_cbdl"))  up.wavelet_cbdl   = wavelet_cbdl_from_json(j["wavelet_cbdl"]);
     if (j.contains("filter_name"))   up.filter_name    = j["filter_name"].get<std::string>();
     if (j.contains("filter_strength")) up.filter_strength = j["filter_strength"].get<float>();
     if (j.contains("filter_weights") && j["filter_weights"].is_array()

@@ -41,6 +41,12 @@ void apply_structure(MonoImage& img, const StructureParams& params);
 // No-op when amount == 0.
 void apply_clarity(MonoImage& img, float amount, float radius);
 
+// ── Wavelet CbDL (Contrast by Detail Levels) ───────────────────────────
+// À-trous wavelet multi-scale detail enhancement with independent
+// per-level gain. 5 levels from finest (~1-2px) to coarsest (~16-32px).
+// Operates on display-referred [0, 1] data. No-op when params.is_zero().
+void apply_wavelet_cbdl(MonoImage& img, const WaveletCbDLParams& params);
+
 // ── sRGB gamma encoding ─────────────────────────────────────────────────
 // Applies the piecewise sRGB transfer function (LUT-based).
 // After this, pixel values are perceptually encoded and ready for

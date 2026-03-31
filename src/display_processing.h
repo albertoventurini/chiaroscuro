@@ -33,6 +33,7 @@ struct UserParams {
     StructureParams structure;
     FineDetailsParams fine_details;
     LocalContrastParams local_contrast;
+    WaveletCbDLParams wavelet_cbdl;
     SplitToneParams split_tone;
     std::string filter_name = "neutral";
     float filter_strength = 1.0f;

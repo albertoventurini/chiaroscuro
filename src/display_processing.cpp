@@ -232,7 +232,24 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             }
         },
     },
-    // 5: Structure
+    // 5: Wavelet CbDL
+    {
+        "Wavelet CbDL", false, false,
+        [](const DisplayParams& dp) -> bool {
+            return !dp.user.wavelet_cbdl.is_zero();
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = 0;
+            for (int i = 0; i < WAVELET_CBDL_LEVELS; ++i)
+                h = hash_combine(h, hash_float(dp.user.wavelet_cbdl[i]));
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (!dp.user.wavelet_cbdl.is_zero())
+                apply_wavelet_cbdl(w, dp.user.wavelet_cbdl);
+        },
+    },
+    // 6: Structure (was 5)
     {
         "Structure", false, false,
         [](const DisplayParams& dp) -> bool {
@@ -250,7 +267,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
                 apply_structure(w, dp.user.structure);
         },
     },
-    // 6: Clarity
+    // 7: Clarity
     {
         "Clarity", false, false,
         [](const DisplayParams& dp) -> bool {
@@ -265,7 +282,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
                 apply_clarity(w, dp.user.clarity, dp.user.clarity_radius);
         },
     },
-    // 7: sRGB Gamma
+    // 8: sRGB Gamma
     {
         "sRGB Gamma", false, false,
         [](const DisplayParams&) -> bool { return true; },
@@ -274,7 +291,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             apply_srgb_gamma(w);
         },
     },
-    // 8: Grain
+    // 9: Grain
     {
         "Grain", true, false,
         [](const DisplayParams& dp) -> bool {

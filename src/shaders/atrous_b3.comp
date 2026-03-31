@@ -1,0 +1,35 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Separable à-trous B3-spline convolution.
+// Kernel: [1/16, 4/16, 6/16, 4/16, 1/16] with taps at ±2*spacing, ±spacing, 0.
+// Dispatch: ((width+15)/16, (height+15)/16, 1)
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D dst_img;
+
+layout(set = 2, binding = 0) uniform Params {
+    int spacing;
+    int direction;  // 0 = horizontal, 1 = vertical
+    int width;
+    int height;
+};
+
+const float K[5] = float[5](1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0);
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    float sum = 0.0;
+    for (int i = 0; i < 5; i++) {
+        int off = (i - 2) * spacing;
+        vec2 pos;
+        if (direction == 0)
+            pos = vec2(clamp(gid.x + off, 0, width - 1), gid.y);
+        else
+            pos = vec2(gid.x, clamp(gid.y + off, 0, height - 1));
+        sum += K[i] * texture(src_tex, (pos + 0.5) / vec2(width, height)).r;
+    }
+    imageStore(dst_img, gid, vec4(sum, 0.0, 0.0, 0.0));
+}

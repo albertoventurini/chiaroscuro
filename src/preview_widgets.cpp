@@ -764,6 +764,30 @@ void draw_effects_section(DrawState& s, bool mask_mode,
         }
     }
 
+    // Wavelet CbDL (Contrast by Detail Levels)
+    if (!mask_mode) {
+        ImGui::Spacing();
+        ImGui::Text("Wavelet Detail Levels");
+
+        auto& wcb = s.dp.user.wavelet_cbdl;
+        static const char* level_labels[] = {
+            "Finest##wv", "Fine##wv", "Medium##wv", "Coarse##wv", "Coarsest##wv"
+        };
+        static const char* level_tips[] = {
+            "~1-2px: finest noise/grain scale.",
+            "~2-4px: fine texture detail.",
+            "~4-8px: micro-contrast (similar to Structure).",
+            "~8-16px: medium-scale detail.",
+            "~16-32px: local contrast (similar to Clarity)."
+        };
+        for (int i = 0; i < WAVELET_CBDL_LEVELS; ++i) {
+            if (StyledSlider(level_labels[i], &wcb[i], -1.0f, 1.0f, 0.0f, "%+.2f", level_tips[i]))
+                s.dirty = true;
+            if (ImGui::IsItemActive()) s.last_active_control = "Wavelet Detail Levels";
+            any_active |= ImGui::IsItemActive();
+        }
+    }
+
     // DEBUG toggle: LLF implementation selector
     if (!mask_mode) {
         ImGui::Spacing();
