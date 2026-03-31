@@ -102,8 +102,16 @@ struct PreviewGPU {
     SDL_GPUTexture* intermediate[2] = {};        // swapchain format, SAMPLER | COLOR_TARGET
     int intermediate_w = 0, intermediate_h = 0;  // current size (recreated on resize)
 
+    // Display chain compute pipeline + output texture
+    SDL_GPUComputePipeline* display_chain_pipeline = nullptr;
+    SDL_GPUTexture* final_texture = nullptr;  // R32F, full-res, gamma-encoded mono result
+
+    // Histogram compute pipeline + storage buffer
+    SDL_GPUComputePipeline* histogram_pipeline = nullptr;
+    SDL_GPUBuffer* histogram_buffer = nullptr;                  // 200 × int32
+    SDL_GPUTransferBuffer* histogram_download_tbuf = nullptr;   // 800 bytes for download
+
     int full_w = 0, full_h = 0;
-    int quarter_w = 0, quarter_h = 0;
     size_t tex_bytes = 0;
     size_t small_tex_bytes = 0;
 
@@ -124,6 +132,26 @@ struct GeometryWarpParams {
     float _pad;
 };
 
+// Display chain compute uniform (std140 layout).
+struct DisplayChainCompParams {
+    float gain;
+    int width, height;
+    float clarity_amount;
+    float structure_global;
+    float structure_enabled;   // >0.5 = active
+    int mask_count;
+    float _pad0;
+    float structure_zones[4];  // shadows, darks, lights, highlights
+    float mask_gains[4][4];    // [i][0] = per-mask gain, rest padding (std140 vec4 array)
+};
+
+// Histogram compute uniform (std140 layout).
+struct HistogramParams {
+    int width, height;
+    int total_pixels;
+    int is_clear;  // >0 = clear mode, 0 = accumulate mode
+};
+
 // Compute UV transform uniforms from view state.
 UVParams compute_uv(const ViewState& v);
 
@@ -141,12 +169,12 @@ bool init_gpu(PreviewGPU& gpu, SDL_Window* window, const MonoImage& scene);
 // compute pipelines — everything that is independent of image dimensions.
 bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window);
 
-// Phase 2: create image-dependent textures (full-res + quarter-res + initial alpha).
+// Phase 2: create image-dependent textures (full-res + initial alpha).
 // Requires init_gpu_device() to have succeeded first.
 bool init_gpu_textures(PreviewGPU& gpu, int width, int height);
 
-// Release only image-dependent textures (full-res, quarter-res, clarity,
-// structure, alpha, intermediates).  Device/pipeline/samplers survive.
+// Release only image-dependent textures (full-res, clarity,
+// structure, final, alpha, intermediates).  Device/pipeline/samplers survive.
 void release_image_textures(PreviewGPU& gpu);
 
 // Upload pixel data to the full-res or quarter-res texture.
@@ -194,6 +222,20 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain);
 void dispatch_blur_passes(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                           float sigma, SDL_GPUTexture* src_tex,
                           SDL_GPUTexture* dst_a, SDL_GPUTexture* dst_b);
+
+// Ensure the final display chain output texture is allocated (lazy).
+void ensure_final_texture(PreviewGPU& gpu);
+
+// Dispatch display chain compute (structure USM + clarity USM + gamma + mask blending).
+void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                            const DisplayChainCompParams& params);
+
+// Dispatch histogram compute (clear + accumulate passes) on source_tex.
+void dispatch_histogram(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                        SDL_GPUTexture* source_tex, int w, int h);
+
+// Download histogram results from GPU to CPU. Returns false on failure.
+bool download_histogram(PreviewGPU& gpu, int* bins_out);
 
 // Release all GPU resources and destroy the device.
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window);

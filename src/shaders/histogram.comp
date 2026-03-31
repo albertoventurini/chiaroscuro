@@ -1,0 +1,54 @@
+#version 450
+
+// GPU histogram: 200-bin log-space histogram from a gamma-encoded texture.
+// Two modes controlled by is_clear uniform:
+//   is_clear > 0: zero the histogram buffer (dispatch 1 workgroup)
+//   is_clear = 0: accumulate bins (dispatch (total_pixels+255)/256 workgroups)
+//
+// Log-space binning matches the curve canvas x-axis:
+//   inverse sRGB gamma -> linear -> log2(v/0.18) -> map [-5, +2.5] -> bin
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D source_tex;
+
+layout(std430, set = 1, binding = 0) buffer HistBuf {
+    int bins[];
+};
+
+layout(set = 2, binding = 0) uniform HistParams {
+    int width;
+    int height;
+    int total_pixels;
+    int is_clear;
+};
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+
+    if (is_clear > 0) {
+        if (gid < 200u)
+            bins[gid] = 0;
+        return;
+    }
+
+    if (gid >= uint(total_pixels)) return;
+
+    int y = int(gid) / width;
+    int x = int(gid) - y * width;
+    vec2 uv = (vec2(x, y) + 0.5) / vec2(width, height);
+    float v = texture(source_tex, uv).r;
+
+    // Inverse sRGB gamma to recover linear value
+    float lin;
+    if (v <= 0.04045)
+        lin = v / 12.92;
+    else
+        lin = pow((v + 0.055) / 1.055, 2.4);
+
+    // log_to_screen mapping: LOG_RANGE_LO = -5.0, LOG_RANGE = 7.5
+    float stops = log2(max(lin, 1e-10) / 0.18);
+    float t = clamp((stops - (-5.0)) / 7.5, 0.0, 1.0);
+    int bin = clamp(int(t * 200.0), 0, 199);
+    atomicAdd(bins[bin], 1);
+}

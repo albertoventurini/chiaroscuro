@@ -1,0 +1,100 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// GPU display chain compute shader.
+// Applies structure USM, clarity USM, sRGB gamma, and mask blending
+// at full image resolution, writing the final mono result to final_img.
+//
+// Dispatch: ((width+15)/16, (height+15)/16, 1)
+
+// set 0: samplers
+layout(set = 0, binding = 0) uniform sampler2D scene_tex;
+layout(set = 0, binding = 1) uniform sampler2D lut_atlas;
+layout(set = 0, binding = 2) uniform sampler2D toned_tex;
+layout(set = 0, binding = 3) uniform sampler2D blurred_tex;
+layout(set = 0, binding = 4) uniform sampler2D structure_blurred_tex;
+layout(set = 0, binding = 5) uniform sampler2DArray alpha_array;
+
+// set 1: read-write storage texture
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D final_img;
+
+// set 2: uniforms
+layout(set = 2, binding = 0) uniform DisplayChainComp {
+    float gain;
+    int width;
+    int height;
+    float clarity_amount;
+    float structure_global;
+    float structure_enabled;   // >0.5 = active
+    int mask_count;
+    float _pad0;
+    vec4 structure_zones;      // shadows, darks, lights, highlights
+    vec4 mask_gains[4];        // .x = per-mask gain
+};
+
+float srgb_gamma(float x) {
+    return x <= 0.0031308
+        ? 12.92 * x
+        : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+float apply_chain(float v, float g, float lut_row) {
+    v = min(v * g, 1.0);
+    float u = v * (1023.0 / 1024.0) + 0.5 / 1024.0;
+    float t = (lut_row + 0.5) / 5.0;
+    v = texture(lut_atlas, vec2(u, t)).r;
+    return clamp(srgb_gamma(v), 0.0, 1.0);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+    float scene_v = texture(scene_tex, uv).r;
+
+    float v;
+
+    if (structure_enabled > 0.5 || clarity_amount != 0.0) {
+        // Use toned texture (post-LUT, pre-gamma)
+        float toned = texture(toned_tex, uv).r;
+
+        // Structure USM (per-zone weighted)
+        if (structure_enabled > 0.5) {
+            float sblur = texture(structure_blurred_tex, uv).r;
+            float detail = toned - sblur;
+            float strength = structure_global;
+            vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
+            float hw = 0.25;
+            for (int z = 0; z < 4; z++) {
+                float dist = abs(toned - centres[z]) / hw;
+                if (dist < 1.0)
+                    strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
+            }
+            strength = clamp(strength, -1.0, 1.0);
+            toned = clamp(toned + strength * detail, 0.0, 1.0);
+        }
+
+        // Clarity USM
+        if (clarity_amount != 0.0) {
+            float cblur = texture(blurred_tex, uv).r;
+            toned = clamp(toned + clarity_amount * (toned - cblur), 0.0, 1.0);
+        }
+
+        v = clamp(srgb_gamma(toned), 0.0, 1.0);
+    } else {
+        // Simple path: gain + LUT + gamma
+        v = apply_chain(scene_v, gain, 0.0);
+    }
+
+    // Mask blending (mono path)
+    float global_v = v;
+    for (int i = 0; i < mask_count; i++) {
+        float a = texture(alpha_array, vec3(uv, float(i))).r;
+        float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
+        v += a * (mv - global_v);
+    }
+    v = clamp(v, 0.0, 1.0);
+
+    imageStore(final_img, gid, vec4(v, 0.0, 0.0, 0.0));
+}

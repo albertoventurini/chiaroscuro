@@ -6,7 +6,7 @@ layout(set = 2, binding = 0) uniform sampler2D scene_tex;
 layout(set = 2, binding = 1) uniform sampler2D lut_atlas;
 layout(set = 2, binding = 2) uniform sampler2DArray alpha_array;
 layout(set = 2, binding = 3) uniform sampler2D prev_result;
-layout(set = 2, binding = 4) uniform sampler2D toned_tex;
+layout(set = 2, binding = 4) uniform sampler2D final_tex;
 layout(set = 2, binding = 5) uniform sampler2D blurred_tex;
 layout(set = 2, binding = 6) uniform sampler2D structure_blurred_tex;
 
@@ -113,44 +113,11 @@ void main() {
     bool rgb_path = false;
 
     if (bypass < 0.5) {
-        // Base: either compute global chain or read previous pass result
-        if (use_prev > 0) {
-            vec2 screen_uv = gl_FragCoord.xy / vec2(viewport_w, viewport_h);
-            v = texture(prev_result, screen_uv).r;
-        } else if (structure_enabled > 0.5 || clarity_amount != 0.0) {
-            // Structure and/or clarity active — use toned texture
-            float toned = texture(toned_tex, texcoord).r;
+        // Read pre-computed result from display chain compute shader
+        v = texture(final_tex, texcoord).r;
 
-            // Apply structure (per-zone USM at small radius)
-            if (structure_enabled > 0.5) {
-                float sblur = texture(structure_blurred_tex, texcoord).r;
-                float detail = toned - sblur;
-                float strength = structure_global;
-                vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
-                float hw = 0.25;
-                for (int z = 0; z < 4; z++) {
-                    float dist = abs(toned - centres[z]) / hw;
-                    if (dist < 1.0)
-                        strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
-                }
-                strength = clamp(strength, -1.0, 1.0);
-                toned = clamp(toned + strength * detail, 0.0, 1.0);
-            }
-
-            // Apply clarity (USM at large radius)
-            if (clarity_amount != 0.0) {
-                float cblur = texture(blurred_tex, texcoord).r;
-                toned = clamp(toned + clarity_amount * (toned - cblur), 0.0, 1.0);
-            }
-
-            v = clamp(srgb_gamma(toned), 0.0, 1.0);
-        } else {
-            v = apply_chain(scene_v, gain, 0.0);
-        }
-
-        // Mask blending
+        // Per-mask split tone blending (rare path — only when any mask uses split tone)
         if (any_mask_st > 0.5) {
-            // RGB-space mask blending: per-mask split tone active
             rgb_path = true;
             vec3 global_rgb = apply_split_tone(v);
             rgb_result = global_rgb;
@@ -163,15 +130,6 @@ void main() {
                 rgb_result += a * (mask_rgb - global_rgb);
             }
             rgb_result = clamp(rgb_result, 0.0, 1.0);
-        } else {
-            // Mono-space mask blending (existing fast path)
-            float global_v = v;
-            for (int i = 0; i < mask_count; i++) {
-                float a = texture(alpha_array, vec3(texcoord, float(i))).r;
-                float mv = apply_chain(scene_v, mask_gains[i].x, float(i + 1));
-                v += a * (mv - global_v);
-            }
-            v = clamp(v, 0.0, 1.0);
         }
     } else {
         v = scene_v;

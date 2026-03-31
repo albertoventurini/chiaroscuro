@@ -369,6 +369,69 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             std::fprintf(stderr, "Preview: geometry warp compute pipeline failed: %s\n",
                          SDL_GetError());
         }
+
+        // Display chain compute pipeline
+        SDL_GPUComputePipelineCreateInfo dc_info = {};
+        if (use_msl) {
+            dc_info.code = reinterpret_cast<const uint8_t*>(display_chain_comp_msl);
+            dc_info.code_size = sizeof(display_chain_comp_msl);
+            dc_info.entrypoint = "main0";
+            dc_info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            dc_info.code = display_chain_comp_spv;
+            dc_info.code_size = display_chain_comp_spv_len;
+            dc_info.entrypoint = "main";
+            dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
+        dc_info.num_samplers = 6;
+        dc_info.num_readwrite_storage_textures = 1;
+        dc_info.num_uniform_buffers = 1;
+        dc_info.threadcount_x = 16;
+        dc_info.threadcount_y = 16;
+        dc_info.threadcount_z = 1;
+        gpu.display_chain_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &dc_info);
+        if (!gpu.display_chain_pipeline) {
+            std::fprintf(stderr, "Preview: display chain compute pipeline failed: %s\n",
+                         SDL_GetError());
+        }
+
+        // Histogram compute pipeline
+        SDL_GPUComputePipelineCreateInfo hist_info = {};
+        if (use_msl) {
+            hist_info.code = reinterpret_cast<const uint8_t*>(histogram_comp_msl);
+            hist_info.code_size = sizeof(histogram_comp_msl);
+            hist_info.entrypoint = "main0";
+            hist_info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            hist_info.code = histogram_comp_spv;
+            hist_info.code_size = histogram_comp_spv_len;
+            hist_info.entrypoint = "main";
+            hist_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
+        hist_info.num_samplers = 1;
+        hist_info.num_readwrite_storage_buffers = 1;
+        hist_info.num_uniform_buffers = 1;
+        hist_info.threadcount_x = 256;
+        hist_info.threadcount_y = 1;
+        hist_info.threadcount_z = 1;
+        gpu.histogram_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &hist_info);
+        if (!gpu.histogram_pipeline) {
+            std::fprintf(stderr, "Preview: histogram compute pipeline failed: %s\n",
+                         SDL_GetError());
+        }
+
+        // Histogram storage buffer (200 × int32 = 800 bytes)
+        SDL_GPUBufferCreateInfo hist_buf_info = {};
+        hist_buf_info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
+                            | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+        hist_buf_info.size = 200 * sizeof(int);
+        gpu.histogram_buffer = SDL_CreateGPUBuffer(gpu.device, &hist_buf_info);
+
+        // Histogram download transfer buffer
+        SDL_GPUTransferBufferCreateInfo hist_tbuf_info = {};
+        hist_tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        hist_tbuf_info.size = 200 * sizeof(int);
+        gpu.histogram_download_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &hist_tbuf_info);
     }
 
     return true;
@@ -401,12 +464,6 @@ bool init_gpu_textures(PreviewGPU& gpu, int width, int height) {
     tbuf_info.size = static_cast<Uint32>(gpu.tex_bytes);
     gpu.reup_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
 
-    // --- Quarter-res dimensions (used for hist_scene) ---
-    int half_w = (width + 1) / 2;
-    int half_h = (height + 1) / 2;
-    gpu.quarter_w = (half_w + 1) / 2;
-    gpu.quarter_h = (half_h + 1) / 2;
-
     // Viewport texture (small_texture) is created on demand by ensure_viewport_texture()
 
     // --- Alpha array texture (initially image-res, resized to viewport-res on first frame) ---
@@ -427,6 +484,7 @@ void release_image_textures(PreviewGPU& gpu) {
     if (gpu.blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b); gpu.blur_b = nullptr; }
     if (gpu.blur_a) { SDL_ReleaseGPUTexture(gpu.device, gpu.blur_a); gpu.blur_a = nullptr; }
     if (gpu.toned_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.toned_texture); gpu.toned_texture = nullptr; }
+    if (gpu.final_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.final_texture); gpu.final_texture = nullptr; }
 
     // Ping-pong intermediates
     for (int i = 0; i < 2; ++i) {
@@ -451,8 +509,6 @@ void release_image_textures(PreviewGPU& gpu) {
 
     gpu.full_w = 0;
     gpu.full_h = 0;
-    gpu.quarter_w = 0;
-    gpu.quarter_h = 0;
     gpu.viewport_tex_w = 0;
     gpu.viewport_tex_h = 0;
     gpu.tex_bytes = 0;
@@ -473,9 +529,8 @@ void upload_texture(PreviewGPU& gpu, const float* data, bool small) {
     SDL_GPUTransferBuffer* tbuf = small ? gpu.small_tbuf : gpu.reup_tbuf;
     SDL_GPUTexture* tex = small ? gpu.small_texture : gpu.texture;
     size_t bytes = small ? gpu.small_tex_bytes : gpu.tex_bytes;
-    // Use viewport texture dimensions when available, else fall back to quarter-res
-    int w = small ? (gpu.viewport_tex_w > 0 ? gpu.viewport_tex_w : gpu.quarter_w) : gpu.full_w;
-    int h = small ? (gpu.viewport_tex_h > 0 ? gpu.viewport_tex_h : gpu.quarter_h) : gpu.full_h;
+    int w = small ? gpu.viewport_tex_w : gpu.full_w;
+    int h = small ? gpu.viewport_tex_h : gpu.full_h;
 
     void* mapped = SDL_MapGPUTransferBuffer(gpu.device, tbuf, false);
     std::memcpy(mapped, data, bytes);
@@ -817,6 +872,147 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) 
     SDL_EndGPUComputePass(cp);
 }
 
+void ensure_final_texture(PreviewGPU& gpu) {
+    if (gpu.final_texture) return;
+
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+               | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ
+               | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = gpu.full_w;
+    info.height = gpu.full_h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+
+    gpu.final_texture = SDL_CreateGPUTexture(gpu.device, &info);
+    if (!gpu.final_texture)
+        std::fprintf(stderr, "Preview: final texture creation failed: %s\n",
+                     SDL_GetError());
+}
+
+void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                            const DisplayChainCompParams& params) {
+    ensure_final_texture(gpu);
+    if (!gpu.display_chain_pipeline || !gpu.final_texture) return;
+
+    int w = gpu.full_w, h = gpu.full_h;
+
+    SDL_GPUStorageTextureReadWriteBinding rw = {};
+    rw.texture = gpu.final_texture;
+    rw.cycle = true;
+
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+    SDL_BindGPUComputePipeline(cp, gpu.display_chain_pipeline);
+
+    SDL_GPUTexture* scene_src = gpu.warped_texture ? gpu.warped_texture : gpu.texture;
+
+    SDL_GPUTextureSamplerBinding samplers[6] = {};
+    samplers[0].texture = scene_src;
+    samplers[0].sampler = gpu.sampler;
+    samplers[1].texture = gpu.lut_texture;
+    samplers[1].sampler = gpu.lut_sampler;
+    samplers[2].texture = gpu.toned_texture ? gpu.toned_texture : scene_src;
+    samplers[2].sampler = gpu.sampler;
+    samplers[3].texture = gpu.blur_b ? gpu.blur_b : scene_src;
+    samplers[3].sampler = gpu.sampler;
+    samplers[4].texture = gpu.structure_blur_b ? gpu.structure_blur_b : scene_src;
+    samplers[4].sampler = gpu.sampler;
+    samplers[5].texture = gpu.alpha_texture;
+    samplers[5].sampler = gpu.alpha_sampler;
+    SDL_BindGPUComputeSamplers(cp, 0, samplers, 6);
+
+    SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
+
+    SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+    SDL_EndGPUComputePass(cp);
+}
+
+void dispatch_histogram(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                        SDL_GPUTexture* source_tex, int w, int h) {
+    if (!gpu.histogram_pipeline || !gpu.histogram_buffer) return;
+
+    int total = w * h;
+
+    // Pass 1: Clear
+    {
+        SDL_GPUStorageBufferReadWriteBinding rw = {};
+        rw.buffer = gpu.histogram_buffer;
+        rw.cycle = false;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+        SDL_BindGPUComputePipeline(cp, gpu.histogram_pipeline);
+
+        SDL_GPUTextureSamplerBinding samp = {};
+        samp.texture = source_tex;
+        samp.sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+        HistogramParams hp = {};
+        hp.width = w;
+        hp.height = h;
+        hp.total_pixels = total;
+        hp.is_clear = 1;
+        SDL_PushGPUComputeUniformData(cmd, 0, &hp, sizeof(hp));
+
+        SDL_DispatchGPUCompute(cp, 1, 1, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+
+    // Pass 2: Accumulate
+    {
+        SDL_GPUStorageBufferReadWriteBinding rw = {};
+        rw.buffer = gpu.histogram_buffer;
+        rw.cycle = false;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rw, 1);
+        SDL_BindGPUComputePipeline(cp, gpu.histogram_pipeline);
+
+        SDL_GPUTextureSamplerBinding samp = {};
+        samp.texture = source_tex;
+        samp.sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+        HistogramParams hp = {};
+        hp.width = w;
+        hp.height = h;
+        hp.total_pixels = total;
+        hp.is_clear = 0;
+        SDL_PushGPUComputeUniformData(cmd, 0, &hp, sizeof(hp));
+
+        SDL_DispatchGPUCompute(cp, (total + 255) / 256, 1, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+}
+
+bool download_histogram(PreviewGPU& gpu, int* bins_out) {
+    if (!gpu.histogram_buffer || !gpu.histogram_download_tbuf) return false;
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+    if (!cmd) return false;
+
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUBufferRegion src = {};
+    src.buffer = gpu.histogram_buffer;
+    src.size = 200 * sizeof(int);
+    SDL_GPUTransferBufferLocation dst = {};
+    dst.transfer_buffer = gpu.histogram_download_tbuf;
+    SDL_DownloadFromGPUBuffer(cp, &src, &dst);
+    SDL_EndGPUCopyPass(cp);
+
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) return false;
+    SDL_WaitForGPUFences(gpu.device, true, &fence, 1);
+    SDL_ReleaseGPUFence(gpu.device, fence);
+
+    void* mapped = SDL_MapGPUTransferBuffer(gpu.device, gpu.histogram_download_tbuf, false);
+    if (!mapped) return false;
+    std::memcpy(bins_out, mapped, 200 * sizeof(int));
+    SDL_UnmapGPUTransferBuffer(gpu.device, gpu.histogram_download_tbuf);
+    return true;
+}
+
 void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (!gpu.device) return;
     if (gpu.warped_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.warped_texture);
@@ -826,8 +1022,13 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (gpu.blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b);
     if (gpu.blur_a) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_a);
     if (gpu.toned_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.toned_texture);
+    if (gpu.final_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.final_texture);
     if (gpu.blur_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.blur_pipeline);
     if (gpu.tone_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.tone_pipeline);
+    if (gpu.display_chain_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.display_chain_pipeline);
+    if (gpu.histogram_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.histogram_pipeline);
+    if (gpu.histogram_buffer) SDL_ReleaseGPUBuffer(gpu.device, gpu.histogram_buffer);
+    if (gpu.histogram_download_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.histogram_download_tbuf);
     for (int i = 0; i < 2; ++i)
         if (gpu.intermediate[i]) SDL_ReleaseGPUTexture(gpu.device, gpu.intermediate[i]);
     if (gpu.alpha_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.alpha_tbuf);

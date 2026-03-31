@@ -253,20 +253,6 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.applied_brightness[2] = 0.0f;
     }
 
-    es.half_w = (pi.mono.width + 1) / 2;
-    es.half_h = (pi.mono.height + 1) / 2;
-    es.hist_scene.width = es.gpu.quarter_w;
-    es.hist_scene.height = es.gpu.quarter_h;
-    es.hist_scene.white_level = pi.mono.white_level;
-    es.hist_scene.data.resize(es.gpu.quarter_w * es.gpu.quarter_h);
-    {
-        std::vector<float> half_buf(es.half_w * es.half_h);
-        downsample_2x(pi.mono.data.data(), half_buf.data(),
-                      pi.mono.width, pi.mono.height, es.half_w, es.half_h);
-        downsample_2x(half_buf.data(), es.hist_scene.data.data(),
-                      es.half_w, es.half_h, es.gpu.quarter_w, es.gpu.quarter_h);
-    }
-
     // View state
     int orientation = pi.orientation();
     es.view.img_w = pi.mono.width;
@@ -566,14 +552,6 @@ static void reprocess_if_dirty(EngineState& es)
 
         // Step 4: Downsample if upstream changed
         if (upstream_rebuilt) {
-            {
-                std::vector<float> half_buf(es.half_w * es.half_h);
-                downsample_2x(es.filtered_scene.data.data(), half_buf.data(),
-                              es.filtered_scene.width, es.filtered_scene.height,
-                              es.half_w, es.half_h);
-                downsample_2x(half_buf.data(), es.hist_scene.data.data(),
-                              es.half_w, es.half_h, es.gpu.quarter_w, es.gpu.quarter_h);
-            }
             es.ds->dirty = true;
             es.ds->hist_dirty = true;
             es.viewport_cache_valid = false;
@@ -587,6 +565,8 @@ static void reprocess_if_dirty(EngineState& es)
 
     uint64_t now = SDL_GetTicks();
     if (es.ds->dirty && (now - es.last_process_time >= PROCESS_INTERVAL_MS)) {
+        // Histogram always reflects full display chain — recompute whenever dirty
+        es.ds->hist_dirty = true;
         es.prev_lut_dirty = es.ds->curve_lut_dirty || es.ds->hist_dirty;
 
         bool need_cpu = dp.user.grain.is_active()
@@ -737,16 +717,49 @@ static void reprocess_if_dirty(EngineState& es)
 
             ComputeAction action = decide_compute_dispatch(cs, es.deferred_compute);
 
+            // Set up display chain parameters before dispatch
+            if (need_structure || need_clarity) {
+                es.dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
+            } else {
+                es.dc.clarity_amount = 0.0f;
+            }
+
+            if (need_structure) {
+                es.dc.structure_enabled = 1.0f;
+                es.dc.structure_global = dp.user.structure.global;
+                es.dc.structure_zones[0] = dp.user.structure.shadows;
+                es.dc.structure_zones[1] = dp.user.structure.darks;
+                es.dc.structure_zones[2] = dp.user.structure.lights;
+                es.dc.structure_zones[3] = dp.user.structure.highlights;
+            } else {
+                es.dc.structure_enabled = 0.0f;
+                es.dc.structure_global = 0.0f;
+                es.dc.structure_zones[0] = es.dc.structure_zones[1] = 0.0f;
+                es.dc.structure_zones[2] = es.dc.structure_zones[3] = 0.0f;
+            }
+
+            // Build display chain compute params
+            DisplayChainCompParams dcp = {};
+            dcp.gain = es.dc.gain;
+            dcp.width = es.gpu.full_w;
+            dcp.height = es.gpu.full_h;
+            dcp.clarity_amount = es.dc.clarity_amount;
+            dcp.structure_global = es.dc.structure_global;
+            dcp.structure_enabled = es.dc.structure_enabled;
+            dcp.mask_count = es.mc.mask_count;
+            std::memcpy(dcp.structure_zones, es.dc.structure_zones, sizeof(dcp.structure_zones));
+            for (int i = 0; i < es.mc.mask_count && i < 4; ++i)
+                dcp.mask_gains[i][0] = es.mc.gains[i].gain;
+
             if (action == ComputeAction::ToneOnly) {
                 SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
                 if (comp_cmd) {
                     ensure_clarity_textures(es.gpu);
                     dispatch_tone_pass(es.gpu, comp_cmd, es.dc.gain);
+                    dispatch_display_chain(es.gpu, comp_cmd, dcp);
                     SDL_SubmitGPUCommandBuffer(comp_cmd);
                 }
-            }
-
-            if (action == ComputeAction::Full) {
+            } else if (action == ComputeAction::Full) {
                 if (!es.ds->interacting && cs.deferred_compute) {
                     SDL_SetCursor(es.wait_cursor);
                     SDL_PumpEvents();
@@ -768,17 +781,19 @@ static void reprocess_if_dirty(EngineState& es)
                                              es.gpu.structure_blur_a, es.gpu.structure_blur_b);
                     }
 
+                    dispatch_display_chain(es.gpu, comp_cmd, dcp);
                     SDL_SubmitGPUCommandBuffer(comp_cmd);
                 }
                 if (!es.ds->interacting && cs.deferred_compute) {
                     SDL_SetCursor(SDL_GetDefaultCursor());
                 }
-            }
-
-            if (need_structure || need_clarity) {
-                es.dc.clarity_amount = need_clarity ? dp.user.clarity : 0.0f;
             } else {
-                es.dc.clarity_amount = 0.0f;
+                // ComputeAction::None but dirty — display-chain-only params changed
+                SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
+                if (comp_cmd) {
+                    dispatch_display_chain(es.gpu, comp_cmd, dcp);
+                    SDL_SubmitGPUCommandBuffer(comp_cmd);
+                }
             }
 
             es.prev_compute_gain = es.dc.gain;
@@ -786,20 +801,6 @@ static void reprocess_if_dirty(EngineState& es)
             es.prev_structure_radius = dp.user.structure.radius;
             es.prev_need_clarity = need_clarity;
             es.prev_need_structure = need_structure;
-
-            if (need_structure) {
-                es.dc.structure_enabled = 1.0f;
-                es.dc.structure_global = dp.user.structure.global;
-                es.dc.structure_zones[0] = dp.user.structure.shadows;
-                es.dc.structure_zones[1] = dp.user.structure.darks;
-                es.dc.structure_zones[2] = dp.user.structure.lights;
-                es.dc.structure_zones[3] = dp.user.structure.highlights;
-            } else {
-                es.dc.structure_enabled = 0.0f;
-                es.dc.structure_global = 0.0f;
-                es.dc.structure_zones[0] = es.dc.structure_zones[1] = 0.0f;
-                es.dc.structure_zones[2] = es.dc.structure_zones[3] = 0.0f;
-            }
         } else {
             // CPU fallback path
             if (es.ds->interacting) {
@@ -926,28 +927,52 @@ static void reprocess_if_dirty(EngineState& es)
 
     // Recompute histogram if needed
     if (es.ds->hist_dirty) {
-        std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
+        if (es.gpu_chain_active && es.gpu.final_texture && es.gpu.histogram_pipeline) {
+            // GPU path: compute histogram from final_texture (data lives on GPU)
+            SDL_GPUCommandBuffer* hist_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
+            if (hist_cmd) {
+                dispatch_histogram(es.gpu, hist_cmd, es.gpu.final_texture,
+                                   es.gpu.full_w, es.gpu.full_h);
+                SDL_SubmitGPUCommandBuffer(hist_cmd);
+            }
 
-        float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-        const MonoImage& hist_src = es.ds->interacting ? es.hist_scene : es.filtered_scene;
-        float inv_wl = total_gain / hist_src.white_level;
-        int hist_npx = hist_src.width * hist_src.height;
+            int raw_bins[HIST_BINS];
+            if (download_histogram(es.gpu, raw_bins)) {
+                float max_val = 0.0f;
+                for (int i = 0; i < HIST_BINS; ++i) {
+                    es.ds->hist[i] = std::log1p(static_cast<float>(raw_bins[i]));
+                    max_val = std::max(max_val, es.ds->hist[i]);
+                }
+                if (max_val > 0.0f)
+                    for (int i = 0; i < HIST_BINS; ++i)
+                        es.ds->hist[i] /= max_val;
+            }
+        } else if (!es.working.data.empty()) {
+            // CPU path: compute histogram from es.working (data lives on CPU)
+            std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
+            int npx = es.working.width * es.working.height;
 
-        for (int i = 0; i < hist_npx; ++i) {
-            float val = std::clamp(hist_src.data[i] * inv_wl, 0.0f, 1.0f);
-            float sx = log_to_screen(val, 1.0f);
-            int bin = std::clamp(static_cast<int>(sx * HIST_BINS), 0, HIST_BINS - 1);
-            es.ds->hist[bin] += 1.0f;
+            for (int i = 0; i < npx; ++i) {
+                float v = std::clamp(es.working.data[i], 0.0f, 1.0f);
+                // Inverse sRGB gamma to recover linear value
+                float lin = (v <= 0.04045f)
+                    ? v / 12.92f
+                    : std::pow((v + 0.055f) / 1.055f, 2.4f);
+                // log_to_screen mapping (matches curve canvas x-axis)
+                float sx = log_to_screen(lin, 1.0f);
+                int bin = std::clamp(static_cast<int>(sx * HIST_BINS), 0, HIST_BINS - 1);
+                es.ds->hist[bin] += 1.0f;
+            }
+
+            float max_val = 0.0f;
+            for (int i = 0; i < HIST_BINS; ++i) {
+                es.ds->hist[i] = std::log1p(es.ds->hist[i]);
+                max_val = std::max(max_val, es.ds->hist[i]);
+            }
+            if (max_val > 0.0f)
+                for (int i = 0; i < HIST_BINS; ++i)
+                    es.ds->hist[i] /= max_val;
         }
-
-        float max_val = 0.0f;
-        for (int i = 0; i < HIST_BINS; ++i) {
-            es.ds->hist[i] = std::log1p(es.ds->hist[i]);
-            max_val = std::max(max_val, es.ds->hist[i]);
-        }
-        if (max_val > 0.0f)
-            for (int i = 0; i < HIST_BINS; ++i)
-                es.ds->hist[i] /= max_val;
 
         es.ds->hist_dirty = false;
         es.needs_render = true;
@@ -1724,11 +1749,11 @@ static void render_gpu_frame(EngineState& es)
         ts_binds[2].sampler = es.gpu.alpha_sampler;
         ts_binds[3].texture = es.active_texture;
         ts_binds[3].sampler = es.gpu.sampler;
-        ts_binds[4].texture = es.gpu.toned_texture ? es.gpu.toned_texture : es.active_texture;
+        ts_binds[4].texture = es.gpu.final_texture ? es.gpu.final_texture : es.active_texture;
         ts_binds[4].sampler = es.gpu.sampler;
-        ts_binds[5].texture = es.gpu.blur_b ? es.gpu.blur_b : es.active_texture;
+        ts_binds[5].texture = es.active_texture;  // unused (was blurred_tex)
         ts_binds[5].sampler = es.gpu.sampler;
-        ts_binds[6].texture = es.gpu.structure_blur_b ? es.gpu.structure_blur_b : es.active_texture;
+        ts_binds[6].texture = es.active_texture;  // unused (was structure_blurred_tex)
         ts_binds[6].sampler = es.gpu.sampler;
         SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 7);
 

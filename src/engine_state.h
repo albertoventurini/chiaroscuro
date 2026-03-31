@@ -32,7 +32,6 @@ struct EngineState {
     // Per-image pixel buffers
     ViewState view = {};
     MonoImage filtered_scene;
-    MonoImage hist_scene;  // quarter-res, used only for histogram during interaction
     MonoImage working;
 
     // Filter cache
@@ -56,9 +55,6 @@ struct EngineState {
     // Geometry warp GPU tracking
     raw_mono::GeometryParams applied_geometry_gpu;
     bool geometry_lanczos_done = false;
-
-    // Dimensions
-    int half_w = 0, half_h = 0;
 
     // GPU display chain
     float lut_atlas[GPU_LUT_SIZE * GPU_LUT_ROWS] = {};

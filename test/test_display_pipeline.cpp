@@ -533,11 +533,24 @@ struct SplitToneUBO {
 struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
 
+struct DisplayChainCompParams {
+    float gain;
+    int width, height;
+    float clarity_amount;
+    float structure_global;
+    float structure_enabled;
+    int mask_count;
+    float _pad0;
+    float structure_zones[4];
+    float mask_gains[4][4];
+};
+
 struct GPUHarness {
     SDL_GPUDevice* device = nullptr;
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
     SDL_GPUComputePipeline* tone_pipeline = nullptr;
     SDL_GPUComputePipeline* blur_pipeline = nullptr;
+    SDL_GPUComputePipeline* display_chain_pipeline = nullptr;
 
     SDL_GPUTexture* scene_tex = nullptr;
     SDL_GPUTexture* lut_tex = nullptr;
@@ -547,6 +560,7 @@ struct GPUHarness {
     SDL_GPUTexture* blur_b = nullptr;
     SDL_GPUTexture* struct_blur_a = nullptr;
     SDL_GPUTexture* struct_blur_b = nullptr;
+    SDL_GPUTexture* final_tex = nullptr;
     SDL_GPUTexture* render_target = nullptr;
 
     SDL_GPUBuffer* vertex_buffer = nullptr;
@@ -700,6 +714,19 @@ static bool init_gpu_harness(int w, int h)
         blur_info.threadcount_y = 1;
         blur_info.threadcount_z = 1;
         gpu.blur_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &blur_info);
+
+        SDL_GPUComputePipelineCreateInfo dc_info = {};
+        dc_info.code = display_chain_comp_spv;
+        dc_info.code_size = display_chain_comp_spv_len;
+        dc_info.entrypoint = "main";
+        dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        dc_info.num_samplers = 6;
+        dc_info.num_readwrite_storage_textures = 1;
+        dc_info.num_uniform_buffers = 1;
+        dc_info.threadcount_x = 16;
+        dc_info.threadcount_y = 16;
+        dc_info.threadcount_z = 1;
+        gpu.display_chain_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &dc_info);
     }
 
     // Textures
@@ -715,6 +742,7 @@ static bool init_gpu_harness(int w, int h)
     gpu.blur_b = create_tex_r32f(w, h, compute_usage);
     gpu.struct_blur_a = create_tex_r32f(w, h, compute_usage);
     gpu.struct_blur_b = create_tex_r32f(w, h, compute_usage);
+    gpu.final_tex = create_tex_r32f(w, h, compute_usage);
 
     // Alpha array texture (4 layers)
     {
@@ -835,6 +863,7 @@ static void cleanup_gpu_harness()
     rel_tex(gpu.blur_b);
     rel_tex(gpu.struct_blur_a);
     rel_tex(gpu.struct_blur_b);
+    rel_tex(gpu.final_tex);
     rel_tex(gpu.render_target);
     rel_buf(gpu.vertex_buffer);
     rel_tbuf(gpu.upload_tbuf);
@@ -846,6 +875,7 @@ static void cleanup_gpu_harness()
     if (gpu.pipeline) { SDL_ReleaseGPUGraphicsPipeline(gpu.device, gpu.pipeline); gpu.pipeline = nullptr; }
     if (gpu.tone_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.tone_pipeline); gpu.tone_pipeline = nullptr; }
     if (gpu.blur_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.blur_pipeline); gpu.blur_pipeline = nullptr; }
+    if (gpu.display_chain_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.display_chain_pipeline); gpu.display_chain_pipeline = nullptr; }
 
     SDL_DestroyGPUDevice(gpu.device);
     gpu.device = nullptr;
@@ -1047,6 +1077,42 @@ static std::vector<uint8_t> render_gpu(
                          gpu.struct_blur_a, gpu.struct_blur_b, w, h);
     }
 
+    // Display chain compute: always dispatch to produce final_tex
+    if (gpu.display_chain_pipeline && gpu.final_tex) {
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = gpu.final_tex;
+        rw.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.display_chain_pipeline);
+
+        SDL_GPUTextureSamplerBinding samps[6] = {};
+        samps[0] = {gpu.scene_tex, gpu.sampler};
+        samps[1] = {gpu.lut_tex, gpu.sampler};
+        samps[2] = {need_compute ? gpu.toned_tex : gpu.scene_tex, gpu.sampler};
+        samps[3] = {(rp.clarity_amount != 0.0f) ? gpu.blur_b : gpu.scene_tex, gpu.sampler};
+        samps[4] = {rp.structure_enabled ? gpu.struct_blur_b : gpu.scene_tex, gpu.sampler};
+        samps[5] = {gpu.alpha_tex, gpu.sampler};
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 6);
+
+        DisplayChainCompParams dcp = {};
+        dcp.gain = rp.gain;
+        dcp.width = w;
+        dcp.height = h;
+        dcp.clarity_amount = rp.clarity_amount;
+        dcp.structure_global = rp.structure_global;
+        dcp.structure_enabled = rp.structure_enabled ? 1.0f : 0.0f;
+        dcp.mask_count = rp.mask_count;
+        for (int i = 0; i < 4; ++i)
+            dcp.structure_zones[i] = rp.structure_zones[i];
+        for (int i = 0; i < rp.mask_count && i < 4; ++i)
+            dcp.mask_gains[i][0] = rp.mask_gains[i];
+        SDL_PushGPUComputeUniformData(cmd, 0, &dcp, sizeof(dcp));
+
+        SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+
     // Render pass
     SDL_GPUColorTargetInfo cti = {};
     cti.texture = gpu.render_target;
@@ -1061,15 +1127,15 @@ static std::vector<uint8_t> render_gpu(
     vbb.buffer = gpu.vertex_buffer;
     SDL_BindGPUVertexBuffers(rpass, 0, &vbb, 1);
 
-    // Fragment samplers (set 2): scene, lut, alpha, prev_result, toned, blurred, struct_blurred
+    // Fragment samplers (set 2): scene, lut, alpha, prev_result, final, (dummy), (dummy)
     SDL_GPUTextureSamplerBinding frag_samps[7] = {};
     frag_samps[0] = {gpu.scene_tex, gpu.sampler};
     frag_samps[1] = {gpu.lut_tex, gpu.sampler};
     frag_samps[2] = {gpu.alpha_tex, gpu.sampler};
     frag_samps[3] = {gpu.scene_tex, gpu.sampler};  // dummy prev_result
-    frag_samps[4] = {need_compute ? gpu.toned_tex : gpu.scene_tex, gpu.sampler};
-    frag_samps[5] = {(rp.clarity_amount != 0.0f) ? gpu.blur_b : gpu.scene_tex, gpu.sampler};
-    frag_samps[6] = {rp.structure_enabled ? gpu.struct_blur_b : gpu.scene_tex, gpu.sampler};
+    frag_samps[4] = {gpu.final_tex, gpu.sampler};
+    frag_samps[5] = {gpu.scene_tex, gpu.sampler};  // unused
+    frag_samps[6] = {gpu.scene_tex, gpu.sampler};  // unused
     SDL_BindGPUFragmentSamplers(rpass, 0, frag_samps, 7);
 
     // Vertex UBO (set 1): UV identity transform (cancel Y-flip)
