@@ -9,6 +9,7 @@
 #include "raw_mono/display_effects.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -200,8 +201,14 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             return h;
         },
         [](MonoImage& w, const DisplayParams& dp) {
-            if (!dp.user.fine_details.is_zero())
-                apply_fine_details(w, dp.user.fine_details, dp.llf_mode);
+            if (!dp.user.fine_details.is_zero()) {
+                if (!dp.user.local_contrast.is_zero() && dp.llf_mode == 2)
+                    apply_fine_details_and_local_contrast(
+                        w, dp.user.fine_details, dp.user.local_contrast,
+                        dp.llf_mode);
+                else
+                    apply_fine_details(w, dp.user.fine_details, dp.llf_mode);
+            }
         },
     },
     // 4: Local Contrast
@@ -218,8 +225,11 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             return h;
         },
         [](MonoImage& w, const DisplayParams& dp) {
-            if (!dp.user.local_contrast.is_zero())
+            if (!dp.user.local_contrast.is_zero()) {
+                if (!dp.user.fine_details.is_zero() && dp.llf_mode == 2)
+                    return;  // already handled by fused path in Fine Details
                 apply_local_contrast(w, dp.user.local_contrast, dp.llf_mode);
+            }
         },
     },
     // 5: Structure
@@ -289,12 +299,26 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
 
 // ── Display chain ───────────────────────────────────────────────────────
 
+static void apply_module_timed(const Module& mod, MonoImage& working,
+                               const DisplayParams& dp)
+{
+    using clock = std::chrono::steady_clock;
+    auto t0 = clock::now();
+    mod.apply(working, dp);
+    auto t1 = clock::now();
+    double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    std::printf("  [timing] %-16.*s %7.1f ms\n",
+                static_cast<int>(mod.name.size()), mod.name.data(), ms);
+}
+
 void apply_display_chain(MonoImage& working, const DisplayParams& dp,
                          PipelineCache* cache)
 {
     if (!cache) {
+        std::printf("  ── display chain (%dx%d) ──\n", working.width, working.height);
         for (int i = 0; i < NUM_DISPLAY_MODULES; ++i)
-            display_chain_modules[i].apply(working, dp);
+            apply_module_timed(display_chain_modules[i], working, dp);
+        std::printf("  ──────────────────────────\n");
         return;
     }
 
@@ -328,8 +352,14 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
     }
 
     // Execute modules from resume point
+    std::printf("  ── display chain (%dx%d, resume@%d) ──\n",
+                working.width, working.height, resume_from);
+    for (int i = 0; i < resume_from; ++i)
+        std::printf("  [cached] %-16.*s\n",
+                    static_cast<int>(display_chain_modules[i].name.size()),
+                    display_chain_modules[i].name.data());
     for (int i = resume_from; i < NUM_DISPLAY_MODULES; ++i) {
-        display_chain_modules[i].apply(working, dp);
+        apply_module_timed(display_chain_modules[i], working, dp);
 
         if (display_chain_modules[i].cache_after) {
             cache->slots[i].snapshot = working;
@@ -337,6 +367,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
             cache->slots[i].valid = true;
         }
     }
+    std::printf("  ──────────────────────────\n");
 }
 
 void apply_display_chain(MonoImage& working, const DisplayParams& dp)

@@ -52,6 +52,32 @@ void apply_local_contrast(MonoImage& img, const LocalContrastParams& params,
         fast_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
 }
 
+void apply_fine_details_and_local_contrast(MonoImage& img,
+                                           const FineDetailsParams& fine,
+                                           const LocalContrastParams& contrast,
+                                           int llf_mode)
+{
+    if (llf_mode == 2) {
+        ZonedAlpha za_fine;
+        za_fine.global = fine.global;
+        for (int z = 0; z < 4; ++z)
+            za_fine.zones[z] = fine[z];
+
+        ZonedAlpha za_contrast;
+        za_contrast.global = contrast.global;
+        for (int z = 0; z < 4; ++z)
+            za_contrast.zones[z] = contrast[z];
+
+        int total = auto_levels(img.width, img.height);
+        fourier_local_laplacian_zoned_fused(img,
+            za_fine, 1, FINE_DETAIL_LEVELS,
+            za_contrast, FINE_DETAIL_LEVELS, total);
+    } else {
+        apply_fine_details(img, fine, llf_mode);
+        apply_local_contrast(img, contrast, llf_mode);
+    }
+}
+
 // ── Structure (mid-frequency micro-contrast) ────────────────────────────
 
 void apply_structure(MonoImage& img, const StructureParams& params)

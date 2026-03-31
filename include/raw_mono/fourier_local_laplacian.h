@@ -22,5 +22,14 @@ void fourier_local_laplacian_zoned(MonoImage& img,
                                     float sigma_r = 0.2f,
                                     int fourier_order = 6);
 
+// Fused variant: applies two zoned passes (fine details + local contrast)
+// in a single pyramid build, sharing Gaussian/Laplacian/cos/sin pyramids.
+// ~2x faster than calling fourier_local_laplacian_zoned twice.
+void fourier_local_laplacian_zoned_fused(
+    MonoImage& img,
+    const ZonedAlpha& alpha_a, int a_begin, int a_end,
+    const ZonedAlpha& alpha_b, int b_begin, int b_end,
+    float sigma_r = 0.2f, int fourier_order = 6);
+
 } // namespace raw_mono
 #endif

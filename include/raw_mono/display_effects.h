@@ -18,6 +18,14 @@ void apply_fine_details(MonoImage& img, const FineDetailsParams& params,
 void apply_local_contrast(MonoImage& img, const LocalContrastParams& params,
                           int llf_mode = 0);
 
+// Fused fine details + local contrast: shares pyramid construction when both
+// are active. ~2x faster than calling both separately. Only fuses in Fourier
+// mode (llf_mode == 2); other modes fall back to sequential calls.
+void apply_fine_details_and_local_contrast(MonoImage& img,
+                                           const FineDetailsParams& fine,
+                                           const LocalContrastParams& contrast,
+                                           int llf_mode = 0);
+
 // ── Structure (mid-frequency micro-contrast with per-zone weighting) ────
 // Same USM formula as clarity but at smaller radius (~10px), with per-pixel
 // zone-weighted strength in display space.
