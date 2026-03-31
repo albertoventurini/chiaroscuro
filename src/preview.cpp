@@ -940,7 +940,7 @@ static void reprocess_if_dirty(EngineState& es)
             if (download_histogram(es.gpu, raw_bins)) {
                 float max_val = 0.0f;
                 for (int i = 0; i < HIST_BINS; ++i) {
-                    es.ds->hist[i] = std::log1p(static_cast<float>(raw_bins[i]));
+                    es.ds->hist[i] = std::sqrt(static_cast<float>(raw_bins[i]));
                     max_val = std::max(max_val, es.ds->hist[i]);
                 }
                 if (max_val > 0.0f)
@@ -966,7 +966,7 @@ static void reprocess_if_dirty(EngineState& es)
 
             float max_val = 0.0f;
             for (int i = 0; i < HIST_BINS; ++i) {
-                es.ds->hist[i] = std::log1p(es.ds->hist[i]);
+                es.ds->hist[i] = std::sqrt(es.ds->hist[i]);
                 max_val = std::max(max_val, es.ds->hist[i]);
             }
             if (max_val > 0.0f)
