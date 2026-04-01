@@ -1,4 +1,5 @@
 #include "raw_mono/preview.h"
+#include "raw_mono/grain.h"
 #include "raw_mono/tone_curve.h"
 #include "raw_mono/jpeg_writer.h"
 #include "raw_mono/filters.h"
@@ -583,8 +584,7 @@ static void reprocess_if_dirty(EngineState& es)
                     static_cast<void*>(es.gpu.fourier_accumulate_pipeline));
         if (need_cpu && gpu_llf_available) {
             // Re-check without fine details / local contrast
-            need_cpu = dp.user.grain.is_active()
-                    || dp.user.lift_whites != 0.0f
+            need_cpu = dp.user.lift_whites != 0.0f
                     || dp.user.deepen_blacks != 0.0f;
             std::printf("  [debug] overridden need_cpu=%d\n", need_cpu);
         }
@@ -765,6 +765,26 @@ static void reprocess_if_dirty(EngineState& es)
                 es.dc.structure_zones[2] = es.dc.structure_zones[3] = 0.0f;
             }
 
+            // GPU grain: generate noise map on CPU, upload when params change
+            if (dp.user.grain.is_active()) {
+                uint64_t gh = std::hash<float>{}(dp.user.grain.size);
+                gh ^= std::hash<float>{}(dp.user.grain.roughness) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
+                gh ^= std::hash<uint32_t>{}(dp.user.grain.seed) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
+                gh ^= dp.image_seed + 0x9e3779b9 + (gh << 6) + (gh >> 2);
+                gh ^= std::hash<int>{}(es.gpu.full_w) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
+                gh ^= std::hash<int>{}(es.gpu.full_h) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
+
+                if (gh != es.gpu.grain_map_hash) {
+                    ensure_grain_texture(es.gpu);
+                    auto noise = generate_grain_map(es.gpu.full_w, es.gpu.full_h,
+                                                    dp.user.grain, dp.image_seed);
+                    upload_grain_map(es.gpu, noise.data());
+                    es.gpu.grain_map_hash = gh;
+                    std::printf("  [grain] uploaded noise map (%dx%d)\n",
+                                es.gpu.full_w, es.gpu.full_h);
+                }
+            }
+
             // Build display chain compute params
             DisplayChainCompParams dcp = {};
             dcp.gain = es.dc.gain;
@@ -784,6 +804,14 @@ static void reprocess_if_dirty(EngineState& es)
             std::memcpy(dcp.structure_zones, es.dc.structure_zones, sizeof(dcp.structure_zones));
             for (int i = 0; i < es.mc.mask_count && i < 4; ++i)
                 dcp.mask_gains[i][0] = es.mc.gains[i].gain;
+
+            // Grain shader params
+            if (dp.user.grain.is_active()) {
+                dcp.grain_enabled = 1.0f;
+                dcp.grain_amount = dp.user.grain.amount * 0.10f;  // GRAIN_SCALE
+                dcp.grain_response_center = dp.user.grain.response_center;
+                dcp.grain_response_width = dp.user.grain.response_width;
+            }
 
             if (action == ComputeAction::ToneOnly) {
                 SDL_GPUCommandBuffer* comp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);

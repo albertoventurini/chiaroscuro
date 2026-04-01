@@ -291,9 +291,9 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             apply_srgb_gamma(w);
         },
     },
-    // 9: Grain
+    // 9: Grain (GPU-capable: noise map uploaded as texture, applied in shader)
     {
-        "Grain", true, false,
+        "Grain", false, false,
         [](const DisplayParams& dp) -> bool {
             return dp.user.grain.is_active();
         },

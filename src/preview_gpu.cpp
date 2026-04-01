@@ -386,7 +386,7 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             dc_info.entrypoint = "main";
             dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
         }
-        dc_info.num_samplers = 6;
+        dc_info.num_samplers = 7;
         dc_info.num_readwrite_storage_textures = 1;
         dc_info.num_uniform_buffers = 1;
         dc_info.threadcount_x = 16;
@@ -585,6 +585,11 @@ void release_image_textures(PreviewGPU& gpu) {
 
     // Geometry warp texture
     if (gpu.warped_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.warped_texture); gpu.warped_texture = nullptr; }
+
+    // Grain noise map texture + transfer buffer
+    if (gpu.grain_tbuf) { SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.grain_tbuf); gpu.grain_tbuf = nullptr; }
+    if (gpu.grain_texture) { SDL_ReleaseGPUTexture(gpu.device, gpu.grain_texture); gpu.grain_texture = nullptr; }
+    gpu.grain_map_hash = 0;
 
     // Clarity/structure compute textures
     if (gpu.structure_blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b); gpu.structure_blur_b = nullptr; }
@@ -1113,6 +1118,59 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) 
     SDL_EndGPUComputePass(cp);
 }
 
+void ensure_grain_texture(PreviewGPU& gpu) {
+    if (gpu.grain_texture) return;
+
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = gpu.full_w;
+    info.height = gpu.full_h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+
+    gpu.grain_texture = SDL_CreateGPUTexture(gpu.device, &info);
+    if (!gpu.grain_texture) {
+        std::fprintf(stderr, "Preview: grain texture creation failed: %s\n",
+                     SDL_GetError());
+        return;
+    }
+
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(
+        static_cast<size_t>(gpu.full_w) * gpu.full_h * sizeof(float));
+    gpu.grain_tbuf = SDL_CreateGPUTransferBuffer(gpu.device, &tbuf_info);
+}
+
+void upload_grain_map(PreviewGPU& gpu, const float* data) {
+    if (!gpu.grain_texture || !gpu.grain_tbuf) return;
+
+    size_t bytes = static_cast<size_t>(gpu.full_w) * gpu.full_h * sizeof(float);
+    void* mapped = SDL_MapGPUTransferBuffer(gpu.device, gpu.grain_tbuf, false);
+    std::memcpy(mapped, data, bytes);
+    SDL_UnmapGPUTransferBuffer(gpu.device, gpu.grain_tbuf);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+
+    SDL_GPUTextureTransferInfo tsrc = {};
+    tsrc.transfer_buffer = gpu.grain_tbuf;
+    tsrc.pixels_per_row = gpu.full_w;
+    tsrc.rows_per_layer = gpu.full_h;
+
+    SDL_GPUTextureRegion tdst = {};
+    tdst.texture = gpu.grain_texture;
+    tdst.w = gpu.full_w;
+    tdst.h = gpu.full_h;
+    tdst.d = 1;
+
+    SDL_UploadToGPUTexture(cp, &tsrc, &tdst, true);
+    SDL_EndGPUCopyPass(cp);
+    SDL_SubmitGPUCommandBuffer(cmd);
+}
+
 void ensure_final_texture(PreviewGPU& gpu) {
     if (gpu.final_texture) return;
 
@@ -1149,7 +1207,7 @@ void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
 
     SDL_GPUTexture* scene_src = gpu.warped_texture ? gpu.warped_texture : gpu.texture;
 
-    SDL_GPUTextureSamplerBinding samplers[6] = {};
+    SDL_GPUTextureSamplerBinding samplers[7] = {};
     samplers[0].texture = scene_src;
     samplers[0].sampler = gpu.sampler;
     samplers[1].texture = gpu.lut_texture;
@@ -1162,7 +1220,9 @@ void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
     samplers[4].sampler = gpu.sampler;
     samplers[5].texture = gpu.alpha_texture;
     samplers[5].sampler = gpu.alpha_sampler;
-    SDL_BindGPUComputeSamplers(cp, 0, samplers, 6);
+    samplers[6].texture = gpu.grain_texture ? gpu.grain_texture : scene_src;
+    samplers[6].sampler = gpu.sampler;
+    SDL_BindGPUComputeSamplers(cp, 0, samplers, 7);
 
     SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
 
@@ -1678,6 +1738,8 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (gpu.blur_a) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_a);
     if (gpu.toned_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.toned_texture);
     if (gpu.final_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.final_texture);
+    if (gpu.grain_tbuf) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.grain_tbuf);
+    if (gpu.grain_texture) SDL_ReleaseGPUTexture(gpu.device, gpu.grain_texture);
     if (gpu.blur_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.blur_pipeline);
     if (gpu.tone_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.tone_pipeline);
     if (gpu.display_chain_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.display_chain_pipeline);

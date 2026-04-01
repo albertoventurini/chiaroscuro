@@ -5,6 +5,7 @@
 #include "raw_mono/presets.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace raw_mono {
 
@@ -13,6 +14,12 @@ namespace raw_mono {
 //             params.seed == 0.
 void apply_grain(MonoImage& img, const GrainParams& params,
                  uint64_t image_seed);
+
+// Generate the grain noise map (white noise → blur → variance-normalise).
+// Returns w×h floats with unit variance. Only depends on seed, size,
+// roughness (and dimensions) — not on amount/response, so it can be cached.
+std::vector<float> generate_grain_map(int w, int h, const GrainParams& params,
+                                      uint64_t image_seed);
 
 } // namespace raw_mono
 

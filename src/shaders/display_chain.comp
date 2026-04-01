@@ -14,6 +14,7 @@ layout(set = 0, binding = 2) uniform sampler2D toned_tex;
 layout(set = 0, binding = 3) uniform sampler2D blurred_tex;
 layout(set = 0, binding = 4) uniform sampler2D structure_blurred_tex;
 layout(set = 0, binding = 5) uniform sampler2DArray alpha_array;
+layout(set = 0, binding = 6) uniform sampler2D grain_tex;
 
 // set 1: read-write storage texture
 layout(set = 1, binding = 0, r32f) writeonly uniform image2D final_img;
@@ -30,6 +31,11 @@ layout(set = 2, binding = 0) uniform DisplayChainComp {
     float _pad0;
     vec4 structure_zones;      // shadows, darks, lights, highlights
     vec4 mask_gains[4];        // .x = per-mask gain
+    // Grain params (applied post-gamma)
+    float grain_amount;        // pre-scaled: amount * 0.10
+    float grain_response_center;
+    float grain_response_width;
+    float grain_enabled;       // >0.5 = active
 };
 
 // Soft-clip detail signal to reduce halo artifacts at strong edges.
@@ -105,6 +111,15 @@ void main() {
         v += a * (mv - global_v);
     }
     v = clamp(v, 0.0, 1.0);
+
+    // Film grain (post-gamma, post-mask — matches CPU module order)
+    if (grain_enabled > 0.5) {
+        float noise = texture(grain_tex, uv).r;
+        float inv_w = 1.0 / max(grain_response_width, 0.01);
+        float delta = (v - grain_response_center) * inv_w;
+        float response = exp(-0.5 * delta * delta);
+        v = clamp(v + grain_amount * response * noise, 0.0, 1.0);
+    }
 
     imageStore(final_img, gid, vec4(v, 0.0, 0.0, 0.0));
 }

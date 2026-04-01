@@ -75,4 +75,42 @@ void apply_grain(MonoImage& img, const GrainParams& params,
     }
 }
 
+std::vector<float> generate_grain_map(int w, int h, const GrainParams& params,
+                                      uint64_t image_seed)
+{
+    const size_t n = static_cast<size_t>(w) * h;
+    if (n == 0) return {};
+
+    uint64_t seed = params.seed > 0
+        ? static_cast<uint64_t>(params.seed) : image_seed;
+    if (seed == 0) seed = 42;
+
+    // 1. White Gaussian noise
+    Xoshiro256 rng(seed);
+    std::vector<float> noise(n);
+    for (size_t i = 0; i < n; ++i)
+        noise[i] = rng.next_gaussian();
+
+    // 2. Blur for spatial correlation
+    float effective_sigma = params.size * (1.0f - 0.7f * params.roughness);
+    if (effective_sigma >= 0.3f) {
+        std::vector<float> blurred(n);
+        gaussian_blur(noise.data(), blurred.data(), w, h, effective_sigma);
+        noise = std::move(blurred);
+
+        // 3. Normalize variance to 1.0
+        double sum_sq = 0.0;
+        for (size_t i = 0; i < n; ++i)
+            sum_sq += static_cast<double>(noise[i]) * noise[i];
+        float stddev = static_cast<float>(std::sqrt(sum_sq / n));
+        if (stddev > 1e-8f) {
+            float inv_stddev = 1.0f / stddev;
+            for (size_t i = 0; i < n; ++i)
+                noise[i] *= inv_stddev;
+        }
+    }
+
+    return noise;
+}
+
 } // namespace raw_mono
