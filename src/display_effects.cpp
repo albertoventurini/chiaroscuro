@@ -180,9 +180,11 @@ void apply_wavelet_cbdl(MonoImage& img, const WaveletCbDLParams& params)
 
         float gain_m1 = 2.0f * params[k];  // gain - 1 = (1 + 2*slider) - 1
         if (gain_m1 != 0.0f) {
+            float knee = 0.1f / std::sqrt(1.0f + static_cast<float>(k));
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < n; ++i) {
-                float det = smooth_prev[i] - smooth_curr[i];
+                float d = smooth_prev[i] - smooth_curr[i];
+                float det = d / (1.0f + std::abs(d) / knee);
                 img.data[i] = std::clamp(img.data[i] + gain_m1 * det, 0.0f, 1.0f);
             }
         }

@@ -139,7 +139,7 @@ struct PreviewGPU {
 struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
 struct AtrousB3Params { int spacing, direction, width, height; };
-struct WaveletAccumParams { int width, height; float gain_minus_one; float _pad; };
+struct WaveletAccumParams { int width, height; float gain_minus_one; float knee; };
 
 // Geometry warp uniform (std140 layout).
 // mat3 in std140 = 3 × vec4 (12 floats due to column padding).

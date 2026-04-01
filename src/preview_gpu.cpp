@@ -945,6 +945,7 @@ void dispatch_wavelet_cbdl(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
             ap.width = w;
             ap.height = h;
             ap.gain_minus_one = gain_m1;
+            ap.knee = 0.1f / std::sqrt(1.0f + static_cast<float>(k));
             SDL_PushGPUComputeUniformData(cmd, 0, &ap, sizeof(ap));
 
             SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);

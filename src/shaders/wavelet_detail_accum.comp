@@ -14,8 +14,12 @@ layout(set = 2, binding = 0) uniform Params {
     int width;
     int height;
     float gain_minus_one;
-    float _pad;
+    float knee;
 };
+
+float soft_clip_detail(float d) {
+    return d / (1.0 + abs(d) / knee);
+}
 
 void main() {
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
@@ -26,6 +30,6 @@ void main() {
     float curr = texture(smooth_curr_tex, uv).r;
 
     float current = imageLoad(result_img, gid).r;
-    float detail = prev - curr;
+    float detail = soft_clip_detail(prev - curr);
     imageStore(result_img, gid, vec4(clamp(current + gain_minus_one * detail, 0.0, 1.0), 0.0, 0.0, 0.0));
 }
