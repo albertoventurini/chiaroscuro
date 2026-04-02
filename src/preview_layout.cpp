@@ -239,6 +239,14 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             ImGui::TextDisabled("%s", spin_buf);
         }
 
+        // Processing indicator (on-demand chroma denoise, etc.)
+        if (s.is_processing) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextDisabled("Processing...");
+        }
+
         // Right-aligned: crop + mask mode toggles
         float right_x = win_w - 80.0f;
         ImGui::SameLine(right_x);

@@ -837,16 +837,22 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // C. Chroma denoise RGB in-place (for gain map only).
-    //    Skip for bilinear preview — it's the dominant cost (~17s) and the
-    //    refined result will redo it with higher-quality RGB anyway.
-    if (out.has_rgb && opts.fusion != Options::FusionMode::bilinear) {
+    //    Skip when filter is neutral (gain map won't be computed) or bilinear
+    //    preview. Deferred to on-demand in the preview when the user first
+    //    applies a non-neutral colour filter.
+    bool filter_neutral = (filter_weights[0] == filter_weights[1]
+                        && filter_weights[1] == filter_weights[2]);
+    if (out.has_rgb && opts.fusion != Options::FusionMode::bilinear && !filter_neutral) {
         auto t_cd0 = std::chrono::steady_clock::now();
         raw_mono::chroma_denoise_rgb_gpu(result.rgb);
+        out.chroma_denoised = true;
         if (!opts.quiet) {
             auto t_cd1 = std::chrono::steady_clock::now();
             std::printf("  Chroma DN:  %lld ms\n",
                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_cd1 - t_cd0).count()));
         }
+    } else if (!opts.quiet && out.has_rgb && opts.fusion != Options::FusionMode::bilinear) {
+        std::printf("  Chroma DN:  (skipped, neutral filter)\n");
     }
 
     // C. Compute desaturation weights based on fusion mode

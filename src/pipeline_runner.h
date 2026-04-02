@@ -24,6 +24,7 @@ struct ProcessedImage {
     raw_mono::RawImageMetadata metadata;
     float baseline_exposure = 0.0f;
     bool has_rgb = false;
+    bool chroma_denoised = false;  // true if pi.rgb has been chroma-denoised
 
     // Lens correction status
     bool lens_correction_applied = false;

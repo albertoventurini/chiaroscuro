@@ -238,7 +238,10 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.applied_sharpen_iters    = -1;
     es.applied_sharpen_mask     = true;
     es.sharpen_stale            = false;
-    es.applied_chroma_denoise   = 1.5f;
+    es.chroma_denoise_done      = pi.chroma_denoised;
+    // If chroma denoise was skipped (neutral filter), pretend it matches the
+    // user param so the slider step doesn't trigger a spurious re-run.
+    es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
     es.applied_lens_correction  = pi.lens_correction_applied;
 
     // Set up filtered_scene and preview_scene
@@ -343,13 +346,11 @@ static void hot_swap_refined(EngineState& es, ProcessedImage refined) {
     es.applied_denoise_strength = -1.0f;
     es.applied_sharpen_sigma    = -1.0f;
     es.applied_sharpen_iters    = -1;
+    es.chroma_denoise_done      = refined.chroma_denoised;
     // TODO: load_and_process() hardcodes chroma_denoise strength to 1.5
-    // regardless of the sidecar value. The sidecar value only takes effect
-    // when reprocess_if_dirty() detects the mismatch and re-runs it. This
-    // means chroma denoise runs twice on first load with a non-default
-    // sidecar value. Fix: thread the sidecar's chroma_denoise value into
-    // load_and_process() so the pipeline uses it directly.
-    es.applied_chroma_denoise   = 1.5f;
+    // regardless of the sidecar value. Fix: thread the sidecar's value
+    // into load_and_process() so the pipeline uses it directly.
+    es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
     es.applied_lens_correction  = pi.lens_correction_applied;
     es.sharpen_stale            = false;
 
@@ -530,6 +531,7 @@ static void reprocess_if_dirty(EngineState& es)
         bool chroma_changed = (es.ds->dp.user.chroma_denoise != es.applied_chroma_denoise);
         if (chroma_changed && !es.ds->interacting && pi.has_rgb) {
             SDL_SetCursor(es.wait_cursor);
+            es.ds->is_processing = true;
             SDL_PumpEvents();
             float cd = es.ds->dp.user.chroma_denoise;
             pi.rgb = pi.base_rgb;
@@ -537,7 +539,9 @@ static void reprocess_if_dirty(EngineState& es)
                 raw_mono::chroma_denoise_rgb_gpu(pi.rgb, cd);
             es.cached_smooth_gain.clear();
             es.applied_chroma_denoise = cd;
+            es.chroma_denoise_done = (cd > 0.0f);
             upstream_rebuilt = true;
+            es.ds->is_processing = false;
             SDL_SetCursor(SDL_GetDefaultCursor());
         }
 
@@ -587,6 +591,24 @@ static void reprocess_if_dirty(EngineState& es)
         if (filter_changed || upstream_rebuilt) {
             bool brightness_active = (ub[0] != 0.0f || ub[1] != 0.0f || ub[2] != 0.0f);
             bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]) && !brightness_active;
+
+            // On-demand chroma denoise: run when a non-neutral filter is first
+            // applied and pi.rgb hasn't been denoised yet.
+            if (!es.chroma_denoise_done && !is_neutral && pi.has_rgb) {
+                SDL_SetCursor(es.wait_cursor);
+                es.ds->is_processing = true;
+                SDL_PumpEvents();
+                float cd = es.ds->dp.user.chroma_denoise;
+                pi.rgb = pi.base_rgb;
+                if (cd > 0.0f)
+                    raw_mono::chroma_denoise_rgb_gpu(pi.rgb, cd);
+                es.cached_smooth_gain.clear();
+                es.applied_chroma_denoise = cd;
+                es.chroma_denoise_done = (cd > 0.0f);
+                es.ds->is_processing = false;
+                SDL_SetCursor(SDL_GetDefaultCursor());
+            }
+
             bool need_gain_recompute = (uw[0] != es.applied_weights[0]
                                      || uw[1] != es.applied_weights[1]
                                      || uw[2] != es.applied_weights[2]

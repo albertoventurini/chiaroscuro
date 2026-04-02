@@ -110,6 +110,9 @@ struct EngineState {
     std::atomic<bool> refine_cancel{false};
     bool refining = false;
 
+    // Deferred chroma denoise (only runs when non-neutral filter is first used)
+    bool chroma_denoise_done = false;
+
     // Loop control
     bool running = true;
     bool panning = false;
