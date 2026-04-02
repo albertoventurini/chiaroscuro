@@ -1,0 +1,52 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Non-separable edge-aware à-trous B3-spline bilateral filter.
+// 5×5 kernel (25 taps) at dyadic spacing, with bilateral range weights.
+// Matches CPU `atrous_blur_eaw()` in wavelet_utils.cpp exactly.
+//
+// Dispatch: ((width+15)/16, (height+15)/16, 1)
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D dst_img;
+
+layout(set = 2, binding = 0) uniform Params {
+    int spacing;
+    int width;
+    int height;
+    float inv_range_sigma_sq;
+};
+
+const float K1D[5] = float[5](1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0);
+const float EAW_CUTOFF_SQ = 9.0;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv0 = (vec2(gid) + 0.5) / vec2(width, height);
+    float g0 = texture(src_tex, uv0).r;
+
+    float vsum = 0.0;
+    float wsum = 0.0;
+
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            ivec2 npos = clamp(gid + ivec2(dx, dy) * spacing,
+                               ivec2(0), ivec2(width - 1, height - 1));
+            vec2 uv = (vec2(npos) + 0.5) / vec2(width, height);
+            float gn = texture(src_tex, uv).r;
+
+            // Bilateral range weight: flat-top Gaussian with 3-sigma cutoff
+            float diff = g0 - gn;
+            float dsq = diff * diff * inv_range_sigma_sq;
+            float wr = exp(-max(0.0, dsq - EAW_CUTOFF_SQ));
+
+            float w = K1D[dy + 2] * K1D[dx + 2] * wr;
+            vsum += w * gn;
+            wsum += w;
+        }
+    }
+
+    imageStore(dst_img, gid, vec4(vsum / wsum, 0.0, 0.0, 0.0));
+}

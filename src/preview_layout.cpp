@@ -228,6 +228,17 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         ImGui::SameLine();
         ImGui::TextDisabled("%.0f%%", s.current_zoom_pct);
 
+        // Refining spinner (background high-quality demosaic in progress)
+        if (s.is_refining) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            int dots = static_cast<int>(ImGui::GetTime() / 0.3f) % 4;
+            char spin_buf[32];
+            std::snprintf(spin_buf, sizeof(spin_buf), "Refining%.*s", dots, "...");
+            ImGui::TextDisabled("%s", spin_buf);
+        }
+
         // Right-aligned: crop + mask mode toggles
         float right_x = win_w - 80.0f;
         ImGui::SameLine(right_x);

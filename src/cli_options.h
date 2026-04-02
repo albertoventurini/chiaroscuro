@@ -42,6 +42,8 @@ struct Options {
         // Native AHD (buffer-based, smooth base for hybrid-wavelet)
         ahd_native,
         native,
+        // Fast bilinear (internal — used for progressive preview, not CLI-exposed)
+        bilinear,
         // Joint demosaic + denoise CNN (loads weights from file at runtime)
         jddcnn
     };
@@ -154,6 +156,7 @@ struct Options {
             || fusion == FusionMode::amaze_native
             || fusion == FusionMode::ahd_native
             || fusion == FusionMode::native
+            || fusion == FusionMode::bilinear
             || fusion == FusionMode::jddcnn;
     }
 };

@@ -3,6 +3,7 @@
 #include "sidecar.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -15,6 +16,8 @@
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
 #include "raw_mono/libraw_hybrid_wavelet.h"
+#include "bilinear_demosaic.h"
+#include "chroma_denoise_gpu.h"
 #include "jddcnn.h"
 #include "jddcnn_weights.h"
 
@@ -421,6 +424,8 @@ static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
 
 ProcessedImage load_and_process(const char* path, const Options& base_opts)
 {
+    auto pipeline_t0 = std::chrono::steady_clock::now();
+
     ProcessedImage out;
     out.opts = base_opts;
     Options& opts = out.opts;
@@ -443,14 +448,18 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // ── Load RAW ──
+    auto t_raw0 = std::chrono::steady_clock::now();
     raw_mono::RawImage img = raw_mono::load_raw(path);
 
     out.metadata = raw_mono::RawImageMetadata::from(img);
 
     if (!opts.quiet) {
+        auto t_raw1 = std::chrono::steady_clock::now();
         std::printf("Input:  %s (%s %s, %dx%d)\n",
                     path, img.make.c_str(), img.model.c_str(),
                     img.active_w, img.active_h);
+        std::printf("  RAW load:   %lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_raw1 - t_raw0).count()));
     }
 
     // ── Pipeline ──
@@ -469,6 +478,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     raw_mono::NoiseAwareParams noise_aware;
     bool noise_profile_loaded = false;
     float auto_sigma = 0.0f;
+
+    auto t_preproc0 = std::chrono::steady_clock::now();
 
     if (opts.fusion != Options::FusionMode::libraw) {
 
@@ -651,11 +662,18 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
             std::printf("  Auto-radius: sigma=%.3f\n", auto_sigma);
     }
 
+    if (!opts.quiet) {
+        auto t_preproc1 = std::chrono::steady_clock::now();
+        std::printf("  Preprocess: %lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_preproc1 - t_preproc0).count()));
+    }
+
     } // end non-libraw pre-fusion
 
     // ── Stage 7: Fusion dispatch — all modes return DemosaicResult ──
     raw_mono::DemosaicResult result;
     raw_mono::HybridWaveletParams hwp;  // kept in scope for post-fusion path
+    auto fusion_t0 = std::chrono::steady_clock::now();
 
     if (opts.fusion == Options::FusionMode::libraw) {
         result = raw_mono::libraw_demosaic(path);
@@ -718,6 +736,11 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                         np.zipper_threshold,
                         np.zipper_iters);
         }
+    } else if (opts.fusion == Options::FusionMode::bilinear) {
+        result = raw_mono::bilinear_demosaic(buf);
+
+        if (opts.verbose)
+            std::printf("  Fusion:     bilinear (fast preview)\n");
     } else if (opts.fusion == Options::FusionMode::jddcnn) {
         std::string wpath = raw_mono::find_jddcnn_weights(
             opts.jddcnn_weights_path);
@@ -741,6 +764,16 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
             std::printf("  Fusion:     jddcnn (joint demosaic+denoise CNN)\n");
     }
 
+    auto fusion_t1 = std::chrono::steady_clock::now();
+    if (!opts.quiet) {
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(fusion_t1 - fusion_t0).count();
+        std::printf("  Demosaic:   %lld ms\n", static_cast<long long>(ms));
+    }
+
+    // Early return if demosaic was cancelled or produced no output.
+    if (result.mono.data.empty() && result.rgb.data.empty())
+        return out;
+
     // Crop demosaic output to active area (non-libraw modes process the
     // full sensor including margins; crop removes the border region where
     // the demosaic used simplified interpolation).
@@ -759,10 +792,12 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // ── Shared post-fusion path (RGB domain) ──
+    auto t_post0 = std::chrono::steady_clock::now();
 
     out.has_rgb = result.has_rgb();
 
     // Cache uncorrected RGB for interactive toggle
+    auto t_copy0 = std::chrono::steady_clock::now();
     if (out.has_rgb)
         out.raw_demosaic_rgb = result.rgb;
 
@@ -795,9 +830,24 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     if (out.has_rgb)
         out.base_rgb = result.rgb;  // deep copy
 
-    // C. Chroma denoise RGB in-place (for gain map only)
-    if (out.has_rgb)
-        raw_mono::chroma_denoise_rgb(result.rgb);
+    if (!opts.quiet) {
+        auto t_copy1 = std::chrono::steady_clock::now();
+        std::printf("  RGB copies: %lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_copy1 - t_copy0).count()));
+    }
+
+    // C. Chroma denoise RGB in-place (for gain map only).
+    //    Skip for bilinear preview — it's the dominant cost (~17s) and the
+    //    refined result will redo it with higher-quality RGB anyway.
+    if (out.has_rgb && opts.fusion != Options::FusionMode::bilinear) {
+        auto t_cd0 = std::chrono::steady_clock::now();
+        raw_mono::chroma_denoise_rgb_gpu(result.rgb);
+        if (!opts.quiet) {
+            auto t_cd1 = std::chrono::steady_clock::now();
+            std::printf("  Chroma DN:  %lld ms\n",
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_cd1 - t_cd0).count()));
+        }
+    }
 
     // C. Compute desaturation weights based on fusion mode
     const float* desat_weights = nullptr;  // nullptr = Rec.709 default
@@ -812,6 +862,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     // D. Derive mono — always desaturate from unclamped base_rgb
     //    (chroma_denoise_rgb only affects result.rgb, used solely for gain map)
+    auto t_desat0 = std::chrono::steady_clock::now();
     raw_mono::MonoImage mono;
     if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
         mono = raw_mono::hybrid_wavelet_from_rgb(out.base_rgb, buf, hwp);
@@ -880,6 +931,12 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
     }
 
+    if (!opts.quiet) {
+        auto t_desat1 = std::chrono::steady_clock::now();
+        std::printf("  Post-fusion:%lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_desat1 - t_desat0).count()));
+    }
+
     // ── Compute DNG BaselineExposure ──
     float auto_baseline = 0.0f;
     {
@@ -925,11 +982,23 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     // Move results into output struct
     out.mono = std::move(mono);
     out.rgb = std::move(result.rgb);
+    auto t_dp0 = std::chrono::steady_clock::now();
     out.display_params = raw_mono::compute_display_params(out.mono, opts);
+    if (!opts.quiet) {
+        auto t_dp1 = std::chrono::steady_clock::now();
+        std::printf("  DisplayP:   %lld ms\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_dp1 - t_dp0).count()));
+    }
 
     // Edit history from sidecar
     if (sidecar.loaded)
         out.history = std::move(sidecar.history);
+
+    if (!opts.quiet) {
+        auto pipeline_t1 = std::chrono::steady_clock::now();
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(pipeline_t1 - pipeline_t0).count();
+        std::printf("  Pipeline:   %lld ms total\n", static_cast<long long>(ms));
+    }
 
     return out;
 }
@@ -1001,7 +1070,7 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
 
     // Chroma denoise RGB in-place (for gain map stability)
     if (out.has_rgb)
-        raw_mono::chroma_denoise_rgb(result.rgb);
+        raw_mono::chroma_denoise_rgb_gpu(result.rgb);
 
     // Desaturate to mono (always Rec.709 for TIFF input)
     raw_mono::MonoImage mono;

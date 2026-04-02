@@ -69,7 +69,7 @@ static float estimate_sigma_from_profile(const MonoImage& img,
 
 // Estimate sigma using Donoho MAD estimator on finest wavelet detail.
 // sigma = median(|detail|) / 0.6745
-static float estimate_sigma_mad(const MonoImage& img)
+float estimate_sigma_mad(const MonoImage& img)
 {
     if (img.data.empty()) return 0.0f;
 

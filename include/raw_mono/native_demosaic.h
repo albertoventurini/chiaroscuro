@@ -5,6 +5,8 @@
 #include "raw_mono/demosaic_common.h"  // DemosaicResult, DemosaicRgbImage
 #include "raw_mono/pipeline.h"         // ProcessingBuffer
 
+#include <atomic>
+
 namespace raw_mono {
 
 // ── Stage 7: Native Monochrome Demosaicing ─────────────────────────
@@ -59,6 +61,9 @@ struct NativeDemosaicParams {
     float zipper_dominance  = 0.5f;    // min gradient as fraction of max to fire (0=all, 1=winner-only)
     bool  zipper_diag       = false;   // enable diagonal directions in zipper correction
     int   zipper_iters      = 1;       // zipper correction iterations (1-5, each halves residual)
+
+    // Cancellation flag (for progressive preview — set by UI thread to abort).
+    std::atomic<bool>* cancel_flag = nullptr;
 };
 
 DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,

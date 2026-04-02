@@ -178,6 +178,12 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     for (int rp = 0; rp < 2; rp++)
         rb_c_start[rp] = is_green(cfa_lut[rp][0]) ? 1 : 0;
 
+    // Cancellation check — used by progressive preview to abort early.
+    auto cancelled = [&]() {
+        return params.cancel_flag &&
+               params.cancel_flag->load(std::memory_order_relaxed);
+    };
+
     // ═══════════════════════════════════════════════════════════════════
     // Phase 0: Spectral Crosstalk Correction
     // ═══════════════════════════════════════════════════════════════════
@@ -187,6 +193,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // R/G/B sites, producing a subtle CFA grid pattern in coloured areas.
     // We correct each pixel by subtracting the estimated contamination from
     // neighbouring other-channel pixels.
+
+    if (cancelled()) return {};
 
     if (params.xtalk_correct) {
         CrosstalkCoeffs ct = compute_crosstalk_coeffs();
@@ -336,6 +344,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
         }
     }
 
+    if (cancelled()) return {};
+
     // ═══════════════════════════════════════════════════════════════════
     // Phase 1: Directional Analysis
     // ═══════════════════════════════════════════════════════════════════
@@ -445,6 +455,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             }
         }
     }
+
+    if (cancelled()) return {};
 
     // ═══════════════════════════════════════════════════════════════════
     // Phase 2: Green Channel Interpolation (two-pass)
@@ -693,6 +705,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
     // Free VH_Dir
     { std::vector<float>().swap(VH_Dir); }
 
+    if (cancelled()) return {};
+
     // ═══════════════════════════════════════════════════════════════════
     // Phase 3: Colour Difference Computation and Interpolation
     // ═══════════════════════════════════════════════════════════════════
@@ -885,6 +899,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             }
         }
     }
+
+    if (cancelled()) return {};
 
     // ═══════════════════════════════════════════════════════════════════
     // Phase 2b: Iterative Green Refinement
@@ -1101,6 +1117,8 @@ DemosaicResult bayer_to_mono_native(const ProcessingBuffer& buf,
             rgb_out.data[i * 3 + 2] = b;
         }
     }
+
+    if (cancelled()) return {};
 
     // ═══════════════════════════════════════════════════════════════════
     // Phase 4: Zipper correction (RGB domain)

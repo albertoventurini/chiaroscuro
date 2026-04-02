@@ -1,0 +1,41 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// BayesShrink soft threshold on detail band, accumulated into result.
+// When mode == 1 (final scale), also adds the lowpass residual and clamps.
+//
+// Dispatch: ((width+15)/16, (height+15)/16, 1)
+
+layout(set = 0, binding = 0) uniform sampler2D detail_tex;
+layout(set = 0, binding = 1) uniform sampler2D lowpass_tex;  // used when mode=1
+
+layout(set = 1, binding = 0, r32f) uniform image2D result_img;  // read-write
+
+layout(set = 2, binding = 0) uniform Params {
+    int width;
+    int height;
+    int mode;       // 0 = normal, 1 = final (add lowpass + clamp)
+    float threshold;
+    float white_level;
+};
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+    float d = texture(detail_tex, uv).r;
+
+    // Soft thresholding
+    float ad = abs(d);
+    float td = (ad <= threshold) ? 0.0 : sign(d) * (ad - threshold);
+
+    float result = imageLoad(result_img, gid).r + td;
+
+    if (mode == 1) {
+        result += texture(lowpass_tex, uv).r;
+        result = clamp(result, 0.0, white_level);
+    }
+
+    imageStore(result_img, gid, vec4(result, 0.0, 0.0, 0.0));
+}

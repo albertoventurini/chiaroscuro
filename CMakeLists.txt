@@ -40,12 +40,14 @@ add_executable(raw-mono
     src/noise_profile.cpp
     src/wavelet_utils.cpp
     src/native_demosaic.cpp
+    src/bilinear_demosaic.cpp
     src/cnn_conv.cpp
     src/direction_cnn.cpp
     src/cfa_denoise_cnn.cpp
     src/jddcnn.cpp
     src/jddcnn_weights.cpp
     src/demosaic_common.cpp
+    src/chroma_denoise_gpu.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp
@@ -938,12 +940,14 @@ add_executable(test_export
     src/noise_profile.cpp
     src/wavelet_utils.cpp
     src/native_demosaic.cpp
+    src/bilinear_demosaic.cpp
     src/cnn_conv.cpp
     src/direction_cnn.cpp
     src/cfa_denoise_cnn.cpp
     src/jddcnn.cpp
     src/jddcnn_weights.cpp
     src/demosaic_common.cpp
+    src/chroma_denoise_gpu.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp

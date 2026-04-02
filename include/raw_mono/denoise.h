@@ -29,6 +29,11 @@ struct DenoiseParams {
     int nlm_search = 10;          // NLM search radius
 };
 
+// Estimate noise sigma using Donoho MAD estimator on finest wavelet detail.
+// sigma = median(|detail|) / 0.6745.  Used by GPU chroma denoise for
+// per-channel sigma estimation before uploading to GPU.
+float estimate_sigma_mad(const MonoImage& img);
+
 // Estimate noise sigma from the image, using noise profile or MAD fallback.
 // Returns sigma in image units (not normalised).
 // Priority: 1. params.sigma if > 0, 2. noise profile, 3. MAD estimator.

@@ -1,0 +1,42 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Parallel sum-of-squares reduction over an R32F texture.
+// Each workgroup writes one partial sum to the output buffer.
+// Dispatch: ((width+15)/16, (height+15)/16, 1)
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+
+layout(std430, set = 1, binding = 0) writeonly buffer PartialSums {
+    float partial_sums[];
+};
+
+layout(set = 2, binding = 0) uniform Params {
+    int width;
+    int height;
+    int num_wg_x;
+};
+
+shared float sdata[256];
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    uint lid = gl_LocalInvocationIndex;
+
+    float val = 0.0;
+    if (gid.x < width && gid.y < height) {
+        vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+        val = texture(src_tex, uv).r;
+    }
+    sdata[lid] = val * val;
+    barrier();
+
+    for (uint s = 128; s > 0; s >>= 1) {
+        if (lid < s)
+            sdata[lid] += sdata[lid + s];
+        barrier();
+    }
+
+    if (lid == 0)
+        partial_sums[gl_WorkGroupID.y * num_wg_x + gl_WorkGroupID.x] = sdata[0];
+}

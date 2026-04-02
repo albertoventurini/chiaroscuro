@@ -9,6 +9,7 @@
 #include "raw_mono/geometry.h"
 #include "viewport_region.h"
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -104,6 +105,10 @@ struct EngineState {
     std::string pending_open;
     std::string pending_export;
     bool open_loading = false;
+
+    // Progressive refinement (bilinear preview → native in background)
+    std::atomic<bool> refine_cancel{false};
+    bool refining = false;
 
     // Loop control
     bool running = true;

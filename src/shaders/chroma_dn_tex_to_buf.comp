@@ -1,0 +1,24 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Copy an R32F texture to a linear storage buffer.
+// Used to avoid slow tiled-texture-to-host readback on some drivers.
+// Dispatch: ((width+15)/16, (height+15)/16, 1)
+
+layout(set = 0, binding = 0) uniform sampler2D src_tex;
+
+layout(std430, set = 1, binding = 0) writeonly buffer DstBuf {
+    float dst_data[];
+};
+
+layout(set = 2, binding = 0) uniform Params {
+    int width;
+    int height;
+};
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+    vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
+    dst_data[gid.y * width + gid.x] = texture(src_tex, uv).r;
+}
