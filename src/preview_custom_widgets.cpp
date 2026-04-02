@@ -95,8 +95,8 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
 
     // --- Row 2: custom-drawn thin track + circle thumb ---
     {
-        constexpr float TRACK_H    = 3.0f;   // track thickness
-        constexpr float THUMB_R    = 6.0f;   // thumb radius
+        constexpr float TRACK_H    = 4.0f;   // track thickness
+        constexpr float THUMB_R    = 10.0f;  // thumb radius
         constexpr float ROW_H      = THUMB_R * 2.0f + 2.0f; // total row height
         constexpr float TRACK_PAD  = THUMB_R;  // horizontal padding so thumb doesn't clip
 
@@ -206,7 +206,7 @@ bool StyledSection(const char* label, bool default_open)
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.22f, 0.22f, 0.22f, 1.0f));
 
-    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_CollapsingHeader | ImGuiTreeNodeFlags_SpanAvailWidth;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_CollapsingHeader;
     if (default_open) flags |= ImGuiTreeNodeFlags_DefaultOpen;
 
     bool open = ImGui::CollapsingHeader(label, flags);

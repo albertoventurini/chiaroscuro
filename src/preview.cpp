@@ -1108,6 +1108,16 @@ static void handle_events(EngineState& es)
     SDL_WindowID main_wid = SDL_GetWindowID(es.window);
 
     while (SDL_PollEvent(&ev)) {
+        // The ImGui SDL3 backend updates mouse position only from
+        // SDL_EVENT_MOUSE_MOTION, not from button events.  After a
+        // focus-loss/gain cycle ImGui's mouse position is (-FLT_MAX,
+        // -FLT_MAX) and the first event may be a button press with no
+        // preceding motion.  Inject the position so the click hits the
+        // correct widget.
+        if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN
+            || ev.type == SDL_EVENT_MOUSE_BUTTON_UP)
+            io.AddMousePosEvent(ev.button.x, ev.button.y);
+
         ImGui_ImplSDL3_ProcessEvent(&ev);
 
         switch (ev.type) {
@@ -1118,6 +1128,11 @@ static void handle_events(EngineState& es)
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             if (ev.window.windowID == main_wid)
                 es.running = false;
+            break;
+
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            es.needs_render = true;
             break;
 
         case SDL_EVENT_KEY_DOWN:
