@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -419,6 +421,14 @@ static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// ── Linearised RAW cache (avoids re-loading for progressive demosaic) ────────
+// The bilinear preview loads + linearises the RAW, then the native refinement
+// reuses the cached result.  After linearise(), the RawImage is read-only
+// (subtract_black takes const ref), so sharing via shared_ptr is safe.
+static std::mutex raw_cache_mutex;
+static std::string raw_cache_path;
+static std::shared_ptr<raw_mono::RawImage> raw_cache;
+
 // load_and_process(): full RAW-to-mono pipeline, returns all intermediates.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -447,9 +457,25 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         opts.preset_name = out.preset_name_storage.c_str();
     }
 
-    // ── Load RAW ──
+    // ── Load RAW (with cache for progressive demosaic) ──
     auto t_raw0 = std::chrono::steady_clock::now();
-    raw_mono::RawImage img = raw_mono::load_raw(path);
+    bool raw_cache_hit = false;
+    std::shared_ptr<raw_mono::RawImage> img_ptr;
+    {
+        std::lock_guard<std::mutex> lock(raw_cache_mutex);
+        if (raw_cache && raw_cache_path == path) {
+            img_ptr = raw_cache;
+            raw_cache_hit = true;
+        }
+    }
+    if (!img_ptr) {
+        img_ptr = std::make_shared<raw_mono::RawImage>(raw_mono::load_raw(path));
+        raw_mono::linearise(*img_ptr);
+        std::lock_guard<std::mutex> lock(raw_cache_mutex);
+        raw_cache_path = path;
+        raw_cache = img_ptr;
+    }
+    const raw_mono::RawImage& img = *img_ptr;
 
     out.metadata = raw_mono::RawImageMetadata::from(img);
 
@@ -458,8 +484,9 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         std::printf("Input:  %s (%s %s, %dx%d)\n",
                     path, img.make.c_str(), img.model.c_str(),
                     img.active_w, img.active_h);
-        std::printf("  RAW load:   %lld ms\n",
-                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_raw1 - t_raw0).count()));
+        std::printf("  RAW load:   %lld ms%s\n",
+                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_raw1 - t_raw0).count()),
+                    raw_cache_hit ? " (cached)" : "");
     }
 
     // ── Pipeline ──
@@ -482,9 +509,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     auto t_preproc0 = std::chrono::steady_clock::now();
 
     if (opts.fusion != Options::FusionMode::libraw) {
-
-    // Stage 4: Linearisation
-    raw_mono::linearise(img);
 
     // Stage 3: Black level subtraction
     buf = raw_mono::subtract_black(img);
