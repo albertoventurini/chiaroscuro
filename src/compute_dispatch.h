@@ -33,6 +33,14 @@ inline ComputeAction decide_compute_dispatch(const ComputeState& cs,
                                               bool& deferred_out)
 {
     if (!cs.need_structure && !cs.need_clarity) {
+        // Tone pass must still re-run when LUT or gain changes
+        // (display_chain.comp always reads from toned_texture).
+        bool tone_changed = cs.first_gpu_frame || cs.lut_dirty
+                         || cs.gain != cs.prev_gain;
+        if (tone_changed) {
+            deferred_out = cs.deferred_compute;
+            return ComputeAction::ToneOnly;
+        }
         deferred_out = cs.deferred_compute;
         return ComputeAction::None;
     }

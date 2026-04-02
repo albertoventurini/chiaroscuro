@@ -503,6 +503,11 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             wavelet_detail_accum_comp_msl, sizeof(wavelet_detail_accum_comp_msl),
             2, 1, "wavelet_detail_accum");
 
+        gpu.lift_deepen_pipeline = make_pipeline_16x16(
+            lift_deepen_comp_spv, lift_deepen_comp_spv_len,
+            lift_deepen_comp_msl, sizeof(lift_deepen_comp_msl),
+            1, 1, "lift_deepen");
+
         // Histogram compute pipeline
         SDL_GPUComputePipelineCreateInfo hist_info = {};
         if (use_msl) {
@@ -853,11 +858,15 @@ void ensure_wavelet_textures(PreviewGPU& gpu) {
     }
 }
 
-void dispatch_wavelet_cbdl(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
-                            const float gains[5]) {
+void dispatch_wavelet(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                      const float cbdl_gains[5],
+                      float lift_whites, float deepen_blacks) {
     if (!gpu.atrous_b3_pipeline || !gpu.wavelet_detail_accum_pipeline
         || !gpu.toned_texture)
         return;
+
+    bool need_lift_deepen = (lift_whites != 0.0f || deepen_blacks != 0.0f);
+    int total_levels = need_lift_deepen ? 7 : 5;
 
     ensure_wavelet_textures(gpu);
     if (!gpu.wavelet_a || !gpu.wavelet_b || !gpu.wavelet_tmp) return;
@@ -875,11 +884,11 @@ void dispatch_wavelet_cbdl(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
         SDL_EndGPUCopyPass(cp);
     }
 
-    // Step 2: Per-level decomposition + accumulation
+    // Step 2: Per-level decomposition + CbDL accumulation
     SDL_GPUTexture* smooth_prev = gpu.wavelet_a;
     SDL_GPUTexture* smooth_curr = gpu.wavelet_b;
 
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < total_levels; ++k) {
         int spacing = 1 << k;
 
         // H blur: smooth_prev → wavelet_tmp
@@ -930,35 +939,60 @@ void dispatch_wavelet_cbdl(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
             SDL_EndGPUComputePass(cp);
         }
 
-        // Accumulate: toned_texture += (gain-1) * (smooth_prev - smooth_curr)
-        float gain_m1 = 2.0f * gains[k];
-        if (gain_m1 != 0.0f) {
-            SDL_GPUStorageTextureReadWriteBinding rw = {};
-            rw.texture = gpu.toned_texture;
-            rw.cycle = false;
-            SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-            SDL_BindGPUComputePipeline(cp, gpu.wavelet_detail_accum_pipeline);
+        // CbDL accumulation (levels 0-4 only)
+        if (k < 5) {
+            float gain_m1 = 2.0f * cbdl_gains[k];
+            if (gain_m1 != 0.0f) {
+                SDL_GPUStorageTextureReadWriteBinding rw = {};
+                rw.texture = gpu.toned_texture;
+                rw.cycle = false;
+                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+                SDL_BindGPUComputePipeline(cp, gpu.wavelet_detail_accum_pipeline);
 
-            SDL_GPUTextureSamplerBinding samps[2] = {};
-            samps[0].texture = smooth_prev;
-            samps[0].sampler = gpu.sampler;
-            samps[1].texture = smooth_curr;
-            samps[1].sampler = gpu.sampler;
-            SDL_BindGPUComputeSamplers(cp, 0, samps, 2);
+                SDL_GPUTextureSamplerBinding samps[2] = {};
+                samps[0].texture = smooth_prev;
+                samps[0].sampler = gpu.sampler;
+                samps[1].texture = smooth_curr;
+                samps[1].sampler = gpu.sampler;
+                SDL_BindGPUComputeSamplers(cp, 0, samps, 2);
 
-            WaveletAccumParams ap = {};
-            ap.width = w;
-            ap.height = h;
-            ap.gain_minus_one = gain_m1;
-            ap.knee = 0.1f / std::sqrt(1.0f + static_cast<float>(k));
-            SDL_PushGPUComputeUniformData(cmd, 0, &ap, sizeof(ap));
+                WaveletAccumParams ap = {};
+                ap.width = w;
+                ap.height = h;
+                ap.gain_minus_one = gain_m1;
+                ap.knee = 0.1f / std::sqrt(1.0f + static_cast<float>(k));
+                SDL_PushGPUComputeUniformData(cmd, 0, &ap, sizeof(ap));
 
-            SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
-            SDL_EndGPUComputePass(cp);
+                SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+                SDL_EndGPUComputePass(cp);
+            }
         }
 
-        // Swap: smooth_curr becomes smooth_prev for next level
         std::swap(smooth_prev, smooth_curr);
+    }
+
+    // Step 3: Lift/Deepen using residual (smooth_prev after final level)
+    if (need_lift_deepen && gpu.lift_deepen_pipeline) {
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = gpu.toned_texture;
+        rw.cycle = false;
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.lift_deepen_pipeline);
+
+        SDL_GPUTextureSamplerBinding samp = {};
+        samp.texture = smooth_prev;
+        samp.sampler = gpu.sampler;
+        SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+        LiftDeepenParams lp = {};
+        lp.width = w;
+        lp.height = h;
+        lp.lift_whites = lift_whites;
+        lp.deepen_blacks = deepen_blacks;
+        SDL_PushGPUComputeUniformData(cmd, 0, &lp, sizeof(lp));
+
+        SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
     }
 }
 
@@ -1730,6 +1764,7 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (gpu.wavelet_tmp) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_tmp);
     if (gpu.wavelet_b) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_b);
     if (gpu.wavelet_a) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_a);
+    if (gpu.lift_deepen_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.lift_deepen_pipeline);
     if (gpu.wavelet_detail_accum_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.wavelet_detail_accum_pipeline);
     if (gpu.atrous_b3_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.atrous_b3_pipeline);
     if (gpu.structure_blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b);

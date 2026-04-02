@@ -173,7 +173,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
     },
     // 2: Lift Whites / Deepen Blacks
     {
-        "Lift/Deepen", true, false,
+        "Lift/Deepen", false, false,
         [](const DisplayParams& dp) -> bool {
             return dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f;
         },

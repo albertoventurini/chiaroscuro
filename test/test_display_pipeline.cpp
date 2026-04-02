@@ -1037,9 +1037,8 @@ static std::vector<uint8_t> render_gpu(
     // Acquire command buffer for compute + render
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
 
-    // Compute passes for structure/clarity
-    bool need_compute = rp.structure_enabled || rp.clarity_amount != 0.0f;
-    if (need_compute && gpu.tone_pipeline) {
+    // Tone pass always runs (display_chain.comp always reads toned_tex)
+    if (gpu.tone_pipeline) {
         // Tone compute: scene → toned_tex
         {
             SDL_GPUStorageTextureReadWriteBinding rw = {};
@@ -1065,17 +1064,17 @@ static std::vector<uint8_t> render_gpu(
             SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
             SDL_EndGPUComputePass(cp);
         }
-
-        // Clarity blur
-        if (rp.clarity_amount != 0.0f && gpu.blur_pipeline)
-            dispatch_blur(cmd, rp.clarity_sigma, gpu.toned_tex,
-                         gpu.blur_a, gpu.blur_b, w, h);
-
-        // Structure blur
-        if (rp.structure_enabled && gpu.blur_pipeline)
-            dispatch_blur(cmd, rp.structure_sigma, gpu.toned_tex,
-                         gpu.struct_blur_a, gpu.struct_blur_b, w, h);
     }
+
+    // Clarity blur
+    if (rp.clarity_amount != 0.0f && gpu.blur_pipeline)
+        dispatch_blur(cmd, rp.clarity_sigma, gpu.toned_tex,
+                     gpu.blur_a, gpu.blur_b, w, h);
+
+    // Structure blur
+    if (rp.structure_enabled && gpu.blur_pipeline)
+        dispatch_blur(cmd, rp.structure_sigma, gpu.toned_tex,
+                     gpu.struct_blur_a, gpu.struct_blur_b, w, h);
 
     // Display chain compute: always dispatch to produce final_tex
     if (gpu.display_chain_pipeline && gpu.final_tex) {
@@ -1089,7 +1088,7 @@ static std::vector<uint8_t> render_gpu(
         SDL_GPUTextureSamplerBinding samps[6] = {};
         samps[0] = {gpu.scene_tex, gpu.sampler};
         samps[1] = {gpu.lut_tex, gpu.sampler};
-        samps[2] = {need_compute ? gpu.toned_tex : gpu.scene_tex, gpu.sampler};
+        samps[2] = {gpu.toned_tex, gpu.sampler};
         samps[3] = {(rp.clarity_amount != 0.0f) ? gpu.blur_b : gpu.scene_tex, gpu.sampler};
         samps[4] = {rp.structure_enabled ? gpu.struct_blur_b : gpu.scene_tex, gpu.sampler};
         samps[5] = {gpu.alpha_tex, gpu.sampler};

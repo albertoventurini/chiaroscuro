@@ -68,40 +68,33 @@ void main() {
     vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
     float scene_v = texture(scene_tex, uv).r;
 
-    float v;
+    // toned_tex is always populated by the tone pass (gain + LUT).
+    float toned = texture(toned_tex, uv).r;
 
-    if (structure_enabled > 0.5 || clarity_amount != 0.0) {
-        // Use toned texture (post-LUT, pre-gamma)
-        float toned = texture(toned_tex, uv).r;
-
-        // Structure USM (per-zone weighted)
-        if (structure_enabled > 0.5) {
-            float sblur = texture(structure_blurred_tex, uv).r;
-            float detail = soft_clip_detail(toned - sblur);
-            float strength = structure_global;
-            vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
-            float hw = 0.25;
-            for (int z = 0; z < 4; z++) {
-                float dist = abs(toned - centres[z]) / hw;
-                if (dist < 1.0)
-                    strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
-            }
-            strength = clamp(strength, -1.0, 1.0);
-            toned = clamp(toned + strength * detail, 0.0, 1.0);
+    // Structure USM (per-zone weighted)
+    if (structure_enabled > 0.5) {
+        float sblur = texture(structure_blurred_tex, uv).r;
+        float detail = soft_clip_detail(toned - sblur);
+        float strength = structure_global;
+        vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
+        float hw = 0.25;
+        for (int z = 0; z < 4; z++) {
+            float dist = abs(toned - centres[z]) / hw;
+            if (dist < 1.0)
+                strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
         }
-
-        // Clarity USM
-        if (clarity_amount != 0.0) {
-            float cblur = texture(blurred_tex, uv).r;
-            float cdetail = soft_clip_detail(toned - cblur);
-            toned = clamp(toned + clarity_amount * cdetail, 0.0, 1.0);
-        }
-
-        v = clamp(srgb_gamma(toned), 0.0, 1.0);
-    } else {
-        // Simple path: gain + LUT + gamma
-        v = apply_chain(scene_v, gain, 0.0);
+        strength = clamp(strength, -1.0, 1.0);
+        toned = clamp(toned + strength * detail, 0.0, 1.0);
     }
+
+    // Clarity USM
+    if (clarity_amount != 0.0) {
+        float cblur = texture(blurred_tex, uv).r;
+        float cdetail = soft_clip_detail(toned - cblur);
+        toned = clamp(toned + clarity_amount * cdetail, 0.0, 1.0);
+    }
+
+    float v = clamp(srgb_gamma(toned), 0.0, 1.0);
 
     // Mask blending (mono path)
     float global_v = v;

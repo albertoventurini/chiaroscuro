@@ -38,6 +38,7 @@ SHADERS=(
     "pyramid_reconstruct_comp:pyramid_reconstruct.comp:comp"
     "atrous_b3_comp:atrous_b3.comp:comp"
     "wavelet_detail_accum_comp:wavelet_detail_accum.comp:comp"
+    "lift_deepen_comp:lift_deepen.comp:comp"
 )
 
 # Compile GLSL -> SPIR-V -> MSL

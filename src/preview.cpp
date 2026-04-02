@@ -583,9 +583,9 @@ static void reprocess_if_dirty(EngineState& es)
                     need_cpu, gpu_llf_available, dp.llf_mode,
                     static_cast<void*>(es.gpu.fourier_accumulate_pipeline));
         if (need_cpu && gpu_llf_available) {
-            // Re-check without fine details / local contrast
-            need_cpu = dp.user.lift_whites != 0.0f
-                    || dp.user.deepen_blacks != 0.0f;
+            // Fine details + local contrast handled by GPU Fourier LLF,
+            // lift/deepen handled by GPU wavelet — no CPU-only controls remain.
+            need_cpu = false;
             std::printf("  [debug] overridden need_cpu=%d\n", need_cpu);
         }
         int gpu_mask_count = 0;
@@ -738,9 +738,11 @@ static void reprocess_if_dirty(EngineState& es)
                 action = ComputeAction::Full;
             }
 
-            // GPU wavelet CbDL: force Full action when active
+            // GPU wavelet: shared decomposition for CbDL and lift/deepen
             bool need_wavelet_cbdl = !dp.user.wavelet_cbdl.is_zero();
-            if (need_wavelet_cbdl && action != ComputeAction::Full) {
+            bool need_lift_deepen = (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f);
+            bool need_wavelet = need_wavelet_cbdl || need_lift_deepen;
+            if (need_wavelet && action != ComputeAction::Full) {
                 action = ComputeAction::Full;
             }
 
@@ -791,13 +793,6 @@ static void reprocess_if_dirty(EngineState& es)
             dcp.width = es.gpu.full_w;
             dcp.height = es.gpu.full_h;
             dcp.clarity_amount = es.dc.clarity_amount;
-            // When GPU LLF is active, force display_chain shader to read from
-            // toned_tex (which contains the LLF result) instead of the simple
-            // scene_tex path. A tiny clarity_amount triggers the toned_tex path
-            // without visible USM effect.
-            if ((need_gpu_llf || need_wavelet_cbdl)
-                && dcp.clarity_amount == 0.0f && dcp.structure_enabled <= 0.5f)
-                dcp.clarity_amount = 1e-30f;
             dcp.structure_global = es.dc.structure_global;
             dcp.structure_enabled = es.dc.structure_enabled;
             dcp.mask_count = es.mc.mask_count;
@@ -866,11 +861,14 @@ static void reprocess_if_dirty(EngineState& es)
                         c_k.data(), omega_k.data(), K);
                 }
 
-                // GPU wavelet CbDL (modifies toned_texture in place)
-                if (need_wavelet_cbdl) {
+                // GPU wavelet: CbDL + lift/deepen (modifies toned_texture in place)
+                if (need_wavelet) {
                     SDL_GPUCommandBuffer* wav_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
                     if (wav_cmd) {
-                        dispatch_wavelet_cbdl(es.gpu, wav_cmd, dp.user.wavelet_cbdl.levels);
+                        dispatch_wavelet(es.gpu, wav_cmd,
+                                         dp.user.wavelet_cbdl.levels,
+                                         dp.user.lift_whites,
+                                         dp.user.deepen_blacks);
                         SDL_SubmitGPUCommandBuffer(wav_cmd);
                     }
                 }
@@ -915,6 +913,8 @@ static void reprocess_if_dirty(EngineState& es)
             es.prev_need_wavelet_cbdl = need_wavelet_cbdl;
             if (need_wavelet_cbdl)
                 es.prev_wavelet_cbdl = dp.user.wavelet_cbdl;
+            es.prev_lift_whites = dp.user.lift_whites;
+            es.prev_deepen_blacks = dp.user.deepen_blacks;
             if (need_gpu_llf) {
                 es.gpu_llf_dirty = false;
                 es.prev_fine_details = dp.user.fine_details;
