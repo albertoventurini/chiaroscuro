@@ -19,7 +19,7 @@
 #include "raw_mono/libraw_desat.h"
 #include "raw_mono/libraw_hybrid_wavelet.h"
 #include "bilinear_demosaic.h"
-#include "chroma_denoise_gpu.h"
+#include "denoise_wavelet_gpu.h"
 #include "jddcnn.h"
 #include "jddcnn_weights.h"
 
@@ -911,9 +911,12 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                         mode_str, dp.strength,
                         dp.sigma > 0 ? "explicit" : "auto");
         }
+        auto t_denoise0 = std::chrono::steady_clock::now();
         mono = raw_mono::denoise(mono, dp);
-        if (opts.verbose) {
-            std::printf("  Denoise:    complete\n");
+        if (!opts.quiet) {
+            auto t_denoise1 = std::chrono::steady_clock::now();
+            std::printf("  Denoise:    %lld ms\n",
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_denoise1 - t_denoise0).count()));
         }
     }
 
@@ -1113,7 +1116,13 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
                         mode_str, dp.strength,
                         dp.sigma > 0 ? "explicit" : "auto");
         }
+        auto t_denoise0 = std::chrono::steady_clock::now();
         mono = raw_mono::denoise(mono, dp);
+        if (!opts.quiet) {
+            auto t_denoise1 = std::chrono::steady_clock::now();
+            std::printf("  Denoise:    %lld ms\n",
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_denoise1 - t_denoise0).count()));
+        }
     }
 
     // Sharpen

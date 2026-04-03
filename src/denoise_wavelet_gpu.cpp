@@ -1,12 +1,13 @@
-// GPU-accelerated chroma denoise using edge-aware wavelet BayesShrink.
+// GPU-accelerated wavelet denoise using edge-aware à-trous + BayesShrink.
 //
 // Architecture: headless GPU singleton (same pattern as BM3D GPU).
-// CPU handles RGB↔YCbCr conversion and sigma estimation (MAD).
+// Shared engine for both chroma (YCbCr) and mono wavelet denoise.
+// CPU handles colour-space conversion and sigma estimation (MAD).
 // GPU handles the expensive edge-aware wavelet decomposition + thresholding.
 //
-// Falls back to CPU chroma_denoise_rgb() if GPU init fails.
+// Falls back to CPU implementations if GPU init fails.
 
-#include "chroma_denoise_gpu.h"
+#include "denoise_wavelet_gpu.h"
 
 #if HAS_PREVIEW
 
@@ -405,6 +406,9 @@ static bool download_partial_sums(ChromaDnGpuState& s, float* data)
 
 // Denoise a single channel on GPU using edge-aware wavelet BayesShrink.
 // Input is in s.tex_a, output written to s.tex_result.
+// Denoise a single channel on GPU using edge-aware wavelet BayesShrink.
+// sigma: raw noise estimate (NOT scaled by strength).
+// strength: controls BayesShrink threshold aggressiveness (0 = no-op, 1 = full).
 static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
                                 float strength, float white_level)
 {
@@ -412,8 +416,7 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
     const int h = s.tex_h;
     const size_t n = static_cast<size_t>(w) * h;
 
-    sigma *= strength;
-    if (sigma <= 0.0f) return false;
+    if (sigma <= 0.0f || strength <= 0.0f) return false;
 
     // Determine number of scales (same logic as CPU)
     int num_scales = 0;
@@ -537,18 +540,16 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
             sum_sq += static_cast<double>(partial[i]);
         float sigma_y_sq = static_cast<float>(sum_sq / static_cast<double>(n));
 
-        // BayesShrink threshold (global, no noise profile)
-        float sigma_n = sigma * cascade;
+        // BayesShrink threshold (global, no noise profile).
+        // strength modulates sigma_n so that both the variance subtraction
+        // and the threshold respond to the user's denoising intensity.
+        float sigma_n = sigma * cascade * strength;
         float sigma_n_sq = sigma_n * sigma_n;
         float sigma_x_sq = std::max(sigma_y_sq - sigma_n_sq, 0.0f);
         float threshold = 0.0f;
         if (sigma_x_sq > 0.0f) {
             threshold = sigma_n_sq / std::sqrt(sigma_x_sq);
-            threshold *= strength;
         }
-        // If sigma_x_sq <= 0, threshold stays 0 → everything gets zeroed
-        // (the shader's soft threshold with t=0 preserves values, so we need
-        //  a large threshold to zero them instead).
         if (sigma_x_sq <= 0.0f)
             threshold = 1e30f;
 
@@ -588,7 +589,7 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
 
 // ── Public API ───────────────────────────────────────────────────────────
 
-bool chroma_denoise_gpu_available()
+bool wavelet_gpu_available()
 {
     return ensure_gpu_device() && ensure_pipelines();
 }
@@ -635,9 +636,9 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
 
     // ── Step 2: Estimate sigma for each channel on CPU ──────────────────
     auto t0 = std::chrono::steady_clock::now();
-    float sigma_y  = estimate_sigma_mad(y_img) * strength;
-    float sigma_cb = estimate_sigma_mad(cb) * strength;
-    float sigma_cr = estimate_sigma_mad(cr) * strength;
+    float sigma_y  = estimate_sigma_mad(y_img);
+    float sigma_cb = estimate_sigma_mad(cb);
+    float sigma_cr = estimate_sigma_mad(cr);
     auto t1 = std::chrono::steady_clock::now();
     std::fprintf(stderr, "  [ChromaDN] sigma est: %lld ms\n",
         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count()));
@@ -658,8 +659,8 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
         }
         auto tc1 = std::chrono::steady_clock::now();
 
-        // Denoise on GPU (sigma already includes strength)
-        if (!denoise_channel_gpu(s, sigmas[ch], 1.0f, wl)) {
+        // Denoise on GPU (raw sigma + strength)
+        if (!denoise_channel_gpu(s, sigmas[ch], strength, wl)) {
             chroma_denoise_rgb(rgb, strength);
             return;
         }
@@ -694,17 +695,55 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
     }
 }
 
+MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
+                              const WaveletDenoiseParams& params)
+{
+    if (sigma <= 0.0f || params.strength <= 0.0f || input.data.empty())
+        return {};
+
+    if (!ensure_gpu_device() || !ensure_pipelines())
+        return {};
+
+    auto& s = gpu_state();
+    const int w = input.width;
+    const int h = input.height;
+
+    ensure_textures(s, w, h);
+
+    if (!upload_channel(s, input.data.data()))
+        return {};
+
+    if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level))
+        return {};
+
+    MonoImage out;
+    out.width = w;
+    out.height = h;
+    out.white_level = input.white_level;
+    out.data.resize(static_cast<size_t>(w) * h);
+
+    if (!download_channel(s, out.data.data()))
+        return {};
+
+    return out;
+}
+
 } // namespace raw_mono
 
 #else // !HAS_PREVIEW — no SDL3, always fall back to CPU
 
 namespace raw_mono {
 
-bool chroma_denoise_gpu_available() { return false; }
+bool wavelet_gpu_available() { return false; }
 
 void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
 {
     chroma_denoise_rgb(rgb, strength);
+}
+
+MonoImage denoise_wavelet_gpu(const MonoImage&, float, const WaveletDenoiseParams&)
+{
+    return {};
 }
 
 } // namespace raw_mono

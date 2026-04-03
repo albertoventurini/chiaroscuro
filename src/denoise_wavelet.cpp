@@ -115,7 +115,10 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
     }
     // After the loop, 'current' holds the lowpass residual
 
-    // BayesShrink per scale
+    // BayesShrink per scale.
+    // strength modulates sigma_n (the effective noise level used for
+    // variance subtraction and thresholding), while the raw sigma is used
+    // only for the EAW range parameter above.
     float cascade = 1.0f;  // cascade attenuation factor: VARF^s
     for (int s = 0; s < num_scales; s++) {
         // Observed variance of detail coefficients (global)
@@ -129,26 +132,20 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
             const auto& lp = lowpass[s];
             #pragma omp parallel for schedule(static)
             for (size_t i = 0; i < n; i++) {
-                // Local noise sigma at this pixel's signal level
                 float sigma_local = sigma_at_signal(
                     lp[i], params.raw_white_level,
                     *params.noise_coeffs, params.eff_gain);
 
-                // Scale by cascade attenuation and strength
                 float sigma_n = sigma_local * cascade * params.strength;
                 float sigma_n_sq = sigma_n * sigma_n;
 
-                // Estimated signal variance
                 float sigma_x_sq = std::max(sigma_y_sq - sigma_n_sq, 0.0f);
 
                 if (sigma_x_sq <= 0.0f) {
-                    // Noise dominates at this pixel — zero out
                     details[s][i] = 0.0f;
                 } else {
-                    // BayesShrink threshold
                     float threshold = sigma_n_sq / std::sqrt(sigma_x_sq);
 
-                    // Soft thresholding
                     float x = details[s][i];
                     float ax = std::fabs(x);
                     if (ax <= threshold)
@@ -159,7 +156,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
             }
         } else {
             // Global BayesShrink (no noise profile)
-            float sigma_n = sigma * cascade;
+            float sigma_n = sigma * cascade * params.strength;
             float sigma_n_sq = sigma_n * sigma_n;
             float sigma_x_sq = std::max(sigma_y_sq - sigma_n_sq, 0.0f);
 
@@ -167,7 +164,6 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                 std::fill(details[s].begin(), details[s].end(), 0.0f);
             } else {
                 float threshold = sigma_n_sq / std::sqrt(sigma_x_sq);
-                threshold *= params.strength;
 
                 #pragma omp parallel for schedule(static)
                 for (size_t i = 0; i < n; i++) {

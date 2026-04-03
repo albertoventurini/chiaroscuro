@@ -47,7 +47,7 @@ add_executable(raw-mono
     src/jddcnn.cpp
     src/jddcnn_weights.cpp
     src/demosaic_common.cpp
-    src/chroma_denoise_gpu.cpp
+    src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp
@@ -941,7 +941,7 @@ add_executable(test_export
     src/jddcnn.cpp
     src/jddcnn_weights.cpp
     src/demosaic_common.cpp
-    src/chroma_denoise_gpu.cpp
+    src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
     src/libraw_hybrid_wavelet.cpp

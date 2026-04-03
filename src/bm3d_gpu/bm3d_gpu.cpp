@@ -10,6 +10,9 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 namespace raw_mono {
 
@@ -472,6 +475,7 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
 
     // Pad and normalize to [0,1] on CPU
     std::vector<float> padded(buf_size);
+    #pragma omp parallel for schedule(static)
     for (int r = 0; r < ph; r++) {
         int sr = std::clamp(r - pad, 0, h - 1);
         for (int c = 0; c < pw; c++) {
@@ -708,9 +712,10 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
     out.height = h;
     out.white_level = input.white_level;
     out.data.resize(result.size());
+    const float wl = input.white_level;
+    #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < result.size(); i++)
-        out.data[i] = std::clamp(result[i] * input.white_level,
-                                  0.0f, input.white_level);
+        out.data[i] = std::clamp(result[i] * wl, 0.0f, wl);
     return out;
 }
 

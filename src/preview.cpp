@@ -6,7 +6,7 @@
 #include "raw_mono/denoise.h"
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/demosaic_common.h"
-#include "chroma_denoise_gpu.h"
+#include "denoise_wavelet_gpu.h"
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/fourier_local_laplacian.h"
@@ -558,7 +558,36 @@ static void reprocess_if_dirty(EngineState& es)
                 dp_dn.strength = str;
                 dp_dn.mode = eff_mode;
                 dp_dn.edge_aware = eff_eaw;
-                es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
+                auto t_dn0 = std::chrono::steady_clock::now();
+                const char* dn_label = nullptr;
+
+                // For wavelet mode, try GPU first
+                if (eff_mode == raw_mono::DenoiseMode::wavelet) {
+                    float sigma = raw_mono::estimate_sigma(*es.ds->neutral_mono, dp_dn);
+                    raw_mono::WaveletDenoiseParams wp;
+                    wp.strength = str;
+                    wp.edge_aware = eff_eaw;
+                    es.denoised_cache = raw_mono::denoise_wavelet_gpu(
+                        *es.ds->neutral_mono, sigma, wp);
+                    if (!es.denoised_cache.data.empty()) {
+                        dn_label = "Wavelet (GPU)";
+                    } else {
+                        // GPU unavailable — fall back to CPU
+                        es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
+                        dn_label = "Wavelet";
+                    }
+                } else {
+                    es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
+                    dn_label =
+                        (eff_mode == raw_mono::DenoiseMode::bm3d_gpu) ? "BM3D (GPU)" :
+                        (eff_mode == raw_mono::DenoiseMode::bm3d)     ? "BM3D (CPU)" :
+                        (eff_mode == raw_mono::DenoiseMode::nlm)      ? "NLM" :
+                                                                        "Wavelet";
+                }
+
+                auto t_dn1 = std::chrono::steady_clock::now();
+                double dn_ms = std::chrono::duration<double, std::milli>(t_dn1 - t_dn0).count();
+                std::printf("  [timing] Denoise %-14s %7.1f ms\n", dn_label, dn_ms);
             } else {
                 es.denoised_cache = MonoImage{};
             }
@@ -2227,7 +2256,7 @@ int show_ui(Options& opts, const char* initial_path)
     // Eagerly init GPU chroma denoise singleton on the main thread so that
     // background refinement threads find it already initialised (Vulkan driver
     // crashes if two SDL_GPUDevices are created concurrently from different threads).
-    raw_mono::chroma_denoise_gpu_available();
+    raw_mono::wavelet_gpu_available();
 
     // Queue initial file for the main loop's handle_pending_open()
     // (same code path as drag-and-drop / file dialog — one flow for all opens).

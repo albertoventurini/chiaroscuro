@@ -133,15 +133,16 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
     if (params.strength <= 0.0f)
         return copy_image(input);
 
-    // Estimate and scale sigma
+    // Estimate sigma (raw, not scaled by strength)
     float sigma = estimate_sigma(input, params);
-    sigma *= params.strength;
 
     if (sigma <= 0.0f)
         return copy_image(input);
 
     switch (params.mode) {
     case DenoiseMode::wavelet: {
+        // Wavelet receives raw sigma; strength is applied only to the
+        // BayesShrink threshold, not to the noise estimate or EAW range.
         WaveletDenoiseParams wp;
         wp.strength = params.strength;
         wp.edge_aware = params.edge_aware;
@@ -154,6 +155,7 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
         return denoise_wavelet(input, sigma, wp);
     }
     case DenoiseMode::nlm: {
+        float sigma_scaled = sigma * params.strength;
         NlmDenoiseParams np;
         np.patch_radius = params.nlm_patch;
         np.search_radius = params.nlm_search;
@@ -164,12 +166,13 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
             for (int c = 0; c < 4; c++)
                 np.eff_gain[c] = params.eff_gain[c];
         }
-        return denoise_nlm(input, sigma, np);
+        return denoise_nlm(input, sigma_scaled, np);
     }
     case DenoiseMode::bm3d:
         return denoise_bm3d(input, params);
     case DenoiseMode::bm3d_gpu: {
-        MonoImage result = denoise_bm3d_gpu(input, sigma, params.pstep);
+        float sigma_scaled = sigma * params.strength;
+        MonoImage result = denoise_bm3d_gpu(input, sigma_scaled, params.pstep);
         if (result.data.empty()) {
             std::fprintf(stderr, "Warning: GPU BM3D unavailable, falling back to CPU BM3D\n");
             return denoise_bm3d(input, params);

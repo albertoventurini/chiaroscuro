@@ -68,13 +68,15 @@ static const char* denoise_mode_str(raw_mono::DenoiseMode m) {
     case raw_mono::DenoiseMode::wavelet: return "wavelet";
     case raw_mono::DenoiseMode::nlm:     return "nlm";
     case raw_mono::DenoiseMode::bm3d:    return "bm3d";
+    case raw_mono::DenoiseMode::bm3d_gpu: return "bm3d_gpu";
     }
     return "wavelet";
 }
 
 static raw_mono::DenoiseMode parse_denoise_mode(const std::string& s) {
-    if (s == "nlm")  return raw_mono::DenoiseMode::nlm;
-    if (s == "bm3d") return raw_mono::DenoiseMode::bm3d;
+    if (s == "nlm")      return raw_mono::DenoiseMode::nlm;
+    if (s == "bm3d")     return raw_mono::DenoiseMode::bm3d;
+    if (s == "bm3d_gpu") return raw_mono::DenoiseMode::bm3d_gpu;
     return raw_mono::DenoiseMode::wavelet;
 }
 

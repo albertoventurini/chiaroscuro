@@ -895,18 +895,23 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
             any_active |= ImGui::IsItemActive();
 
-            const char* denoise_mode_labels[] = { "Wavelet", "BM3D" };
-            int mode_idx = (s.dp.user.denoise_mode == raw_mono::DenoiseMode::bm3d_gpu) ? 1 : 0;
-            if (ImGui::Combo("Algorithm##denoise", &mode_idx, denoise_mode_labels, 2)) {
-                s.dp.user.denoise_mode = (mode_idx == 1)
-                    ? raw_mono::DenoiseMode::bm3d_gpu
-                    : raw_mono::DenoiseMode::wavelet;
+            const char* denoise_mode_labels[] = { "Wavelet", "BM3D", "BM3D (CPU)" };
+            int mode_idx = 0;
+            if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::bm3d_gpu) mode_idx = 1;
+            else if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::bm3d) mode_idx = 2;
+            if (ImGui::Combo("Algorithm##denoise", &mode_idx, denoise_mode_labels, 3)) {
+                static constexpr raw_mono::DenoiseMode mode_map[] = {
+                    raw_mono::DenoiseMode::wavelet,
+                    raw_mono::DenoiseMode::bm3d_gpu,
+                    raw_mono::DenoiseMode::bm3d,
+                };
+                s.dp.user.denoise_mode = mode_map[mode_idx];
                 s.dirty = true;
                 s.hist_dirty = true;
                 s.history.push(capture_snapshot(s), "denoise_mode");
                 s.sidecar_save_pending = true;
             }
-            WidgetTooltip("Wavelet is fast. BM3D is slower but preserves more detail.");
+            WidgetTooltip("Wavelet is fast. BM3D uses GPU compute. BM3D (CPU) is a CPU fallback.");
 
             if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::wavelet) {
                 if (ImGui::Checkbox("Edge-aware##denoise", &s.dp.user.denoise_edge_aware)) {
