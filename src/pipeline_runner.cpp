@@ -860,24 +860,11 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_copy1 - t_copy0).count()));
     }
 
-    // C. Chroma denoise RGB in-place (for gain map only).
-    //    Skip when filter is neutral (gain map won't be computed) or bilinear
-    //    preview. Deferred to on-demand in the preview when the user first
-    //    applies a non-neutral colour filter.
+    // C. Chroma denoise is deferred — only applied when the user explicitly
+    //    sets filter denoise > 0.  The preview on-demand path and the export
+    //    path both read UserParams::chroma_denoise and apply it downstream.
     bool filter_neutral = (filter_weights[0] == filter_weights[1]
                         && filter_weights[1] == filter_weights[2]);
-    if (out.has_rgb && opts.fusion != Options::FusionMode::bilinear && !filter_neutral) {
-        auto t_cd0 = std::chrono::steady_clock::now();
-        raw_mono::chroma_denoise_rgb_gpu(result.rgb);
-        out.chroma_denoised = true;
-        if (!opts.quiet) {
-            auto t_cd1 = std::chrono::steady_clock::now();
-            std::printf("  Chroma DN:  %lld ms\n",
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_cd1 - t_cd0).count()));
-        }
-    } else if (!opts.quiet && out.has_rgb && opts.fusion != Options::FusionMode::bilinear) {
-        std::printf("  Chroma DN:  (skipped, neutral filter)\n");
-    }
 
     // C. Compute desaturation weights based on fusion mode
     const float* desat_weights = nullptr;  // nullptr = Rec.709 default
@@ -1098,9 +1085,8 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
     if (out.has_rgb)
         out.base_rgb = result.rgb;
 
-    // Chroma denoise RGB in-place (for gain map stability)
-    if (out.has_rgb)
-        raw_mono::chroma_denoise_rgb_gpu(result.rgb);
+    // Chroma denoise deferred — applied downstream when user sets filter
+    // denoise > 0 (preview on-demand or export path).
 
     // Desaturate to mono (always Rec.709 for TIFF input)
     raw_mono::MonoImage mono;

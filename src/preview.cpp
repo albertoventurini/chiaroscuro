@@ -347,9 +347,6 @@ static void hot_swap_refined(EngineState& es, ProcessedImage refined) {
     es.applied_sharpen_sigma    = -1.0f;
     es.applied_sharpen_iters    = -1;
     es.chroma_denoise_done      = refined.chroma_denoised;
-    // TODO: load_and_process() hardcodes chroma_denoise strength to 1.5
-    // regardless of the sidecar value. Fix: thread the sidecar's value
-    // into load_and_process() so the pipeline uses it directly.
     es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
     es.applied_lens_correction  = pi.lens_correction_applied;
     es.sharpen_stale            = false;
@@ -539,7 +536,7 @@ static void reprocess_if_dirty(EngineState& es)
                 raw_mono::chroma_denoise_rgb_gpu(pi.rgb, cd);
             es.cached_smooth_gain.clear();
             es.applied_chroma_denoise = cd;
-            es.chroma_denoise_done = (cd > 0.0f);
+            es.chroma_denoise_done = true;
             upstream_rebuilt = true;
             es.ds->is_processing = false;
             SDL_SetCursor(SDL_GetDefaultCursor());
@@ -593,20 +590,21 @@ static void reprocess_if_dirty(EngineState& es)
             bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]) && !brightness_active;
 
             // On-demand chroma denoise: run when a non-neutral filter is first
-            // applied and pi.rgb hasn't been denoised yet.
+            // applied and we haven't evaluated the chroma denoise step yet.
             if (!es.chroma_denoise_done && !is_neutral && pi.has_rgb) {
-                SDL_SetCursor(es.wait_cursor);
-                es.ds->is_processing = true;
-                SDL_PumpEvents();
                 float cd = es.ds->dp.user.chroma_denoise;
-                pi.rgb = pi.base_rgb;
-                if (cd > 0.0f)
+                if (cd > 0.0f) {
+                    SDL_SetCursor(es.wait_cursor);
+                    es.ds->is_processing = true;
+                    SDL_PumpEvents();
+                    pi.rgb = pi.base_rgb;
                     raw_mono::chroma_denoise_rgb_gpu(pi.rgb, cd);
-                es.cached_smooth_gain.clear();
-                es.applied_chroma_denoise = cd;
-                es.chroma_denoise_done = (cd > 0.0f);
-                es.ds->is_processing = false;
-                SDL_SetCursor(SDL_GetDefaultCursor());
+                    es.cached_smooth_gain.clear();
+                    es.applied_chroma_denoise = cd;
+                    es.ds->is_processing = false;
+                    SDL_SetCursor(SDL_GetDefaultCursor());
+                }
+                es.chroma_denoise_done = true;
             }
 
             bool need_gain_recompute = (uw[0] != es.applied_weights[0]
