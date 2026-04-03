@@ -245,16 +245,19 @@ void apply_deepen_blacks_to_lut(float* lut, int size, float amount)
 {
     if (amount == 0.0f) return;
 
-    constexpr float max_offset = 0.20f;
+    // Anchor-based toe reshaping: everything below anchor gets scaled toward
+    // black via a power curve. The anchor point stays fixed, above is untouched.
+    // power = 1 + amount: at amount=1 → power=2 (moderate toe steepening),
+    // at amount=2 → power=3 (strong toe crush).
+    constexpr float anchor = 0.4f;
+    float power = 1.0f + amount;
 
     for (int i = 0; i < size; ++i) {
         float y = lut[i];
-        float t = 1.0f - y;
-        float w = t * t * t * t;  // (1 - y)^4
-
-        float y_perc = std::sqrt(y);
-        y_perc = std::clamp(y_perc - amount * max_offset * w, 0.0f, 1.0f);
-        lut[i] = y_perc * y_perc;
+        if (y < anchor) {
+            float t = y / anchor;  // normalise to [0, 1] within shadow region
+            lut[i] = anchor * std::pow(t, power);
+        }
     }
 
     // Forward monotonicity enforcement
@@ -267,15 +270,19 @@ void apply_lift_whites_to_lut(float* lut, int size, float amount)
 {
     if (amount == 0.0f) return;
 
-    constexpr float max_offset = 0.20f;
+    // Anchor-based shoulder reshaping: everything above the shoulder gets
+    // scaled toward white via inverse power curve. The shoulder point stays
+    // fixed, below is untouched.
+    constexpr float shoulder = 0.4f;
+    float anchor = 1.0f - shoulder;
+    float power = 1.0f + amount;
 
     for (int i = 0; i < size; ++i) {
         float y = lut[i];
-        float w = y * y * y * y;  // y^4
-
-        float y_perc = std::sqrt(y);
-        y_perc = std::clamp(y_perc + amount * max_offset * w, 0.0f, 1.0f);
-        lut[i] = y_perc * y_perc;
+        if (y > shoulder) {
+            float t = (1.0f - y) / anchor;  // normalise distance from white
+            lut[i] = 1.0f - anchor * std::pow(t, power);
+        }
     }
 
     // Forward monotonicity enforcement
