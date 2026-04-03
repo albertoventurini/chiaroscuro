@@ -53,6 +53,7 @@ for entry in "${SHADERS[@]}"; do
     glslc -o "$TMPDIR/$name.spv" "$src"
     spirv-cross --msl "$TMPDIR/$name.spv" \
         --msl-version 20100 \
+        --msl-decoration-binding \
         --rename-entry-point main main0 "$stage" \
         > "$TMPDIR/$name.metal"
 done
