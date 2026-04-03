@@ -241,10 +241,54 @@ void apply_soft_contrast_to_lut(float* lut, int size, float strength)
             lut[i] = lut[i - 1];
 }
 
+void apply_deepen_blacks_to_lut(float* lut, int size, float amount)
+{
+    if (amount == 0.0f) return;
+
+    constexpr float max_offset = 0.20f;
+
+    for (int i = 0; i < size; ++i) {
+        float y = lut[i];
+        float t = 1.0f - y;
+        float w = t * t * t * t;  // (1 - y)^4
+
+        float y_perc = std::sqrt(y);
+        y_perc = std::clamp(y_perc - amount * max_offset * w, 0.0f, 1.0f);
+        lut[i] = y_perc * y_perc;
+    }
+
+    // Forward monotonicity enforcement
+    for (int i = 1; i < size; ++i)
+        if (lut[i] < lut[i - 1])
+            lut[i] = lut[i - 1];
+}
+
+void apply_lift_whites_to_lut(float* lut, int size, float amount)
+{
+    if (amount == 0.0f) return;
+
+    constexpr float max_offset = 0.20f;
+
+    for (int i = 0; i < size; ++i) {
+        float y = lut[i];
+        float w = y * y * y * y;  // y^4
+
+        float y_perc = std::sqrt(y);
+        y_perc = std::clamp(y_perc + amount * max_offset * w, 0.0f, 1.0f);
+        lut[i] = y_perc * y_perc;
+    }
+
+    // Forward monotonicity enforcement
+    for (int i = 1; i < size; ++i)
+        if (lut[i] < lut[i - 1])
+            lut[i] = lut[i - 1];
+}
+
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point, float white_point,
-                      float soft_contrast, float tonal_shift)
+                      float soft_contrast, float tonal_shift,
+                      float lift_whites, float deepen_blacks)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
@@ -255,6 +299,8 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     apply_tonal_shift_to_lut(lut.data(), LUT_SIZE, tonal_shift);
     apply_contrast_to_lut(lut.data(), LUT_SIZE, contrast);
     apply_soft_contrast_to_lut(lut.data(), LUT_SIZE, soft_contrast);
+    apply_lift_whites_to_lut(lut.data(), LUT_SIZE, lift_whites);
+    apply_deepen_blacks_to_lut(lut.data(), LUT_SIZE, deepen_blacks);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 

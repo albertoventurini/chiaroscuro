@@ -97,10 +97,6 @@ struct EngineState {
     bool prev_need_wavelet_cbdl = false;
     WaveletCbDLParams prev_wavelet_cbdl;
 
-    // GPU lift/deepen change tracking
-    float prev_lift_whites = 0.0f;
-    float prev_deepen_blacks = 0.0f;
-
     // File dialog + loading
     std::string pending_open;
     std::string pending_export;

@@ -98,10 +98,9 @@ struct PreviewGPU {
     SDL_GPUTexture* structure_blur_a = nullptr;  // R32F, full-res (ping-pong A for structure)
     SDL_GPUTexture* structure_blur_b = nullptr;  // R32F, full-res (ping-pong B for structure)
 
-    // GPU wavelet compute pipelines + textures (shared by CbDL and lift/deepen)
+    // GPU wavelet compute pipelines + textures (CbDL)
     SDL_GPUComputePipeline* atrous_b3_pipeline = nullptr;
     SDL_GPUComputePipeline* wavelet_detail_accum_pipeline = nullptr;
-    SDL_GPUComputePipeline* lift_deepen_pipeline = nullptr;
     SDL_GPUTexture* wavelet_a = nullptr;    // R32F, full-res (smooth ping)
     SDL_GPUTexture* wavelet_b = nullptr;    // R32F, full-res (smooth pong)
     SDL_GPUTexture* wavelet_tmp = nullptr;  // R32F, full-res (separable blur intermediate)
@@ -146,7 +145,6 @@ struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
 struct AtrousB3Params { int spacing, direction, width, height; };
 struct WaveletAccumParams { int width, height; float gain_minus_one; float knee; };
-struct LiftDeepenParams { int width, height; float lift_whites, deepen_blacks; };
 
 // Geometry warp uniform (std140 layout).
 // mat3 in std140 = 3 × vec4 (12 floats due to column padding).
@@ -286,12 +284,10 @@ void dispatch_blur_passes(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
 void ensure_wavelet_textures(PreviewGPU& gpu);
 
 // Dispatch GPU wavelet CbDL: modifies toned_texture in place.
-// Shared wavelet decomposition: runs CbDL accumulation (levels 0-4) and
-// optionally lift/deepen (using residual after extra levels 5-6).
-// cbdl_gains[5] = per-level slider values. lift_whites/deepen_blacks = 0 to skip.
+// 5-level à-trous decomposition with per-level detail accumulation.
+// cbdl_gains[5] = per-level slider values.
 void dispatch_wavelet(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
-                      const float cbdl_gains[5],
-                      float lift_whites, float deepen_blacks);
+                      const float cbdl_gains[5]);
 
 // Ensure grain noise map texture + transfer buffer are allocated (lazy).
 void ensure_grain_texture(PreviewGPU& gpu);

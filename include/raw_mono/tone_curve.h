@@ -30,7 +30,9 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f,
                       float soft_contrast = 0.0f,
-                      float tonal_shift = 0.0f);
+                      float tonal_shift = 0.0f,
+                      float lift_whites = 0.0f,
+                      float deepen_blacks = 0.0f);
 
 // Apply tonal shift to a pre-built tone LUT.
 // Tone-aware brightness: positive lifts shadows, negative darkens highlights.
@@ -51,6 +53,16 @@ void apply_soft_contrast_to_lut(float* lut, int size, float strength);
 // Apply parametric region offsets to a pre-built tone LUT.
 // Uses raised-cosine blending in log domain, enforces monotonicity.
 void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa);
+
+// Apply "deepen blacks" to a pre-built tone LUT.
+// Pushes shadow tones darker with (1-y)^4 weight function.
+// amount in [0.0, 2.0].
+void apply_deepen_blacks_to_lut(float* lut, int size, float amount);
+
+// Apply "lift whites" to a pre-built tone LUT.
+// Pushes highlight tones brighter with y^4 weight function.
+// amount in [0.0, 2.0].
+void apply_lift_whites_to_lut(float* lut, int size, float amount);
 
 } // namespace raw_mono
 

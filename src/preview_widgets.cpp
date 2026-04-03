@@ -359,6 +359,8 @@ void draw_histogram_curve_section(DrawState& s)
         apply_tonal_shift_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.tonal_shift);
         apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
         apply_soft_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.soft_contrast);
+        apply_lift_whites_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.lift_whites);
+        apply_deepen_blacks_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.deepen_blacks);
         s.curve_lut_dirty = false;
     }
 
@@ -613,27 +615,31 @@ void draw_basic_section(DrawState& s, bool mask_mode,
     any_active |= ImGui::IsItemActive();
 
     // Lift Whites slider
-    static const char* lift_whites_tip = "Brightens areas that are locally lighter than their surroundings.";
+    static const char* lift_whites_tip = "Pushes highlights and upper midtones brighter.";
     if (mask_mode && ma) {
         if (StyledSlider("Lift Whites", &ma->lift_whites, 0.0f, 2.0f, 0.0f, "%.2f", lift_whites_tip))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Lift Whites";
     } else {
-        if (StyledSlider("Lift Whites", &s.dp.user.lift_whites, 0.0f, 2.0f, 0.0f, "%.2f", lift_whites_tip))
+        if (StyledSlider("Lift Whites", &s.dp.user.lift_whites, 0.0f, 2.0f, 0.0f, "%.2f", lift_whites_tip)) {
             s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
         if (ImGui::IsItemActive()) s.last_active_control = "Lift Whites";
     }
     any_active |= ImGui::IsItemActive();
 
     // Deepen Blacks slider
-    static const char* deepen_blacks_tip = "Darkens areas that are locally darker than their surroundings.";
+    static const char* deepen_blacks_tip = "Pushes shadows and lower midtones darker.";
     if (mask_mode && ma) {
         if (StyledSlider("Deepen Blacks", &ma->deepen_blacks, 0.0f, 2.0f, 0.0f, "%.2f", deepen_blacks_tip))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Deepen Blacks";
     } else {
-        if (StyledSlider("Deepen Blacks", &s.dp.user.deepen_blacks, 0.0f, 2.0f, 0.0f, "%.2f", deepen_blacks_tip))
+        if (StyledSlider("Deepen Blacks", &s.dp.user.deepen_blacks, 0.0f, 2.0f, 0.0f, "%.2f", deepen_blacks_tip)) {
             s.dirty = true;
+            s.curve_lut_dirty = true;
+        }
         if (ImGui::IsItemActive()) s.last_active_control = "Deepen Blacks";
     }
     any_active |= ImGui::IsItemActive();

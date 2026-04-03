@@ -719,8 +719,8 @@ static void reprocess_if_dirty(EngineState& es)
                     need_cpu, gpu_llf_available, dp.llf_mode,
                     static_cast<void*>(es.gpu.fourier_accumulate_pipeline));
         if (need_cpu && gpu_llf_available) {
-            // Fine details + local contrast handled by GPU Fourier LLF,
-            // lift/deepen handled by GPU wavelet — no CPU-only controls remain.
+            // Fine details + local contrast handled by GPU Fourier LLF
+            // — no CPU-only controls remain.
             need_cpu = false;
             std::printf("  [debug] overridden need_cpu=%d\n", need_cpu);
         }
@@ -759,6 +759,10 @@ static void reprocess_if_dirty(EngineState& es)
                                   dp.user.contrast);
             apply_soft_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
                                        dp.user.soft_contrast);
+            apply_lift_whites_to_lut(es.lut_atlas, GPU_LUT_SIZE,
+                                     dp.user.lift_whites);
+            apply_deepen_blacks_to_lut(es.lut_atlas, GPU_LUT_SIZE,
+                                       dp.user.deepen_blacks);
 
             es.dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
                     / es.filtered_scene.white_level;
@@ -796,6 +800,10 @@ static void reprocess_if_dirty(EngineState& es)
                                       dp.user.contrast + mask.adjustments.contrast);
                 apply_soft_contrast_to_lut(row, GPU_LUT_SIZE,
                                            dp.user.soft_contrast + mask.adjustments.soft_contrast);
+                apply_lift_whites_to_lut(row, GPU_LUT_SIZE,
+                    dp.user.lift_whites + mask.adjustments.lift_whites);
+                apply_deepen_blacks_to_lut(row, GPU_LUT_SIZE,
+                    dp.user.deepen_blacks + mask.adjustments.deepen_blacks);
 
                 es.mc.gains[ai].gain = es.dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
                 es.mc.gains[ai].has_split_tone = mask.adjustments.split_tone.is_active() ? 1.0f : 0.0f;
@@ -874,10 +882,9 @@ static void reprocess_if_dirty(EngineState& es)
                 action = ComputeAction::Full;
             }
 
-            // GPU wavelet: shared decomposition for CbDL and lift/deepen
+            // GPU wavelet: CbDL decomposition
             bool need_wavelet_cbdl = !dp.user.wavelet_cbdl.is_zero();
-            bool need_lift_deepen = (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f);
-            bool need_wavelet = need_wavelet_cbdl || need_lift_deepen;
+            bool need_wavelet = need_wavelet_cbdl;
             if (need_wavelet && action != ComputeAction::Full) {
                 action = ComputeAction::Full;
             }
@@ -1002,9 +1009,7 @@ static void reprocess_if_dirty(EngineState& es)
                     SDL_GPUCommandBuffer* wav_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
                     if (wav_cmd) {
                         dispatch_wavelet(es.gpu, wav_cmd,
-                                         dp.user.wavelet_cbdl.levels,
-                                         dp.user.lift_whites,
-                                         dp.user.deepen_blacks);
+                                         dp.user.wavelet_cbdl.levels);
                         SDL_SubmitGPUCommandBuffer(wav_cmd);
                     }
                 }
@@ -1049,8 +1054,6 @@ static void reprocess_if_dirty(EngineState& es)
             es.prev_need_wavelet_cbdl = need_wavelet_cbdl;
             if (need_wavelet_cbdl)
                 es.prev_wavelet_cbdl = dp.user.wavelet_cbdl;
-            es.prev_lift_whites = dp.user.lift_whites;
-            es.prev_deepen_blacks = dp.user.deepen_blacks;
             if (need_gpu_llf) {
                 es.gpu_llf_dirty = false;
                 es.prev_fine_details = dp.user.fine_details;

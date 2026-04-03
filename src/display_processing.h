@@ -25,8 +25,8 @@ struct UserParams {
     float contrast        = 0.0f;
     float soft_contrast       = 0.0f;   // -1.0 to +1.0, soft S-curve contrast
     float tonal_shift         = 0.0f;   // -1.0 to +1.0, tone-aware brightness
-    float lift_whites     = 0.0f;   // 0.0 to 2.0, boost local highlights
-    float deepen_blacks   = 0.0f;   // 0.0 to 2.0, deepen local shadows
+    float lift_whites     = 0.0f;   // 0.0 to 2.0, push highlights brighter (LUT modifier)
+    float deepen_blacks   = 0.0f;   // 0.0 to 2.0, push shadows darker (LUT modifier)
     float clarity         = 0.0f;
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;

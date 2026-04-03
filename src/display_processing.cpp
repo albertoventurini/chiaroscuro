@@ -2,7 +2,6 @@
 #include "display_module.h"
 #include "cli_options.h"
 
-#include "lift_whites_deepen_blacks.h"
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/grain.h"
 #include "raw_mono/tone_curve.h"
@@ -163,31 +162,18 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             h = hash_combine(h, hash_float(dp.white_point));
             h = hash_combine(h, hash_float(dp.user.soft_contrast));
             h = hash_combine(h, hash_float(dp.user.tonal_shift));
+            h = hash_combine(h, hash_float(dp.user.lift_whites));
+            h = hash_combine(h, hash_float(dp.user.deepen_blacks));
             return h;
         },
         [](MonoImage& w, const DisplayParams& dp) {
             apply_tone_curve(w, dp.user.base_curve, dp.user.parametric,
                              dp.user.contrast, dp.black_point, dp.white_point,
-                             dp.user.soft_contrast, dp.user.tonal_shift);
+                             dp.user.soft_contrast, dp.user.tonal_shift,
+                             dp.user.lift_whites, dp.user.deepen_blacks);
         },
     },
-    // 2: Lift Whites / Deepen Blacks
-    {
-        "Lift/Deepen", false, false,
-        [](const DisplayParams& dp) -> bool {
-            return dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f;
-        },
-        [](const DisplayParams& dp) -> uint64_t {
-            return hash_combine(hash_float(dp.user.lift_whites),
-                                hash_float(dp.user.deepen_blacks));
-        },
-        [](MonoImage& w, const DisplayParams& dp) {
-            if (dp.user.lift_whites != 0.0f || dp.user.deepen_blacks != 0.0f)
-                apply_lift_whites_deepen_blacks(w, dp.user.lift_whites,
-                                                dp.user.deepen_blacks);
-        },
-    },
-    // 3: Fine Details
+    // 2: Fine Details
     {
         "Fine Details", true, true,
         [](const DisplayParams& dp) -> bool {
@@ -211,7 +197,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             }
         },
     },
-    // 4: Local Contrast
+    // 3: Local Contrast
     {
         "Local Contrast", true, true,
         [](const DisplayParams& dp) -> bool {
@@ -232,7 +218,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             }
         },
     },
-    // 5: Wavelet CbDL
+    // 4: Wavelet CbDL
     {
         "Wavelet CbDL", false, false,
         [](const DisplayParams& dp) -> bool {
@@ -249,7 +235,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
                 apply_wavelet_cbdl(w, dp.user.wavelet_cbdl);
         },
     },
-    // 6: Structure (was 5)
+    // 5: Structure
     {
         "Structure", false, false,
         [](const DisplayParams& dp) -> bool {
@@ -267,7 +253,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
                 apply_structure(w, dp.user.structure);
         },
     },
-    // 7: Clarity
+    // 6: Clarity
     {
         "Clarity", false, false,
         [](const DisplayParams& dp) -> bool {
@@ -282,7 +268,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
                 apply_clarity(w, dp.user.clarity, dp.user.clarity_radius);
         },
     },
-    // 8: sRGB Gamma
+    // 7: sRGB Gamma
     {
         "sRGB Gamma", false, false,
         [](const DisplayParams&) -> bool { return true; },
@@ -291,7 +277,7 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             apply_srgb_gamma(w);
         },
     },
-    // 9: Grain (GPU-capable: noise map uploaded as texture, applied in shader)
+    // 8: Grain (GPU-capable: noise map uploaded as texture, applied in shader)
     {
         "Grain", false, false,
         [](const DisplayParams& dp) -> bool {

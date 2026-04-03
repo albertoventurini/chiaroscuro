@@ -38,7 +38,6 @@ SHADERS=(
     "pyramid_reconstruct_comp:pyramid_reconstruct.comp:comp"
     "atrous_b3_comp:atrous_b3.comp:comp"
     "wavelet_detail_accum_comp:wavelet_detail_accum.comp:comp"
-    "lift_deepen_comp:lift_deepen.comp:comp"
     "atrous_b3_eaw_comp:atrous_b3_eaw.comp:comp"
     "chroma_dn_detail_reduce_comp:chroma_dn_detail_reduce.comp:comp"
     "chroma_dn_reduce_sq_comp:chroma_dn_reduce_sq.comp:comp"
