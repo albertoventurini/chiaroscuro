@@ -876,6 +876,27 @@ void draw_upstream_section(DrawState& s, bool& any_active)
     }
 #endif
 
+    // Dehaze
+    if (StyledSlider("Dehaze", &s.dp.user.dehaze_strength, 0.0f, 1.0f, 0.0f, "%.2f",
+                     "Remove atmospheric haze using Dark Channel Prior.\n"
+                     "Operates on the RGB intermediate before B&W conversion.")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    if (ImGui::IsItemActive()) s.last_active_control = "Dehaze";
+    any_active |= ImGui::IsItemActive();
+
+    if (s.dp.user.dehaze_strength > 0.0f) {
+        if (StyledSlider("Distance##dehaze", &s.dp.user.dehaze_distance, 0.0f, 1.0f, 0.2f, "%.2f",
+                         "Limits depth of haze removal.\n"
+                         "Lower values affect only nearby haze; higher values dehaze distant regions.")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Dehaze Distance";
+        any_active |= ImGui::IsItemActive();
+    }
+
     // Denoise toggle
     if (ImGui::Checkbox("Denoise", &s.dp.user.denoise_enabled)) {
         if (s.dp.user.denoise_enabled && s.dp.user.denoise_strength <= 0.0f)

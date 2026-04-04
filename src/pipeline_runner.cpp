@@ -33,6 +33,7 @@
 #include "raw_mono/metadata.h"
 #include "raw_mono/jpeg_writer.h"
 #include "raw_mono/auto_exposure.h"
+#include "raw_mono/dehaze.h"
 #include "raw_mono/tiff_import.h"
 #include "display_processing.h"
 #include "edit_history.h"
@@ -320,9 +321,14 @@ void export_image(ProcessedImage& pi,
         // preview (geometry is GPU-only).  Bake it in for export.
         if (!pi.display_params.user.geometry.is_identity()) {
             raw_mono::apply_geometry(pi.base_rgb, pi.display_params.user.geometry);
-            pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
         }
 
+        // Dehaze (on base_rgb, before desaturation)
+        if (pi.display_params.user.dehaze_strength > 0.0f)
+            raw_mono::dehaze_rgb(pi.base_rgb, pi.display_params.user.dehaze_strength,
+                                 pi.display_params.user.dehaze_distance);
+
+        pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
         pi.mono = pi.filter_neutral;
 
         // Denoise
@@ -851,8 +857,22 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // B. Cache base RGB BEFORE chroma denoise (after lens + geometry correction)
-    if (out.has_rgb)
-        out.base_rgb = result.rgb;  // deep copy
+    if (out.has_rgb) {
+        out.pre_dehaze_rgb = result.rgb;  // pre-dehaze copy for interactive re-apply
+        out.base_rgb = result.rgb;        // working copy (dehaze modifies this)
+    }
+
+    // B2. Dehaze (on base_rgb, before desaturation)
+    if (out.has_rgb && opts.dehaze_strength > 0.0f) {
+        auto t_dh0 = std::chrono::steady_clock::now();
+        raw_mono::dehaze_rgb(out.base_rgb, opts.dehaze_strength, opts.dehaze_distance);
+        if (!opts.quiet) {
+            auto t_dh1 = std::chrono::steady_clock::now();
+            std::printf("  Dehaze:     strength=%.2f distance=%.2f (%lld ms)\n",
+                        opts.dehaze_strength, opts.dehaze_distance,
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_dh1 - t_dh0).count()));
+        }
+    }
 
     if (!opts.quiet) {
         auto t_copy1 = std::chrono::steady_clock::now();
@@ -1085,8 +1105,18 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         raw_mono::apply_geometry(result.rgb, opts.geometry);
 
     // Cache base RGB before chroma denoise
-    if (out.has_rgb)
+    if (out.has_rgb) {
+        out.pre_dehaze_rgb = result.rgb;
         out.base_rgb = result.rgb;
+    }
+
+    // Dehaze (on base_rgb, before desaturation)
+    if (out.has_rgb && opts.dehaze_strength > 0.0f) {
+        raw_mono::dehaze_rgb(out.base_rgb, opts.dehaze_strength, opts.dehaze_distance);
+        if (!opts.quiet)
+            std::printf("  Dehaze:     strength=%.2f distance=%.2f\n",
+                        opts.dehaze_strength, opts.dehaze_distance);
+    }
 
     // Chroma denoise deferred — applied downstream when user sets filter
     // denoise > 0 (preview on-demand or export path).

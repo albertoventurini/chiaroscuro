@@ -30,6 +30,7 @@ add_executable(raw-mono
     src/metadata.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
+    src/dehaze.cpp
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp
@@ -924,6 +925,7 @@ add_executable(test_export
     src/metadata.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
+    src/dehaze.cpp
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/auto_radius.cpp

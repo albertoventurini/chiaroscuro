@@ -7,6 +7,7 @@
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/demosaic_common.h"
 #include "denoise_wavelet_gpu.h"
+#include "raw_mono/dehaze.h"
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/fourier_local_laplacian.h"
@@ -242,7 +243,12 @@ static void init_image_state(EngineState& es, const char* file_path)
     // If chroma denoise was skipped (neutral filter), pretend it matches the
     // user param so the slider step doesn't trigger a spurious re-run.
     es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
+    es.applied_dehaze_strength  = es.ds->dp.user.dehaze_strength;
+    es.applied_dehaze_distance  = es.ds->dp.user.dehaze_distance;
     es.applied_lens_correction  = pi.lens_correction_applied;
+    // Ensure pre_dehaze_rgb is available for interactive re-apply
+    if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
+        pi.pre_dehaze_rgb = pi.base_rgb;
 
     // Set up filtered_scene and preview_scene
     es.filtered_scene = pi.mono;
@@ -321,6 +327,7 @@ static void hot_swap_refined(EngineState& es, ProcessedImage refined) {
     pi.mono             = std::move(refined.mono);
     pi.rgb              = std::move(refined.rgb);
     pi.base_rgb         = std::move(refined.base_rgb);
+    pi.pre_dehaze_rgb   = std::move(refined.pre_dehaze_rgb);
     pi.raw_demosaic_rgb = std::move(refined.raw_demosaic_rgb);
     pi.filter_neutral   = std::move(refined.filter_neutral);
     pi.has_rgb          = refined.has_rgb;
@@ -348,8 +355,12 @@ static void hot_swap_refined(EngineState& es, ProcessedImage refined) {
     es.applied_sharpen_iters    = -1;
     es.chroma_denoise_done      = refined.chroma_denoised;
     es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
+    es.applied_dehaze_strength  = es.ds->dp.user.dehaze_strength;
+    es.applied_dehaze_distance  = es.ds->dp.user.dehaze_distance;
     es.applied_lens_correction  = pi.lens_correction_applied;
     es.sharpen_stale            = false;
+    if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
+        pi.pre_dehaze_rgb = pi.base_rgb;
 
     // Invalidate GPU display chain
     es.gpu_chain_active = false;
@@ -505,22 +516,54 @@ static void reprocess_if_dirty(EngineState& es)
                     pi.metadata.make, pi.metadata.model,
                     pi.metadata.lens_make, pi.metadata.lens_model,
                     pi.metadata.focal_length, pi.metadata.aperture);
-                pi.base_rgb = std::move(corrected);
+                pi.pre_dehaze_rgb = std::move(corrected);
             } else {
                 // Revert to uncorrected
-                pi.base_rgb = pi.raw_demosaic_rgb;
+                pi.pre_dehaze_rgb = pi.raw_demosaic_rgb;
             }
+            pi.base_rgb = pi.pre_dehaze_rgb;
             // Rebuild neutral mono from new base_rgb
             pi.filter_neutral = desaturate_rgb(pi.base_rgb);
             es.ds->neutral_mono = &pi.filter_neutral;
             // Force full downstream rebuild
             es.applied_lens_correction = want_lc;
+            es.applied_dehaze_strength = -1.0f;
+            es.applied_dehaze_distance = -1.0f;
             es.applied_chroma_denoise = -1.0f;
             es.applied_denoise_strength = -1.0f;
             es.cached_smooth_gain.clear();
             es.denoised_cache = MonoImage{};
             es.sharpen_stale = true;
             upstream_rebuilt = true;
+            SDL_SetCursor(SDL_GetDefaultCursor());
+        }
+
+        // Step -0.5: Dehaze RGB (skip during interaction — expensive)
+        bool dehaze_changed = (es.ds->dp.user.dehaze_strength != es.applied_dehaze_strength
+                            || es.ds->dp.user.dehaze_distance != es.applied_dehaze_distance);
+        if (dehaze_changed && !es.ds->interacting && pi.has_rgb
+            && !pi.pre_dehaze_rgb.data.empty()) {
+            SDL_SetCursor(es.wait_cursor);
+            es.ds->is_processing = true;
+            SDL_PumpEvents();
+            float dh_str = es.ds->dp.user.dehaze_strength;
+            float dh_dist = es.ds->dp.user.dehaze_distance;
+            pi.base_rgb = pi.pre_dehaze_rgb;  // restore clean copy
+            if (dh_str > 0.0f)
+                raw_mono::dehaze_rgb(pi.base_rgb, dh_str, dh_dist);
+            // Rebuild neutral mono
+            pi.filter_neutral = desaturate_rgb(pi.base_rgb);
+            es.ds->neutral_mono = &pi.filter_neutral;
+            // Cascade invalidation
+            es.applied_dehaze_strength = dh_str;
+            es.applied_dehaze_distance = dh_dist;
+            es.applied_chroma_denoise = -1.0f;
+            es.applied_denoise_strength = -1.0f;
+            es.cached_smooth_gain.clear();
+            es.denoised_cache = MonoImage{};
+            es.sharpen_stale = true;
+            upstream_rebuilt = true;
+            es.ds->is_processing = false;
             SDL_SetCursor(SDL_GetDefaultCursor());
         }
 

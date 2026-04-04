@@ -322,6 +322,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"sharpen_iterations", up.sharpen_iterations},
         {"sharpen_mask",       up.sharpen_mask},
         {"chroma_denoise",     up.chroma_denoise},
+        {"dehaze_strength",    up.dehaze_strength},
+        {"dehaze_distance",    up.dehaze_distance},
         {"lens_correction",    up.lens_correction}
     };
     if (up.split_tone.is_active())
@@ -411,6 +413,8 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
     if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
+    if (j.contains("dehaze_strength"))   up.dehaze_strength    = j["dehaze_strength"].get<float>();
+    if (j.contains("dehaze_distance"))   up.dehaze_distance    = j["dehaze_distance"].get<float>();
     if (j.contains("lens_correction"))   up.lens_correction    = j["lens_correction"].get<bool>();
     if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
     if (j.contains("grain"))             up.grain              = grain_from_json(j["grain"]);
@@ -709,6 +713,12 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         apply("noise_eq", [&](const json& v) {
             opts.noise_eq = v.get<float>();
         });
+        apply("dehaze_strength", [&](const json& v) {
+            opts.dehaze_strength = v.get<float>();
+        });
+        apply("dehaze_distance", [&](const json& v) {
+            opts.dehaze_distance = v.get<float>();
+        });
         apply("lens_correction", [&](const json& v) {
             opts.lens_correction = v.get<bool>();
         });
@@ -820,6 +830,8 @@ void save_sidecar(const char* input_path,
         p["noise_profile"]       = opts.noise_profile;
         p["noise_sigma"]         = opts.noise_sigma;
         p["noise_eq"]            = opts.noise_eq;
+        p["dehaze_strength"]     = opts.dehaze_strength;
+        p["dehaze_distance"]     = opts.dehaze_distance;
         p["lens_correction"]     = opts.lens_correction;
         p["clip"]                = clip_mode_str(opts.clip);
         p["output_bits"]         = opts.output_bits;

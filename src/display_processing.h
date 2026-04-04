@@ -48,6 +48,8 @@ struct UserParams {
     int   sharpen_iterations  = 5;      // range 1–20
     bool  sharpen_mask        = false;  // noise-aware blend mask
     float chroma_denoise      = 0.0f;   // gain-map smoothing, range 0.0–3.0
+    float dehaze_strength     = 0.0f;    // 0.0–1.0 (0 = off)
+    float dehaze_distance     = 0.2f;    // 0.0–1.0 (depth limit)
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
     GeometryParams geometry;
     GrainParams grain;

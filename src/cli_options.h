@@ -129,6 +129,10 @@ struct Options {
     // Preset
     const char* preset_name   = nullptr; // film simulation preset name
 
+    // Dehaze
+    float dehaze_strength     = 0.0f;    // 0.0–1.0
+    float dehaze_distance     = 0.2f;    // 0.0–1.0
+
     // Lens correction
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
 

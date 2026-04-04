@@ -14,7 +14,8 @@
 struct ProcessedImage {
     raw_mono::MonoImage mono;
     raw_mono::DemosaicRgbImage rgb;          // effective (denoised+sharpened) RGB
-    raw_mono::DemosaicRgbImage base_rgb;     // lens-corrected RGB (base for downstream)
+    raw_mono::DemosaicRgbImage base_rgb;     // dehazed (or lens-corrected) RGB for downstream
+    raw_mono::DemosaicRgbImage pre_dehaze_rgb; // post-lens-correction, pre-dehaze (for re-apply)
     raw_mono::DemosaicRgbImage raw_demosaic_rgb;  // uncorrected demosaic output (for toggle)
     raw_mono::MonoImage filter_neutral;
     raw_mono::DisplayParams display_params;

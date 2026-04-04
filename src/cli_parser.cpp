@@ -171,6 +171,11 @@ static void print_help(const char* prog)
 "  --noise-sigma <n>            Noise threshold factor (default: 3.0, range 1-6)\n"
 "  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
+"DEHAZE:\n"
+"  --dehaze [strength]          Enable haze removal (optional strength 0-1,\n"
+"                               default: 0.5)\n"
+"  --dehaze-distance <value>    Depth limit 0.0-1.0 (default: 0.2)\n"
+"\n"
 "LENS CORRECTION:\n"
 "  --no-lens-correction         Disable LensFun profiled lens correction\n"
 "  --lens-correction            Enable lens correction (default: on)\n"
@@ -302,6 +307,34 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.no_sidecar = true;
             continue;
         }
+        // ── Dehaze flags ──
+        if (arg == "--dehaze") {
+            opts.dehaze_strength = 0.5f;  // default when flag given without value
+            // Optional strength argument
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                char* end = nullptr;
+                float v = std::strtof(argv[i + 1], &end);
+                if (end != argv[i + 1] && *end == '\0' && v >= 0.0f && v <= 1.0f) {
+                    opts.dehaze_strength = v;
+                    i++;
+                }
+            }
+            opts.cli_set.insert("dehaze_strength");
+            continue;
+        }
+        if (arg == "--dehaze-distance") {
+            const char* val = next_arg(argc, argv, i, "--dehaze-distance");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.dehaze_distance = std::strtof(val, &end);
+            if (end == val || opts.dehaze_distance < 0.0f || opts.dehaze_distance > 1.0f) {
+                std::fprintf(stderr, "Error: --dehaze-distance must be 0.0-1.0.\n");
+                return false;
+            }
+            opts.cli_set.insert("dehaze_distance");
+            continue;
+        }
+
         if (arg == "--no-lens-correction") {
             opts.lens_correction = false;
             opts.cli_set.insert("lens_correction");

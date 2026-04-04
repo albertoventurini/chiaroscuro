@@ -52,6 +52,8 @@ struct EngineState {
     bool  applied_sharpen_mask     = true;
     bool  sharpen_stale            = false;
     float applied_chroma_denoise   = -1.0f;
+    float applied_dehaze_strength  = -1.0f;
+    float applied_dehaze_distance  = -1.0f;
     bool  applied_lens_correction  = false;
 
     // Geometry warp GPU tracking
