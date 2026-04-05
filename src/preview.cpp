@@ -1942,11 +1942,12 @@ static void build_imgui_frame(EngineState& es)
             float vx0 = viewport.x, vy0 = viewport.y;
             float vx1 = viewport.x + viewport.w, vy1 = viewport.y + viewport.h;
             ImDrawList* dl = ImGui::GetBackgroundDrawList();
-            ImU32 black = IM_COL32(0, 0, 0, 255);
-            if (st > vy0) dl->AddRectFilled({vx0, vy0}, {vx1, st}, black);
-            if (sb < vy1) dl->AddRectFilled({vx0, sb}, {vx1, vy1}, black);
-            if (sl > vx0) dl->AddRectFilled({vx0, std::max(vy0, st)}, {sl, std::min(vy1, sb)}, black);
-            if (sr < vx1) dl->AddRectFilled({sr, std::max(vy0, st)}, {vx1, std::min(vy1, sb)}, black);
+            ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+            ImU32 band_col = ImGui::ColorConvertFloat4ToU32(bg);
+            if (st > vy0) dl->AddRectFilled({vx0, vy0}, {vx1, st}, band_col);
+            if (sb < vy1) dl->AddRectFilled({vx0, sb}, {vx1, vy1}, band_col);
+            if (sl > vx0) dl->AddRectFilled({vx0, std::max(vy0, st)}, {sl, std::min(vy1, sb)}, band_col);
+            if (sr < vx1) dl->AddRectFilled({sr, std::max(vy0, st)}, {vx1, std::min(vy1, sb)}, band_col);
         }
 
         // Tone tooltip
