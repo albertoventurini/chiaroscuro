@@ -202,6 +202,9 @@ struct DrawState {
     bool lens_correction_available = false;
     std::string lens_profile_info;
 
+    // Path of the file being edited (owned copy)
+    std::string file_path;
+
     // Sidecar auto-save
     std::string sidecar_input_path;        // input file path for sidecar
     const Options* sidecar_opts = nullptr;  // pipeline options for saving

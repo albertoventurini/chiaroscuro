@@ -188,6 +188,10 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.ds->has_image = true;
     std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
 
+    // Store owned copy of the file path
+    if (file_path)
+        es.ds->file_path = file_path;
+
     // Sidecar state (--no-sidecar disables both loading and saving)
     if (file_path && !pi.opts.no_sidecar)
         es.ds->sidecar_input_path = file_path;
@@ -480,7 +484,7 @@ static void handle_pending_export(EngineState& es)
         SDL_SetCursor(es.wait_cursor);
         SDL_PumpEvents();
         export_image(*es.image, es.ds->masks, ex.output_path.c_str(),
-                     es.ds->sidecar_input_path.c_str(),
+                     es.ds->file_path.c_str(),
                      true, ex.quality, ex.scale,
                      es.image->opts.clip, es.image->opts.output_bits);
         SDL_SetCursor(SDL_GetDefaultCursor());
@@ -1822,9 +1826,9 @@ static void build_imgui_frame(EngineState& es)
         es.ds->export_requested = false;
         auto& ex = es.ds->export_settings;
         // Populate default path
-        if (!es.ds->sidecar_input_path.empty())
+        if (!es.ds->file_path.empty())
             ex.output_path = make_output_path(
-                es.ds->sidecar_input_path.c_str(), "", ".jpg");
+                es.ds->file_path.c_str(), "", ".jpg");
         // Compute full output dimensions (after crop + orientation)
         const auto& crop = es.image->display_params.user.crop;
         int cw = static_cast<int>(es.image->mono.width * crop.width() + 0.5f);
