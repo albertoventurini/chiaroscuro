@@ -51,7 +51,6 @@ add_executable(raw-mono
     src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
-    src/libraw_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/denoise.cpp
@@ -318,49 +317,6 @@ target_include_directories(test_noise_profile PRIVATE
 
 add_test(NAME noise_profile COMMAND test_noise_profile)
 
-
-add_executable(test_libraw_hybrid
-    test/test_libraw_hybrid.cpp
-    src/demosaic_common.cpp
-    src/colour_filter.cpp
-    src/guided_filter.cpp
-    src/libraw_desat.cpp
-    src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
-    src/libraw_hybrid_wavelet.cpp
-    src/wavelet_utils.cpp
-    src/raw_import.cpp
-    src/pipeline.cpp
-    src/bayer_to_mono.cpp
-    src/noise_profile.cpp
-    src/denoise.cpp
-    src/denoise_wavelet.cpp
-    src/denoise_nlm.cpp
-    src/bm3d/bm3d_transform.cpp
-    src/bm3d/bm3d_patch.cpp
-    src/bm3d/bm3d_group.cpp
-    src/bm3d/bm3d_stage1.cpp
-    src/bm3d/bm3d_stage2.cpp
-    src/bm3d_gpu/bm3d_gpu.cpp
-)
-
-target_include_directories(test_libraw_hybrid PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/src
-)
-
-target_link_libraries(test_libraw_hybrid PRIVATE
-    PkgConfig::LIBRAW
-)
-
-if(TEST_RAW_FILE)
-    target_compile_definitions(test_libraw_hybrid PRIVATE
-        TEST_RAW_FILE="${TEST_RAW_FILE}"
-    )
-endif()
-
-add_test(NAME libraw_hybrid COMMAND test_libraw_hybrid)
-set_tests_properties(libraw_hybrid PROPERTIES LABELS "slow")
 
 add_executable(test_denoise
     test/test_denoise.cpp
@@ -946,7 +902,6 @@ add_executable(test_export
     src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
     src/libraw_desat.cpp
-    src/libraw_hybrid_wavelet.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/denoise.cpp

@@ -17,7 +17,6 @@
 
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
-#include "raw_mono/libraw_hybrid_wavelet.h"
 #include "bilinear_demosaic.h"
 #include "denoise_wavelet_gpu.h"
 #include "jddcnn.h"
@@ -630,8 +629,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // ── Noise profile lookup ──
-    if (opts.noise_profile && (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet
-                              || opts.fusion == Options::FusionMode::native)) {
+    if (opts.noise_profile && opts.fusion == Options::FusionMode::native) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -702,7 +700,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     // ── Stage 7: Fusion dispatch — all modes return DemosaicResult ──
     raw_mono::DemosaicResult result;
-    raw_mono::HybridWaveletParams hwp;  // kept in scope for post-fusion path
     auto fusion_t0 = std::chrono::steady_clock::now();
 
     if (opts.fusion == Options::FusionMode::libraw) {
@@ -710,22 +707,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
         if (opts.verbose) {
             std::printf("  Fusion:     libraw (LibRaw demosaic + Rec.709 desaturation)\n");
-        }
-    } else if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
-        hwp = opts.hybrid_wavelet_params;
-        if (noise_profile_loaded)
-            hwp.noise_aware = &noise_aware;
-        result = raw_mono::libraw_hybrid_wavelet(path, buf, hwp);
-
-        if (opts.verbose) {
-            std::printf("  Fusion:     libraw-hybrid-wavelet (strength=%.2f,"
-                        " s1=%.2f, scales=%d, lo=%.2f, hi=%.2f%s)\n",
-                        hwp.strength,
-                        hwp.scale1_strength,
-                        hwp.num_scales,
-                        hwp.lo_threshold,
-                        hwp.hi_threshold,
-                        noise_profile_loaded ? ", noise-aware" : "");
         }
     } else if (opts.fusion == Options::FusionMode::amaze_native) {
         result = raw_mono::amaze_demosaic_native(buf);
@@ -808,7 +789,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     // full sensor including margins; crop removes the border region where
     // the demosaic used simplified interpolation).
     if (opts.fusion != Options::FusionMode::libraw &&
-        opts.fusion != Options::FusionMode::libraw_hybrid_wavelet &&
         (img.active_w > 0 && img.active_h > 0) &&
         (result.mono.width != img.active_w || result.mono.height != img.active_h)) {
         result = raw_mono::crop_demosaic_result(
@@ -900,12 +880,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     // D. Derive mono — always desaturate from unclamped base_rgb
     //    (chroma_denoise_rgb only affects result.rgb, used solely for gain map)
     auto t_desat0 = std::chrono::steady_clock::now();
-    raw_mono::MonoImage mono;
-    if (opts.fusion == Options::FusionMode::libraw_hybrid_wavelet) {
-        mono = raw_mono::hybrid_wavelet_from_rgb(out.base_rgb, buf, hwp);
-    } else {
-        mono = raw_mono::desaturate_rgb(out.base_rgb, desat_weights);
-    }
+    raw_mono::MonoImage mono = raw_mono::desaturate_rgb(out.base_rgb, desat_weights);
 
     // E. Denoise/sharpen on mono (when requested)
     if (opts.denoise) {

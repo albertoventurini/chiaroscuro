@@ -327,7 +327,8 @@ static void cancel_refinement(EngineState& es) {
 static void hot_swap_refined(EngineState& es, ProcessedImage refined) {
     auto& pi = *es.image;
 
-    // Swap image data
+    // Swap image data and pipeline opts (so sidecar saves the refined mode)
+    pi.opts             = refined.opts;
     pi.mono             = std::move(refined.mono);
     pi.rgb              = std::move(refined.rgb);
     pi.base_rgb         = std::move(refined.base_rgb);

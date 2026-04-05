@@ -5,7 +5,6 @@
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/geometry.h"
 
-#include "raw_mono/libraw_hybrid_wavelet.h"
 #include "raw_mono/native_demosaic.h"
 #include "raw_mono/denoise.h"
 
@@ -36,10 +35,10 @@ struct Options {
     // Fusion mode
     enum class FusionMode {
         // LibRaw demosaic (delegates to LibRaw's internal algorithm)
-        libraw, libraw_hybrid_wavelet,
+        libraw,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
         amaze_native,
-        // Native AHD (buffer-based, smooth base for hybrid-wavelet)
+        // Native AHD (buffer-based)
         ahd_native,
         native,
         // Fast bilinear (internal — used for progressive preview, not CLI-exposed)
@@ -48,7 +47,6 @@ struct Options {
         jddcnn
     };
     FusionMode fusion         = FusionMode::native;
-    raw_mono::HybridWaveletParams hybrid_wavelet_params;
     raw_mono::NativeDemosaicParams native_params;
     const char* jddcnn_weights_path = nullptr;
 
@@ -156,7 +154,6 @@ struct Options {
     // Whether the fusion mode produces demosaiced RGB for gain-map filtering.
     bool mode_has_rgb() const {
         return fusion == FusionMode::libraw
-            || fusion == FusionMode::libraw_hybrid_wavelet
             || fusion == FusionMode::amaze_native
             || fusion == FusionMode::ahd_native
             || fusion == FusionMode::native

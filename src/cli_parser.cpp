@@ -110,11 +110,8 @@ static void print_help(const char* prog)
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --brightness <R,G,B>         Per-channel brightness EV offsets (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: native (default) |\n"
-"                               libraw-hybrid-wavelet | ahd-native |\n"
-"                               amaze-native | libraw | jddcnn\n"
+"                               ahd-native | amaze-native | libraw | jddcnn\n"
 "  --jddcnn-weights <path>     Path to jddcnn weight file (.dat)\n"
-"  --hybrid-strength <f>       Hybrid wavelet: detail injection 0-2 (default: 1.0)\n"
-"  --hybrid-s1 <f>             Hybrid wavelet: scale 1 strength 0-1 (default: 0.0)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
 "  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
 "  --cfa-denoise / --no-cfa-denoise  CNN CFA denoiser (default: off, needs --noise-profile)\n"
@@ -473,8 +470,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (!val) return false;
             if (std::strcmp(val, "libraw") == 0)
                 opts.fusion = Options::FusionMode::libraw;
-            else if (std::strcmp(val, "libraw-hybrid-wavelet") == 0)
-                opts.fusion = Options::FusionMode::libraw_hybrid_wavelet;
             else if (std::strcmp(val, "amaze-native") == 0)
                 opts.fusion = Options::FusionMode::amaze_native;
             else if (std::strcmp(val, "ahd-native") == 0)
@@ -485,9 +480,8 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::jddcnn;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: libraw,"
-                             " libraw-hybrid-wavelet, amaze-native,"
-                             " ahd-native, native, jddcnn).\n", val);
+                             " (use: native, ahd-native,"
+                             " amaze-native, libraw, jddcnn).\n", val);
                 return false;
             }
             opts.cli_set.insert("fusion");
@@ -498,30 +492,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             if (!val) return false;
             opts.jddcnn_weights_path = val;
             opts.cli_set.insert("jddcnn_weights_path");
-            continue;
-        }
-        if (arg == "--hybrid-strength") {
-            const char* val = next_arg(argc, argv, i, "--hybrid-strength");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.hybrid_wavelet_params.strength = std::strtof(val, &end);
-            if (end == val || opts.hybrid_wavelet_params.strength < 0.0f
-                           || opts.hybrid_wavelet_params.strength > 2.0f) {
-                std::fprintf(stderr, "Error: --hybrid-strength must be 0.0-2.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--hybrid-s1") {
-            const char* val = next_arg(argc, argv, i, "--hybrid-s1");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.hybrid_wavelet_params.scale1_strength = std::strtof(val, &end);
-            if (end == val || opts.hybrid_wavelet_params.scale1_strength < 0.0f
-                           || opts.hybrid_wavelet_params.scale1_strength > 1.0f) {
-                std::fprintf(stderr, "Error: --hybrid-s1 must be 0.0-1.0.\n");
-                return false;
-            }
             continue;
         }
         if (arg == "--lum-weights") {
