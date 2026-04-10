@@ -165,6 +165,20 @@ inline constexpr const char* zone_labels[11] = {
     "VI", "VII", "VIII", "IX", "X"
 };
 
+// ── Adaptive denoise (upstream, on RGB) ─────────────────────────────────
+
+struct AdaptiveDenoiseParams {
+    bool  enabled            = false;
+    float smooth_denoise     = 0.5f;    // 0-1: base strength in flat areas
+    float shadow_denoise     = 0.3f;    // 0-1: extra strength in shadows
+    float shadow_threshold   = 0.25f;   // 0-1: luminance cutoff for shadow boost
+    float detail_protect     = 0.7f;    // 0-1: protection for textured regions
+    float structure_radius   = 3.0f;    // 1-8: local variance window sigma
+    float detail_sensitivity = 0.01f;   // 0.001-0.1: structure normalizer
+
+    bool is_active() const { return enabled && (smooth_denoise > 0 || shadow_denoise > 0); }
+};
+
 // ── Film grain ──────────────────────────────────────────────────────────
 
 struct GrainParams {

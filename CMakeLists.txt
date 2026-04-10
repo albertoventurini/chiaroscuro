@@ -83,6 +83,7 @@ add_executable(raw-mono
     src/file_dialogs.cpp
     src/tiff_import.cpp
     src/grain.cpp
+    src/adaptive_denoise_rgb.cpp
     src/geometry.cpp
 )
 set_target_properties(raw-mono PROPERTIES OUTPUT_NAME chiaroscuro)
@@ -588,6 +589,7 @@ add_executable(test_mask_composite
     src/mask_composite.cpp
     src/display_processing.cpp
     src/grain.cpp
+
     src/gaussian_blur.cpp
     src/guided_filter.cpp
     src/tone_curve.cpp
@@ -634,6 +636,7 @@ add_executable(test_filter_ui
     src/auto_exposure.cpp
     src/display_processing.cpp
     src/grain.cpp
+
     src/wavelet_utils.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
@@ -673,6 +676,7 @@ add_executable(test_crop
     src/mask.cpp
     src/display_processing.cpp
     src/grain.cpp
+
     src/gaussian_blur.cpp
     src/guided_filter.cpp
     src/pyramid.cpp
@@ -738,6 +742,7 @@ if(SDL3_FOUND)
         src/auto_exposure.cpp
         src/display_processing.cpp
         src/grain.cpp
+    
         src/mask.cpp
         src/mask_composite.cpp
         src/guided_filter.cpp
@@ -772,6 +777,7 @@ if(SDL3_FOUND)
         src/preview_gpu.cpp
         src/display_processing.cpp
         src/grain.cpp
+    
         src/tone_curve.cpp
     src/display_effects.cpp
     src/jpeg_writer.cpp
@@ -923,6 +929,8 @@ add_executable(test_export
     src/mask_composite.cpp
     src/display_processing.cpp
     src/grain.cpp
+
+    src/adaptive_denoise_rgb.cpp
     src/lens_correction.cpp
     src/geometry.cpp
 )
@@ -979,6 +987,7 @@ add_executable(test_geometry
     src/geometry.cpp
     src/display_processing.cpp
     src/grain.cpp
+
     src/gaussian_blur.cpp
     src/guided_filter.cpp
     src/tone_curve.cpp

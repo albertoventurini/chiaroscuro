@@ -433,6 +433,20 @@ void draw_filter_section(DrawState& s, bool& any_active)
         }
         if (ImGui::IsItemActive()) s.last_active_control = "Filter Strength";
         any_active |= ImGui::IsItemActive();
+
+        // Highlight ceiling: asymmetric soft compressor on the post-strength
+        // gain. Darkening (gain < 1) is unaffected; gains above 1 are smoothly
+        // clamped toward this value. Applied AFTER strength so the cap is in
+        // the same units as the multiplicative gain hitting each pixel.
+        if (StyledSlider("Highlight Ceiling", &s.dp.user.gain_ceiling, 0.0f, 8.0f, 0.0f, "%.2fx",
+                         "Soft ceiling on filter brightening. Tames glowing highlights "
+                         "(e.g. red wood under a red filter) without affecting darkened areas. "
+                         "1.0 = no brightening allowed; higher = looser cap.")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Highlight Ceiling";
+        any_active |= ImGui::IsItemActive();
         if (is_neutral) ImGui::EndDisabled();
 
         // Collapsible channel weights panel
@@ -808,6 +822,66 @@ void draw_effects_section(DrawState& s, bool mask_mode,
             if (ImGui::Checkbox("GPU##llf", &s.gpu_llf)) s.dirty = true;
         }
     }
+}
+
+void draw_noise_character_section(DrawState& s, bool& any_active)
+{
+    auto& ad = s.dp.user.adaptive_denoise;
+
+    if (ImGui::Checkbox("Enabled##nc", &ad.enabled)) {
+        s.dirty = true;
+        s.history.push(capture_snapshot(s), "Adaptive Denoise");
+        s.sidecar_save_pending = true;
+    }
+
+    if (!ad.enabled) return;
+
+    if (StyledSlider("Smooth Areas##ad", &ad.smooth_denoise, 0.0f, 1.0f, 0.50f, "%.2f",
+                     "Denoise strength in flat/smooth regions."))
+        s.dirty = true;
+    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+    any_active |= ImGui::IsItemActive();
+
+    if (StyledSlider("Shadows##ad", &ad.shadow_denoise, 0.0f, 1.0f, 0.30f, "%.2f",
+                     "Extra noise reduction in dark areas."))
+        s.dirty = true;
+    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+    any_active |= ImGui::IsItemActive();
+
+    if (StyledSlider("Shadow Range##ad", &ad.shadow_threshold, 0.0f, 1.0f, 0.25f, "%.2f",
+                     "Luminance below which shadow denoise kicks in."))
+        s.dirty = true;
+    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+    any_active |= ImGui::IsItemActive();
+
+    if (StyledSlider("Detail Protect##ad", &ad.detail_protect, 0.0f, 1.0f, 0.70f, "%.2f",
+                     "Protection for textured/detailed regions."))
+        s.dirty = true;
+    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+    any_active |= ImGui::IsItemActive();
+
+    if (ImGui::TreeNode("Detection##ad")) {
+        if (StyledSlider("Structure Scale##ad", &ad.structure_radius, 1.0f, 8.0f, 3.0f, "%.1f",
+                         "Analysis window size for detecting detail."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Sensitivity##ad", &ad.detail_sensitivity, 0.001f, 0.1f, 0.01f, "%.3f",
+                         "Detail detection sensitivity (lower = more sensitive)."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        ImGui::TreePop();
+    }
+
+    // Debug view selector
+    ImGui::Spacing();
+    ImGui::TextDisabled("Debug View");
+    const char* view_items[] = {"Normal", "Gain Map", "Cb", "Cr"};
+    if (ImGui::Combo("##debug_view", &s.debug_view, view_items, 4))
+        s.dirty = true;
 }
 
 void draw_grain_section(DrawState& s, bool& any_active)

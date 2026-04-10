@@ -33,6 +33,7 @@
 #include "raw_mono/jpeg_writer.h"
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/dehaze.h"
+#include "raw_mono/adaptive_denoise_rgb.h"
 #include "raw_mono/tiff_import.h"
 #include "display_processing.h"
 #include "edit_history.h"
@@ -327,6 +328,10 @@ void export_image(ProcessedImage& pi,
             raw_mono::dehaze_rgb(pi.base_rgb, pi.display_params.user.dehaze_strength,
                                  pi.display_params.user.dehaze_distance);
 
+        // Adaptive denoise RGB (structure-adaptive wavelet)
+        if (pi.display_params.user.adaptive_denoise.is_active())
+            raw_mono::adaptive_denoise_rgb(pi.base_rgb, pi.display_params.user.adaptive_denoise);
+
         pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
         pi.mono = pi.filter_neutral;
 
@@ -353,7 +358,8 @@ void export_image(ProcessedImage& pi,
             raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
                                             uw,
                                             pi.display_params.user.filter_strength,
-                                            ub);
+                                            ub,
+                                            pi.display_params.user.gain_ceiling);
         }
 
         // Capture sharpen
@@ -860,6 +866,17 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_copy1 - t_copy0).count()));
     }
 
+    // B3. Adaptive denoise RGB (structure-adaptive wavelet on YCbCr)
+    if (out.has_rgb && opts.adaptive_denoise.is_active()) {
+        auto t_ad0 = std::chrono::steady_clock::now();
+        raw_mono::adaptive_denoise_rgb(out.base_rgb, opts.adaptive_denoise);
+        if (!opts.quiet) {
+            auto t_ad1 = std::chrono::steady_clock::now();
+            std::printf("  Adaptive denoise RGB: %lld ms\n",
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_ad1 - t_ad0).count()));
+        }
+    }
+
     // C. Chroma denoise is deferred — only applied when the user explicitly
     //    sets filter denoise > 0.  The preview on-demand path and the export
     //    path both read UserParams::chroma_denoise and apply it downstream.
@@ -943,7 +960,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
                   && filter_weights[1] == filter_weights[2])) {
-        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
+        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights,
+                                        1.0f, nullptr, opts.gain_ceiling);
     }
 
     if (!opts.quiet) {
@@ -1093,6 +1111,13 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
                         opts.dehaze_strength, opts.dehaze_distance);
     }
 
+    // Adaptive denoise RGB (structure-adaptive wavelet on YCbCr)
+    if (out.has_rgb && opts.adaptive_denoise.is_active()) {
+        raw_mono::adaptive_denoise_rgb(out.base_rgb, opts.adaptive_denoise);
+        if (!opts.quiet)
+            std::printf("  Adaptive denoise RGB\n");
+    }
+
     // Chroma denoise deferred — applied downstream when user sets filter
     // denoise > 0 (preview on-demand or export path).
 
@@ -1155,7 +1180,8 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
 
     if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
                   && filter_weights[1] == filter_weights[2])) {
-        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights);
+        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights,
+                                        1.0f, nullptr, opts.gain_ceiling);
     }
 
     // Baseline exposure — no WB gain computation for TIFF

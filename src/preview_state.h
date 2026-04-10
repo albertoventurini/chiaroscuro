@@ -216,6 +216,9 @@ struct DrawState {
     bool crop_drag_interior = false;
     float crop_drag_start_mx = 0, crop_drag_start_my = 0;
     CropRect crop_drag_start;
+    // Debug view mode (0=Normal, 1=Gain Map, 2=Cb, 3=Cr)
+    int debug_view = 0;
+
     // Layout state
     bool mask_mode = false;
     bool history_panel_open = false;

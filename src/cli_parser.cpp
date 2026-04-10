@@ -110,7 +110,8 @@ static void print_help(const char* prog)
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --brightness <R,G,B>         Per-channel brightness EV offsets (comma-separated)\n"
 "  --fusion <mode>              Bayer-to-mono: native (default) |\n"
-"                               ahd-native | amaze-native | libraw | jddcnn\n"
+"                               ahd-native | amaze-native | bilinear |\n"
+"                               libraw | jddcnn\n"
 "  --jddcnn-weights <path>     Path to jddcnn weight file (.dat)\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
 "  --refine-iters <N>            Green refinement iterations 0-3 (default: 2)\n"
@@ -476,12 +477,14 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::ahd_native;
             else if (std::strcmp(val, "native") == 0)
                 opts.fusion = Options::FusionMode::native;
+            else if (std::strcmp(val, "bilinear") == 0)
+                opts.fusion = Options::FusionMode::bilinear;
             else if (std::strcmp(val, "jddcnn") == 0)
                 opts.fusion = Options::FusionMode::jddcnn;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
                              " (use: native, ahd-native,"
-                             " amaze-native, libraw, jddcnn).\n", val);
+                             " amaze-native, bilinear, libraw, jddcnn).\n", val);
                 return false;
             }
             opts.cli_set.insert("fusion");

@@ -10,10 +10,32 @@
 
 namespace raw_mono {
 
+// Asymmetric soft ceiling: identity for g <= 1, smoothly approaches `ceiling`
+// for g > 1 via a Reinhard compressor on the excess above 1.
+//
+//   excess     = g - 1
+//   max_excess = ceiling - 1
+//   result     = 1 + (excess * max_excess) / (max_excess + excess)
+//
+// Properties:
+//   - Continuous and monotonic
+//   - g <= 1 unchanged (preserves darkening half of the gain map)
+//   - g = 1 + max_excess produces 1 + max_excess/2 (the half-knee point)
+//   - g → ∞ asymptotes to `ceiling`
+//   - ceiling <= 1 disables compression (returns g unchanged)
+static inline float soft_ceiling_above_one(float g, float ceiling)
+{
+    if (ceiling <= 1.0f || g <= 1.0f) return g;
+    float excess     = g - 1.0f;
+    float max_excess = ceiling - 1.0f;
+    return 1.0f + (excess * max_excess) / (max_excess + excess);
+}
+
 std::vector<float> compute_colour_gain_map(
     const DemosaicRgbImage& rgb,
     const float filter_weights[3],
     const float* channel_brightness,
+    float /*unused_legacy_param*/,
     float epsilon)
 {
     const size_t n = static_cast<size_t>(rgb.width) * rgb.height;
@@ -74,6 +96,15 @@ std::vector<float> compute_colour_gain_map(
     return gain;
 }
 
+void apply_gain_ceiling(std::vector<float>& gain, float ceiling)
+{
+    if (ceiling <= 1.0f) return;
+    const size_t n = gain.size();
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i)
+        gain[i] = soft_ceiling_above_one(gain[i], ceiling);
+}
+
 void apply_gain_strength(std::vector<float>& gain, float strength)
 {
     if (strength == 1.0f) return;
@@ -92,7 +123,8 @@ void apply_gain_strength(std::vector<float>& gain, float strength)
 void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
                            const float filter_weights[3],
                            float strength,
-                           const float* channel_brightness)
+                           const float* channel_brightness,
+                           float gain_ceiling)
 {
     // Skip if both weights and brightness are neutral
     bool weights_neutral = (filter_weights[0] == filter_weights[1]
@@ -105,8 +137,10 @@ void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
     // Strength 0 = no filter effect
     if (strength == 0.0f) return;
 
-    auto gain = compute_colour_gain_map(rgb, filter_weights, channel_brightness);
+    auto gain = compute_colour_gain_map(rgb, filter_weights,
+                                        channel_brightness);
     apply_gain_strength(gain, strength);
+    apply_gain_ceiling(gain, gain_ceiling);
 
     const size_t N = mono.data.size();
     const float wl = mono.white_level;

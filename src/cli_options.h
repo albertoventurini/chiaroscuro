@@ -4,6 +4,7 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/geometry.h"
+#include "raw_mono/presets.h"
 
 #include "raw_mono/native_demosaic.h"
 #include "raw_mono/denoise.h"
@@ -31,6 +32,7 @@ struct Options {
     float custom_weights[4]   = {1, 1, 1, 1};
     bool  has_channel_brightness = false;
     float channel_brightness[3]  = {0, 0, 0};
+    float gain_ceiling           = 0.0f;  // asymmetric soft ceiling on filter gain; 0 = disabled
 
     // Fusion mode
     enum class FusionMode {
@@ -41,7 +43,7 @@ struct Options {
         // Native AHD (buffer-based)
         ahd_native,
         native,
-        // Fast bilinear (internal — used for progressive preview, not CLI-exposed)
+        // Fast bilinear demosaic
         bilinear,
         // Joint demosaic + denoise CNN (loads weights from file at runtime)
         jddcnn
@@ -136,6 +138,9 @@ struct Options {
 
     // Geometry correction
     raw_mono::GeometryParams geometry;
+
+    // Adaptive denoise (structure-adaptive wavelet on RGB)
+    raw_mono::AdaptiveDenoiseParams adaptive_denoise;
 
     // Actions
     bool  info_only           = false;

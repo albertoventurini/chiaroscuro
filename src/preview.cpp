@@ -8,6 +8,7 @@
 #include "raw_mono/demosaic_common.h"
 #include "denoise_wavelet_gpu.h"
 #include "raw_mono/dehaze.h"
+#include "raw_mono/adaptive_denoise_rgb.h"
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/fourier_local_laplacian.h"
@@ -100,20 +101,96 @@ static SDL_GPUTexture* create_logo_texture(SDL_GPUDevice* device) {
     return tex;
 }
 
+// Soft ceiling: identity for g <= 1, asymptotes to `ceiling` for g > 1.
+// Used by both apply_debug_view (visualisation) and apply_cached_gain
+// (display-time application). Must match the math in colour_filter.cpp's
+// soft_ceiling_above_one — keep them in sync.
+static inline float gain_soft_ceiling(float g, float ceiling) {
+    if (ceiling <= 1.0f || g <= 1.0f) return g;
+    float excess     = g - 1.0f;
+    float max_excess = ceiling - 1.0f;
+    return 1.0f + (excess * max_excess) / (max_excess + excess);
+}
+
+// Apply debug view: overwrite working image with a visualization.
+// Writes display-referred [0,1] sRGB values directly (post-display-chain).
+static void apply_debug_view(MonoImage& working, int debug_view,
+                             const DemosaicRgbImage& base_rgb,
+                             const std::vector<float>& gain_map,
+                             float filter_strength,
+                             float gain_ceiling)
+{
+    if (debug_view <= 0 || base_rgb.data.empty()) return;
+
+    const int w = base_rgb.width;
+    const int h = base_rgb.height;
+    const size_t n = static_cast<size_t>(w) * h;
+    const float wl = base_rgb.white_level;
+    constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
+
+    working.width = w;
+    working.height = h;
+    working.white_level = 1.0f;
+    working.data.resize(n);
+
+    if (debug_view == 1 && !gain_map.empty()) {
+        // Gain map: 1.0 = mid-grey (0.5), >1 brighter, <1 darker.
+        // Apply strength then ceiling so the visualisation matches the
+        // gain that actually multiplies the mono pixel downstream.
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            float g = (filter_strength == 1.0f) ? gain_map[i]
+                        : std::pow(gain_map[i], filter_strength);
+            g = gain_soft_ceiling(g, gain_ceiling);
+            working.data[i] = std::clamp(g * 0.5f, 0.0f, 1.0f);
+        }
+    } else if (debug_view == 2 || debug_view == 3) {
+        // Cb or Cr: auto-scale to fill display range
+        // First pass: find min/max chroma value
+        float c_min = 1e30f, c_max = -1e30f;
+        for (size_t i = 0; i < n; ++i) {
+            float r = base_rgb.data[i * 3 + 0];
+            float g = base_rgb.data[i * 3 + 1];
+            float b = base_rgb.data[i * 3 + 2];
+            float y = kr * r + kg * g + kb * b;
+            float c = (debug_view == 2) ? (b - y) : (r - y);
+            c_min = std::min(c_min, c);
+            c_max = std::max(c_max, c);
+        }
+        float c_range = std::max(c_max - c_min, 1e-6f);
+        float c_inv = 1.0f / c_range;
+
+        // Second pass: normalize to [0,1]
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            float r = base_rgb.data[i * 3 + 0];
+            float g = base_rgb.data[i * 3 + 1];
+            float b = base_rgb.data[i * 3 + 2];
+            float y = kr * r + kg * g + kb * b;
+            float c = (debug_view == 2) ? (b - y) : (r - y);
+            working.data[i] = (c - c_min) * c_inv;
+        }
+    }
+}
+
 // Compute direct (unsmoothed) gain map for interactive filter switching.
 // Returns per-pixel gain values (strength=1). Caller applies pow() for strength.
 static std::vector<float> compute_direct_gain(
     const DemosaicRgbImage& rgb, const float filter_weights[3],
-    const float* channel_brightness = nullptr)
+    const float* channel_brightness = nullptr,
+    float gain_ceiling = 0.0f)
 {
-    return compute_colour_gain_map(rgb, filter_weights, channel_brightness);
+    return compute_colour_gain_map(rgb, filter_weights,
+                                   channel_brightness, gain_ceiling);
 }
 
-// Apply a cached smooth gain map with strength exponent.
-// out = neutral * pow(cached_gain, strength), clamped to [0, wl].
+// Apply a cached smooth gain map with strength exponent and asymmetric ceiling.
+// out = neutral * soft_ceiling(pow(cached_gain, strength), ceiling), clamped.
+// The ceiling MUST be applied after the strength exponent — applying it
+// before would let strength re-amplify the brightening past the cap.
 static void apply_cached_gain(MonoImage& out, const MonoImage& neutral,
                               const std::vector<float>& smooth_gain,
-                              float strength)
+                              float strength, float gain_ceiling)
 {
     const size_t N = neutral.data.size();
     const float wl = neutral.white_level;
@@ -126,6 +203,7 @@ static void apply_cached_gain(MonoImage& out, const MonoImage& neutral,
     for (size_t i = 0; i < N; ++i) {
         float g = (strength == 1.0f) ? smooth_gain[i]
                                      : std::pow(smooth_gain[i], strength);
+        g = gain_soft_ceiling(g, gain_ceiling);
         out.data[i] = std::clamp(neutral.data[i] * g, 0.0f, wl);
     }
 }
@@ -572,6 +650,56 @@ static void reprocess_if_dirty(EngineState& es)
             SDL_SetCursor(SDL_GetDefaultCursor());
         }
 
+        // Step -0.25: Adaptive denoise RGB (skip during interaction — expensive)
+        {
+            const auto& adp = es.ds->dp.user.adaptive_denoise;
+            // Simple hash of all adaptive denoise params
+            uint64_t ad_hash = 0;
+            if (adp.is_active()) {
+                std::uint32_t bits;
+                auto hf = [&](float f) -> uint64_t {
+                    std::memcpy(&bits, &f, sizeof(bits));
+                    return static_cast<uint64_t>(bits);
+                };
+                ad_hash = hf(adp.smooth_denoise);
+                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.shadow_denoise);
+                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.shadow_threshold);
+                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_protect);
+                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.structure_radius);
+                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_sensitivity);
+                ad_hash |= 1; // ensure non-zero when active
+            }
+            bool ad_changed = (ad_hash != es.applied_adaptive_denoise_hash);
+            if (ad_changed && !es.ds->interacting && pi.has_rgb
+                && !pi.pre_dehaze_rgb.data.empty()) {
+                SDL_SetCursor(es.wait_cursor);
+                es.ds->is_processing = true;
+                SDL_PumpEvents();
+                // Restore from pre-dehaze and re-apply dehaze
+                pi.base_rgb = pi.pre_dehaze_rgb;
+                if (es.ds->dp.user.dehaze_strength > 0.0f)
+                    raw_mono::dehaze_rgb(pi.base_rgb,
+                                         es.ds->dp.user.dehaze_strength,
+                                         es.ds->dp.user.dehaze_distance);
+                // Apply adaptive denoise on RGB
+                if (adp.is_active())
+                    raw_mono::adaptive_denoise_rgb(pi.base_rgb, adp);
+                // Rebuild neutral mono
+                pi.filter_neutral = desaturate_rgb(pi.base_rgb);
+                es.ds->neutral_mono = &pi.filter_neutral;
+                // Cascade invalidation
+                es.applied_adaptive_denoise_hash = ad_hash;
+                es.applied_chroma_denoise = -1.0f;
+                es.applied_denoise_strength = -1.0f;
+                es.cached_smooth_gain.clear();
+                es.denoised_cache = MonoImage{};
+                es.sharpen_stale = true;
+                upstream_rebuilt = true;
+                es.ds->is_processing = false;
+                SDL_SetCursor(SDL_GetDefaultCursor());
+            }
+        }
+
         // Step 0: Chroma denoise RGB (skip during interaction — expensive)
         bool chroma_changed = (es.ds->dp.user.chroma_denoise != es.applied_chroma_denoise);
         if (chroma_changed && !es.ds->interacting && pi.has_rgb) {
@@ -653,6 +781,7 @@ static void reprocess_if_dirty(EngineState& es)
 
         const float* uw = es.ds->dp.user.filter_weights;
         const float* ub = es.ds->dp.user.channel_brightness;
+        const float ugc = es.ds->dp.user.gain_ceiling;
         bool filter_changed = es.ds->filter_interactive
             && (uw[0] != es.applied_weights[0]
              || uw[1] != es.applied_weights[1]
@@ -660,6 +789,7 @@ static void reprocess_if_dirty(EngineState& es)
              || ub[0] != es.applied_brightness[0]
              || ub[1] != es.applied_brightness[1]
              || ub[2] != es.applied_brightness[2]
+             || ugc != es.applied_gain_ceiling
              || es.ds->dp.user.filter_strength != es.applied_strength);
 
         if (filter_changed || upstream_rebuilt) {
@@ -684,6 +814,9 @@ static void reprocess_if_dirty(EngineState& es)
                 es.chroma_denoise_done = true;
             }
 
+            // The cached gain map is strength=1, ceiling-free. Both strength
+            // and ceiling are applied per-pixel at display time, so changing
+            // only those does not require recomputing the cache.
             bool need_gain_recompute = (uw[0] != es.applied_weights[0]
                                      || uw[1] != es.applied_weights[1]
                                      || uw[2] != es.applied_weights[2]
@@ -704,7 +837,8 @@ static void reprocess_if_dirty(EngineState& es)
             if (!es.cached_smooth_gain.empty()) {
                 apply_cached_gain(es.filtered_scene, effective_neutral,
                                   es.cached_smooth_gain,
-                                  es.ds->dp.user.filter_strength);
+                                  es.ds->dp.user.filter_strength,
+                                  es.ds->dp.user.gain_ceiling);
             } else {
                 es.filtered_scene = effective_neutral;
             }
@@ -715,6 +849,7 @@ static void reprocess_if_dirty(EngineState& es)
             es.applied_brightness[0] = ub[0];
             es.applied_brightness[1] = ub[1];
             es.applied_brightness[2] = ub[2];
+            es.applied_gain_ceiling = ugc;
             es.applied_strength = es.ds->dp.user.filter_strength;
             es.ds->current_filter = es.ds->dp.user.filter_name;
             es.sharpen_stale = true;
@@ -739,7 +874,8 @@ static void reprocess_if_dirty(EngineState& es)
                 if (!es.cached_smooth_gain.empty()) {
                     apply_cached_gain(es.filtered_scene, effective_neutral,
                                       es.cached_smooth_gain,
-                                      es.ds->dp.user.filter_strength);
+                                      es.ds->dp.user.filter_strength,
+                                      es.ds->dp.user.gain_ceiling);
                 } else {
                     es.filtered_scene = effective_neutral;
                 }
@@ -1205,6 +1341,13 @@ static void reprocess_if_dirty(EngineState& es)
 
                     MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
 
+                    // Debug view: override viewport with visualization
+                    if (es.ds->debug_view > 0 && pi.has_rgb)
+                        apply_debug_view(viewport_buf, es.ds->debug_view,
+                                         pi.base_rgb, es.cached_smooth_gain,
+                                         es.ds->dp.user.filter_strength,
+                                         es.ds->dp.user.gain_ceiling);
+
                     ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
                     upload_texture(es.gpu, viewport_buf.data.data(), true);
                     es.active_texture = es.gpu.small_texture;
@@ -1238,6 +1381,13 @@ static void reprocess_if_dirty(EngineState& es)
                     es.working = scene_for_chain;
                     apply_display_chain(es.working, dp_release);
                 }
+                // Debug view: override working image with visualization
+                if (es.ds->debug_view > 0 && pi.has_rgb)
+                    apply_debug_view(es.working, es.ds->debug_view,
+                                     pi.base_rgb, es.cached_smooth_gain,
+                                     es.ds->dp.user.filter_strength,
+                                     es.ds->dp.user.gain_ceiling);
+
                 upload_texture(es.gpu, es.working.data.data(), false);
                 es.active_texture = es.gpu.texture;
                 // Clear GPU warped texture — geometry is baked into the upload

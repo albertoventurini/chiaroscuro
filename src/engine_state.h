@@ -41,6 +41,7 @@ struct EngineState {
     float applied_weights[3] = {1.0f, 1.0f, 1.0f};
     float applied_brightness[3] = {0.0f, 0.0f, 0.0f};
     float applied_strength = 1.0f;
+    float applied_gain_ceiling = 0.0f;
 
     // Upstream cache (denoise + sharpen)
     MonoImage denoised_cache;
@@ -54,6 +55,7 @@ struct EngineState {
     float applied_chroma_denoise   = -1.0f;
     float applied_dehaze_strength  = -1.0f;
     float applied_dehaze_distance  = -1.0f;
+    uint64_t applied_adaptive_denoise_hash = 0;
     bool  applied_lens_correction  = false;
 
     // Geometry warp GPU tracking

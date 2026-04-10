@@ -264,6 +264,31 @@ static raw_mono::SplitToneParams split_tone_from_json(const json& j) {
     return st;
 }
 
+static json adaptive_denoise_to_json(const raw_mono::AdaptiveDenoiseParams& ad) {
+    return {
+        {"enabled",            ad.enabled},
+        {"smooth_denoise",     ad.smooth_denoise},
+        {"shadow_denoise",     ad.shadow_denoise},
+        {"shadow_threshold",   ad.shadow_threshold},
+        {"detail_protect",     ad.detail_protect},
+        {"structure_radius",   ad.structure_radius},
+        {"detail_sensitivity", ad.detail_sensitivity}
+    };
+}
+
+static raw_mono::AdaptiveDenoiseParams adaptive_denoise_from_json(const json& j) {
+    raw_mono::AdaptiveDenoiseParams ad;
+    if (!j.is_object()) return ad;
+    if (j.contains("enabled"))            ad.enabled            = j["enabled"].get<bool>();
+    if (j.contains("smooth_denoise"))     ad.smooth_denoise     = j["smooth_denoise"].get<float>();
+    if (j.contains("shadow_denoise"))     ad.shadow_denoise     = j["shadow_denoise"].get<float>();
+    if (j.contains("shadow_threshold"))   ad.shadow_threshold   = j["shadow_threshold"].get<float>();
+    if (j.contains("detail_protect"))     ad.detail_protect     = j["detail_protect"].get<float>();
+    if (j.contains("structure_radius"))   ad.structure_radius   = j["structure_radius"].get<float>();
+    if (j.contains("detail_sensitivity")) ad.detail_sensitivity = j["detail_sensitivity"].get<float>();
+    return ad;
+}
+
 static json grain_to_json(const raw_mono::GrainParams& g) {
     return {
         {"enabled",         g.enabled},
@@ -313,6 +338,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"filter_strength", up.filter_strength},
         {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
         {"channel_brightness", {up.channel_brightness[0], up.channel_brightness[1], up.channel_brightness[2]}},
+        {"gain_ceiling",       up.gain_ceiling},
         {"denoise_enabled",    up.denoise_enabled},
         {"denoise_strength",   up.denoise_strength},
         {"denoise_mode",       denoise_mode_str(up.denoise_mode)},
@@ -328,6 +354,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
     };
     if (up.split_tone.is_active())
         j["split_tone"] = split_tone_to_json(up.split_tone);
+    if (up.adaptive_denoise.is_active())
+        j["adaptive_denoise"] = adaptive_denoise_to_json(up.adaptive_denoise);
     if (up.grain.is_active())
         j["grain"] = grain_to_json(up.grain);
     if (!up.crop.is_full()) {
@@ -398,6 +426,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
             up.channel_brightness[2] = f->brightness[2];
         }
     }
+    if (j.contains("gain_ceiling")) up.gain_ceiling = j["gain_ceiling"].get<float>();
     if (j.contains("denoise_enabled"))    up.denoise_enabled    = j["denoise_enabled"].get<bool>();
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
     if (j.contains("denoise_mode"))       up.denoise_mode       = parse_denoise_mode(j["denoise_mode"].get<std::string>());
@@ -417,6 +446,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("dehaze_distance"))   up.dehaze_distance    = j["dehaze_distance"].get<float>();
     if (j.contains("lens_correction"))   up.lens_correction    = j["lens_correction"].get<bool>();
     if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
+    if (j.contains("adaptive_denoise"))  up.adaptive_denoise   = adaptive_denoise_from_json(j["adaptive_denoise"]);
     if (j.contains("grain"))             up.grain              = grain_from_json(j["grain"]);
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];

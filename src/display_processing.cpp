@@ -98,6 +98,9 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
         dp.user.channel_brightness[2] = opts.channel_brightness[2];
     }
 
+    // Asymmetric gain ceiling (always copied so CLI default and GUI default match)
+    dp.user.gain_ceiling = opts.gain_ceiling;
+
     // Deterministic grain seed from filename
     if (opts.input_path)
         dp.image_seed = std::hash<std::string>{}(std::string(opts.input_path));

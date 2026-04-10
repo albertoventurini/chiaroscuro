@@ -39,6 +39,7 @@ struct UserParams {
     float filter_strength = 1.0f;
     float filter_weights[3] = {1.0f, 1.0f, 1.0f};  // R, G, B channel weights
     float channel_brightness[3] = {0.0f, 0.0f, 0.0f};  // per-channel EV offset
+    float gain_ceiling = 0.0f;  // asymmetric soft ceiling on filter gain (>1 only); 0 = disabled
     bool  denoise_enabled     = false;  // master toggle for denoise
     float denoise_strength    = 1.0f;   // range 0.0–2.0 (applied when enabled)
     DenoiseMode denoise_mode  = DenoiseMode::wavelet;
@@ -52,6 +53,7 @@ struct UserParams {
     float dehaze_distance     = 0.2f;    // 0.0–1.0 (depth limit)
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
     GeometryParams geometry;
+    AdaptiveDenoiseParams adaptive_denoise;
     GrainParams grain;
     CropRect crop;
     int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9

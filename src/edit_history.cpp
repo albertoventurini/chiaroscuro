@@ -28,6 +28,16 @@ static bool operator==(const LocalContrastParams& a, const LocalContrastParams& 
         && a.lights == b.lights && a.highlights == b.highlights;
 }
 
+static bool operator==(const AdaptiveDenoiseParams& a, const AdaptiveDenoiseParams& b) {
+    return a.enabled == b.enabled
+        && a.smooth_denoise == b.smooth_denoise
+        && a.shadow_denoise == b.shadow_denoise
+        && a.shadow_threshold == b.shadow_threshold
+        && a.detail_protect == b.detail_protect
+        && a.structure_radius == b.structure_radius
+        && a.detail_sensitivity == b.detail_sensitivity;
+}
+
 static bool operator==(const GrainParams& a, const GrainParams& b) {
     return a.enabled == b.enabled
         && a.amount == b.amount && a.size == b.size
@@ -119,6 +129,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.channel_brightness[0] == b.channel_brightness[0]
         && a.channel_brightness[1] == b.channel_brightness[1]
         && a.channel_brightness[2] == b.channel_brightness[2]
+        && a.gain_ceiling == b.gain_ceiling
         && a.denoise_enabled == b.denoise_enabled
         && a.denoise_strength == b.denoise_strength
         && a.sharpen_enabled == b.sharpen_enabled
@@ -128,6 +139,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.chroma_denoise == b.chroma_denoise
         && a.lens_correction == b.lens_correction
         && a.geometry == b.geometry
+        && a.adaptive_denoise == b.adaptive_denoise
         && a.grain == b.grain
         && a.crop == b.crop
         && a.crop_aspect == b.crop_aspect;

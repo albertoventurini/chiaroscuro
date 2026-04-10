@@ -15,11 +15,19 @@ std::vector<float> compute_colour_gain_map(
     const DemosaicRgbImage& rgb,
     const float filter_weights[3],
     const float* channel_brightness = nullptr,
+    float /*unused_legacy_param*/ = 0.0f,
     float epsilon = 1e-6f);
 
 // Apply strength exponent to a gain map: gain[i] = pow(gain[i], strength).
 // No-op if strength == 1.0. Strength 0.0 resets all gains to 1.0.
 void apply_gain_strength(std::vector<float>& gain, float strength);
+
+// Asymmetric soft ceiling on the *final* (post-strength) gain map. Gains <= 1
+// (darkening) are passed through unchanged; gains > 1 are smoothly compressed
+// via Reinhard so the result asymptotically approaches `ceiling`. Apply this
+// AFTER apply_gain_strength so the cap reflects the user's filter strength.
+// No-op if ceiling <= 1.0.
+void apply_gain_ceiling(std::vector<float>& gain, float ceiling);
 
 // Apply a colour filter to a MonoImage via direct (unsmoothed) gain map.
 // Computes the per-pixel ratio (filtered / neutral luminance) from demosaiced
@@ -29,7 +37,8 @@ void apply_gain_strength(std::vector<float>& gain, float strength);
 void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
                            const float filter_weights[3],
                            float strength = 1.0f,
-                           const float* channel_brightness = nullptr);
+                           const float* channel_brightness = nullptr,
+                           float gain_ceiling = 0.0f);
 
 } // namespace raw_mono
 
