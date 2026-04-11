@@ -34,7 +34,7 @@ struct Module {
     void (*apply)(MonoImage& working, const DisplayParams& dp);
 };
 
-inline constexpr int NUM_DISPLAY_MODULES = 9;
+inline constexpr int NUM_DISPLAY_MODULES = 10;
 extern const Module display_chain_modules[NUM_DISPLAY_MODULES];
 
 // ── Pipeline cache ──────────────────────────────────────────────────────

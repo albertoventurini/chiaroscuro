@@ -100,6 +100,13 @@ static bool operator==(const MaskSnapshot& a, const MaskSnapshot& b) {
         && a.feathering == b.feathering;
 }
 
+static bool operator==(const CoatingParams& a, const CoatingParams& b) {
+    return a.enabled == b.enabled
+        && a.amount == b.amount
+        && a.scale == b.scale
+        && a.seed == b.seed;
+}
+
 static bool operator==(const CropRect& a, const CropRect& b) {
     return a.left == b.left && a.top == b.top
         && a.right == b.right && a.bottom == b.bottom;
@@ -141,6 +148,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.geometry == b.geometry
         && a.adaptive_denoise == b.adaptive_denoise
         && a.grain == b.grain
+        && a.coating == b.coating
         && a.crop == b.crop
         && a.crop_aspect == b.crop_aspect;
 }

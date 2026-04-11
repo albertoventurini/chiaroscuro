@@ -29,6 +29,7 @@ void draw_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const 
 void draw_effects_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_noise_character_section(DrawState& s, bool& any_active);
 void draw_grain_section(DrawState& s, bool& any_active);
+void draw_coating_section(DrawState& s, bool& any_active);
 void draw_upstream_section(DrawState& s, bool& any_active);
 void draw_split_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_history_panel(DrawState& s);
@@ -430,6 +431,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             }
             if (StyledSection("Film Grain", false)) {
                 draw_grain_section(s, any_active);
+            }
+            if (StyledSection("Coating Unevenness", false)) {
+                draw_coating_section(s, any_active);
             }
             if (StyledSection("Color Tint", false)) {
                 draw_split_tone_section(s, false, nullptr, "", any_active);

@@ -193,11 +193,24 @@ struct GrainParams {
     bool is_active() const { return enabled && amount > 0.0f; }
 };
 
+// ── Coating unevenness ─────────────────────────────────────────────────
+
+struct CoatingParams {
+    bool     enabled = false;   // master toggle
+    float    amount  = 0.0f;    // 0.0 (none) – 1.0 (heavy density variation)
+    float    scale   = 200.0f;  // blur sigma in pixels (50–500)
+    uint32_t seed    = 0;       // 0 = per-image hash, >0 = fixed
+
+    bool is_active() const { return enabled && amount > 0.0f; }
+};
+
 // ── Film preset ─────────────────────────────────────────────────────────
 
 struct FilmPreset {
     std::string_view name;
     std::string_view description;
+    std::string_view category;        // e.g. "Film Stocks", "Tonal", "Alternative Processes"
+    std::string_view filter_name;     // "" = don't change filter; else name from filters.h
     ToneCurve curve;              // arbitrary control points
     float clarity;                // -1.0 to +1.0
     float clarity_radius;         // pixels
@@ -207,102 +220,144 @@ struct FilmPreset {
     FineDetailsParams fine_details;   // Local Laplacian fine levels
     LocalContrastParams local_contrast; // Local Laplacian coarse levels
     SplitToneParams split_tone;       // per-zone colour tinting
+    CoatingParams coating;            // hand-coating density variation
 };
 
 // ── Preset definitions ──────────────────────────────────────────────────
 
 inline constexpr FilmPreset preset_flat = {
     "flat", "Maximum latitude, minimal manipulation",
+    "Tonal", "",
     {{{0.000f, 0.00f}, {0.011f, 0.02f}, {0.023f, 0.06f}, {0.045f, 0.12f},
       {0.090f, 0.22f}, {0.180f, 0.40f}, {0.360f, 0.58f}, {0.720f, 0.76f},
       {0.850f, 0.88f}, {0.950f, 0.96f}, {1.000f, 1.00f}}, 11},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_standard = {
     "standard", "Good default, moderate contrast",
+    "Tonal", "",
     {{{0.000f, 0.00f}, {0.011f, 0.01f}, {0.023f, 0.04f}, {0.045f, 0.10f},
       {0.090f, 0.20f}, {0.180f, 0.42f}, {0.360f, 0.64f}, {0.720f, 0.82f},
       {0.850f, 0.92f}, {0.950f, 0.97f}, {1.000f, 1.00f}}, 11},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_l_mono_d = {
     "l-mono-d", "Deep blacks, dimensional",
+    "Film Stocks", "",
     {{{0.000f, 0.000f}, {0.010f, 0.003f}, {0.025f, 0.012f}, {0.050f, 0.045f},
       {0.090f, 0.130f}, {0.130f, 0.260f}, {0.180f, 0.390f}, {0.250f, 0.540f},
       {0.350f, 0.670f}, {0.480f, 0.785f}, {0.630f, 0.870f}, {0.780f, 0.930f},
       {0.900f, 0.965f}, {0.960f, 0.985f}, {1.000f, 1.000f}}, 15},
-    0.10f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.10f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_tri_x = {
     "tri-x", "Classic S-curve, punchy mids, highlight shoulder",
+    "Film Stocks", "",
     {{{0.000f, 0.000f}, {0.011f, 0.005f}, {0.023f, 0.016f}, {0.045f, 0.050f},
       {0.090f, 0.155f}, {0.130f, 0.310f}, {0.180f, 0.480f}, {0.250f, 0.635f},
       {0.350f, 0.760f}, {0.480f, 0.848f}, {0.630f, 0.905f}, {0.780f, 0.940f},
       {0.850f, 0.958f}, {0.950f, 0.978f}, {1.000f, 0.990f}}, 15},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_acros = {
     "acros", "Soft shadows, hard midtones & highlights",
+    "Film Stocks", "",
     {{{0.000f, 0.000f}, {0.011f, 0.015f}, {0.023f, 0.035f}, {0.045f, 0.070f},
       {0.090f, 0.155f}, {0.130f, 0.290f}, {0.180f, 0.445f}, {0.250f, 0.600f},
       {0.350f, 0.735f}, {0.480f, 0.835f}, {0.630f, 0.905f}, {0.780f, 0.950f},
       {0.850f, 0.972f}, {0.950f, 0.992f}, {1.000f, 1.000f}}, 15},
-    0.08f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.08f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_hp5 = {
     "hp5", "Classic medium contrast, linear highlights, wide latitude",
+    "Film Stocks", "",
     {{{0.000f, 0.000f}, {0.011f, 0.006f}, {0.023f, 0.022f}, {0.045f, 0.065f},
       {0.090f, 0.175f}, {0.130f, 0.315f}, {0.180f, 0.450f}, {0.250f, 0.585f},
       {0.350f, 0.705f}, {0.480f, 0.803f}, {0.630f, 0.878f}, {0.780f, 0.932f},
       {0.850f, 0.955f}, {0.950f, 0.982f}, {1.000f, 1.000f}}, 15},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_tmax400 = {
     "tmax400", "Even contrast, open highlights, no shoulder",
+    "Film Stocks", "",
     {{{0.000f, 0.000f}, {0.011f, 0.010f}, {0.023f, 0.028f}, {0.045f, 0.068f},
       {0.090f, 0.165f}, {0.130f, 0.278f}, {0.180f, 0.400f}, {0.250f, 0.540f},
       {0.350f, 0.668f}, {0.480f, 0.778f}, {0.630f, 0.862f}, {0.780f, 0.925f},
       {0.850f, 0.952f}, {0.950f, 0.985f}, {1.000f, 1.000f}}, 15},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_kenna = {
     "kenna", "Ethereal, luminous highlights, committed blacks",
+    "Tonal", "",
     {{{0.000f, 0.000f}, {0.011f, 0.002f}, {0.023f, 0.008f}, {0.045f, 0.028f},
       {0.090f, 0.095f}, {0.130f, 0.200f}, {0.180f, 0.330f}, {0.250f, 0.485f},
       {0.350f, 0.630f}, {0.480f, 0.748f}, {0.630f, 0.838f}, {0.780f, 0.905f},
       {0.850f, 0.932f}, {0.950f, 0.962f}, {1.000f, 0.978f}}, 15},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_fan_ho = {
     "fan-ho", "Cinematic noir, deep shadows, narrow midtone band",
+    "Tonal", "",
     {{{0.000f, 0.000f}, {0.011f, 0.001f}, {0.023f, 0.004f}, {0.045f, 0.015f},
       {0.090f, 0.060f}, {0.130f, 0.160f}, {0.180f, 0.305f}, {0.250f, 0.490f},
       {0.350f, 0.655f}, {0.480f, 0.790f}, {0.630f, 0.888f}, {0.780f, 0.945f},
       {0.850f, 0.968f}, {0.950f, 0.990f}, {1.000f, 1.000f}}, 15},
-    0.05f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.05f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
 inline constexpr FilmPreset preset_high_contrast = {
     "high-contrast", "Moriyama-style, extreme contrast",
+    "Tonal", "",
     {{{0.000f, 0.00f}, {0.011f, 0.00f}, {0.023f, 0.01f}, {0.045f, 0.03f},
       {0.090f, 0.10f}, {0.180f, 0.45f}, {0.360f, 0.75f}, {0.720f, 0.92f},
       {0.850f, 0.97f}, {0.950f, 0.99f}, {1.000f, 1.00f}}, 11},
-    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}
+    0.0f, 60.0f, 0.0f, 1.0f, {}, {}, {}, {}, {}
 };
 
-// All presets, for iteration / lookup by name.
+inline constexpr FilmPreset preset_cyanotype = {
+    "cyanotype",
+    "Alternative process: Prussian blue tones, hand-coated character",
+    "Alternative Processes", "cyanotype",
+    // Tone curve: lower contrast, gentle highlight rolloff, lifted toe.
+    // Cyanotype emulsion is slow to build density (long toe) and self-masks
+    // in highlights (compressed shoulder).  Reduced Dmax.
+    {{{0.000f, 0.000f}, {0.011f, 0.008f}, {0.023f, 0.020f}, {0.045f, 0.048f},
+      {0.090f, 0.120f}, {0.130f, 0.220f}, {0.180f, 0.350f}, {0.250f, 0.490f},
+      {0.350f, 0.620f}, {0.480f, 0.730f}, {0.630f, 0.815f}, {0.780f, 0.880f},
+      {0.850f, 0.915f}, {0.950f, 0.955f}, {1.000f, 0.975f}}, 15},
+    0.0f, 60.0f,     // clarity, clarity_radius
+    0.02f,           // black_point — slight fog (paper base never fully clear)
+    0.975f,          // white_point — not pure white (slightly cream paper)
+    {}, {}, {},      // structure, fine_details, local_contrast
+    // Split tone: Prussian blue shadows transitioning to warm cream highlights
+    {
+        {210.0f, 0.0f},    // global: off (per-zone handles the mapping)
+        {215.0f, 0.85f},   // shadows: deep Prussian blue
+        {210.0f, 0.70f},   // darks: rich blue
+        {200.0f, 0.50f},   // lights: cyan-blue
+        {45.0f,  0.15f},   // highlights: warm cream paper
+    },
+    // Coating unevenness: off by default (enable manually for hand-coated look)
+    {false, 0.35f, 250.0f, 0},
+};
+
+// All presets, grouped by category for display order.
 inline constexpr FilmPreset all_presets[] = {
-    preset_flat, preset_standard, preset_l_mono_d, preset_tri_x,
-    preset_acros, preset_hp5, preset_tmax400,
-    preset_kenna, preset_fan_ho, preset_high_contrast
+    // Tonal
+    preset_flat, preset_standard, preset_kenna, preset_fan_ho,
+    preset_high_contrast,
+    // Film Stocks
+    preset_l_mono_d, preset_tri_x, preset_acros, preset_hp5, preset_tmax400,
+    // Alternative Processes
+    preset_cyanotype
 };
 
 inline constexpr int num_presets = static_cast<int>(

@@ -317,6 +317,28 @@ static raw_mono::GrainParams grain_from_json(const json& j) {
     return g;
 }
 
+static json coating_to_json(const raw_mono::CoatingParams& c) {
+    return {
+        {"enabled", c.enabled},
+        {"amount",  c.amount},
+        {"scale",   c.scale},
+        {"seed",    c.seed}
+    };
+}
+
+static raw_mono::CoatingParams coating_from_json(const json& j) {
+    raw_mono::CoatingParams c;
+    if (!j.is_object()) return c;
+    if (j.contains("enabled")) c.enabled = j["enabled"].get<bool>();
+    if (j.contains("amount"))  c.amount  = j["amount"].get<float>();
+    if (j.contains("scale"))   c.scale   = j["scale"].get<float>();
+    if (j.contains("seed"))    c.seed    = j["seed"].get<uint32_t>();
+    // Backward compat: old sidecars without enabled flag
+    if (!j.contains("enabled") && c.amount > 0.0f)
+        c.enabled = true;
+    return c;
+}
+
 static json user_params_to_json(const raw_mono::UserParams& up) {
     json j = {
         {"ev",             up.ev},
@@ -358,6 +380,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         j["adaptive_denoise"] = adaptive_denoise_to_json(up.adaptive_denoise);
     if (up.grain.is_active())
         j["grain"] = grain_to_json(up.grain);
+    if (up.coating.is_active())
+        j["coating"] = coating_to_json(up.coating);
     if (!up.crop.is_full()) {
         j["crop"] = {
             {"left",   up.crop.left},
@@ -448,6 +472,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
     if (j.contains("adaptive_denoise"))  up.adaptive_denoise   = adaptive_denoise_from_json(j["adaptive_denoise"]);
     if (j.contains("grain"))             up.grain              = grain_from_json(j["grain"]);
+    if (j.contains("coating"))           up.coating            = coating_from_json(j["coating"]);
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];
         if (c.contains("left"))   up.crop.left   = c["left"].get<float>();

@@ -42,11 +42,13 @@ inline constexpr ColourFilter filter_blue    = {"blue",
     {0.15f, 0.40f, 0.45f, 0.40f},  {-0.8f, -0.2f, +1.0f}};   // Wratten #47
 inline constexpr ColourFilter filter_ir      = {"ir",
     {0.45f, 0.40f, 0.15f, 0.40f},  {+1.3f, -0.3f, -1.0f}};   // Wratten #89B
+inline constexpr ColourFilter filter_cyanotype = {"cyanotype",
+    {0.12f, 0.38f, 0.50f, 0.38f},  {-0.6f, +0.1f, +0.5f}};   // UV/blue sensitive
 
 // All presets, for iteration / lookup by name.
 inline constexpr ColourFilter all_filters[] = {
     filter_neutral, filter_yellow, filter_orange, filter_red,
-    filter_green, filter_blue, filter_ir
+    filter_green, filter_blue, filter_ir, filter_cyanotype
 };
 
 inline constexpr int num_filters = static_cast<int>(

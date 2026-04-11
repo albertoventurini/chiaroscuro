@@ -1,4 +1,5 @@
 #include "raw_mono/preview.h"
+#include "raw_mono/coating.h"
 #include "raw_mono/grain.h"
 #include "raw_mono/tone_curve.h"
 #include "raw_mono/jpeg_writer.h"
@@ -1141,6 +1142,25 @@ static void reprocess_if_dirty(EngineState& es)
                 }
             }
 
+            // GPU coating: generate noise map on CPU, upload when params change
+            if (dp.user.coating.is_active()) {
+                uint64_t ch = std::hash<float>{}(dp.user.coating.scale);
+                ch ^= std::hash<uint32_t>{}(dp.user.coating.seed) + 0x9e3779b9 + (ch << 6) + (ch >> 2);
+                ch ^= dp.image_seed + 0x9e3779b9 + (ch << 6) + (ch >> 2);
+                ch ^= std::hash<int>{}(es.gpu.full_w) + 0x9e3779b9 + (ch << 6) + (ch >> 2);
+                ch ^= std::hash<int>{}(es.gpu.full_h) + 0x9e3779b9 + (ch << 6) + (ch >> 2);
+
+                if (ch != es.gpu.coating_map_hash) {
+                    ensure_coating_texture(es.gpu);
+                    auto noise = generate_coating_map(es.gpu.full_w, es.gpu.full_h,
+                                                      dp.user.coating, dp.image_seed);
+                    upload_coating_map(es.gpu, noise.data());
+                    es.gpu.coating_map_hash = ch;
+                    std::printf("  [coating] uploaded noise map (%dx%d)\n",
+                                es.gpu.full_w, es.gpu.full_h);
+                }
+            }
+
             // Build display chain compute params
             DisplayChainCompParams dcp = {};
             dcp.gain = es.dc.gain;
@@ -1160,6 +1180,12 @@ static void reprocess_if_dirty(EngineState& es)
                 dcp.grain_amount = dp.user.grain.amount * 0.10f;  // GRAIN_SCALE
                 dcp.grain_response_center = dp.user.grain.response_center;
                 dcp.grain_response_width = dp.user.grain.response_width;
+            }
+
+            // Coating shader params
+            if (dp.user.coating.is_active()) {
+                dcp.coating_enabled = 1.0f;
+                dcp.coating_amount = dp.user.coating.amount * 0.08f;  // COATING_SCALE
             }
 
             if (action == ComputeAction::ToneOnly) {

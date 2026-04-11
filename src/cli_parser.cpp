@@ -243,12 +243,16 @@ void print_filter_list()
 
 void print_preset_list()
 {
-    std::printf("Available film simulation presets:\n\n");
-    std::printf("  %-16s  %s\n", "Name", "Description");
-    std::printf("  %-16s  %s\n", "----", "-----------");
+    std::printf("Available presets:\n");
 
+    std::string_view prev_category;
     for (const auto& p : raw_mono::all_presets) {
-        std::printf("  %-16.*s  %.*s\n",
+        if (p.category != prev_category) {
+            std::printf("\n  [%.*s]\n",
+                        static_cast<int>(p.category.size()), p.category.data());
+            prev_category = p.category;
+        }
+        std::printf("    %-16.*s  %.*s\n",
                     static_cast<int>(p.name.size()), p.name.data(),
                     static_cast<int>(p.description.size()), p.description.data());
     }

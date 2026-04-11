@@ -518,14 +518,6 @@ void draw_filter_section(DrawState& s, bool& any_active)
 
 void draw_preset_section(DrawState& s)
 {
-    static const char* preset_labels[raw_mono::num_presets];
-    static bool labels_init = false;
-    if (!labels_init) {
-        for (int i = 0; i < raw_mono::num_presets; ++i)
-            preset_labels[i] = raw_mono::all_presets[i].name.data();
-        labels_init = true;
-    }
-
     int preset_idx = 0;
     for (int i = 0; i < raw_mono::num_presets; ++i) {
         if (raw_mono::all_presets[i].name == s.current_preset) {
@@ -534,13 +526,25 @@ void draw_preset_section(DrawState& s)
         }
     }
 
+    const char* current_label = raw_mono::all_presets[preset_idx].name.data();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    if (ImGui::BeginCombo("##Preset", preset_labels[preset_idx])) {
+    if (ImGui::BeginCombo("##Preset", current_label)) {
         s.render_dirty = true;
+
+        // Categorised preset list: group by category with separator headers
+        std::string_view prev_category;
         for (int i = 0; i < raw_mono::num_presets; ++i) {
+            const auto& p = raw_mono::all_presets[i];
+            if (p.category != prev_category) {
+                if (!prev_category.empty())
+                    ImGui::Separator();
+                ImGui::TextDisabled("%.*s", static_cast<int>(p.category.size()),
+                                    p.category.data());
+                prev_category = p.category;
+            }
+
             bool selected = (i == preset_idx);
-            if (ImGui::Selectable(preset_labels[i], selected)) {
-                const auto& p = raw_mono::all_presets[i];
+            if (ImGui::Selectable(p.name.data(), selected)) {
                 s.current_preset = std::string(p.name);
                 s.dp.user.base_curve = p.curve;
                 s.dp.user.parametric = {};
@@ -549,8 +553,29 @@ void draw_preset_section(DrawState& s)
                 s.dp.user.clarity_enabled = (p.clarity != 0.0f);
                 s.dp.user.clarity_radius = p.clarity_radius;
                 s.dp.user.structure = p.structure;
+                s.dp.user.fine_details = p.fine_details;
+                s.dp.user.local_contrast = p.local_contrast;
+                s.dp.user.split_tone = p.split_tone;
+                s.dp.user.coating = p.coating;
                 s.dp.black_point = p.black_point;
                 s.dp.white_point = p.white_point;
+
+                // Apply preset filter if specified
+                if (!p.filter_name.empty()) {
+                    const auto* f = find_filter(p.filter_name);
+                    if (f) {
+                        s.dp.user.filter_name = std::string(f->name);
+                        s.dp.user.filter_weights[0] = f->weights[0];
+                        s.dp.user.filter_weights[1] = f->weights[1];
+                        s.dp.user.filter_weights[2] = f->weights[2];
+                        s.dp.user.channel_brightness[0] = f->brightness[0];
+                        s.dp.user.channel_brightness[1] = f->brightness[1];
+                        s.dp.user.channel_brightness[2] = f->brightness[2];
+                        s.current_filter = std::string(f->name);
+                        s.filter_interactive = true;
+                    }
+                }
+
                 s.dirty = true;
                 s.curve_lut_dirty = true;
                 s.hist_dirty = true;
@@ -928,6 +953,32 @@ void draw_grain_section(DrawState& s, bool& any_active)
 
             ImGui::TreePop();
         }
+    }
+}
+
+void draw_coating_section(DrawState& s, bool& any_active)
+{
+    auto& c = s.dp.user.coating;
+
+    if (ImGui::Checkbox("Enabled##coating", &c.enabled)) {
+        s.dirty = true;
+        s.history.push(capture_snapshot(s), "Coating Unevenness");
+        s.sidecar_save_pending = true;
+    }
+
+    if (c.enabled) {
+        if (StyledSlider("Amount##coating", &c.amount, 0.0f, 1.0f, 0.35f, "%.2f",
+                         "Density variation strength. Higher = more uneven coating."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Coating Unevenness";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Scale##coating", &c.scale, 50.0f, 500.0f, 200.0f, "%.0f",
+                         "Spatial scale of coating variation in pixels. "
+                         "Larger = broader, gentler variation."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Coating Unevenness";
+        any_active |= ImGui::IsItemActive();
     }
 }
 

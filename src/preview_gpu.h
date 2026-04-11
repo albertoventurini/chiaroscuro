@@ -123,6 +123,11 @@ struct PreviewGPU {
     SDL_GPUTransferBuffer* grain_tbuf = nullptr;    // upload buffer
     uint64_t grain_map_hash = 0;                    // cache key (seed+size+roughness+dims)
 
+    // Coating unevenness noise map texture (CPU-generated, uploaded to GPU)
+    SDL_GPUTexture* coating_texture = nullptr;      // R32F, full-res noise map
+    SDL_GPUTransferBuffer* coating_tbuf = nullptr;  // upload buffer
+    uint64_t coating_map_hash = 0;                  // cache key (seed+scale+dims)
+
     // Display chain compute pipeline + output texture
     SDL_GPUComputePipeline* display_chain_pipeline = nullptr;
     SDL_GPUTexture* final_texture = nullptr;  // R32F, full-res, gamma-encoded mono result
@@ -171,6 +176,11 @@ struct DisplayChainCompParams {
     float grain_response_center;
     float grain_response_width;
     float grain_enabled;       // >0.5 = active
+    // Coating params (applied post-gamma, before grain)
+    float coating_amount;      // pre-scaled: amount * 0.08
+    float coating_enabled;     // >0.5 = active
+    float _pad1;
+    float _pad2;
 };
 
 // Pyramid downsample compute uniform (std140 layout).
@@ -294,6 +304,12 @@ void ensure_grain_texture(PreviewGPU& gpu);
 
 // Upload a grain noise map (w×h floats) to the grain texture.
 void upload_grain_map(PreviewGPU& gpu, const float* data);
+
+// Ensure coating noise map texture + transfer buffer are allocated (lazy).
+void ensure_coating_texture(PreviewGPU& gpu);
+
+// Upload a coating noise map (w×h floats) to the coating texture.
+void upload_coating_map(PreviewGPU& gpu, const float* data);
 
 // Ensure the final display chain output texture is allocated (lazy).
 void ensure_final_texture(PreviewGPU& gpu);

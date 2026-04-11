@@ -83,6 +83,7 @@ add_executable(raw-mono
     src/file_dialogs.cpp
     src/tiff_import.cpp
     src/grain.cpp
+    src/coating.cpp
     src/adaptive_denoise_rgb.cpp
     src/geometry.cpp
 )
@@ -589,6 +590,7 @@ add_executable(test_mask_composite
     src/mask_composite.cpp
     src/display_processing.cpp
     src/grain.cpp
+    src/coating.cpp
 
     src/gaussian_blur.cpp
     src/guided_filter.cpp
@@ -636,6 +638,7 @@ add_executable(test_filter_ui
     src/auto_exposure.cpp
     src/display_processing.cpp
     src/grain.cpp
+    src/coating.cpp
 
     src/wavelet_utils.cpp
     src/denoise.cpp
@@ -676,6 +679,7 @@ add_executable(test_crop
     src/mask.cpp
     src/display_processing.cpp
     src/grain.cpp
+    src/coating.cpp
 
     src/gaussian_blur.cpp
     src/guided_filter.cpp
@@ -742,6 +746,7 @@ if(SDL3_FOUND)
         src/auto_exposure.cpp
         src/display_processing.cpp
         src/grain.cpp
+    src/coating.cpp
     
         src/mask.cpp
         src/mask_composite.cpp
@@ -777,6 +782,7 @@ if(SDL3_FOUND)
         src/preview_gpu.cpp
         src/display_processing.cpp
         src/grain.cpp
+    src/coating.cpp
     
         src/tone_curve.cpp
     src/display_effects.cpp
@@ -929,6 +935,7 @@ add_executable(test_export
     src/mask_composite.cpp
     src/display_processing.cpp
     src/grain.cpp
+    src/coating.cpp
 
     src/adaptive_denoise_rgb.cpp
     src/lens_correction.cpp
@@ -968,6 +975,7 @@ set_tests_properties(export PROPERTIES LABELS "slow")
 add_executable(test_grain
     test/test_grain.cpp
     src/grain.cpp
+    src/coating.cpp
     src/gaussian_blur.cpp
 )
 
@@ -982,11 +990,29 @@ endif()
 
 add_test(NAME grain COMMAND test_grain)
 
+add_executable(test_coating
+    test/test_coating.cpp
+    src/coating.cpp
+    src/gaussian_blur.cpp
+)
+
+target_include_directories(test_coating PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_coating PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME coating COMMAND test_coating)
+
 add_executable(test_geometry
     test/test_geometry.cpp
     src/geometry.cpp
     src/display_processing.cpp
     src/grain.cpp
+    src/coating.cpp
 
     src/gaussian_blur.cpp
     src/guided_filter.cpp

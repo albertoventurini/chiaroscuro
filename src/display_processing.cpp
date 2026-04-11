@@ -3,6 +3,8 @@
 #include "cli_options.h"
 
 #include "raw_mono/auto_exposure.h"
+#include "raw_mono/coating.h"
+#include "raw_mono/filters.h"
 #include "raw_mono/grain.h"
 #include "raw_mono/tone_curve.h"
 #include "raw_mono/display_effects.h"
@@ -42,6 +44,21 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     dp.user.fine_details   = preset->fine_details;
     dp.user.local_contrast = preset->local_contrast;
     dp.user.split_tone     = preset->split_tone;
+    dp.user.coating        = preset->coating;
+
+    // Apply preset filter (if specified)
+    if (!preset->filter_name.empty()) {
+        const auto* f = find_filter(preset->filter_name);
+        if (f) {
+            dp.user.filter_name = std::string(f->name);
+            dp.user.filter_weights[0] = f->weights[0];
+            dp.user.filter_weights[1] = f->weights[1];
+            dp.user.filter_weights[2] = f->weights[2];
+            dp.user.channel_brightness[0] = f->brightness[0];
+            dp.user.channel_brightness[1] = f->brightness[1];
+            dp.user.channel_brightness[2] = f->brightness[2];
+        }
+    }
 
     // Manual contrast overrides preset
     if (opts.has_manual_contrast)
@@ -280,7 +297,25 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
             apply_srgb_gamma(w);
         },
     },
-    // 8: Grain (GPU-capable: noise map uploaded as texture, applied in shader)
+    // 8: Coating Unevenness (low-frequency density modulation, post-gamma)
+    {
+        "Coating", false, false,
+        [](const DisplayParams& dp) -> bool {
+            return dp.user.coating.is_active();
+        },
+        [](const DisplayParams& dp) -> uint64_t {
+            uint64_t h = hash_float(dp.user.coating.amount);
+            h = hash_combine(h, hash_float(dp.user.coating.scale));
+            h = hash_combine(h, static_cast<uint64_t>(dp.user.coating.seed));
+            h = hash_combine(h, dp.image_seed);
+            return h;
+        },
+        [](MonoImage& w, const DisplayParams& dp) {
+            if (dp.user.coating.is_active())
+                apply_coating(w, dp.user.coating, dp.image_seed);
+        },
+    },
+    // 9: Grain (GPU-capable: noise map uploaded as texture, applied in shader)
     {
         "Grain", false, false,
         [](const DisplayParams& dp) -> bool {

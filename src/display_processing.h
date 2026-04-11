@@ -55,6 +55,7 @@ struct UserParams {
     GeometryParams geometry;
     AdaptiveDenoiseParams adaptive_denoise;
     GrainParams grain;
+    CoatingParams coating;
     CropRect crop;
     int crop_aspect = 0;  // 0=Free, 1=Original, 2=1:1, 3=4:3, 4=3:2, 5=16:9
 };
