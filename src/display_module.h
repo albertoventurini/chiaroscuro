@@ -2,9 +2,11 @@
 
 #include "display_processing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
+#include <vector>
 
 namespace raw_mono {
 
@@ -34,8 +36,11 @@ struct Module {
     void (*apply)(MonoImage& working, const DisplayParams& dp);
 };
 
-inline constexpr int NUM_DISPLAY_MODULES = 10;
-extern const Module display_chain_modules[NUM_DISPLAY_MODULES];
+// Deduced from the array definition in display_processing.cpp; do not bake
+// a numeric size into headers, lest a stale .o pin a stale value and the
+// resulting ODR mismatch corrupt PipelineCache layout.
+extern const Module display_chain_modules[];
+extern const size_t num_display_modules;
 
 // ── Pipeline cache ──────────────────────────────────────────────────────
 
@@ -46,7 +51,7 @@ struct CacheSlot {
 };
 
 struct PipelineCache {
-    CacheSlot slots[NUM_DISPLAY_MODULES];
+    std::vector<CacheSlot> slots = std::vector<CacheSlot>(num_display_modules);
     int cached_width = 0;
     int cached_height = 0;
 
@@ -61,7 +66,7 @@ struct PipelineCache {
 
 inline bool needs_cpu_fallback(const DisplayParams& dp)
 {
-    for (int i = 0; i < NUM_DISPLAY_MODULES; ++i)
+    for (size_t i = 0; i < num_display_modules; ++i)
         if (display_chain_modules[i].needs_cpu
             && display_chain_modules[i].is_active(dp))
             return true;

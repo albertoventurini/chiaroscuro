@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <iterator>
+#include <vector>
 
 namespace raw_mono {
 
@@ -150,7 +152,7 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
 
 // ── Module definitions ──────────────────────────────────────────────────
 
-const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
+const Module display_chain_modules[] = {
     // 0: Exposure
     {
         "Exposure", false, false,
@@ -338,6 +340,8 @@ const Module display_chain_modules[NUM_DISPLAY_MODULES] = {
     },
 };
 
+const size_t num_display_modules = std::size(display_chain_modules);
+
 // ── Display chain ───────────────────────────────────────────────────────
 
 static void apply_module_timed(const Module& mod, MonoImage& working,
@@ -357,17 +361,17 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
 {
     if (!cache) {
         std::printf("  ── display chain (%dx%d) ──\n", working.width, working.height);
-        for (int i = 0; i < NUM_DISPLAY_MODULES; ++i)
+        for (size_t i = 0; i < num_display_modules; ++i)
             apply_module_timed(display_chain_modules[i], working, dp);
         std::printf("  ──────────────────────────\n");
         return;
     }
 
     // Compute cumulative param hash at each module position
-    uint64_t cum_hashes[NUM_DISPLAY_MODULES];
+    std::vector<uint64_t> cum_hashes(num_display_modules);
     {
         uint64_t h = 0;
-        for (int i = 0; i < NUM_DISPLAY_MODULES; ++i) {
+        for (size_t i = 0; i < num_display_modules; ++i) {
             h = hash_combine(h, display_chain_modules[i].param_hash(dp));
             cum_hashes[i] = h;
         }
@@ -382,7 +386,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
         cache->cached_height = working.height;
     }
 
-    for (int i = NUM_DISPLAY_MODULES - 1; i >= 0; --i) {
+    for (int i = static_cast<int>(num_display_modules) - 1; i >= 0; --i) {
         if (display_chain_modules[i].cache_after
             && cache->slots[i].valid
             && cache->slots[i].cumulative_hash == cum_hashes[i]) {
@@ -399,7 +403,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
         std::printf("  [cached] %-16.*s\n",
                     static_cast<int>(display_chain_modules[i].name.size()),
                     display_chain_modules[i].name.data());
-    for (int i = resume_from; i < NUM_DISPLAY_MODULES; ++i) {
+    for (size_t i = resume_from; i < num_display_modules; ++i) {
         apply_module_timed(display_chain_modules[i], working, dp);
 
         if (display_chain_modules[i].cache_after) {
