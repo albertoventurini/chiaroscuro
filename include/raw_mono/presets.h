@@ -337,13 +337,13 @@ inline constexpr FilmPreset preset_cyanotype = {
     0.02f,           // black_point — slight fog (paper base never fully clear)
     0.975f,          // white_point — not pure white (slightly cream paper)
     {}, {}, {},      // structure, fine_details, local_contrast
-    // Split tone: Prussian blue shadows transitioning to warm cream highlights
+    // Split tone: Prussian blue shadows fading to faint blue highlights
     {
         {210.0f, 0.0f},    // global: off (per-zone handles the mapping)
         {215.0f, 0.85f},   // shadows: deep Prussian blue
         {210.0f, 0.70f},   // darks: rich blue
-        {200.0f, 0.50f},   // lights: cyan-blue
-        {45.0f,  0.15f},   // highlights: warm cream paper
+        {205.0f, 0.45f},   // lights: lighter cyan-blue
+        {200.0f, 0.10f},   // highlights: very faint blue wash
     },
     // Coating unevenness: off by default (enable manually for hand-coated look)
     {false, 0.35f, 250.0f, 0},
