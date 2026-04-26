@@ -349,6 +349,36 @@ inline constexpr FilmPreset preset_cyanotype = {
     {false, 0.35f, 250.0f, 0},
 };
 
+inline constexpr FilmPreset preset_platinum_palladium = {
+    "platinum-palladium",
+    "Alternative process: long tonal scale, compressed Dmax, faint warm tone",
+    "Alternative Processes", "",
+    // Tone curve: long, smooth, near-linear midtones; gentle (not lifted) toe;
+    // strongly compressed shoulder.  Pt/Pd builds shadow density more efficiently
+    // than cyanotype but tops out earlier (matte paper, low metallic Dmax).
+    {{{0.000f, 0.000f}, {0.011f, 0.005f}, {0.023f, 0.018f}, {0.045f, 0.052f},
+      {0.090f, 0.135f}, {0.130f, 0.238f}, {0.180f, 0.370f}, {0.250f, 0.510f},
+      {0.350f, 0.635f}, {0.480f, 0.738f}, {0.630f, 0.818f}, {0.780f, 0.875f},
+      {0.850f, 0.900f}, {0.950f, 0.922f}, {1.000f, 0.930f}}, 15},
+    0.0f, 60.0f,     // clarity, clarity_radius
+    0.03f,           // black_point — committed but not pure black (matte paper Dmin)
+    0.93f,           // white_point — compressed shoulder, no paper-base white
+    {}, {}, {},      // structure, fine_details, local_contrast
+    // Split tone: balanced 50/50 Pt/Pd.  Faint amber warmth everywhere,
+    // strongest in shadows, fading to near-neutral highlights.  Saturations
+    // are deliberately much lower than cyanotype's dramatic blue.
+    {
+        {30.0f, 0.00f},   // global: off
+        {30.0f, 0.20f},   // shadows: faint warm
+        {30.0f, 0.14f},   // darks: subtler warm
+        {32.0f, 0.06f},   // lights: barely warm
+        {32.0f, 0.02f},   // highlights: near-neutral
+    },
+    // Coating unevenness: off by default.  Slightly less amount than cyanotype
+    // — hand-coated Pt/Pd is typically more even than cyanotype.
+    {false, 0.30f, 250.0f, 0},
+};
+
 // All presets, grouped by category for display order.
 inline constexpr FilmPreset all_presets[] = {
     // Tonal
@@ -357,7 +387,7 @@ inline constexpr FilmPreset all_presets[] = {
     // Film Stocks
     preset_l_mono_d, preset_tri_x, preset_acros, preset_hp5, preset_tmax400,
     // Alternative Processes
-    preset_cyanotype
+    preset_cyanotype, preset_platinum_palladium
 };
 
 inline constexpr int num_presets = static_cast<int>(
