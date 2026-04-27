@@ -351,31 +351,34 @@ inline constexpr FilmPreset preset_cyanotype = {
 
 inline constexpr FilmPreset preset_platinum_palladium = {
     "platinum-palladium",
-    "Alternative process: long tonal scale, compressed Dmax, faint warm tone",
+    "Alternative process: long tonal scale, lifted blacks, faint warm tone",
     "Alternative Processes", "",
-    // Tone curve: long, smooth, near-linear midtones; gentle (not lifted) toe;
-    // strongly compressed shoulder.  Pt/Pd builds shadow density more efficiently
-    // than cyanotype but tops out earlier (matte paper, low metallic Dmax).
+    // Tone curve: long, smooth, near-linear midtones with gradual rolloff into
+    // the shoulder.  Pt/Pd has lifted blacks (matte Dmax ~1.5) but a soft,
+    // self-masking shoulder — highlights extend gracefully toward paper white
+    // rather than blocking up.  Toe is moderately committed (not deeply lifted
+    // like cyanotype) since matte rag paper still reads as a clean white.
     {{{0.000f, 0.000f}, {0.011f, 0.005f}, {0.023f, 0.018f}, {0.045f, 0.052f},
       {0.090f, 0.135f}, {0.130f, 0.238f}, {0.180f, 0.370f}, {0.250f, 0.510f},
-      {0.350f, 0.635f}, {0.480f, 0.738f}, {0.630f, 0.818f}, {0.780f, 0.875f},
-      {0.850f, 0.900f}, {0.950f, 0.922f}, {1.000f, 0.930f}}, 15},
+      {0.350f, 0.640f}, {0.480f, 0.755f}, {0.630f, 0.855f}, {0.780f, 0.918f},
+      {0.850f, 0.945f}, {0.950f, 0.972f}, {1.000f, 0.980f}}, 15},
     0.0f, 60.0f,     // clarity, clarity_radius
-    0.03f,           // black_point — committed but not pure black (matte paper Dmin)
-    0.93f,           // white_point — compressed shoulder, no paper-base white
+    0.03f,           // black_point — lifted blacks (matte Dmax ~1.5, ~3% reflectance)
+    0.98f,           // white_point — near-paper-white, slight allowance for warm rag base
     {}, {}, {},      // structure, fine_details, local_contrast
-    // Split tone: balanced 50/50 Pt/Pd.  Faint amber warmth everywhere,
-    // strongest in shadows, fading to near-neutral highlights.  Saturations
-    // are deliberately much lower than cyanotype's dramatic blue.
+    // Split tone: balanced 50/50 Pt/Pd.  Faint amber-sepia warmth, perceptually
+    // strongest in midtones and highlights — shadows are dense enough to read
+    // as near-black regardless of underlying hue (Ware, Sandy King).  Overall
+    // saturations are far below cyanotype's dramatic blue.
     {
         {30.0f, 0.00f},   // global: off
-        {30.0f, 0.20f},   // shadows: faint warm
-        {30.0f, 0.14f},   // darks: subtler warm
-        {32.0f, 0.06f},   // lights: barely warm
-        {32.0f, 0.02f},   // highlights: near-neutral
+        {30.0f, 0.05f},   // shadows: barely tinted (eye reads them as black)
+        {32.0f, 0.10f},   // darks: subtle warm cast emerges
+        {35.0f, 0.18f},   // lights: peak warmth — sepia-warm grey
+        {35.0f, 0.14f},   // highlights: clear paper-tone warmth, easing toward white
     },
     // Coating unevenness: off by default.  Slightly less amount than cyanotype
-    // — hand-coated Pt/Pd is typically more even than cyanotype.
+    // — visible coating texture is a defect in fine Pt/Pd printing, not a feature.
     {false, 0.30f, 250.0f, 0},
 };
 
