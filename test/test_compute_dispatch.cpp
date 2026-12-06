@@ -30,17 +30,40 @@ static ComputeState steady_state()
     return cs;
 }
 
-// ── No structure/clarity → always None ──────────────────────────────────
+// ── No structure/clarity, nothing changed → None ────────────────────────
 
 void test_no_effects_returns_none()
+{
+    ComputeState cs = {};
+    cs.gain = 1.0f;
+    cs.prev_gain = 1.0f;
+    bool deferred = false;
+    assert(decide_compute_dispatch(cs, deferred) == ComputeAction::None);
+    assert(!deferred);
+}
+
+// ── No structure/clarity, LUT or gain changed → ToneOnly ────────────────
+// display_chain.comp always reads toned_texture, so the tone pass must
+// re-run even when no blur-based effect is active.
+
+void test_no_effects_tone_change_returns_tone_only()
 {
     ComputeState cs = {};
     cs.lut_dirty = true;
     cs.gain = 2.0f;
     cs.prev_gain = 1.0f;
     bool deferred = false;
-    assert(decide_compute_dispatch(cs, deferred) == ComputeAction::None);
+    assert(decide_compute_dispatch(cs, deferred) == ComputeAction::ToneOnly);
     assert(!deferred);
+
+    ComputeState gain_only = {};
+    gain_only.gain = 2.0f;
+    gain_only.prev_gain = 1.0f;
+    assert(decide_compute_dispatch(gain_only, deferred) == ComputeAction::ToneOnly);
+
+    ComputeState first = {};
+    first.first_gpu_frame = true;
+    assert(decide_compute_dispatch(first, deferred) == ComputeAction::ToneOnly);
 }
 
 // ── Nothing changed → None ──────────────────────────────────────────────
@@ -202,6 +225,7 @@ int main()
     std::printf("test_compute_dispatch\n");
 
     RUN_TEST(test_no_effects_returns_none);
+    RUN_TEST(test_no_effects_tone_change_returns_tone_only);
     RUN_TEST(test_no_changes_returns_none);
     RUN_TEST(test_lut_dirty_interacting_returns_tone_only);
     RUN_TEST(test_gain_change_interacting_returns_tone_only);

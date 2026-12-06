@@ -23,6 +23,7 @@
 
 #include <SDL3/SDL.h>
 #include "preview_shaders.h"
+#include "preview_gpu.h"
 
 using namespace raw_mono;
 
@@ -485,65 +486,8 @@ static void test_cpu_two_masks_additive()
 // GPU Harness
 // ════════════════════════════════════════════════════════════════════════
 
-// Uniform structs matching shader layouts (duplicated from preview_gpu.h
-// to avoid pulling in preview_state.h dependency)
-struct UVParams {
-    float uv_offset[2];
-    float _pad0[2];
-    float col0[4];
-    float col1[4];
-};
-
-struct ZoneHighlightParams {
-    float zone_lo;
-    float zone_hi;
-    float enabled;
-    float _pad;
-};
-
-struct DisplayChainParams {
-    float gain;
-    float bypass;
-    float viewport_w;
-    float viewport_h;
-    float clarity_amount;
-    float structure_global;
-    float structure_enabled;
-    float _pad;
-    float structure_zones[4];
-};
-
-struct MaskGainEntry {
-    float gain;
-    float _pad[3];
-};
-
-struct MaskChainParams {
-    int mask_count;
-    int use_prev;
-    int overlay_idx;
-    float _pad;
-    MaskGainEntry gains[4];
-};
-
-struct SplitToneUBO {
-    float zones[25][4];
-};
-
-struct ToneComputeParams { float gain; int width, height; float _pad; };
-struct BlurComputeParams { int box_radius, direction, width, height; };
-
-struct DisplayChainCompParams {
-    float gain;
-    int width, height;
-    float clarity_amount;
-    float structure_global;
-    float structure_enabled;
-    int mask_count;
-    float _pad0;
-    float structure_zones[4];
-    float mask_gains[4][4];
-};
+// Uniform structs (UVParams, DisplayChainCompParams, ...) come from
+// preview_gpu.h so they cannot drift from the shaders the app uses.
 
 struct GPUHarness {
     SDL_GPUDevice* device = nullptr;
@@ -720,7 +664,10 @@ static bool init_gpu_harness(int w, int h)
         dc_info.code_size = display_chain_comp_spv_len;
         dc_info.entrypoint = "main";
         dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        dc_info.num_samplers = 6;
+        // Must match display_chain.comp's set 0 (8 samplers, incl. grain
+        // and coating) and preview_gpu.cpp — a mismatch is undefined
+        // behaviour in Vulkan (lavapipe crashes compiling the pipeline).
+        dc_info.num_samplers = 8;
         dc_info.num_readwrite_storage_textures = 1;
         dc_info.num_uniform_buffers = 1;
         dc_info.threadcount_x = 16;
@@ -1085,14 +1032,18 @@ static std::vector<uint8_t> render_gpu(
         SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
         SDL_BindGPUComputePipeline(cp, gpu.display_chain_pipeline);
 
-        SDL_GPUTextureSamplerBinding samps[6] = {};
+        SDL_GPUTextureSamplerBinding samps[8] = {};
         samps[0] = {gpu.scene_tex, gpu.sampler};
         samps[1] = {gpu.lut_tex, gpu.sampler};
         samps[2] = {gpu.toned_tex, gpu.sampler};
         samps[3] = {(rp.clarity_amount != 0.0f) ? gpu.blur_b : gpu.scene_tex, gpu.sampler};
         samps[4] = {rp.structure_enabled ? gpu.struct_blur_b : gpu.scene_tex, gpu.sampler};
         samps[5] = {gpu.alpha_tex, gpu.sampler};
-        SDL_BindGPUComputeSamplers(cp, 0, samps, 6);
+        // Grain and coating are disabled (dcp zero-initialised); bind the scene
+        // as a placeholder, as preview_gpu.cpp does when they are off.
+        samps[6] = {gpu.scene_tex, gpu.sampler};
+        samps[7] = {gpu.scene_tex, gpu.sampler};
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 8);
 
         DisplayChainCompParams dcp = {};
         dcp.gain = rp.gain;

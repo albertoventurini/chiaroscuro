@@ -240,8 +240,22 @@ static void test_perspective_v_symmetry() {
     // perspective_v = +50 and -50 should produce results related by vertical flip.
     // Check multiple columns (not just centre) to verify the effect is on the
     // correct axis — the y-dependent projective term must vary with y, not x.
+    //
+    // The flip relation only holds for a vertically symmetric source, so this
+    // test uses its own image: symmetric in y about the centre, and varying in
+    // x so that off-centre columns see the projective x-scaling.  (The plain
+    // make_test_mono ramp is not symmetric in y.)
     int w = 32, h = 32;
-    auto img_pos = make_test_mono(w, h);
+    raw_mono::MonoImage img_pos;
+    img_pos.width = w;
+    img_pos.height = h;
+    img_pos.white_level = 1.0f;
+    img_pos.data.resize(static_cast<size_t>(w) * h);
+    const float yc = (h - 1) * 0.5f;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            img_pos.data[y * w + x] = 0.5f * x / w + std::fabs(y - yc) / h;
+    const auto img_orig = img_pos;
     auto img_neg = img_pos;
 
     raw_mono::GeometryParams gp, gn;
@@ -259,12 +273,11 @@ static void test_perspective_v_symmetry() {
                                  - img_neg.data[(h - 1 - y) * w + cx]);
             max_diff = std::max(max_diff, diff);
         }
-        assert(max_diff < 0.1f);  // approximate symmetry
+        assert(max_diff < 1e-4f);  // exact up to float rounding
     }
 
     // Verify that perspective_v actually changes pixels along the vertical axis:
     // At the top and bottom rows, the image should differ from the original.
-    auto img_orig = make_test_mono(w, h);
     bool has_vertical_effect = false;
     for (int x = 4; x < w - 4; ++x) {
         if (std::fabs(img_pos.data[2 * w + x] - img_orig.data[2 * w + x]) > 0.01f) {
