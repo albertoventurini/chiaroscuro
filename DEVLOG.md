@@ -1,5 +1,31 @@
 # Development Log
 
+## 2026-12-06 — Handheld burst merge: adaptive kernel (step 1b)
+
+Plan and full write-up: `doc/TASK_BURST_MERGE.md` ("Step 1b results");
+tables in `doc/BURST_SIM_RESULTS.md`.
+
+- Splat moved to a small C kernel (`scripts/burst_splat.c`, built with `cc`
+  on first use, loaded via ctypes, numpy fallback kept). Isotropic merge is
+  identical to before to 1e-15 and ~6× faster; a full run is now ~25 min
+  instead of ~1 h.
+- `merge_adaptive`: Wronski-style anisotropic kernel from a structure
+  tensor, flatness from a noise-normalised gradient SNR, per-channel
+  widening where samples are sparse. Guides: base half-res grey, aligned
+  mean grey, or a full-res preliminary merge. `merge_guided_rb`: R/B rebuilt
+  from merged G with a guided-filter fit.
+- Harness now runs N = 2, 4, 8 and tunes every merge on the two charts only.
+- **Step 1b bar not met by any merge.** 4 frames clean is not reliably
+  better than RCD; 8 frames clean is +3.3 dB over RCD (Rec.709) but the CI
+  spans 0 because 3 smooth scenes lose; 8 frames high noise still trails
+  demosaic-then-stack by ~1.5 dB (Rec.709) and ~3.3 dB (strong red).
+- The chart tuning picked a near-isotropic, barely smoothing kernel (the
+  zone plate punishes any widening), so the adaptive mechanism was mostly
+  switched off. Green-guided R/B gave +3 dB on strong red at high noise but
+  costs ~1 dB Rec.709 when clean.
+- Next (1c): tune on the 11 real tuning images, add first-order kernel
+  regression, blend guided/direct R/B by local SNR.
+
 ## 2026-12-06 — Handheld burst merge: synthetic test (step 1)
 
 Plan: `doc/TASK_BURST_MERGE.md`. Prototype `scripts/burst_merge.py`:

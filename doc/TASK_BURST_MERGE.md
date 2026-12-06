@@ -1,7 +1,8 @@
 # Task: Handheld burst merging (multi-frame Bayer → mono)
 
-Status: **step 1 done (synthetic test); next is step 1b, an adaptive
-Wronski-style kernel for 4–8 frame bursts** (2026-12-06).
+Status: **step 1b done; its success bar was not met** (2026-12-06). The
+adaptive kernel works, but the chart-only tuning reduced it to almost
+isotropic. Next: re-tune on real tuning images (see "Step 1b results").
 
 **Target burst length: 4–8 frames.** Longer bursts are impractical for how
 the photographer shoots, so every design choice and success bar below is set
@@ -149,7 +150,7 @@ At the target burst lengths the fixed kernel is weakest. With 4 frames:
 frames: +2.7 clean (6/9), +3.9 moderate, +4.2 high. Both trail tripod and
 demosaic-then-stack at high noise.
 
-### Step 1b: adaptive kernel for 4–8 frames (next)
+### Step 1b: adaptive kernel for 4–8 frames
 
 Sample coverage per output pixel, on average, with N random shifts:
 
@@ -182,6 +183,105 @@ red, paired, 95 % CI, same ±0.2 dB rule):
 - at **8 frames**, better than single-frame RCD and **not worse than tripod
   or demosaic-then-stack** at any noise level, and better than both when
   clean.
+
+### Step 1b results (2026-12-06)
+
+Code: `scripts/burst_merge.py` (`merge_adaptive`, `merge_guided_rb`),
+`scripts/burst_splat.c` (compiled splat), `scripts/burst_sim.py`. Full tables
+(including per-scene results and the bar check): `doc/BURST_SIM_RESULTS.md`,
+"Step 1b".
+
+What was built:
+- **Compiled splat.** A small C kernel (`burst_splat.c`), compiled with `cc`
+  on first use and loaded with ctypes; the numpy version stays as the
+  fallback and reference. The isotropic merge is identical to the step 1
+  numpy version to 1e-15 and about 6× faster (4 frames of 0.7 MP: 6.2 s →
+  1.1 s). The adaptive merge takes 1–3 s for 4–8 frames. The whole step 1b
+  run took about 25 min: 17 min of chart tuning (about 60 settings per
+  cell), 7 min for 9 scenes × 3 noise levels (step 1: about an hour).
+- **Adaptive kernel** (`merge_adaptive`). A per-pixel Gaussian whose shape
+  comes from the structure tensor of a guide grey image. Flatness is decided
+  by a noise-normalised gradient SNR, using a noise model propagated from
+  the sample noise. The kernel is narrow across edges, optionally stretched
+  along them, and wide where the image is flat. Each channel's kernel is
+  also widened where its local sample density is low. Three guides: base
+  frame half-res grey (Wronski), aligned mean of all half-res greys, or a
+  full-res preliminary isotropic merge (sees detail above the half-res
+  Nyquist limit; chosen by the tuning in 8 of 9 cells).
+- **Green-guided R/B** (`merge_guided_rb`). R and B are rebuilt as a·G + b,
+  with a and b from a guided-filter fit of each channel's own samples
+  against the merged G.
+- **Harness.** N = 2, 4, 8 only. Every parameter is chosen per (N, noise)
+  on the two charts only (coordinate descent over 8 parameters, objective =
+  mean of Rec.709 and strong-red PSNR), then applied unchanged to the 9
+  held-out scenes. The merges get the simulated noise model (a calibrated
+  noise profile, in a real camera).
+
+Mean mono PSNR on the 9 real scenes, 8 frames (dB):
+
+| noise | weighting | RCD (1 frame) | tripod | stack | merge-iso | merge-aniso | merge-guided |
+|---|---|---|---|---|---|---|---|
+| none | Rec.709 | 44.9 | 44.9 | 46.0 | 47.9 | **48.2** | 47.2 |
+| moderate | Rec.709 | 41.1 | 43.9 | 44.8 | **45.5** | 45.4 | 44.8 |
+| high | Rec.709 | 35.4 | 40.7 | **41.6** | 40.5 | 40.1 | 39.8 |
+| none | strong red | 43.4 | 43.4 | 45.2 | 45.0 | **45.3** | 44.5 |
+| moderate | strong red | 39.8 | 42.5 | **44.0** | 42.6 | 43.0 | 43.6 |
+| high | strong red | 34.1 | 39.5 | **40.7** | 36.9 | 37.4 | 40.5 |
+
+**Against the step 1b bar: not met, by any of the three merges.**
+- 4 frames, clean: no merge is reliably better than RCD (merge-aniso
+  +1.3 dB Rec.709, CI [−2.1, +4.7], 5/9 scenes; strong red −1.0, 2/9).
+  4 frames, moderate noise, strong red: only merge-guided passes.
+- 8 frames, clean: merge-aniso is +3.3 dB over RCD and tripod and +2.3 dB
+  over stack (Rec.709), but the CIs include 0. It wins 6–7 of 9 scenes; the
+  three smooth scenes (B13A0734, EOS_6D_RAW, PANA2373) lose by 1–2.5 dB.
+- 8 frames, high noise: merge-iso and merge-aniso are clearly worse than
+  stack on strong red (−3.3 to −3.8 dB). On Rec.709 they are about 1–1.5 dB
+  behind stack, losing on the 6 smooth scenes by 2.5–5 dB. Only
+  merge-guided meets the 8-frame high-noise checks, and only because the CI
+  is wide (Rec.709 −1.8 dB vs stack).
+- Moderate noise passes the 8-frame checks for all three merges.
+
+Findings:
+1. **The chart-only tuning switched the adaptive kernel off.** With noise
+   at 4 and 8 frames, the charts chose no stretch along edges (k_stretch 1),
+   the smallest flat-area kernel in the grid (0.4 px) and a flatness
+   threshold so low that almost nothing counts as flat; several values sit
+   at the edge of the grid. On the zone plate any widening or stretching
+   costs several dB, so the charts reward an isotropic, narrow kernel. On
+   the charts the adaptive merge was only 0.0–0.3 dB above isotropic.
+   On real scenes merge-aniso − merge-iso is +1.2 dB at 2 frames, +0.2–0.4
+   dB clean at 4–8 frames, and 0 to −0.4 dB at moderate/high noise with 8
+   frames. So the mechanism hasn't really been tested at the settings it
+   was built for.
+   Diagnostic only (one held-out scene seen during development, so not a
+   result): with untuned defaults (flat kernel 1.0 px, stretch 3, base-frame
+   guide), B13A0734 at high noise and 8 frames gave 44.6 dB against stack's
+   43.1. With the chart-tuned parameters it lost to stack by 4.2 dB.
+2. **The charts are the wrong tuning set for the noise trade-off.** Both
+   charts are dense, high-contrast detail. Natural scenes have large smooth
+   areas where denoising pays. This repeats step 1's finding 3, now for the
+   adaptive kernel.
+3. **Green-guided R/B is the mono-specific win for strong red at high
+   noise:** +3.1 dB over merge-aniso at 4 and 8 frames (8/9 scenes), and
+   it brings 8-frame strong red level with stack (−0.2 dB). But it costs
+   Rec.709 0.7–1.2 dB when clean or moderate (0/9 scenes better at 4–8
+   frames). The linear G→R/B model loses real R/B detail that the dense
+   samples already resolve. It should be used only where R/B are noise
+   limited, or blended with the direct R/B by local R/B sample SNR.
+4. **The clean-case losses on smooth scenes are a reconstruction-order
+   problem, not noise.** With no noise and 8 frames, a Gaussian-weighted
+   mean of irregular samples (zeroth-order kernel regression) is
+   systematically biased on gradients. RCD interpolates smooth content
+   almost exactly. A first-order (local linear) kernel regression would
+   remove that bias.
+5. Alignment is unchanged: 0.01–0.02 px RMS; adaptive merge with estimated
+   motion is within 0.02 dB of true motion.
+
+Recommended next step (1c): keep the charts for checks, but choose
+parameters on the 11 real tuning images used by the demosaic harness (never
+the 9 held-out ones), add first-order kernel regression, and blend
+guided/direct R/B by local SNR. Then re-score against the same bar.
 
 Robustness to local motion (Wronski's robustness model) comes after this,
 before real scenes with moving elements (step 3).
@@ -233,7 +333,8 @@ Store all burst RAWs **outside the repository**, e.g.
 - **Step 1:** the merge clearly beats single-frame RCD/AMaZE in mono PSNR at
   8+ frames, and quality improves with frame count. (Met at 16 frames; see
   step 1 results.)
-- **Step 1b:** see the bar under step 1b (4 and 8 frames).
+- **Step 1b:** see the bar under step 1b (4 and 8 frames). Not met
+  (2026-12-06); see step 1b results.
 - **Step 2:** the handheld merge shows higher MTF50 and visibly less Siemens
   star aliasing than **both** the tripod merge and single-frame RCD/AMaZE.
   If handheld doesn't clearly beat tripod on resolution, the "real colour
