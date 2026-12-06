@@ -1,5 +1,36 @@
 # Development Log
 
+## 2026-12-06 — Handheld burst merge: synthetic test (step 1)
+
+Plan: `doc/TASK_BURST_MERGE.md`. Prototype `scripts/burst_merge.py`:
+- alignment: phase correlation, then tile Lucas–Kanade, robust affine fit
+  and Gauss–Newton refinement on a half-res grey proxy;
+- merge: Gaussian splat of every raw sample into separate R/G/B sums.
+
+Test harness `scripts/burst_sim.py`: simulated handheld bursts of up to 16
+frames from 9 held-out real scenes plus 2 charts, scored on mono output
+against a known truth. Baselines are RawTherapee AMaZE/RCD (single frame), a
+tripod control (same frames, no motion) and demosaic-then-stack. Tables are
+in `doc/BURST_SIM_RESULTS.md`.
+
+- Alignment error 0.01–0.02 px RMS; the merge with estimated motion is
+  within 0.03 dB of the merge with the true motion.
+- 16-frame merge vs single-frame RCD: +5.2 / +6.2 / +6.3 dB (clean /
+  moderate / high noise), 9/9 scenes. About +10 dB on the zone plate. The gain
+  comes from new sample positions (the tripod control gains nothing when
+  clean).
+- Weakness: the kernel picked on the charts (σ 0.2 px) is too narrow to
+  average noise. At high noise the merge trails tripod+RCD and
+  demosaic-then-stack (41.7 vs 42.0 / 42.9 dB at 16 frames). With 2 frames on
+  smooth scenes it is below single-frame RCD.
+- Target burst length is now 4–8 frames (16 is impractical in the field).
+  There the fixed kernel is weakest: +1.1 dB clean at 4 frames, not
+  consistent across scenes.
+- Next (step 1b): an adaptive Wronski-style kernel, a green-guided R/B
+  variant and a faster splat, judged at 4 and 8 frames. Then real bursts
+  (step 2).
+
+
 ## 2026-12-06 — Monochrome demosaic investigation: conclusions
 
 Summary of the work that followed the ground-truth harness (entry below).
