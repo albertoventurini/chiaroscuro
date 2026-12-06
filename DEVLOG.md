@@ -1,5 +1,81 @@
 # Development Log
 
+## 2026-12-06 — Monochrome demosaic investigation: conclusions
+
+Summary of the work that followed the ground-truth harness (entry below).
+The code for these experiments was **never merged into main and has been
+discarded**: native fixes, eval-only RCD and reference baselines, the
+tuning/held-out split with paired statistics, and the full held-out results
+tables. This entry is the only record of what they found. The 9 held-out
+raws are kept outside the repository in `~/Devel/chiaroscuro-heldout-raws/`.
+
+**Experiments run**
+- Native post-step fixes: crosstalk correction off (it costs about 2–3 dB);
+  zipper correction applied only to interpolated channels, never to the
+  measured CFA sample, at strength 0.5. Native gained about +2.75 dB clean.
+- Baselines added: an eval-only RCD written for the harness (matches
+  RawTherapee's RCD within 0.2 dB), RawTherapee 5.11's own AMaZE and RCD run
+  out of process as references, and an identical noise-matched denoiser
+  applied after every mode before scoring noisy images.
+- Overfitting guard: every image listed as tuning (11 real images used while
+  choosing parameters, plus 2 synthetic charts) or held-out (9 CC0 raws from
+  raw.pixls.us, one each from Sony ILCE-7M3, Sony ILCE-6000, Nikon D750,
+  Nikon Z 6, Canon EOS 5D Mark IV, Canon EOS 6D, Panasonic DC-G9, Leica M
+  Typ 240, Pentax K-r; sha256-verified). Results are paired per image with a
+  95% bootstrap CI; "better/worse" only if the whole CI clears ±0.2 dB.
+
+**Results (ΔPSNR, dB, paired per image)**
+
+| comparison | set | clean, Rec.709 | moderate noise + denoise | high noise + denoise |
+|---|---|---|---|---|
+| native (fixed) vs RawTherapee AMaZE | tuning (11) | −1.63 [−2.29, −0.85] worse | −0.78 worse | −0.17 tie |
+| native (fixed) vs RawTherapee AMaZE | held-out (9) | −1.85 [−2.54, −1.14] worse, 0/9 | −0.54 worse | −0.14 tie |
+| native (fixed) vs RCD | tuning (11) | −0.89 worse, 0/11 wins | −0.37 worse, 0/11 | −0.13 tie |
+| native (fixed) vs RCD | held-out (9) | −1.14 [−1.47, −0.84] worse, 0/9 | −0.34 worse, 0/9 | −0.11 tie |
+| RCD vs RawTherapee AMaZE | held-out (9) | −0.71 [−1.30, −0.06] tie | −0.20 tie | −0.03 tie |
+
+**Conclusions**
+1. A mono-specific single-frame demosaic does not beat standard colour
+   demosaicers. Native, even after the fixes, loses to RCD on every image of
+   both sets, clean and after moderate denoise. Its gap is slightly larger on
+   held-out images, consistent with its defaults being tuned on the tuning
+   set.
+2. Theory agrees: the hard part of demosaicing is separating high-frequency
+   luminance from the chroma carriers, which a mono demosaic must solve too.
+   No mono weighting (CFA-native, Rec.709, strong red) gave native a relative
+   edge.
+3. RCD is statistically tied with reference AMaZE and is the best of the
+   methods tested. The project's clean-room AMaZE, native AHD and LibRaw's AHD
+   variant trail reference AMaZE by about 0.7–1 dB clean.
+4. After denoising at high noise every serious method lands within about
+   0.2 dB: the demosaic choice barely matters there. jddcnn (vkdt weights) is
+   last throughout (about −8 dB clean, about −1 dB after high-noise denoise).
+5. Earlier no-reference metrics (gradient, cb/hf, MF%) had rewarded
+   artefacts; full-reference scoring reversed the earlier "native matches
+   AMaZE" impression.
+6. Limits: references are 4×-binned real images passed through a simulated
+   sensor, so real sensor noise, crosstalk and full-resolution aliasing are
+   not tested. More images of this kind would not change the decisions; a
+   different kind of reference (full-resolution pixel-shift) would.
+
+**Licensing note on RCD.** RCD (Luis Sanz Rodríguez) has no standalone
+paper; its reference description is GPL-licensed code (as used by darktable
+and RawTherapee). The harness's RCD was described as written from the
+published description, but it closely resembles that code (for example a
+helper named `intp`), so it should not be treated as an independent
+clean-room implementation. Shipping RCD is straightforward if Chiaroscuro
+is GPL-3-compatible; otherwise it needs a genuine clean-room implementation
+or a permissively licensed alternative. The repository has no licence file
+yet.
+
+**Open directions** (none started)
+- Decide the default demosaicer (RCD vs native) once the licence is decided.
+- One last single-frame test: a small learned demosaic trained with a loss on
+  the mono output (w·RGB), judged on the held-out set with a success bar set
+  in advance (CI lower bound above +0.2 dB vs reference AMaZE).
+- Multi-frame: handheld burst merging (any camera) or pixel-shift (the OM-5
+  has High Res Shot) is the only route likely to clearly beat AMaZE and RCD.
+
 ## 2026-12-06 — Ground-truth demosaic evaluation harness: first results
 
 Every earlier native-vs-AMaZE comparison used no-reference metrics (p90
