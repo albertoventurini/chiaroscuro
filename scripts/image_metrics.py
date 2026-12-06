@@ -224,3 +224,89 @@ def analyse_all(arr: np.ndarray, edge_mask: np.ndarray = None) -> dict:
     m.update(analyse_edges(arr, edge_mask))
     m.update(analyse_zipper(arr, grad))
     return m
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Full-reference metrics (used by demosaic_ground_truth.py)
+#
+# These operate on linear float images in [0, 1] and compare a test image
+# against a known-correct reference, unlike the no-reference analyses above.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def fit_gain(test: np.ndarray, ref: np.ndarray) -> float:
+    """Least-squares scalar g minimising ||g*test - ref||².
+
+    Absorbs exposure/white-level scaling differences between processing
+    paths so the error measures spatial reconstruction, not global gain.
+    """
+    t = test.astype(np.float64)
+    denom = float(np.sum(t * t))
+    if denom <= 0.0:
+        return 1.0
+    return float(np.sum(t * ref) / denom)
+
+
+def psnr(test: np.ndarray, ref: np.ndarray, mask: np.ndarray = None,
+         peak: float = 1.0) -> float:
+    """PSNR in dB over all pixels, or over `mask` if given."""
+    d = (test.astype(np.float64) - ref.astype(np.float64)) ** 2
+    if mask is not None:
+        if not np.any(mask):
+            return float("nan")
+        d = d[mask]
+    mse = float(np.mean(d))
+    if mse <= 0.0:
+        return float("inf")
+    return 10.0 * np.log10(peak * peak / mse)
+
+
+def ssim(test: np.ndarray, ref: np.ndarray, data_range: float = 1.0,
+         sigma: float = 1.5, mask: np.ndarray = None) -> float:
+    """Mean SSIM (Wang et al. 2004) with a Gaussian window, averaged over
+    all pixels or over `mask` if given."""
+    from scipy.ndimage import gaussian_filter
+
+    x = test.astype(np.float64)
+    y = ref.astype(np.float64)
+    c1 = (0.01 * data_range) ** 2
+    c2 = (0.03 * data_range) ** 2
+    mx = gaussian_filter(x, sigma)
+    my = gaussian_filter(y, sigma)
+    sxx = gaussian_filter(x * x, sigma) - mx * mx
+    syy = gaussian_filter(y * y, sigma) - my * my
+    sxy = gaussian_filter(x * y, sigma) - mx * my
+    s = ((2 * mx * my + c1) * (2 * sxy + c2)) / \
+        ((mx * mx + my * my + c1) * (sxx + syy + c2))
+    return float(np.mean(s[mask])) if mask is not None else float(np.mean(s))
+
+
+def classify_regions(ref: np.ndarray, flat_pct: float = 40.0,
+                     coherence_thresh: float = 0.5,
+                     sigma: float = 1.5) -> dict:
+    """Split a reference image into flat / edge / texture masks.
+
+    Uses the structure tensor of the reference:
+      - flat:    local gradient energy at or below the `flat_pct` percentile
+      - edge:    above it, with coherence ((l1-l2)/(l1+l2))² > threshold
+                 (one dominant orientation)
+      - texture: above it, with low coherence (no dominant orientation)
+    """
+    from scipy.ndimage import gaussian_filter
+
+    y = ref.astype(np.float64)
+    gx = np.zeros_like(y)
+    gy = np.zeros_like(y)
+    gx[:, 1:-1] = 0.5 * (y[:, 2:] - y[:, :-2])
+    gy[1:-1, :] = 0.5 * (y[2:, :] - y[:-2, :])
+    jxx = gaussian_filter(gx * gx, sigma)
+    jyy = gaussian_filter(gy * gy, sigma)
+    jxy = gaussian_filter(gx * gy, sigma)
+    tr = jxx + jyy
+    diff = np.sqrt((jxx - jyy) ** 2 + 4.0 * jxy ** 2)
+    coherence = np.where(tr > 1e-12, (diff / np.maximum(tr, 1e-12)) ** 2, 0.0)
+
+    flat = tr <= np.percentile(tr, flat_pct)
+    edge = ~flat & (coherence > coherence_thresh)
+    texture = ~flat & ~edge
+    return {"flat": flat, "edge": edge, "texture": texture}

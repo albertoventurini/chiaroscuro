@@ -1041,6 +1041,53 @@ endif()
 
 add_test(NAME geometry COMMAND test_geometry)
 
+# --- Measurement tool: ground-truth demosaic evaluation ---
+# Used by scripts/demosaic_ground_truth.py.  Not installed.
+add_executable(demosaic_eval
+    tools/demosaic_eval.cpp
+    src/native_demosaic.cpp
+    src/cnn_conv.cpp
+    src/direction_cnn.cpp
+    src/cfa_denoise_cnn.cpp
+    src/bilinear_demosaic.cpp
+    src/jddcnn.cpp
+    src/jddcnn_weights.cpp
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/demosaic_common.cpp
+    src/colour_filter.cpp
+    src/guided_filter.cpp
+    src/libraw_desat.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
+)
+
+target_include_directories(demosaic_eval PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(demosaic_eval PRIVATE
+    PkgConfig::LIBRAW
+    PkgConfig::LIBTIFF
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(demosaic_eval PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
 # --- Installation ---
 install(TARGETS raw-mono DESTINATION bin)
 install(FILES packaging/linux/chiaroscuro.desktop DESTINATION share/applications)

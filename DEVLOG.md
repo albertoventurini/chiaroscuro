@@ -1,5 +1,116 @@
 # Development Log
 
+## 2026-12-06 — Ground-truth demosaic evaluation harness: first results
+
+Every earlier native-vs-AMaZE comparison used no-reference metrics (p90
+gradient, cb/hf, MF%), which reward artefacts as readily as detail. Added a
+full-reference harness so the Bayer-to-mono modes can be scored against a
+known-correct mono image. This is measurement only: no algorithm or default
+changed.
+
+**Pieces:**
+- `tools/demosaic_eval.cpp` (CMake target `demosaic_eval`, not installed).
+  `bin` averages each 4×4 block of a real Bayer RAW per CFA channel, giving
+  genuine full-RGB at ¼ resolution with no interpolation. `run <mode>`
+  reproduces pipeline_runner stages 3–7 for one mode and dumps float RGB.
+- `scripts/demosaic_ground_truth.py`: builds references (binned RAWs plus a
+  colour dead-leaves chart and a colour zone plate), simulates a sensor
+  (daylight WB gains R 2.0/B 1.6, optional Poisson–Gaussian noise, 14-bit,
+  black 512), writes RGGB CFA DNGs with an identity camera→sRGB matrix, runs
+  every mode and scores `w·RGB_out` against `w·RGB_ref`.
+- Full-reference metrics added to `scripts/image_metrics.py`: `fit_gain`,
+  `psnr`, `ssim`, `classify_regions` (flat / edge / texture from the
+  structure tensor).
+- Scoring: one fitted gain per image and mode, a 10 px border excluded, and
+  pixels near the WB'd clip point excluded. Without that exclusion, LibRaw's
+  highlight clipping showed up as a 3–7 dB demosaic deficit.
+  `psnr_cfit` additionally fits a 3×3 colour matrix per image, so spatial
+  error can be read apart from global tonal shifts.
+- Weightings (normalised): cfa (¼,½,¼), rec709, native_opt
+  (0.1095/0.8595/0.031), red preset (0.45/0.40/0.15), red_strong
+  (0.70/0.20/0.10).
+- Extra native variants: `native-noxt` (no crosstalk correction),
+  `native-raw` (no crosstalk and no zipper correction, so measured CFA samples
+  pass through untouched), and `native-w` (lum weights matched to the target).
+
+Full tables: `doc/DEMOSAIC_GROUND_TRUTH_RESULTS.md`. Real set = 11 binned
+RAWs (Canon G16 ×5, Olympus ×6) from the earlier diagnostic set.
+
+**Real set, ΔPSNR vs amaze-native (dB, mean of 11 images):**
+
+| noise | weighting | AMaZE | native | native-noxt | native-raw | ahd-native | libraw (AAHD) | jddcnn | bilinear |
+|---|---|---|---|---|---|---|---|---|---|
+| none | cfa | 45.31 | −2.53 | −1.81 | −0.50 | +0.08 | +0.06 | −5.75 | −2.98 |
+| none | rec709 | 45.22 | −3.55 | −2.09 | −0.84 | −0.01 | −0.14 | −5.92 | −2.79 |
+| none | native_opt | 45.09 | −4.06 | −2.15 | −0.98 | +0.00 | −0.21 | −5.83 | −2.62 |
+| none | red | 44.22 | −3.30 | −1.63 | −0.50 | −0.01 | +0.11 | −5.35 | −3.17 |
+| none | red_strong | 42.13 | −3.87 | −1.12 | −0.38 | −0.04 | +0.18 | −4.28 | −3.16 |
+| moderate | rec709 | 41.14 | −2.31 | −0.90 | −0.33 | +0.06 | −0.35 | −2.33 | −0.66 |
+| moderate | red_strong | 39.25 | −2.85 | −0.69 | −0.41 | −0.18 | −0.16 | −1.87 | −1.68 |
+| high | rec709 | 34.29 | −0.28 | +1.39 | +0.51 | +0.33 | −0.31 | +3.26 | +1.97 |
+| high | red_strong | 33.13 | −1.31 | +0.67 | −0.17 | −0.16 | −0.29 | +2.98 | +0.59 |
+
+After the 3×3 colour fit (spatial error only), native at no noise is −1.7 to
+−2.5 dB and native-raw is −0.5 to −0.7 dB. On the synthetic charts native
+is −1.4 to −2.3 dB; AHD and AAHD beat AMaZE by +1.2 to +2.9 dB, mostly on the
+zone plate.
+
+**Reading:**
+1. **Shipped native is clearly below AMaZE, not on par**, for every weighting
+   at none and moderate noise: −2.5 to −4.1 dB clean, −1.8 to −2.9 dB
+   moderate. It's worst on its own `native_opt` weighting (−4.1 dB), where the
+   green-heavy target is most sensitive to the crosstalk correction rewriting
+   G. Earlier no-reference metrics said native matched or beat AMaZE. Those
+   metrics were rewarding artefacts.
+2. **The loss comes from the post-steps, not the interpolation core.**
+   Crosstalk correction costs about 0.7–2.8 dB. It is a spatially adaptive
+   colour rewrite, so a global colour fit only recovers part of it. Zipper
+   correction costs about another 1.2–1.3 dB, because it low-passes the
+   *measured* samples as well as the interpolated ones (green PSNR at green
+   sites drops from exact to about 35 dB). With both off, native sits 0.4–1 dB
+   below AMaZE clean and 0.1–0.45 dB below at moderate noise. That's close,
+   but it never wins on real images.
+3. **Weighting matters less than predicted.** AMaZE's absolute PSNR is
+   highest for the CFA-native (¼,½,¼) target, but only about 0.1 dB above
+   Rec.709. A strong red filter costs about 3 dB for *every* mode, because it
+   puts more weight on interpolated R. The native−AMaZE gap is roughly
+   constant across weightings, so nothing here shows a mono-specific
+   advantage for any weighting.
+4. **High noise favours smooth interpolators** (bilinear +2 dB, jddcnn
+   +3 dB, native-noxt +1.4 dB). This is unfiltered noise being scored, not
+   better demosaicing. The app denoises afterwards, so a fair noisy
+   comparison needs one fixed denoiser after every mode (follow-up).
+5. **jddcnn (vkdt weights) is 4–6 dB below AMaZE on clean data** and only
+   wins once noise is high enough for its built-in denoising to dominate.
+6. **Direct readout is −13 dB**: the chroma carriers are a large error,
+   which confirms that "use every photosite as luminance" needs
+   demodulation.
+7. **Clean-room AMaZE is ≈ AHD and AAHD on real images, but 1–3 dB worse on
+   the stress charts.** Worth checking against a reference AMaZE
+   implementation.
+
+**Caveats:** 4× box-binned references hold more near-Nyquist energy than a
+lens-limited capture, so these images are harder than typical photos. The
+simulated sensor's spectral channels are the source camera's WB'd RGB. The
+noise model is simple. The harness scores idealised `w·RGB`, while the app
+renders colour filters via a gain map from chroma-denoised RGB.
+
+**Pixel-shift ground truth (investigated, not built):** LibRaw 0.21.4 (our
+version) supports Sony ARQ (4-shot pixel shift, full RGB per site), Sony
+per-shot pixel-shift ARWs (`PixelShiftGroupID`, `numInPixelShiftGroup`),
+and multi-frame Pentax/DNG via `shot_select`. It has nothing for
+Olympus/OM-System High Res Shot. As far as I know, those ORFs are merged
+in-camera into one 2× Bayer mosaic and the sub-frames aren't stored, so they
+give no per-site RGB. There is no Hi-Res ORF on disk to confirm this:
+`--info` on one would show a ~10368×7776 Bayer raw if so. Practical path:
+borrow a Sony ARQ or Pentax pixel-shift file. Not built.
+
+**Usage:**
+```
+cmake --build build --target demosaic_eval
+python3 scripts/demosaic_ground_truth.py --raw-dir <raws> --work <cache> --out <dir>
+```
+
 ## 2026-03-29 — Geometry tools: rotation + perspective correction
 
 Added rotation and perspective correction via composited 3×3 homography.
