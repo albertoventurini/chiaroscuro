@@ -1,5 +1,29 @@
 # Development Log
 
+## 2026-12-07 — Filter-aware cross-channel denoise (single frame)
+
+Write-up: `doc/TASK_FILTER_AWARE_DENOISE.md`; tables in
+`doc/FILTER_AWARE_DENOISE_RESULTS.md`; prototype
+`scripts/filter_aware_denoise.py`.
+
+- Question: is the mono-specific lever noise in the heavily weighted
+  channels (R for a deep-red filter), not demosaicing? Tested on single
+  frames: RawTherapee RCD, then a noise-matched NL-means (a) on the mono
+  mix or (b) per RGB channel, vs (c) cross-channel methods. Same calibrated
+  noise model (CFA Poisson–Gaussian × measured RCD transfer K) for all.
+  Tuned on 12 tuning images, scored on the 9 held-out RAWs.
+- Best method `gfit`: green denoised, mix fitted locally as a·G + b
+  (guided filter), residual NL-means denoised and added back.
+- **Only strong red at high noise clears the bar: +0.45 dB [+0.28, +0.62]
+  over (a), +0.40 dB over (b), 9/9.** Elsewhere +0.1–0.2 dB (tie);
+  identical at zero noise. Joint NL-means with a G term: +0.22 at
+  high/strong red, nothing for G-heavy mixes.
+- Per-channel denoise (b) ties mono denoise (a) everywhere.
+- The burst +3 dB does not carry over: against a competent denoiser the
+  green structure is worth tenths of a dB. Not worth a port on its own;
+  revisit if the denoiser is restructured (gfit can sit in front of any
+  denoiser).
+
 ## 2026-12-06 — Handheld burst merge: adaptive kernel (step 1b)
 
 Plan and full write-up: `doc/TASK_BURST_MERGE.md` ("Step 1b results");
