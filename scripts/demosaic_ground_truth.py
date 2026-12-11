@@ -101,6 +101,7 @@ RGB_MODES = {
     "native-raw":   ["native", "--no-xtalk", "--zipper-strength", "0"],
     "amaze-native": ["amaze-native"],
     "ahd-native":   ["ahd-native"],
+    "rcd":          ["rcd"],
     "libraw":       ["libraw"],
     "bilinear":     ["bilinear"],
     "jddcnn":       ["jddcnn"],
@@ -470,7 +471,7 @@ def main():
 # Summary tables
 # ─────────────────────────────────────────────────────────────────────────────
 
-MODE_ORDER = ["native", "native-noxt", "native-raw", "native-w", "amaze-native", "ahd-native",
+MODE_ORDER = ["native", "native-noxt", "native-raw", "native-w", "rcd", "amaze-native", "ahd-native",
               "libraw", "jddcnn", "bilinear", "direct"]
 
 

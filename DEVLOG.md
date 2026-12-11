@@ -1,5 +1,34 @@
 # Development Log
 
+## 2026-12-11 — RCD port (default not switched yet)
+
+Spec: `doc/TASK_RCD_DEFAULT.md`. Licence decided: Chiaroscuro is now
+GPL-3.0-or-later (`LICENSE`), so RCD is ported from RawTherapee rather than
+re-derived clean-room.
+
+- `src/rcd_demosaic.cpp`: port of RawTherapee 5.11 `rcd_demosaic.cc` and
+  `border_interpolate()`. New mode `--fusion rcd` (CLI, sidecar, pipeline,
+  `demosaic_eval`, ground-truth script). `native` is still the default.
+- `test/test_rcd_demosaic.cpp` compiles the unmodified upstream files
+  (`third_party/rawtherapee/`, test-only) next to the port. **Output is
+  bit-identical** on random, chart, clipped and odd-sized inputs in all four
+  Bayer phases, with one deliberate exception:
+- **Upstream bug found:** RT's RCD reads `VH_Dir` one row/column outside the
+  area it computes for each tile, from a per-thread buffer that is never
+  cleared. The first and last output row/column of every tile (a 1-px grid
+  every 176 px) therefore depend on which tile that thread ran before.
+  RawTherapee's own output changes with OpenMP scheduling there. The port
+  replicates the nearest computed value instead. Output is deterministic,
+  and on those lines it scores the same as upstream against ground truth
+  (within 0.001 dB).
+- Upstream property kept as-is: R/B are not shift-equivariant (Step 4.0
+  evaluates the diagonal high-pass at odd tile columns only, half
+  resolution). Quality is the same across phases (0.02 dB spread).
+- Stage 7 on the 16 MP E-M10: rcd 0.9 s, amaze-native 1.7 s, native 6.5 s.
+- Next: the quality validation in the spec (ground-truth harness vs
+  `rawtherapee-cli` RCD/AMaZE, tuning + held-out + charts, ≥ 80 dB
+  end-to-end), then switch the default.
+
 ## 2026-12-06 — Monochrome demosaic investigation: conclusions
 
 Summary of the work that followed the ground-truth harness (entry below).

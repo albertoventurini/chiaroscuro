@@ -186,6 +186,8 @@ int cmd_run(int argc, char** argv)
             result = raw_mono::bayer_to_mono_native(buf, np);
         } else if (mode == "amaze-native") {
             result = raw_mono::amaze_demosaic_native(buf);
+        } else if (mode == "rcd") {
+            result = raw_mono::rcd_demosaic_native(buf);
         } else if (mode == "ahd-native") {
             result = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         } else if (mode == "bilinear") {

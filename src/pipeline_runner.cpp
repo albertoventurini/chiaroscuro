@@ -726,6 +726,12 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         if (opts.verbose) {
             std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
         }
+    } else if (opts.fusion == Options::FusionMode::rcd) {
+        result = raw_mono::rcd_demosaic_native(buf, opts.native_params.cancel_flag);
+
+        if (opts.verbose) {
+            std::printf("  Fusion:     rcd (RCD + Rec.709)\n");
+        }
     } else if (opts.fusion == Options::FusionMode::native) {
         auto np = opts.native_params;
         np.cam_xyz = img.cam_xyz;

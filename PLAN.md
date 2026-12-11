@@ -245,6 +245,11 @@ darktable auto-detects monochrome DNG and disables demosaic/WB/colour modules.
 
 ## 5. Dependencies
 
+Chiaroscuro is licensed **GPL-3.0-or-later** (`LICENSE`). The RCD demosaicer
+(`src/rcd_demosaic.cpp`) is a port of RawTherapee's GPL-3 code; the
+unmodified upstream files used by its differential test live in
+`third_party/rawtherapee/` (test-only, not linked into the application).
+
 | Library | Purpose | License | Notes |
 |---------|---------|---------|-------|
 | **LibRaw** | RAW file reading | LGPL 2.1 / CDDL | Supports 1000+ cameras. C++ API. |
@@ -456,6 +461,11 @@ information that conventional colour-then-desaturate pipelines discard.
 
 - [x] ~~**Stage 7 Level 2: Adaptive local fusion**~~ — **removed.** Was
   edge-directed cross-channel blending. Superseded by native demosaicing.
+- [ ] **RCD as the default demosaicer** — ship a production RCD
+  (`--fusion rcd`), validate it against RawTherapee's RCD on the ground-truth
+  harness (tuning, held-out and chart sets, success bar fixed in advance),
+  then make it the default in place of `native`. Gated on the licence
+  decision. Spec: `doc/TASK_RCD_DEFAULT.md`.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
   pixels. When one channel saturates, unclipped channels at adjacent positions
   still have valid luminance measurements. Unique advantage: neither native

@@ -46,6 +46,7 @@ static const char* fusion_mode_str(Options::FusionMode m) {
     case Options::FusionMode::libraw:                return "libraw";
     case Options::FusionMode::amaze_native:          return "amaze-native";
     case Options::FusionMode::ahd_native:            return "ahd-native";
+    case Options::FusionMode::rcd:                   return "rcd";
     case Options::FusionMode::native:                return "native";
     case Options::FusionMode::bilinear:              return "bilinear";
     case Options::FusionMode::jddcnn:                return "jddcnn";
@@ -57,6 +58,7 @@ static Options::FusionMode parse_fusion_mode(const std::string& s) {
     if (s == "libraw")                return Options::FusionMode::libraw;
     if (s == "amaze-native")          return Options::FusionMode::amaze_native;
     if (s == "ahd-native")            return Options::FusionMode::ahd_native;
+    if (s == "rcd")                   return Options::FusionMode::rcd;
     if (s == "native")                return Options::FusionMode::native;
     if (s == "bilinear")              return Options::FusionMode::bilinear;
     if (s == "jddcnn")               return Options::FusionMode::jddcnn;

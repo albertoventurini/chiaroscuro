@@ -42,6 +42,8 @@ struct Options {
         amaze_native,
         // Native AHD (buffer-based)
         ahd_native,
+        // RCD (port of RawTherapee 5.11, buffer-based)
+        rcd,
         native,
         // Fast bilinear demosaic
         bilinear,
@@ -161,6 +163,7 @@ struct Options {
         return fusion == FusionMode::libraw
             || fusion == FusionMode::amaze_native
             || fusion == FusionMode::ahd_native
+            || fusion == FusionMode::rcd
             || fusion == FusionMode::native
             || fusion == FusionMode::bilinear
             || fusion == FusionMode::jddcnn;

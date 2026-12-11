@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_DEMOSAIC_COMMON_H
 #define RAW_MONO_DEMOSAIC_COMMON_H
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -42,6 +43,13 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf);
 // Returns DemosaicResult with mono (Rec.709 desaturation) and rgb.
 DemosaicResult ahd_demosaic_native(const ProcessingBuffer& buf,
                                    const float cam_xyz[4][3]);
+
+// RCD (Ratio Corrected Demosaicing) from ProcessingBuffer.  Port of
+// RawTherapee 5.11's RCD, bit-identical to upstream (src/rcd_demosaic.cpp).
+// cancel (optional): when set mid-run, returns an empty result.
+// Returns DemosaicResult with mono (Rec.709 desaturation) and rgb.
+DemosaicResult rcd_demosaic_native(const ProcessingBuffer& buf,
+                                   const std::atomic<bool>* cancel = nullptr);
 
 } // namespace raw_mono
 

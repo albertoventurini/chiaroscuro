@@ -52,6 +52,7 @@ add_executable(raw-mono
     src/colour_filter.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
+    src/rcd_demosaic.cpp
     src/ahd_demosaic.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
@@ -520,6 +521,63 @@ endif()
 add_test(NAME amaze_demosaic COMMAND test_amaze_demosaic)
 set_tests_properties(amaze_demosaic PROPERTIES LABELS "slow")
 
+# RCD port: bit-identity with upstream RawTherapee requires no FMA contraction
+# and no fast-math, for both the port and the upstream reference copy.
+set_source_files_properties(
+    src/rcd_demosaic.cpp
+    third_party/rawtherapee/rtengine/rcd_demosaic.cc
+    third_party/rawtherapee/rtengine/border_interpolate.cc
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-fast-math")
+
+add_executable(test_rcd_demosaic
+    test/test_rcd_demosaic.cpp
+    src/rcd_demosaic.cpp
+    third_party/rawtherapee/rtengine/rcd_demosaic.cc
+    third_party/rawtherapee/rtengine/border_interpolate.cc
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/demosaic_common.cpp
+    src/colour_filter.cpp
+    src/guided_filter.cpp
+    src/libraw_desat.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
+)
+
+target_include_directories(test_rcd_demosaic PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/third_party/rawtherapee/rtengine
+)
+
+target_link_libraries(test_rcd_demosaic PRIVATE
+    PkgConfig::LIBRAW
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_rcd_demosaic PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_rcd_demosaic PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME rcd_demosaic COMMAND test_rcd_demosaic)
+
 add_executable(test_ahd_demosaic
     test/test_ahd_demosaic.cpp
     src/ahd_demosaic.cpp
@@ -915,6 +973,7 @@ add_executable(test_export
     src/colour_filter.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
+    src/rcd_demosaic.cpp
     src/ahd_demosaic.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
@@ -1053,6 +1112,7 @@ add_executable(demosaic_eval
     src/jddcnn.cpp
     src/jddcnn_weights.cpp
     src/amaze_demosaic.cpp
+    src/rcd_demosaic.cpp
     src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
