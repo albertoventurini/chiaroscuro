@@ -206,8 +206,7 @@ Fast, no external files:
 
 The eval-only RCD, RT baselines, held-out split and paired statistics from
 the investigation were discarded; the pieces to rebuild them already exist in
-committed scripts on the `burst-merge` branch (not yet on `main`: merge
-it first, or copy the two helpers):
+committed scripts:
 
 - RT reference: `scripts/burst_sim.py::rt_demosaic()` (rawtherapee-cli 5.11 +
   `RT_PP3`), already used for `rt-rcd` / `rt-amaze` baselines.
