@@ -51,7 +51,7 @@ static const char* fusion_mode_str(Options::FusionMode m) {
     case Options::FusionMode::bilinear:              return "bilinear";
     case Options::FusionMode::jddcnn:                return "jddcnn";
     }
-    return "native";
+    return "rcd";
 }
 
 static Options::FusionMode parse_fusion_mode(const std::string& s) {
@@ -62,7 +62,7 @@ static Options::FusionMode parse_fusion_mode(const std::string& s) {
     if (s == "native")                return Options::FusionMode::native;
     if (s == "bilinear")              return Options::FusionMode::bilinear;
     if (s == "jddcnn")               return Options::FusionMode::jddcnn;
-    return Options::FusionMode::native;
+    return Options::FusionMode::rcd;
 }
 
 static const char* denoise_mode_str(raw_mono::DenoiseMode m) {

@@ -3,12 +3,16 @@
 #include "display_processing.h"
 #include "edit_history.h"
 #include "preview_state.h"
+#include "sidecar.h"
+#include "cli_options.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <unistd.h>
 
 #define RUN_TEST(name) do { \
     std::printf("  %-50s", #name); \
@@ -427,8 +431,57 @@ static void test_chroma_denoise_reduces_gain_noise() {
     assert(var_after < var_before);
 }
 
+// (g) Default demosaicer and sidecar compatibility (TASK_RCD_DEFAULT D3):
+// new edits default to RCD; sidecars that store a mode keep it.
+static Options::FusionMode fusion_from_sidecar(const char* pipeline_json) {
+    char dir[] = "/tmp/chiaroscuro_fusion_XXXXXX";
+    assert(mkdtemp(dir) != nullptr);
+    std::string input = std::string(dir) + "/img.ORF";
+    {
+        FILE* f = std::fopen(sidecar_path(input.c_str()).c_str(), "w");
+        assert(f);
+        std::fprintf(f, "{\"pipeline\": %s}", pipeline_json);
+        std::fclose(f);
+    }
+    Options opts;
+    load_sidecar(input.c_str(), opts);
+    std::remove(sidecar_path(input.c_str()).c_str());
+    rmdir(dir);
+    return opts.fusion;
+}
+
+static void test_default_fusion_is_rcd() {
+    Options opts;
+    assert(opts.fusion == Options::FusionMode::rcd);
+    assert(opts.mode_has_rgb());
+}
+
+static void test_sidecar_fusion_compat() {
+    using FM = Options::FusionMode;
+    assert(fusion_from_sidecar("{\"fusion\": \"native\"}") == FM::native);
+    assert(fusion_from_sidecar("{\"fusion\": \"amaze-native\"}") == FM::amaze_native);
+    assert(fusion_from_sidecar("{}") == FM::rcd);
+    assert(fusion_from_sidecar("{\"fusion\": \"no-such-mode\"}") == FM::rcd);
+
+    // Save → load round trip keeps rcd.
+    char dir[] = "/tmp/chiaroscuro_fusion_XXXXXX";
+    assert(mkdtemp(dir) != nullptr);
+    std::string input = std::string(dir) + "/img.ORF";
+    Options saved;
+    saved.fusion = FM::rcd;
+    save_sidecar(input.c_str(), saved, raw_mono::EditHistory{});
+    Options loaded;
+    loaded.fusion = FM::native;
+    load_sidecar(input.c_str(), loaded);
+    assert(loaded.fusion == FM::rcd);
+    std::remove(sidecar_path(input.c_str()).c_str());
+    rmdir(dir);
+}
+
 int main() {
     std::printf("test_filter_ui\n");
+    RUN_TEST(test_default_fusion_is_rcd);
+    RUN_TEST(test_sidecar_fusion_compat);
     RUN_TEST(test_filter_lookup);
     RUN_TEST(test_filter_name_in_user_params);
     RUN_TEST(test_snapshot_equality_filter);

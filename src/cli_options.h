@@ -50,7 +50,7 @@ struct Options {
         // Joint demosaic + denoise CNN (loads weights from file at runtime)
         jddcnn
     };
-    FusionMode fusion         = FusionMode::native;
+    FusionMode fusion         = FusionMode::rcd;
     raw_mono::NativeDemosaicParams native_params;
     const char* jddcnn_weights_path = nullptr;
 

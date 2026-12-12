@@ -1,5 +1,94 @@
 # Development Log
 
+## 2026-12-12 — Demosaic-time channel conditioning for RCD (study)
+
+Whether scaling the CFA by something other than the as-shot WB before RCD
+(then undoing it) improves the result. Prototype only; write-up in
+`doc/DEMOSAIC_CONDITIONING_STUDY.md`.
+
+- Oracle headroom over as-shot WB is ~0.1 dB on a typical image. DSC01542
+  (+3.1 dB red_strong) and _DSC0009 (+1.4 dB) are the exceptions.
+- Cutting a channel's gain always hurts and boosting mildly helps.
+  Consistent with 1/g amplification of green-derived interpolation error.
+  This explains why RT's auto preprocess WB wins on some images and loses
+  on others.
+- Best rule: grey world over the 20 % most textured blocks, floored at 1.
+  Held-out red_strong +0.40 dB clean, +0.36 / +0.28 dB moderate / high
+  noise. No real image loses more than 0.012 dB. Most of the gain comes
+  from two images.
+- The zone plate loses 0.6–0.7 dB red_strong (aliasing near R/B Nyquist).
+- Not adopted: the rule was chosen after seeing held-out data, and needs an
+  aliasing guard plus a fresh RAW set before it could become a default.
+
+## 2026-12-12 — RCD is the default demosaicer
+
+- `--fusion rcd` is now the default (`Options::fusion`). Accepted although
+  the equivalence bar was not met (see the validation entry below): the
+  misses come from RawTherapee's demosaic-time channel scaling, not from
+  the port.
+- **Tonal change (D2):** with the default, a neutral conversion now uses
+  Rec.709 luminance weights (0.2126 / 0.7152 / 0.0722) instead of native's
+  green-heavy 0.1095 / 0.8595 / 0.031. Default neutral output is therefore
+  slightly brighter in reds and blues and darker in greens than before.
+  This is a look change, not a quality one.
+- **Sidecars (D3):** a stored `"fusion"` value is honoured, so old edits
+  render as before. A missing key or unknown value gives `rcd`. Covered by
+  `test_default_fusion_is_rcd` / `test_sidecar_fusion_compat`
+  (`test_filter_ui`).
+- **`native` (D4)** stays selectable as legacy. `--help` groups its tuning
+  flags as native-only. `--noise-profile`'s noise-aware demosaic thresholds
+  only exist in native, so by default the profile now drives noise EQ only.
+- **Licence (D1):** GPL-3.0-or-later (2026-12-11).
+- Timing, 16 MP ORF demosaic: RCD 0.73 s, native 5.75 s.
+- Tests: full suite incl. integration (`TEST_RAW_FILE` = sample ORF). Five
+  assertions fail: three in `pipeline` (colour-filter white level / preset
+  weights), `native_vs_direct_gradient` and an AHD-vs-AMaZE energy check.
+  All five fail identically on the pre-switch commit, so none is new.
+- Still open from the spec: highlight (clipped-channel) check, full-res
+  visual review, colour-filter gain-map check.
+
+## 2026-12-12 — RCD validation against RawTherapee 5.11
+
+Full run of `scripts/rcd_validation.py` (21 images × 3 noise levels × 5
+weightings); results in `doc/RCD_VALIDATION_RESULTS.md`.
+
+- **Port is exact.** End-to-end vs `rawtherapee-cli` reaches 110.8–119.5 dB
+  on all 21 images (bar 80 dB), at the limit of RT's 16-bit output.
+  - The first end-to-end attempt gave 51–67 dB. Cause: RT 5.11 scales the
+    CFA by an image-dependent "raw reference white balance" (`pre_mul`,
+    printed with `Verbose=true`) before demosaicing, while Chiaroscuro uses
+    the as-shot WB.
+  - Ruled out along the way:
+    - RT's other processing steps: our output round-tripped through RT as a
+      LinearRaw DNG returns at 107–109 dB.
+    - Compiler flags: Debian builds RCD with `-O3 -ffp-contract=off`, and
+      our build with those flags is bit-identical.
+    - Debian patches: none.
+    - Tile grid, CFA phase, input rounding, uninitialised heap memory.
+  - The check now runs on a DNG whose as-shot WB equals RT's `pre_mul`.
+- **Ranking reproduces:** rcd beats native in every held-out cell
+  (+1.3 to +6.4 dB, 9/9 images); rcd vs rt-amaze is a tie.
+- **Equivalence bar not met: 16 of 45 cells fail** (12 held-out, 4 tuning).
+  - The cause is the same channel scaling, not RCD. Our RCD given RT's
+    `pre_mul` reproduces rt-rcd's score to ≤ 0.1 dB, in both directions.
+  - Per image the sign follows `pre_mul`: DSC01542 −1.32 dB (red_strong),
+    lossless_compressed +2.28 dB.
+  - The mean favours ours in all clean and moderate held-out cells.
+  - Neither scaling wins on every image. The bar assumed identical inputs,
+    so as written it tests pipeline conditioning.
+- Harness fixes: charts were failing on a `nan` texture column (the charts
+  have no texture region) and on an n = 2 t-interval. Charts are now judged
+  on their worst image (≥ −0.04 dB).
+- **Equivalence bar met with matched preprocess WB.** Re-run with RT's
+  `[RAW Preprocess WB] Mode=0` (camera; new `--rt-preprocess-wb`, default
+  camera): 0 of 45 cells fail. Worst image −0.028 dB held-out, −0.058 dB
+  charts (bar −0.25); lowest CI bound −0.011 dB (bar −0.10).
+  - RT's AMaZE also shifts with the preprocess WB: rcd − rt-amaze, held-out
+    clean rec709, is −0.88 dB under camera vs −0.72 dB under auto. Still a
+    tie.
+- Open: whether demosaic-time channel scaling (RT's auto mode, or our own
+  estimator) is worth adopting. Under study.
+
 ## 2026-12-11 — RCD port (default not switched yet)
 
 Spec: `doc/TASK_RCD_DEFAULT.md`. Licence decided: Chiaroscuro is now

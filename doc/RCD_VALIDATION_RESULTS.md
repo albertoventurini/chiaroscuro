@@ -1,0 +1,355 @@
+# RCD validation results
+
+Run 2026-12-12, `scripts/rcd_validation.py` (method and success bar in
+`doc/TASK_RCD_DEFAULT.md`). 21 images (9 held-out, 10 tuning, 2 charts),
+noise none/moderate/high, 5 weightings, modes rcd, native, amaze-native,
+rt-rcd, rt-amaze. Raw output: `/var/tmp/chiaroscuro-rcd-val/results/`.
+Re-run the same day with RawTherapee's preprocess WB set to camera
+(`--rt-preprocess-wb camera`, now the script default). Raw output:
+`/var/tmp/chiaroscuro-rcd-val-camwb/results/`.
+
+## Summary
+
+| check | result |
+|---|---|
+| Differential test: port vs upstream RCD source | bit-identical (seam-line exemption, see spec) |
+| End-to-end vs `rawtherapee-cli`, matched input | **pass**: 110.8–119.5 dB on all 21 images (bar 80 dB) |
+| Ranking reproduces the investigation | **yes**: rcd vs native better in every held-out cell (+1.3 to +6.4 dB, 9/9 images); rcd vs rt-amaze tie |
+| Equivalence bar, RT preprocess WB = camera (same demosaic input) | **pass**: 0 of 45 cells fail; worst image −0.028 dB held-out, −0.007 tuning, −0.058 charts (bar −0.25); lowest CI bound −0.011 dB (bar −0.10) |
+| Equivalence bar, RT default preprocess WB = auto | **not met**: 16 of 45 cells fail (12 held-out, 4 tuning; charts pass). Cause below |
+
+**With RawTherapee told to demosaic the same as-shot-balanced CFA, the port
+meets the equivalence bar everywhere** (tables in the camera-WB appendix at
+the end). The rest of this section explains the auto-WB failures.
+
+**The auto-WB failures are not in the RCD port.** They come from demosaic-time
+channel scaling. RawTherapee 5.11 scales the CFA by an image-dependent "raw
+reference white balance" (`pre_mul`) before demosaicing and applies the
+user WB afterwards. Chiaroscuro scales by the as-shot WB. RCD is not
+invariant to per-channel scaling, so the two programs demosaic different
+inputs. Evidence:
+
+- On a matched DNG (as-shot WB = RT's `pre_mul`) the two outputs agree to
+  110.8–119.5 dB, the limit of RT's 16-bit output.
+- Per image, Δ(rcd − rt-rcd) follows RT's `pre_mul` (table below). Where RT
+  scales R/B up relative to as-shot WB, RT wins (DSC01542 −1.32 dB
+  red_strong). Where it scales them down, we win (lossless_compressed_14_bit
+  +2.28 dB).
+- Our RCD given RT's scaling reproduces `rt-rcd`'s score on every image
+  tried, in both directions (clean, red_strong, gain-fitted PSNR):
+
+  | image | ours (as-shot WB) | ours with RT's pre_mul | rt-rcd |
+  |---|---|---|---|
+  | DSC01542 | 35.40 | 36.72 | 36.73 |
+  | _DSC0009 | 29.06 | 29.65 | 29.65 |
+  | lossless_compressed_14_bit | 55.56 | 53.38 | 53.28 |
+  | P1310287 | 46.72 | 45.67 | 45.67 |
+  | IMGP4424 | 44.89 | 44.39 | 44.39 |
+  | P1310292 | 42.79 | 42.85 | 42.85 |
+
+Neither scaling is better on every image. On average ours is ahead (mean Δ
+positive in 11 of 15 held-out cells, all clean and moderate cells; the 4
+negative ones are at high noise, worst mean −0.16 dB at
+high/red_strong). Individual images swing by ±1–2 dB, which breaks the
+per-image −0.25 dB bar and widens the CIs past −0.10 dB. The bar as written
+assumed both programs demosaic the same input. It therefore measures
+pipeline conditioning here, not the port.
+
+### Per-image Δ (rcd − rt-rcd, dB) against RT's demosaic-time scaling
+
+| set | image | RT pre_mul R | RT pre_mul B | Δ clean rec709 | Δ clean red_strong | Δ high red_strong |
+|---|---|---|---|---|---|---|
+| heldout | ADG_RPUsubmit_compressed_L1006373 | 1.113 | 0.688 | +0.130 | +0.105 | +0.047 |
+| heldout | B13A0734 | 1.050 | 0.925 | +0.055 | +0.148 | +0.009 |
+| heldout | DSC01542 | 1.230 | 1.220 | -0.217 | -1.324 | -1.134 |
+| heldout | DSC_0752 | 0.782 | 1.202 | +0.070 | +0.476 | -0.146 |
+| heldout | EOS_6D_RAW | 1.151 | 0.786 | -0.053 | -0.220 | -0.101 |
+| heldout | IMGP4424 | 0.783 | 0.785 | +0.193 | +0.504 | +0.009 |
+| heldout | PANA2373_4x3 | 0.860 | 1.109 | +0.017 | +0.287 | +0.064 |
+| heldout | _DSC0009 | 1.202 | 1.122 | -0.143 | -0.593 | -0.566 |
+| heldout | lossless_compressed_14_bit | 0.604 | 1.054 | +0.598 | +2.284 | +0.349 |
+| tuning | IMG_0277 | 0.682 | 1.501 | +0.138 | +0.201 | +0.144 |
+| tuning | IMG_0309 | 0.922 | 1.086 | +0.004 | +0.038 | +0.032 |
+| tuning | IMG_0934 | 1.169 | 0.838 | +0.009 | -0.055 | -0.081 |
+| tuning | IMG_0935 | 0.962 | 0.961 | +0.023 | +0.017 | +0.017 |
+| tuning | IMG_0936 | 0.955 | 0.952 | +0.025 | +0.034 | +0.036 |
+| tuning | P1310272 | 0.956 | 1.015 | -0.013 | -0.046 | -0.011 |
+| tuning | P1310287 | 0.714 | 0.734 | +0.325 | +1.050 | -0.118 |
+| tuning | P1310292 | 0.928 | 0.971 | +0.012 | -0.058 | -0.013 |
+| tuning | P3150359 | 1.016 | 0.943 | +0.020 | +0.000 | -0.009 |
+| tuning | P5250643 | 1.212 | 0.793 | +0.048 | +0.037 | -0.080 |
+| charts | synth_deadleaves | 0.949 | 0.970 | -0.025 | +0.071 | +0.086 |
+| charts | synth_zoneplate | 1.000 | 1.001 | -0.000 | -0.000 | +0.002 |
+
+`pre_mul` is RT's multiplier on the as-shot-balanced CFA (normalised to
+G = 1), read from its verbose log on the matched end-to-end DNG.
+
+---
+
+# Generated tables (RT preprocess WB = auto)
+
+Generated by `scripts/rcd_validation.py`; method and success bar in `doc/TASK_RCD_DEFAULT.md`.
+
+- Sets: held-out 9 RAWs, tuning 10 RAWs, charts 2 (dead leaves, zone plate). References are 4×-binned.
+- Δ = paired per-image ΔPSNR (dB), mean [95 % t-interval]; charts have n = 2 so only the mean and worst image are shown.
+- Moderate/high noise: identical NL-means after every mode (h = 0.8 / 0.6).
+
+## 1. Equivalence: rcd − rt-rcd
+
+Bar: CI lower bound ≥ -0.1 dB and worst image ≥ -0.25 dB, for whole image, edge and texture regions. A region an image does not contain (texture on the synthetic charts) is n/a. Charts are judged on the worst image only: with n = 2 the t-interval uses t = 12.7 and cannot show equivalence (deviation from the spec, which applies the CI bar to charts too).
+
+### heldout
+
+| noise | weighting | whole: Δ | worst | edge: Δ | worst | texture: Δ | worst | pass |
+|---|---|---|---|---|---|---|---|---|
+| none | cfa | +0.073 [-0.246, +0.392] | -0.609 | +0.149 [-0.240, +0.538] | -0.654 | -0.001 [-0.220, +0.218] | -0.603 | **NO** |
+| none | rec709 | +0.072 [-0.109, +0.253] | -0.217 | +0.113 [-0.116, +0.341] | -0.247 | +0.022 [-0.086, +0.130] | -0.213 | **NO** |
+| none | native_opt | +0.046 [-0.040, +0.131] | -0.090 | +0.059 [-0.049, +0.167] | -0.102 | +0.032 [-0.038, +0.102] | -0.089 | yes |
+| none | red | +0.144 [-0.410, +0.698] | -0.897 | +0.246 [-0.451, +0.942] | -0.975 | -0.017 [-0.333, +0.300] | -0.887 | **NO** |
+| none | red_strong | +0.185 [-0.567, +0.937] | -1.324 | +0.294 [-0.646, +1.234] | -1.404 | -0.022 [-0.476, +0.432] | -1.314 | **NO** |
+| moderate | cfa | +0.032 [-0.218, +0.282] | -0.584 | +0.100 [-0.206, +0.406] | -0.623 | -0.018 [-0.218, +0.182] | -0.583 | **NO** |
+| moderate | rec709 | +0.054 [-0.089, +0.196] | -0.209 | +0.082 [-0.103, +0.267] | -0.240 | +0.018 [-0.076, +0.112] | -0.207 | **NO** |
+| moderate | native_opt | +0.037 [-0.032, +0.106] | -0.085 | +0.046 [-0.042, +0.135] | -0.101 | +0.025 [-0.030, +0.080] | -0.084 | yes |
+| moderate | red | +0.060 [-0.351, +0.472] | -0.854 | +0.131 [-0.386, +0.648] | -0.928 | -0.036 [-0.323, +0.252] | -0.854 | **NO** |
+| moderate | red_strong | +0.053 [-0.514, +0.621] | -1.252 | +0.128 [-0.578, +0.833] | -1.336 | -0.073 [-0.472, +0.326] | -1.259 | **NO** |
+| high | cfa | -0.031 [-0.208, +0.146] | -0.507 | -0.010 [-0.218, +0.199] | -0.553 | -0.046 [-0.220, +0.127] | -0.520 | **NO** |
+| high | rec709 | -0.010 [-0.098, +0.078] | -0.204 | -0.009 [-0.113, +0.095] | -0.249 | -0.018 [-0.099, +0.063] | -0.205 | **NO** |
+| high | native_opt | +0.005 [-0.041, +0.050] | -0.083 | +0.001 [-0.052, +0.054] | -0.110 | +0.002 [-0.041, +0.045] | -0.081 | yes |
+| high | red | -0.093 [-0.337, +0.150] | -0.759 | -0.086 [-0.362, +0.189] | -0.839 | -0.113 [-0.348, +0.123] | -0.779 | **NO** |
+| high | red_strong | -0.163 [-0.499, +0.172] | -1.134 | -0.167 [-0.535, +0.202] | -1.225 | -0.183 [-0.514, +0.148] | -1.166 | **NO** |
+
+### tuning
+
+| noise | weighting | whole: Δ | worst | edge: Δ | worst | texture: Δ | worst | pass |
+|---|---|---|---|---|---|---|---|---|
+| none | cfa | +0.088 [-0.029, +0.205] | -0.012 | +0.091 [-0.058, +0.241] | -0.034 | +0.091 [-0.020, +0.201] | -0.015 | yes |
+| none | rec709 | +0.059 [-0.014, +0.132] | -0.013 | +0.058 [-0.023, +0.138] | -0.013 | +0.064 [-0.011, +0.139] | -0.014 | yes |
+| none | native_opt | +0.046 [-0.004, +0.096] | -0.005 | +0.047 [-0.010, +0.103] | -0.009 | +0.047 [-0.003, +0.098] | -0.005 | yes |
+| none | red | +0.104 [-0.071, +0.279] | -0.030 | +0.110 [-0.098, +0.319] | -0.011 | +0.114 [-0.060, +0.288] | -0.039 | yes |
+| none | red_strong | +0.122 [-0.118, +0.361] | -0.058 | +0.128 [-0.159, +0.414] | -0.073 | +0.137 [-0.101, +0.375] | -0.062 | **NO** |
+| moderate | cfa | +0.071 [-0.046, +0.188] | -0.028 | +0.085 [-0.061, +0.232] | -0.040 | +0.077 [-0.048, +0.203] | -0.017 | yes |
+| moderate | rec709 | +0.038 [-0.028, +0.105] | -0.031 | +0.044 [-0.035, +0.122] | -0.020 | +0.042 [-0.032, +0.115] | -0.040 | yes |
+| moderate | native_opt | +0.029 [-0.012, +0.069] | -0.008 | +0.031 [-0.016, +0.079] | -0.002 | +0.031 [-0.014, +0.077] | -0.019 | yes |
+| moderate | red | +0.071 [-0.084, +0.226] | -0.069 | +0.086 [-0.106, +0.278] | -0.082 | +0.081 [-0.089, +0.251] | -0.058 | **NO** |
+| moderate | red_strong | +0.075 [-0.116, +0.266] | -0.093 | +0.086 [-0.157, +0.329] | -0.127 | +0.091 [-0.122, +0.305] | -0.061 | **NO** |
+| high | cfa | +0.026 [-0.001, +0.053] | -0.059 | +0.038 [+0.012, +0.064] | -0.015 | +0.021 [-0.012, +0.053] | -0.094 | yes |
+| high | rec709 | +0.012 [-0.010, +0.034] | -0.035 | +0.011 [-0.011, +0.033] | -0.040 | +0.012 [-0.014, +0.038] | -0.052 | yes |
+| high | native_opt | +0.012 [-0.000, +0.023] | -0.008 | +0.011 [-0.000, +0.022] | -0.019 | +0.012 [-0.001, +0.025] | -0.009 | yes |
+| high | red | +0.006 [-0.033, +0.046] | -0.089 | -0.000 [-0.046, +0.046] | -0.104 | +0.008 [-0.043, +0.060] | -0.128 | yes |
+| high | red_strong | -0.008 [-0.062, +0.045] | -0.118 | -0.036 [-0.115, +0.043] | -0.228 | +0.002 [-0.070, +0.074] | -0.153 | **NO** |
+
+### charts
+
+| noise | weighting | whole: Δ | worst | edge: Δ | worst | texture: Δ | worst | pass |
+|---|---|---|---|---|---|---|---|---|
+| none | cfa | +0.008 [-0.100, +0.117] | -0.000 | +0.020 [-0.249, +0.290] | -0.001 | n/a | n/a | yes |
+| none | rec709 | -0.013 [-0.170, +0.144] | -0.025 | +0.013 [-0.164, +0.190] | -0.001 | n/a | n/a | yes |
+| none | native_opt | -0.020 [-0.276, +0.235] | -0.041 | +0.012 [-0.142, +0.165] | -0.000 | n/a | n/a | yes |
+| none | red | +0.022 [-0.262, +0.306] | -0.000 | +0.023 [-0.288, +0.334] | -0.001 | n/a | n/a | yes |
+| none | red_strong | +0.035 [-0.417, +0.488] | -0.000 | +0.026 [-0.324, +0.376] | -0.002 | n/a | n/a | yes |
+| moderate | cfa | +0.010 [-0.127, +0.148] | -0.001 | +0.022 [-0.273, +0.317] | -0.001 | n/a | n/a | yes |
+| moderate | rec709 | -0.010 [-0.130, +0.109] | -0.020 | +0.014 [-0.171, +0.199] | -0.001 | n/a | n/a | yes |
+| moderate | native_opt | -0.018 [-0.241, +0.205] | -0.036 | +0.011 [-0.131, +0.152] | -0.001 | n/a | n/a | yes |
+| moderate | red | +0.024 [-0.282, +0.329] | -0.000 | +0.027 [-0.330, +0.383] | -0.002 | n/a | n/a | yes |
+| moderate | red_strong | +0.036 [-0.428, +0.501] | -0.000 | +0.030 [-0.377, +0.437] | -0.002 | n/a | n/a | yes |
+| high | cfa | +0.032 [-0.327, +0.391] | +0.004 | +0.043 [-0.383, +0.469] | +0.009 | n/a | n/a | yes |
+| high | rec709 | +0.006 [-0.029, +0.041] | +0.004 | +0.025 [-0.202, +0.251] | +0.007 | n/a | n/a | yes |
+| high | native_opt | -0.005 [-0.123, +0.114] | -0.014 | +0.016 [-0.110, +0.142] | +0.006 | n/a | n/a | yes |
+| high | red | +0.038 [-0.413, +0.489] | +0.002 | +0.049 [-0.392, +0.489] | +0.014 | n/a | n/a | yes |
+| high | red_strong | +0.044 [-0.489, +0.578] | +0.002 | +0.054 [-0.359, +0.467] | +0.022 | n/a | n/a | yes |
+
+## 2. End-to-end: rcd vs rawtherapee-cli RCD (clean)
+
+Bar: ≥ 80.0 dB on every image (peak 1.0 = green full scale, 3×3 colour fit), on the **matched** DNG: clean, 2 stops down (no value reaches RT's output clip), with AsShotNeutral = 1 / RT's pre_mul so both programs demosaic the same CFA values. RawTherapee scales the CFA by an image-dependent raw reference white balance (`pre_mul`, from its verbose log) before demosaicing; Chiaroscuro scales by the as-shot WB. *pre_mul drift* is the change in RT's pre_mul between the probe DNG and the matched DNG (must be 0).
+
+The last two columns are the unmatched normal-exposure DNG, for reference only: there the two programs demosaic differently scaled CFAs, which RCD is not invariant to, and highlights clip.
+
+| set | image | RT pre_mul (R, B) | pre_mul drift | matched: one gain | matched: 3×3 fit | max abs diff | unmatched normal: 3×3 fit | pixels used (unmatched) |
+|---|---|---|---|---|---|---|---|---|
+| heldout | ADG_RPUsubmit_compressed_L1006373 | 1.1126, 0.6877 | 0.0e+00 | 98.4 | 114.0 | 3.0e-04 | 43.5 | 0.950 |
+| heldout | B13A0734 | 1.0497, 0.9248 | 0.0e+00 | 94.6 | 112.9 | 9.3e-05 | 68.3 | 0.999 |
+| heldout | DSC01542 | 1.2304, 1.2199 | 0.0e+00 | 97.6 | 116.4 | 3.2e-04 | 48.8 | 0.974 |
+| heldout | DSC_0752 | 0.7824, 1.2022 | 0.0e+00 | 93.5 | 111.2 | 2.9e-04 | 54.2 | 0.970 |
+| heldout | EOS_6D_RAW | 1.1509, 0.7858 | 0.0e+00 | 95.2 | 113.3 | 3.5e-05 | 60.7 | 0.992 |
+| heldout | IMGP4424 | 0.7830, 0.7854 | 0.0e+00 | 92.1 | 112.8 | 9.1e-05 | 53.2 | 0.838 |
+| heldout | PANA2373_4x3 | 0.8595, 1.1090 | 0.0e+00 | 93.2 | 113.2 | 3.0e-04 | 55.1 | 0.994 |
+| heldout | _DSC0009 | 1.2019, 1.1221 | 0.0e+00 | 95.2 | 112.6 | 5.4e-04 | 46.7 | 0.893 |
+| heldout | lossless_compressed_14_bit | 0.6037, 1.0536 | 0.0e+00 | 103.0 | 119.5 | 2.1e-04 | 59.1 | 0.996 |
+| tuning | IMG_0277 | 0.6824, 1.5008 | 0.0e+00 | 90.2 | 112.8 | 1.5e-04 | 60.2 | 0.956 |
+| tuning | IMG_0309 | 0.9225, 1.0856 | 0.0e+00 | 100.1 | 116.6 | 3.8e-05 | 61.8 | 0.997 |
+| tuning | IMG_0934 | 1.1692, 0.8383 | 0.0e+00 | 91.2 | 111.2 | 1.6e-04 | 63.7 | 0.998 |
+| tuning | IMG_0935 | 0.9623, 0.9614 | 0.0e+00 | 93.9 | 112.7 | 1.0e-04 | 65.1 | 0.945 |
+| tuning | IMG_0936 | 0.9553, 0.9522 | 0.0e+00 | 94.9 | 113.8 | 1.3e-05 | 79.0 | 0.971 |
+| tuning | P1310272 | 0.9557, 1.0152 | 0.0e+00 | 91.0 | 110.9 | 3.5e-04 | 67.7 | 0.996 |
+| tuning | P1310287 | 0.7136, 0.7336 | 0.0e+00 | 91.2 | 113.2 | 8.4e-05 | 53.6 | 0.914 |
+| tuning | P1310292 | 0.9277, 0.9706 | 0.0e+00 | 95.2 | 113.9 | 2.9e-04 | 66.6 | 0.983 |
+| tuning | P3150359 | 1.0165, 0.9427 | 0.0e+00 | 95.2 | 112.8 | 4.8e-05 | 60.0 | 0.998 |
+| tuning | P5250643 | 1.2117, 0.7930 | 0.0e+00 | 92.2 | 111.6 | 4.5e-04 | 47.8 | 0.988 |
+| charts | synth_deadleaves | 0.9487, 0.9705 | 0.0e+00 | 90.0 | 111.2 | 2.8e-04 | 51.7 | 0.936 |
+| charts | synth_zoneplate | 1.0004, 1.0005 | 0.0e+00 | 89.7 | 110.8 | 1.9e-04 | 81.6 | 0.957 |
+
+## 3. Ranking (reproduces the investigation?)
+
+Expected on held-out, clean: rcd vs native **better**, rcd vs rt-amaze **tie**.
+
+| set | noise | weighting | rcd − native | rcd − rt-amaze | rcd − amaze-native |
+|---|---|---|---|---|---|
+| heldout | none | rec709 | +4.39 [+2.82, +5.96] better, 9/9 | -0.72 [-1.51, +0.07] tie, 2/9 | +0.17 [-0.82, +1.16] tie, 6/9 |
+| heldout | none | red_strong | +6.39 [+3.32, +9.45] better, 9/9 | +0.31 [-0.74, +1.36] tie, 4/9 | +1.07 [+0.04, +2.10] tie, 7/9 |
+| heldout | none | cfa | +3.74 [+2.49, +4.99] better, 9/9 | -0.41 [-1.12, +0.30] tie, 1/9 | +0.50 [-0.53, +1.54] tie, 7/9 |
+| heldout | moderate | rec709 | +3.17 [+2.31, +4.04] better, 9/9 | -0.16 [-0.79, +0.46] tie, 4/9 | +0.15 [-0.54, +0.85] tie, 6/9 |
+| heldout | moderate | red_strong | +4.82 [+2.76, +6.88] better, 9/9 | +0.21 [-0.58, +1.00] tie, 5/9 | +0.43 [-0.08, +0.94] tie, 7/9 |
+| heldout | moderate | cfa | +2.55 [+1.89, +3.22] better, 9/9 | +0.01 [-0.55, +0.56] tie, 4/9 | +0.28 [-0.38, +0.93] tie, 7/9 |
+| heldout | high | rec709 | +1.80 [+1.30, +2.30] better, 9/9 | +0.34 [-0.14, +0.82] tie, 7/9 | +0.44 [-0.04, +0.93] tie, 7/9 |
+| heldout | high | red_strong | +3.21 [+1.92, +4.50] better, 9/9 | +0.01 [-0.34, +0.36] tie, 5/9 | +0.17 [-0.08, +0.41] tie, 6/9 |
+| heldout | high | cfa | +1.28 [+0.94, +1.63] better, 9/9 | +0.45 [-0.00, +0.91] tie, 6/9 | +0.51 [+0.07, +0.95] tie, 7/9 |
+| tuning | none | rec709 | +3.72 [+2.97, +4.47] better, 10/10 | -0.64 [-1.46, +0.18] tie, 2/10 | +0.21 [-0.62, +1.04] tie, 3/10 |
+| tuning | none | red_strong | +4.51 [+2.82, +6.21] better, 10/10 | +0.03 [-0.33, +0.39] tie, 5/10 | +0.50 [-0.11, +1.11] tie, 6/10 |
+| tuning | none | cfa | +2.94 [+2.59, +3.28] better, 10/10 | -0.35 [-0.93, +0.23] tie, 2/10 | +0.53 [-0.31, +1.36] tie, 7/10 |
+| tuning | moderate | rec709 | +2.80 [+2.38, +3.22] better, 10/10 | -0.53 [-0.86, -0.19] tie, 2/10 | -0.04 [-0.21, +0.12] tie, 3/10 |
+| tuning | moderate | red_strong | +3.78 [+2.32, +5.24] better, 10/10 | -0.00 [-0.28, +0.27] tie, 4/10 | +0.15 [-0.05, +0.36] tie, 7/10 |
+| tuning | moderate | cfa | +2.10 [+1.51, +2.69] better, 10/10 | -0.21 [-0.47, +0.05] tie, 3/10 | +0.17 [+0.02, +0.33] tie, 8/10 |
+| tuning | high | rec709 | +1.78 [+1.23, +2.32] better, 10/10 | +0.27 [+0.06, +0.48] tie, 8/10 | +0.45 [+0.30, +0.61] better, 9/10 |
+| tuning | high | red_strong | +2.84 [+1.60, +4.08] better, 10/10 | +0.13 [+0.00, +0.26] tie, 7/10 | +0.12 [-0.03, +0.27] tie, 7/10 |
+| tuning | high | cfa | +1.10 [+0.72, +1.47] better, 10/10 | +0.50 [+0.36, +0.65] better, 10/10 | +0.59 [+0.41, +0.78] better, 9/10 |
+
+## 4. Mean PSNR (dB), whole image
+
+| set | noise | weighting | rcd | native | amaze-native | rt-rcd | rt-amaze |
+|---|---|---|---|---|---|---|---|
+| heldout | none | cfa | 45.52 | 41.78 | 45.01 | 45.44 | 45.93 |
+| heldout | none | rec709 | 45.10 | 40.71 | 44.93 | 45.03 | 45.82 |
+| heldout | none | native_opt | 44.62 | 39.57 | 44.67 | 44.58 | 45.62 |
+| heldout | none | red | 45.06 | 40.09 | 44.29 | 44.92 | 45.10 |
+| heldout | none | red_strong | 43.57 | 37.18 | 42.50 | 43.38 | 43.26 |
+| heldout | moderate | cfa | 43.28 | 40.73 | 43.01 | 43.25 | 43.27 |
+| heldout | moderate | rec709 | 42.95 | 39.78 | 42.80 | 42.90 | 43.12 |
+| heldout | moderate | native_opt | 42.57 | 38.78 | 42.51 | 42.53 | 42.91 |
+| heldout | moderate | red | 42.87 | 39.41 | 42.53 | 42.81 | 42.74 |
+| heldout | moderate | red_strong | 41.58 | 36.76 | 41.15 | 41.53 | 41.37 |
+| heldout | high | cfa | 39.83 | 38.55 | 39.31 | 39.86 | 39.37 |
+| heldout | high | rec709 | 39.60 | 37.80 | 39.16 | 39.61 | 39.27 |
+| heldout | high | native_opt | 39.32 | 36.96 | 38.94 | 39.31 | 39.10 |
+| heldout | high | red | 39.38 | 37.39 | 39.02 | 39.47 | 39.10 |
+| heldout | high | red_strong | 38.18 | 34.97 | 38.01 | 38.34 | 38.17 |
+| tuning | none | cfa | 46.34 | 43.40 | 45.81 | 46.25 | 46.69 |
+| tuning | none | rec709 | 45.95 | 42.24 | 45.74 | 45.89 | 46.60 |
+| tuning | none | native_opt | 45.74 | 41.59 | 45.64 | 45.69 | 46.55 |
+| tuning | none | red | 45.13 | 41.38 | 44.69 | 45.03 | 45.33 |
+| tuning | none | red_strong | 43.06 | 38.55 | 42.56 | 42.94 | 43.03 |
+| tuning | moderate | cfa | 44.52 | 42.42 | 44.35 | 44.45 | 44.73 |
+| tuning | moderate | rec709 | 44.07 | 41.27 | 44.12 | 44.04 | 44.60 |
+| tuning | moderate | native_opt | 43.83 | 40.59 | 43.98 | 43.81 | 44.54 |
+| tuning | moderate | red | 43.49 | 40.59 | 43.37 | 43.41 | 43.62 |
+| tuning | moderate | red_strong | 41.65 | 37.88 | 41.50 | 41.58 | 41.66 |
+| tuning | high | cfa | 41.07 | 39.97 | 40.48 | 41.05 | 40.57 |
+| tuning | high | rec709 | 40.78 | 39.00 | 40.32 | 40.76 | 40.50 |
+| tuning | high | native_opt | 40.63 | 38.28 | 40.24 | 40.62 | 40.51 |
+| tuning | high | red | 40.17 | 38.37 | 39.83 | 40.16 | 39.83 |
+| tuning | high | red_strong | 38.58 | 35.74 | 38.46 | 38.58 | 38.44 |
+| charts | none | cfa | 28.93 | 24.92 | 27.15 | 28.93 | 30.03 |
+| charts | none | rec709 | 28.86 | 23.97 | 27.17 | 28.87 | 30.77 |
+| charts | none | native_opt | 28.47 | 22.74 | 26.82 | 28.49 | 30.91 |
+| charts | none | red | 27.89 | 23.88 | 26.20 | 27.86 | 28.35 |
+| charts | none | red_strong | 25.74 | 21.59 | 24.18 | 25.70 | 25.67 |
+| charts | moderate | cfa | 28.75 | 24.83 | 26.96 | 28.74 | 29.80 |
+| charts | moderate | rec709 | 28.67 | 23.88 | 26.95 | 28.68 | 30.48 |
+| charts | moderate | native_opt | 28.29 | 22.66 | 26.60 | 28.31 | 30.61 |
+| charts | moderate | red | 27.72 | 23.83 | 26.05 | 27.70 | 28.19 |
+| charts | moderate | red_strong | 25.61 | 21.56 | 24.07 | 25.58 | 25.57 |
+| charts | high | cfa | 28.00 | 24.42 | 26.05 | 27.97 | 28.84 |
+| charts | high | rec709 | 27.87 | 23.49 | 25.95 | 27.86 | 29.39 |
+| charts | high | native_opt | 27.52 | 22.35 | 25.61 | 27.52 | 29.52 |
+| charts | high | red | 27.07 | 23.49 | 25.29 | 27.03 | 27.42 |
+| charts | high | red_strong | 25.10 | 21.32 | 23.54 | 25.05 | 25.04 |
+
+## Noise transfer K (rt-rcd, tuning set)
+
+- moderate: 0.745 0.414 0.265; 0.414 0.769 0.455; 0.265 0.455 0.835
+- high: 0.627 0.361 0.235; 0.361 0.716 0.408; 0.235 0.408 0.711
+
+## Verdict
+
+- Equivalence cells failing: 16: heldout/none/cfa, heldout/none/rec709, heldout/none/red, heldout/none/red_strong, heldout/moderate/cfa, heldout/moderate/rec709, heldout/moderate/red, heldout/moderate/red_strong, heldout/high/cfa, heldout/high/rec709, heldout/high/red, heldout/high/red_strong, tuning/none/red_strong, tuning/moderate/red, tuning/moderate/red_strong, tuning/high/red_strong
+- End-to-end images below 80.0 dB (colour-fitted): 0
+
+---
+
+# Generated tables (RT preprocess WB = camera)
+
+Equivalence section only; the full report is in the raw output directory.
+Other differences from the auto run:
+
+- End-to-end: 110.8–119.4 dB on the matched DNG, 0 failures (unchanged).
+- rcd − native and rcd − amaze-native: within ±0.08 dB of the auto run
+  (these modes don't involve RT; the small shift is the NL-means noise
+  level, set from rt-rcd's noise transfer K).
+- rcd − rt-amaze moves, because RT's AMaZE is also not invariant to channel
+  scaling. Under camera WB RT AMaZE scores higher on clean images (held-out
+  rec709 −0.88 dB vs −0.72 dB under auto; red_strong −0.05 vs +0.31). All
+  held-out cells remain ties; the expected ranking still holds.
+
+## C1. Equivalence: rcd − rt-rcd
+
+Bar: CI lower bound ≥ -0.1 dB and worst image ≥ -0.25 dB, for whole image, edge and texture regions. A region an image does not contain (texture on the synthetic charts) is n/a. Charts are judged on the worst image only: with n = 2 the t-interval uses t = 12.7 and cannot show equivalence (deviation from the spec, which applies the CI bar to charts too).
+
+### camera WB: heldout
+
+| noise | weighting | whole: Δ | worst | edge: Δ | worst | texture: Δ | worst | pass |
+|---|---|---|---|---|---|---|---|---|
+| none | cfa | -0.001 [-0.004, +0.001] | -0.011 | +0.000 [-0.000, +0.000] | -0.000 | -0.002 [-0.007, +0.002] | -0.017 | yes |
+| none | rec709 | -0.002 [-0.006, +0.002] | -0.017 | +0.000 [-0.000, +0.000] | -0.000 | -0.003 [-0.010, +0.004] | -0.027 | yes |
+| none | native_opt | -0.002 [-0.006, +0.002] | -0.017 | +0.000 [+0.000, +0.000] | -0.000 | -0.003 [-0.011, +0.004] | -0.028 | yes |
+| none | red | -0.001 [-0.004, +0.002] | -0.011 | +0.000 [-0.000, +0.000] | -0.000 | -0.002 [-0.007, +0.003] | -0.018 | yes |
+| none | red_strong | -0.000 [-0.002, +0.001] | -0.006 | +0.000 [-0.000, +0.000] | -0.001 | -0.001 [-0.004, +0.002] | -0.010 | yes |
+| moderate | cfa | -0.000 [-0.001, +0.001] | -0.004 | +0.000 [-0.000, +0.000] | -0.000 | -0.001 [-0.002, +0.001] | -0.006 | yes |
+| moderate | rec709 | -0.001 [-0.002, +0.001] | -0.006 | +0.000 [+0.000, +0.000] | -0.000 | -0.001 [-0.004, +0.002] | -0.011 | yes |
+| moderate | native_opt | -0.001 [-0.002, +0.001] | -0.006 | +0.000 [+0.000, +0.000] | +0.000 | -0.001 [-0.004, +0.002] | -0.012 | yes |
+| moderate | red | -0.000 [-0.001, +0.001] | -0.004 | +0.000 [+0.000, +0.000] | -0.000 | -0.001 [-0.002, +0.001] | -0.007 | yes |
+| moderate | red_strong | +0.000 [-0.000, +0.001] | -0.002 | +0.000 [+0.000, +0.001] | -0.000 | -0.000 [-0.001, +0.001] | -0.004 | yes |
+| high | cfa | -0.000 [-0.001, +0.000] | -0.002 | -0.000 [-0.001, +0.000] | -0.002 | +0.000 [-0.000, +0.001] | -0.001 | yes |
+| high | rec709 | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.001, +0.001] | -0.002 | +0.000 [-0.000, +0.001] | -0.000 | yes |
+| high | native_opt | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.000, +0.001] | -0.000 | yes |
+| high | red | +0.000 [-0.001, +0.001] | -0.002 | -0.000 [-0.002, +0.001] | -0.003 | +0.000 [-0.000, +0.001] | -0.000 | yes |
+| high | red_strong | +0.000 [-0.001, +0.001] | -0.002 | +0.000 [-0.002, +0.002] | -0.004 | +0.001 [-0.000, +0.002] | -0.002 | yes |
+
+### camera WB: tuning
+
+| noise | weighting | whole: Δ | worst | edge: Δ | worst | texture: Δ | worst | pass |
+|---|---|---|---|---|---|---|---|---|
+| none | cfa | -0.000 [-0.000, +0.000] | -0.001 | -0.000 [-0.000, +0.000] | -0.001 | -0.000 [-0.000, +0.000] | -0.001 | yes |
+| none | rec709 | -0.000 [-0.000, +0.000] | -0.001 | +0.000 [-0.000, +0.000] | -0.000 | -0.000 [-0.000, +0.000] | -0.002 | yes |
+| none | native_opt | -0.000 [-0.000, +0.000] | -0.001 | +0.000 [-0.000, +0.000] | -0.000 | -0.000 [-0.000, +0.000] | -0.001 | yes |
+| none | red | -0.000 [-0.000, +0.000] | -0.002 | +0.000 [-0.000, +0.000] | -0.000 | -0.000 [-0.001, +0.000] | -0.002 | yes |
+| none | red_strong | +0.000 [-0.000, +0.000] | -0.002 | +0.000 [-0.000, +0.000] | -0.000 | +0.000 [-0.000, +0.001] | -0.002 | yes |
+| moderate | cfa | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.000, +0.000] | -0.000 | +0.000 [-0.000, +0.001] | -0.001 | yes |
+| moderate | rec709 | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.000, +0.000] | -0.000 | +0.001 [-0.001, +0.002] | -0.001 | yes |
+| moderate | native_opt | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.000, +0.000] | -0.000 | +0.001 [-0.001, +0.002] | -0.001 | yes |
+| moderate | red | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [-0.000, +0.000] | -0.000 | +0.000 [-0.000, +0.001] | -0.001 | yes |
+| moderate | red_strong | +0.000 [-0.000, +0.001] | -0.001 | +0.000 [+0.000, +0.000] | +0.000 | +0.000 [-0.000, +0.001] | -0.001 | yes |
+| high | cfa | +0.001 [-0.001, +0.003] | -0.002 | +0.000 [-0.001, +0.001] | -0.004 | +0.002 [-0.002, +0.005] | -0.002 | yes |
+| high | rec709 | +0.001 [-0.001, +0.004] | -0.001 | +0.001 [-0.001, +0.002] | -0.003 | +0.002 [-0.002, +0.005] | -0.001 | yes |
+| high | native_opt | +0.001 [-0.001, +0.003] | -0.000 | +0.001 [-0.001, +0.002] | -0.002 | +0.001 [-0.001, +0.004] | -0.000 | yes |
+| high | red | +0.001 [-0.001, +0.003] | -0.004 | +0.000 [-0.002, +0.003] | -0.006 | +0.002 [-0.002, +0.005] | -0.003 | yes |
+| high | red_strong | +0.001 [-0.001, +0.004] | -0.005 | +0.001 [-0.003, +0.004] | -0.007 | +0.001 [-0.002, +0.004] | -0.004 | yes |
+
+### camera WB: charts
+
+| noise | weighting | whole: Δ | worst | edge: Δ | worst | texture: Δ | worst | pass |
+|---|---|---|---|---|---|---|---|---|
+| none | cfa | -0.024 [-0.332, +0.283] | -0.049 | -0.002 [-0.021, +0.018] | -0.003 | n/a | n/a | yes |
+| none | rec709 | -0.029 [-0.395, +0.337] | -0.058 | -0.002 [-0.024, +0.020] | -0.004 | n/a | n/a | yes |
+| none | native_opt | -0.028 [-0.380, +0.324] | -0.055 | -0.002 [-0.023, +0.019] | -0.003 | n/a | n/a | yes |
+| none | red | -0.021 [-0.286, +0.244] | -0.042 | -0.002 [-0.019, +0.016] | -0.003 | n/a | n/a | yes |
+| none | red_strong | -0.015 [-0.205, +0.174] | -0.030 | -0.002 [-0.014, +0.011] | -0.003 | n/a | n/a | yes |
+| moderate | cfa | -0.023 [-0.314, +0.268] | -0.046 | -0.002 [-0.017, +0.014] | -0.003 | n/a | n/a | yes |
+| moderate | rec709 | -0.027 [-0.368, +0.314] | -0.054 | -0.001 [-0.018, +0.015] | -0.003 | n/a | n/a | yes |
+| moderate | native_opt | -0.026 [-0.353, +0.302] | -0.051 | -0.001 [-0.018, +0.016] | -0.003 | n/a | n/a | yes |
+| moderate | red | -0.020 [-0.276, +0.235] | -0.040 | -0.002 [-0.016, +0.013] | -0.003 | n/a | n/a | yes |
+| moderate | red_strong | -0.015 [-0.202, +0.172] | -0.030 | -0.001 [-0.013, +0.010] | -0.002 | n/a | n/a | yes |
+| high | cfa | -0.016 [-0.193, +0.161] | -0.030 | -0.002 [-0.011, +0.007] | -0.003 | n/a | n/a | yes |
+| high | rec709 | -0.018 [-0.232, +0.196] | -0.035 | -0.001 [-0.011, +0.009] | -0.002 | n/a | n/a | yes |
+| high | native_opt | -0.017 [-0.230, +0.197] | -0.034 | -0.000 [-0.012, +0.011] | -0.001 | n/a | n/a | yes |
+| high | red | -0.015 [-0.177, +0.148] | -0.027 | -0.003 [-0.016, +0.011] | -0.004 | n/a | n/a | yes |
+| high | red_strong | -0.011 [-0.137, +0.115] | -0.021 | -0.003 [-0.022, +0.016] | -0.004 | n/a | n/a | yes |
+

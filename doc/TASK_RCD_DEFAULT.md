@@ -51,6 +51,25 @@ switches the default.
      alone caps it at roughly 90–100 dB. If it lands below 80 dB, first
      establish whether RT's pipeline or the port is responsible before
      accepting or fixing anything.
+
+     *Established 2026-12-12:* on identical DNGs the first attempt gave only
+     51–67 dB. The cause is RT's pipeline, not the port. RawTherapee 5.11
+     scales the CFA by an image-dependent "raw reference white balance"
+     (`pre_mul` in its verbose log, e.g. R 0.783 / B 0.785 on IMGP4424)
+     before demosaicing and applies the user WB afterwards. Chiaroscuro
+     scales by the as-shot WB. RCD is not invariant to per-channel scaling,
+     so the two demosaic different inputs. Ruled out along the way: RT's
+     other processing steps (our RCD output fed back through RT as a
+     LinearRaw DNG returns at 107–109 dB), compiler flags (Debian builds
+     `rcd_demosaic.cc` with `-O3 -ffp-contract=off`, no fast-math, and our
+     build with those flags is bit-identical), Debian patches (none; the
+     source sha256 matches the tag), the tile grid, CFA phase, input
+     rounding and uninitialised heap memory. The check therefore runs on
+     a *matched* DNG with `AsShotNeutral = 1 / pre_mul`, verified by RT
+     reporting the same `pre_mul` on it. Smoke result: 110.9–112.8 dB, at
+     the 16-bit output floor. Consequence for the equivalence study: there
+     `rt-rcd` runs RT's own conditioning and `rcd` runs ours, so it compares
+     the two pipelines as each would really process the raw.
 2. **Reproduces the investigation's ranking** (sanity check that the harness
    is rebuilt correctly): ours vs `native` is "better" (CI above +0.2 dB)
    clean on held-out; ours vs RT AMaZE is "tie".
@@ -221,8 +240,8 @@ Work:
    `rt_demosaic()`; add `--heldout-dir` with the tuning/held-out split; add
    the post-denoise scoring at moderate/high noise; report Δ vs `rt-rcd`
    (primary) and vs `rt-amaze`, with `paired()` CIs and per-region columns.
-2. Add the end-to-end PSNR check (ours vs `rt-rcd` on identical DNGs,
-   bar ≥ 80 dB).
+2. Add the end-to-end PSNR check (ours vs `rt-rcd` on DNGs matched to
+   RT's demosaic-time `pre_mul`, see above; bar ≥ 80 dB).
 3. Run: noise none/moderate/high × weightings cfa/rec709/native_opt/red/
    red_strong × sets tuning(11)/held-out(9)/charts(2); modes `rcd`, `rt-rcd`,
    `rt-amaze`, `native`, `amaze-native`.
@@ -256,6 +275,32 @@ near-clip pixels. Separately check:
   refinement latency must stay acceptable; record numbers.
 
 ## Switch the default (only after validation passes)
+
+*Done 2026-12-12.* The validation did **not** meet the equivalence bar as
+written: 16 of 45 cells fail (`doc/RCD_VALIDATION_RESULTS.md`). The user
+accepted the result and approved the switch, because the cause is outside
+the port. RawTherapee scales the CFA by its own reference WB before
+demosaicing, and our RCD given that scaling reproduces RT's score on every
+image tried. On matched input the port matches `rawtherapee-cli` at
+110.8–119.5 dB.
+
+*Bar met, 2026-12-12 (later the same day).* Re-run with RawTherapee's
+`[RAW Preprocess WB] Mode=0` (camera), so both programs demosaic the same
+as-shot-balanced CFA (`--rt-preprocess-wb camera`, now the script default).
+Result: 0 of 45 equivalence cells fail. Worst image −0.028 dB held-out,
+−0.007 dB tuning, −0.058 dB charts; lowest CI bound −0.011 dB. RT's default
+auto preprocess WB is a separate pipeline-conditioning choice. It is being
+studied as a possible improvement, not as part of port equivalence.
+
+Decisions taken as recommended:
+- D2: Rec.709 mono weights.
+- D3: stored sidecar modes are honoured; a missing key or unknown value
+  gives `rcd`; covered by `test_sidecar_fusion_compat`.
+- D4: `native` stays selectable as legacy, and `--help` groups its tuning
+  flags as native-only.
+
+Not yet done: the checks in "Checks the harness does not cover" (only
+timing was spot-checked: 0.73 s RCD vs 5.75 s native on the 16 MP ORF).
 
 - `Options::fusion` default → `FusionMode::rcd` (`cli_options.h`).
 - `parse_fusion_mode()` fallback → `rcd` (per D3).

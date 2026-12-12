@@ -180,6 +180,24 @@ CLI: `--filter <name>` or `--weights R,G,B`.
 Fuse gain-normalised, filter-weighted Bayer pixels into a single monochrome
 channel at full sensor resolution. See `src/bayer_to_mono.cpp`.
 
+**Default: RCD** (`--fusion rcd`, since 2026-12-12). A port of RawTherapee
+5.11's RCD (`src/rcd_demosaic.cpp`) produces full-resolution linear RGB.
+Mono is Rec.709 luminance of that RGB, and colour filters apply through
+the post-demosaic gain map. Validated against `rawtherapee-cli` and against
+ground truth (`doc/RCD_VALIDATION_RESULTS.md`): it beats `native` by
+1.3–6.4 dB on held-out images and ties RawTherapee's AMaZE. `native`
+(below) remains selectable as a legacy mode.
+
+#### RCD (default)
+
+Ratio Corrected Demosaicing (Luis Sanz Rodríguez), RawTherapee's tiled
+implementation, ported verbatim and bit-identical to upstream (differential
+test against the unmodified source in `third_party/rawtherapee/`). One
+deviation: a fix for an upstream uninitialised read on tile seam lines.
+Spec: `doc/TASK_RCD_DEFAULT.md`.
+
+CLI: `--fusion rcd` (default).
+
 #### Direct Readout (internal utility)
 
 Direct pixel passthrough — each normalised/weighted pixel is already a luminance
@@ -202,7 +220,7 @@ weighting. Superseded by native demosaicing.
 Removed. Was a single-pass wavelet notch filter on scale 1 to suppress Bayer
 grid artifacts. Superseded by native demosaicing.
 
-#### Native Monochrome Demosaic
+#### Native Monochrome Demosaic (legacy)
 
 CFA-aware, edge-directed demosaicing that operates directly on the Bayer mosaic
 to produce an optimal luminance image.  Takes ideas from AMaZE (variance-based
@@ -227,7 +245,7 @@ discrimination), redesigned for monochrome-only output.  Five phases:
 Border = 5 pixels.  Pass-based processing.  No LibRaw demosaic dependency.
 See `doc/TASK_NATIVE_MONO_DEMOSAIC.md` for full algorithm specification.
 
-CLI: `--fusion native`.
+CLI: `--fusion native` (legacy; the default was `native` until 2026-12-12).
 Shared: `--noise-profile`.
 
 
@@ -347,9 +365,9 @@ CONVERSION:
   --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
   --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
                              cross-channel (default: 0.50,0.15,0.05)
-  --fusion <mode>            Bayer-to-mono: libraw-hybrid-wavelet (default) |
-                             native |
-                             libraw | ahd-native | amaze-native
+  --fusion <mode>            Demosaicer: rcd (default) | amaze-native |
+                             ahd-native | bilinear | libraw | jddcnn |
+                             native (legacy)
   --clip <mode>              Highlight clipping: clamp (default) | scale
 
 NOISE:
@@ -461,11 +479,14 @@ information that conventional colour-then-desaturate pipelines discard.
 
 - [x] ~~**Stage 7 Level 2: Adaptive local fusion**~~ — **removed.** Was
   edge-directed cross-channel blending. Superseded by native demosaicing.
-- [ ] **RCD as the default demosaicer** — ship a production RCD
-  (`--fusion rcd`), validate it against RawTherapee's RCD on the ground-truth
-  harness (tuning, held-out and chart sets, success bar fixed in advance),
-  then make it the default in place of `native`. Gated on the licence
-  decision. Spec: `doc/TASK_RCD_DEFAULT.md`.
+- [x] **RCD as the default demosaicer** (2026-12-12). `--fusion rcd` is
+  the default; `native` is legacy. The port matches `rawtherapee-cli` RCD
+  at 110.8–119.5 dB on matched input. The equivalence bar against RT as
+  it really runs was accepted although not met, because the remaining
+  differences come from RT's demosaic-time channel scaling, not from RCD.
+  Spec: `doc/TASK_RCD_DEFAULT.md`; results: `doc/RCD_VALIDATION_RESULTS.md`.
+  Still open from the spec: highlight, full-res visual, colour-filter
+  gain-map and timing checks.
 - [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
   pixels. When one channel saturates, unclipped channels at adjacent positions
   still have valid luminance measurements. Unique advantage: neither native

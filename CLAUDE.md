@@ -59,7 +59,7 @@ medium.
 - Key data types:
   - `RawImage` — output of stage 1 (RAW import), holds raw Bayer data + camera metadata.
   - `ProcessingBuffer` — working copy used by pipeline stages 3–5 (Bayer domain). Holds float pixel data, dimensions, CFA pattern, and white level.
-  - `DemosaicRgbImage` — demosaiced linear RGB at full resolution. Primary intermediate produced by all demosaic modes (native, RCD, AMaZE, AHD, CNN, LibRaw). Feeds the channel mixer and colour filter.
+  - `DemosaicRgbImage` — demosaiced linear RGB at full resolution. Primary intermediate produced by all demosaic modes (RCD — the default — AMaZE, AHD, CNN, LibRaw, legacy native). Feeds the channel mixer and colour filter.
   - `MonoImage` — single-channel monochrome image produced by channel mixing the RGB intermediate.
   - `UserParams` — user-editable processing parameters (filter, exposure, tone, etc.). Serialised to sidecar files for edit persistence.
   - `DisplayParams` — full display pipeline state (includes `UserParams` plus non-serialised display options).
