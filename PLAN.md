@@ -670,6 +670,15 @@ JPEG artistic controls (each adds one visual knob, any order):
   GUI sliders, CLI `--fine-details`/`--local-contrast`, sidecar, per-mask support.
   See `src/local_laplacian.cpp`, `src/jpeg_pipeline.cpp`.
 - [x] Film grain (noise + blur + luminance modulation) — `src/grain.cpp`, `include/raw_mono/grain.h`
+- [x] **Particle-model grain** — replaces the noise grain. Spektrafilm's
+  Poisson/binomial particle model on density (−log₁₀ linear), one channel,
+  three particle sizes, lognormal clumping; per-pixel random draw from a
+  smooth frame-relative Gaussian field. Controls: amount, size (‰ of the
+  cropped width), clumpiness, tonal bias. Same maths on CPU and GPU
+  (`display_chain.comp`), equivalence tested. Sidecar key `film_grain`; old
+  `grain` settings are ignored.
+  ADR: https://claude.ai/artifact/DZBMG5yoP2YeqJEagv5U8T
+- [ ] Halation / glow (salvaged from the rejected Spektrafilm ADR; separate item)
 - [ ] Vignette (radial falloff)
 - [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
 - [x] Tone curve redesign: ToneCurve (arbitrary control points) + ParametricAdjust

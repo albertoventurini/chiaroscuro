@@ -123,8 +123,9 @@ struct Options {
 
     // Film grain
     float grain_amount        = 0.0f;    // 0.0 (off) – 1.0 (heavy)
-    float grain_size          = 1.0f;    // blur sigma in pixels (0.3–3.0)
-    float grain_roughness     = 0.5f;    // 0.0 smooth – 1.0 clumpy
+    float grain_size          = 0.0006f; // fraction of output width (CLI takes ‰)
+    float grain_clumpiness    = 0.0f;    // 0.0 – 1.0
+    float grain_tonal_bias    = 0.0f;    // -1 shadows … +1 highlights
     uint32_t grain_seed       = 0;       // 0 = per-image hash
     bool  has_manual_grain    = false;   // true when --grain was given
 

@@ -118,10 +118,6 @@ struct PreviewGPU {
     SDL_GPUTexture* intermediate[2] = {};        // swapchain format, SAMPLER | COLOR_TARGET
     int intermediate_w = 0, intermediate_h = 0;  // current size (recreated on resize)
 
-    // Grain noise map texture (CPU-generated, uploaded to GPU)
-    SDL_GPUTexture* grain_texture = nullptr;        // R32F, full-res noise map
-    SDL_GPUTransferBuffer* grain_tbuf = nullptr;    // upload buffer
-    uint64_t grain_map_hash = 0;                    // cache key (seed+size+roughness+dims)
 
     // Coating unevenness noise map texture (CPU-generated, uploaded to GPU)
     SDL_GPUTexture* coating_texture = nullptr;      // R32F, full-res noise map
@@ -171,16 +167,17 @@ struct DisplayChainCompParams {
     float _pad0;
     float structure_zones[4];  // shadows, darks, lights, highlights
     float mask_gains[4][4];    // [i][0] = per-mask gain, rest padding (std140 vec4 array)
-    // Grain params (applied post-gamma in shader)
-    float grain_amount;        // pre-scaled: amount * 0.10
-    float grain_response_center;
-    float grain_response_width;
+    // Grain params (particle model, computed per pixel in the shader;
+    // values from make_grain_model, see raw_mono/grain.h)
+    float grain_n;             // GrainModel::n_particles
+    float grain_gamma;         // GrainModel::gamma
+    float grain_cell_px;       // GrainModel::cell_px
     float grain_enabled;       // >0.5 = active
     // Coating params (applied post-gamma, before grain)
     float coating_amount;      // pre-scaled: amount * 0.08
     float coating_enabled;     // >0.5 = active
-    float _pad1;
-    float _pad2;
+    float grain_clump_sigma;   // GrainModel::clump_sigma
+    uint32_t grain_seed;       // GrainModel::seed
 };
 
 // Pyramid downsample compute uniform (std140 layout).
@@ -298,12 +295,6 @@ void ensure_wavelet_textures(PreviewGPU& gpu);
 // cbdl_gains[5] = per-level slider values.
 void dispatch_wavelet(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                       const float cbdl_gains[5]);
-
-// Ensure grain noise map texture + transfer buffer are allocated (lazy).
-void ensure_grain_texture(PreviewGPU& gpu);
-
-// Upload a grain noise map (w×h floats) to the grain texture.
-void upload_grain_map(PreviewGPU& gpu, const float* data);
 
 // Ensure coating noise map texture + transfer buffer are allocated (lazy).
 void ensure_coating_texture(PreviewGPU& gpu);

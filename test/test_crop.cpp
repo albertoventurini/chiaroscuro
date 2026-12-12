@@ -336,6 +336,100 @@ static void test_snapshot_equality_crop_aspect() {
     assert(!(a == b));
 }
 
+// --- Film grain: sidecar key and crop-relative size ---
+
+static void test_sidecar_film_grain_roundtrip() {
+    const char* tmp_input = "/tmp/test_film_grain_sidecar.orf";
+    { std::ofstream f(tmp_input); f << "dummy"; }
+
+    raw_mono::EditHistory history;
+    raw_mono::EditSnapshot snap;
+    snap.params.grain.enabled = true;
+    snap.params.grain.amount = 0.6f;
+    snap.params.grain.size = 0.0012f;
+    snap.params.grain.clumpiness = 0.4f;
+    snap.params.grain.tonal_bias = -0.5f;
+    snap.params.grain.seed = 17;
+    history.push(snap, "Grain");
+
+    Options opts;
+    opts.preset_name = "standard";
+    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+
+    std::string path = sidecar_path(tmp_input);
+    std::ifstream f(path);
+    std::string content((std::istreambuf_iterator<char>(f)),
+                         std::istreambuf_iterator<char>());
+    assert(content.find("\"film_grain\"") != std::string::npos);
+
+    Options opts2;
+    auto sd = load_sidecar(tmp_input, opts2);
+    assert(sd.loaded);
+    const auto& g = sd.history.entries[sd.history.current].snapshot.params.grain;
+    assert(g.enabled);
+    assert(std::fabs(g.amount - 0.6f) < 1e-6f);
+    assert(std::fabs(g.size - 0.0012f) < 1e-7f);
+    assert(std::fabs(g.clumpiness - 0.4f) < 1e-6f);
+    assert(std::fabs(g.tonal_bias + 0.5f) < 1e-6f);
+    assert(g.seed == 17);
+
+    std::remove(tmp_input);
+    std::remove(path.c_str());
+}
+
+static void test_sidecar_old_grain_ignored() {
+    // Sidecars from the old noise grain (key "grain") load with grain off.
+    const char* tmp_input = "/tmp/test_old_grain_sidecar.orf";
+    { std::ofstream f(tmp_input); f << "dummy"; }
+
+    raw_mono::EditHistory history;
+    raw_mono::EditSnapshot snap;
+    snap.params.ev = 0.25f;
+    history.push(snap, "Initial");
+    Options opts;
+    opts.preset_name = "standard";
+    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+
+    // Inject an old-style grain block into every params object.
+    std::string path = sidecar_path(tmp_input);
+    std::string content;
+    {
+        std::ifstream f(path);
+        content.assign((std::istreambuf_iterator<char>(f)),
+                       std::istreambuf_iterator<char>());
+    }
+    const std::string old_grain =
+        "\"grain\": {\"enabled\": true, \"amount\": 0.5, \"size\": 1.0, "
+        "\"roughness\": 0.5, \"response_center\": 0.4, "
+        "\"response_width\": 0.35, \"seed\": 0}, ";
+    size_t pos = 0;
+    int injected = 0;
+    while ((pos = content.find("\"ev\":", pos)) != std::string::npos) {
+        content.insert(pos, old_grain);
+        pos += old_grain.size() + 5;
+        ++injected;
+    }
+    assert(injected > 0);
+    { std::ofstream f(path); f << content; }
+
+    Options opts2;
+    auto sd = load_sidecar(tmp_input, opts2);
+    assert(sd.loaded);
+    const auto& p = sd.history.entries[sd.history.current].snapshot.params;
+    assert(std::fabs(p.ev - 0.25f) < 1e-6f);
+    assert(!p.grain.enabled);
+
+    std::remove(tmp_input);
+    std::remove(path.c_str());
+}
+
+static void test_grain_output_width_follows_crop() {
+    raw_mono::DisplayParams dp;
+    assert(std::fabs(raw_mono::grain_output_width(dp, 4000) - 4000.0f) < 1e-3f);
+    dp.user.crop = {0.25f, 0.0f, 0.75f, 1.0f};
+    assert(std::fabs(raw_mono::grain_output_width(dp, 4000) - 2000.0f) < 1e-2f);
+}
+
 int main() {
     std::printf("test_crop\n");
     RUN_TEST(test_crop_rect_defaults);
@@ -349,6 +443,9 @@ int main() {
     RUN_TEST(test_sidecar_no_crop_when_full);
     RUN_TEST(test_sidecar_crop_restore_cycle);
     RUN_TEST(test_sidecar_crop_aspect_roundtrip);
+    RUN_TEST(test_sidecar_film_grain_roundtrip);
+    RUN_TEST(test_sidecar_old_grain_ignored);
+    RUN_TEST(test_grain_output_width_follows_crop);
     RUN_TEST(test_snapshot_equality_crop_aspect);
     std::printf("All tests passed.\n");
     return 0;

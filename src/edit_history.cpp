@@ -41,9 +41,8 @@ static bool operator==(const AdaptiveDenoiseParams& a, const AdaptiveDenoisePara
 static bool operator==(const GrainParams& a, const GrainParams& b) {
     return a.enabled == b.enabled
         && a.amount == b.amount && a.size == b.size
-        && a.roughness == b.roughness
-        && a.response_center == b.response_center
-        && a.response_width == b.response_width
+        && a.clumpiness == b.clumpiness
+        && a.tonal_bias == b.tonal_bias
         && a.seed == b.seed;
 }
 

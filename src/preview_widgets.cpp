@@ -920,39 +920,39 @@ void draw_grain_section(DrawState& s, bool& any_active)
     }
 
     if (g.enabled) {
-        if (StyledSlider("Amount##grain", &g.amount, 0.0f, 1.0f, 0.25f, "%.2f",
-                         "Overall grain intensity."))
+        if (StyledSlider("Amount##grain", &g.amount, 0.0f, 1.0f, 0.35f, "%.2f",
+                         "How far the grain departs from the clean image. "
+                         "Fewer, larger-effect particles at high values: "
+                         "grain gets coarser and more speckled in highlights."))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
         any_active |= ImGui::IsItemActive();
 
-        if (StyledSlider("Size##grain", &g.size, 0.3f, 3.0f, 1.0f, "%.1f",
-                         "Grain particle size. Smaller = fine/sharp, larger = soft/clumpy."))
+        // Stored as a fraction of the output width; shown in thousandths.
+        float size_permille = g.size * 1000.0f;
+        if (StyledSlider("Size##grain", &size_permille, 0.2f, 3.0f, 0.6f, "%.2f",
+                         "Grain cell size in thousandths of the output (cropped) "
+                         "frame width, so it looks the same on every image.")) {
+            g.size = size_permille * 0.001f;
             s.dirty = true;
-        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
-        any_active |= ImGui::IsItemActive();
-
-        if (StyledSlider("Roughness##grain", &g.roughness, 0.0f, 1.0f, 0.5f, "%.2f",
-                         "Grain texture. 0 = smooth/tabular, 1 = clumpy/cubic."))
-            s.dirty = true;
-        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
-        any_active |= ImGui::IsItemActive();
-
-        if (ImGui::TreeNode("Response Curve")) {
-            if (StyledSlider("Center##grain", &g.response_center, 0.0f, 1.0f, 0.40f, "%.2f",
-                             "Tonal midpoint where grain is densest."))
-                s.dirty = true;
-            if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
-            any_active |= ImGui::IsItemActive();
-
-            if (StyledSlider("Width##grain", &g.response_width, 0.05f, 0.80f, 0.35f, "%.2f",
-                             "How far the grain spreads across the tonal range from the center."))
-                s.dirty = true;
-            if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
-            any_active |= ImGui::IsItemActive();
-
-            ImGui::TreePop();
         }
+        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Clumpiness##grain", &g.clumpiness, 0.0f, 1.0f, 0.0f, "%.2f",
+                         "Strength of the clumping micro-structure: grain "
+                         "gathers into irregular dense and sparse patches."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Tonal Bias##grain", &g.tonal_bias, -1.0f, 1.0f, 0.0f, "%+.2f",
+                         "Lean the grain into the shadows (-1) or the "
+                         "highlights (+1). 0 = the particle model's own "
+                         "response, strongest in the mid-tones."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Film Grain";
+        any_active |= ImGui::IsItemActive();
     }
 }
 

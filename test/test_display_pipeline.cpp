@@ -11,6 +11,7 @@
 #include "raw_mono/tone_curve.h"
 #include "raw_mono/display_effects.h"
 #include "raw_mono/presets.h"
+#include "raw_mono/grain.h"
 #include "display_processing.h"
 
 #include <algorithm>
@@ -664,10 +665,10 @@ static bool init_gpu_harness(int w, int h)
         dc_info.code_size = display_chain_comp_spv_len;
         dc_info.entrypoint = "main";
         dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        // Must match display_chain.comp's set 0 (8 samplers, incl. grain
-        // and coating) and preview_gpu.cpp — a mismatch is undefined
-        // behaviour in Vulkan (lavapipe crashes compiling the pipeline).
-        dc_info.num_samplers = 8;
+        // Must match display_chain.comp's set 0 (7 samplers, incl. coating)
+        // and preview_gpu.cpp — a mismatch is undefined behaviour in Vulkan
+        // (lavapipe crashes compiling the pipeline).
+        dc_info.num_samplers = 7;
         dc_info.num_readwrite_storage_textures = 1;
         dc_info.num_uniform_buffers = 1;
         dc_info.threadcount_x = 16;
@@ -1032,18 +1033,17 @@ static std::vector<uint8_t> render_gpu(
         SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
         SDL_BindGPUComputePipeline(cp, gpu.display_chain_pipeline);
 
-        SDL_GPUTextureSamplerBinding samps[8] = {};
+        SDL_GPUTextureSamplerBinding samps[7] = {};
         samps[0] = {gpu.scene_tex, gpu.sampler};
         samps[1] = {gpu.lut_tex, gpu.sampler};
         samps[2] = {gpu.toned_tex, gpu.sampler};
         samps[3] = {(rp.clarity_amount != 0.0f) ? gpu.blur_b : gpu.scene_tex, gpu.sampler};
         samps[4] = {rp.structure_enabled ? gpu.struct_blur_b : gpu.scene_tex, gpu.sampler};
         samps[5] = {gpu.alpha_tex, gpu.sampler};
-        // Grain and coating are disabled (dcp zero-initialised); bind the scene
-        // as a placeholder, as preview_gpu.cpp does when they are off.
+        // Coating is disabled (dcp zero-initialised); bind the scene as a
+        // placeholder, as preview_gpu.cpp does when it is off.
         samps[6] = {gpu.scene_tex, gpu.sampler};
-        samps[7] = {gpu.scene_tex, gpu.sampler};
-        SDL_BindGPUComputeSamplers(cp, 0, samps, 8);
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 7);
 
         DisplayChainCompParams dcp = {};
         dcp.gain = rp.gain;
@@ -1057,6 +1057,17 @@ static std::vector<uint8_t> render_gpu(
             dcp.structure_zones[i] = rp.structure_zones[i];
         for (int i = 0; i < rp.mask_count && i < 4; ++i)
             dcp.mask_gains[i][0] = rp.mask_gains[i];
+        // Grain: same model constants as the CPU path (preview.cpp does this)
+        if (dp.user.grain.is_active()) {
+            GrainModel gm = make_grain_model(
+                dp.user.grain, grain_output_width(dp, w), dp.image_seed);
+            dcp.grain_enabled = gm.active ? 1.0f : 0.0f;
+            dcp.grain_n = gm.n_particles;
+            dcp.grain_gamma = gm.gamma;
+            dcp.grain_cell_px = gm.cell_px;
+            dcp.grain_clump_sigma = gm.clump_sigma;
+            dcp.grain_seed = gm.seed;
+        }
         SDL_PushGPUComputeUniformData(cmd, 0, &dcp, sizeof(dcp));
 
         SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
@@ -1088,12 +1099,15 @@ static std::vector<uint8_t> render_gpu(
     frag_samps[6] = {gpu.scene_tex, gpu.sampler};  // unused
     SDL_BindGPUFragmentSamplers(rpass, 0, frag_samps, 7);
 
-    // Vertex UBO (set 1): UV identity transform (cancel Y-flip)
+    // Vertex UBO (set 1): UV identity transform. preview.vert already maps
+    // the top of the target to texture row 0 (SDL GPU's NDC is y-up), so no
+    // extra flip: readback row r is image row r. (Grain tests depend on it;
+    // the other tests use x-only ramps or flat images.)
     UVParams uv = {};
     uv.uv_offset[0] = 0.0f;
-    uv.uv_offset[1] = 1.0f;
+    uv.uv_offset[1] = 0.0f;
     uv.col0[0] = 1.0f; uv.col0[1] = 0.0f;
-    uv.col1[0] = 0.0f; uv.col1[1] = -1.0f;
+    uv.col1[0] = 0.0f; uv.col1[1] = 1.0f;
     SDL_PushGPUVertexUniformData(cmd, 0, &uv, sizeof(uv));
 
     // Fragment UBO 0 (set 3, binding 0): ZoneHighlight (disabled)
@@ -1472,6 +1486,116 @@ static void test_gpu_two_masks_additive()
     assert_images_close(gpu_out, cpu_result.data(), gpu.width, gpu.height, 2, 0.01f);
 }
 
+// ── Grain: per-pixel particle model must match the CPU ───────────────────
+
+static DisplayParams grain_test_dp()
+{
+    DisplayParams dp;
+    dp.base_gain = 1.0f;
+    dp.user.base_curve = preset_flat.curve;
+    dp.black_point = 0.0f;
+    dp.white_point = 1.0f;
+    dp.user.clarity_enabled = false;
+    dp.user.structure = {};
+    dp.image_seed = 0x1234abcdULL;
+    dp.user.grain.enabled = true;
+    dp.user.grain.size = 0.05f;   // 3.2 px cells on the 64 px harness
+    return dp;
+}
+
+static void check_gpu_grain(const DisplayParams& dp)
+{
+    MonoImage scene = make_ramp(gpu.width, gpu.height);
+    MonoImage cpu = scene;
+    apply_display_chain(cpu, dp);
+
+    // Grain must actually change the image, or the test proves nothing.
+    MonoImage clean = scene;
+    DisplayParams dp_clean = dp;
+    dp_clean.user.grain = {};
+    apply_display_chain(clean, dp_clean);
+    double diff = 0;
+    for (size_t i = 0; i < cpu.data.size(); ++i)
+        diff += std::fabs(cpu.data[i] - clean.data[i]);
+    ASSERT_MSG(diff / cpu.data.size() > 0.005, "grain had no effect");
+
+    GPURenderParams rp;
+    rp.gain = 1.0f;
+    auto gpu_out = render_gpu(scene.data.data(), dp, rp);
+    assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 2, 0.01f);
+}
+
+static void test_gpu_grain_approx_branch()
+{
+    // Moderate amount: many particles, mostly the skewed-normal branch.
+    DisplayParams dp = grain_test_dp();
+    dp.user.grain.amount = 0.35f;
+    check_gpu_grain(dp);
+}
+
+static void test_gpu_grain_exact_branch()
+{
+    // Heavy grain: few particles, exact Poisson inverse CDF.
+    DisplayParams dp = grain_test_dp();
+    dp.user.grain.amount = 1.0f;
+    check_gpu_grain(dp);
+}
+
+static void test_gpu_grain_crop_clump_bias()
+{
+    DisplayParams dp = grain_test_dp();
+    dp.user.grain.amount = 0.7f;
+    dp.user.grain.clumpiness = 0.8f;
+    dp.user.grain.tonal_bias = 0.6f;
+    dp.user.grain.seed = 77;
+    dp.user.crop = {0.2f, 0.1f, 0.7f, 0.9f};   // cell size from cropped width
+    check_gpu_grain(dp);
+}
+
+static void test_gpu_grain_after_mask()
+{
+    // GPU applies grain once, after mask blending; the CPU masked path does
+    // the same (mask_composite.cpp). Build the CPU reference that way.
+    MonoImage scene = make_ramp(gpu.width, gpu.height);
+    int npx = gpu.width * gpu.height;
+
+    DisplayParams dp = grain_test_dp();
+    dp.user.grain.amount = 0.6f;
+    DisplayParams dp_clean = dp;
+    dp_clean.user.grain = {};
+
+    MonoImage cpu_global = scene;
+    apply_display_chain(cpu_global, dp_clean);
+    DisplayParams mask_dp = dp_clean;
+    mask_dp.user.ev = 1.0f;
+    MonoImage cpu_mask = scene;
+    apply_display_chain(cpu_mask, mask_dp);
+
+    MonoImage cpu_result = cpu_global;
+    for (int i = 0; i < npx; ++i)
+        cpu_result.data[i] = std::clamp(
+            cpu_global.data[i] + 0.6f * (cpu_mask.data[i] - cpu_global.data[i]),
+            0.0f, 1.0f);
+    apply_grain(cpu_result, dp.user.grain, dp.image_seed,
+                grain_output_width(dp, gpu.width));
+
+    GPURenderParams rp;
+    rp.gain = 1.0f;
+    rp.mask_count = 1;
+    rp.mask_gains[0] = 2.0f;
+    MaskLUTParams mlut;
+    mlut.curve = dp.user.base_curve;
+    mlut.parametric = dp.user.parametric;
+    mlut.contrast = dp.user.contrast;
+    mlut.bp = dp.black_point;
+    mlut.wp = dp.white_point;
+    std::vector<float> alpha(npx, 0.6f);
+    const float* alpha_ptr = alpha.data();
+
+    auto gpu_out = render_gpu(scene.data.data(), dp, rp, &mlut, &alpha_ptr);
+    assert_images_close(gpu_out, cpu_result.data.data(), gpu.width, gpu.height, 2, 0.01f);
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // main
 // ════════════════════════════════════════════════════════════════════════
@@ -1519,6 +1643,10 @@ int main()
         RUN_TEST(test_gpu_structure_global);
         RUN_TEST(test_gpu_single_mask);
         RUN_TEST(test_gpu_two_masks_additive);
+        RUN_TEST(test_gpu_grain_approx_branch);
+        RUN_TEST(test_gpu_grain_exact_branch);
+        RUN_TEST(test_gpu_grain_crop_clump_bias);
+        RUN_TEST(test_gpu_grain_after_mask);
 
         cleanup_gpu_harness();
         SDL_Quit();

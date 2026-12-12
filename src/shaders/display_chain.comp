@@ -14,8 +14,7 @@ layout(set = 0, binding = 2) uniform sampler2D toned_tex;
 layout(set = 0, binding = 3) uniform sampler2D blurred_tex;
 layout(set = 0, binding = 4) uniform sampler2D structure_blurred_tex;
 layout(set = 0, binding = 5) uniform sampler2DArray alpha_array;
-layout(set = 0, binding = 6) uniform sampler2D grain_tex;
-layout(set = 0, binding = 7) uniform sampler2D coating_tex;
+layout(set = 0, binding = 6) uniform sampler2D coating_tex;
 
 // set 1: read-write storage texture
 layout(set = 1, binding = 0, r32f) writeonly uniform image2D final_img;
@@ -32,16 +31,16 @@ layout(set = 2, binding = 0) uniform DisplayChainComp {
     float _pad0;
     vec4 structure_zones;      // shadows, darks, lights, highlights
     vec4 mask_gains[4];        // .x = per-mask gain
-    // Grain params (applied post-gamma)
-    float grain_amount;        // pre-scaled: amount * 0.10
-    float grain_response_center;
-    float grain_response_width;
+    // Grain params (particle model, applied post-gamma; see src/grain.cpp)
+    float grain_n;             // GrainModel::n_particles
+    float grain_gamma;         // GrainModel::gamma (tonal bias)
+    float grain_cell_px;       // GrainModel::cell_px
     float grain_enabled;       // >0.5 = active
     // Coating params (applied post-gamma, before grain)
     float coating_amount;      // pre-scaled: amount * 0.08
     float coating_enabled;     // >0.5 = active
-    float _pad1;
-    float _pad2;
+    float grain_clump_sigma;   // GrainModel::clump_sigma
+    uint grain_seed;           // GrainModel::seed
 };
 
 // Soft-clip detail signal to reduce halo artifacts at strong edges.
@@ -57,6 +56,135 @@ float srgb_gamma(float x) {
     return x <= 0.0031308
         ? 12.92 * x
         : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+// ── Particle-model grain ────────────────────────────────────────────────
+// GLSL twin of src/grain.cpp: same constants, same operation order. Keep
+// the two in step (test_display_pipeline checks CPU/GPU equivalence).
+
+const float GRAIN_DMAX = 2.2;
+const float GRAIN_UNIFORMITY = 0.98;
+const float GRAIN_APPROX_MU = 30.0;
+const uint GRAIN_CLUMP_LAYER = 7u;
+
+uint grain_hash32(uint x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float grain_lattice_gauss(int ix, uint row_hash) {
+    uint h = grain_hash32(uint(ix) + row_hash);
+    uint s = (h & 0xffu) + ((h >> 8) & 0xffu) + ((h >> 16) & 0xffu) + (h >> 24);
+    return (float(s) - 510.0) * (1.0 / 147.80054);
+}
+
+float grain_field(int x, int y, float spacing_px, uint seed, uint layer) {
+    float inv = 1.0 / spacing_px;
+    float px = (float(x) + 0.5) * inv;
+    float py = (float(y) + 0.5) * inv;
+    float flx = floor(px);
+    float fly = floor(py);
+    int ix = int(flx);
+    int iy = int(fly);
+    float fx = px - flx;
+    float fy = py - fly;
+
+    float wx[4];
+    float wy[4];
+    for (int k = 0; k < 4; ++k) {
+        float dx = fx - float(k - 1);
+        float dy = fy - float(k - 1);
+        wx[k] = exp(-2.0 * dx * dx);
+        wy[k] = exp(-2.0 * dy * dy);
+    }
+    float sum = 0.0;
+    float sx2 = 0.0;
+    float sy2 = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        sx2 += wx[k] * wx[k];
+        sy2 += wy[k] * wy[k];
+    }
+    uint layer_hash = grain_hash32(layer + seed);
+    for (int j = 0; j < 4; ++j) {
+        uint row_hash = grain_hash32(uint(iy + j - 1) + layer_hash);
+        float row = 0.0;
+        for (int i = 0; i < 4; ++i)
+            row += wx[i] * grain_lattice_gauss(ix + i - 1, row_hash);
+        sum += wy[j] * row;
+    }
+    return sum / sqrt(sx2 * sy2);
+}
+
+float grain_normal_cdf(float z) {
+    float x = abs(z) * 0.70710678;
+    float t = 1.0 / (1.0 + 0.3275911 * x);
+    float poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741
+               + t * (-1.453152027 + t * 1.061405429))));
+    float erfc_x = poly * exp(-x * x);
+    return z >= 0.0 ? 1.0 - 0.5 * erfc_x : 0.5 * erfc_x;
+}
+
+float grain_poisson_quantile(float mu, float z) {
+    if (mu >= GRAIN_APPROX_MU) {
+        float s = sqrt(mu);
+        return max(mu + s * (z + (z * z - 1.0) / (6.0 * s)), -0.5);
+    }
+    float u = grain_normal_cdf(z);
+    float p0 = exp(-mu);
+    float pk = p0;
+    float cdf = pk;
+    int k = 0;
+    int kmax = min(64, int(mu + 7.0 * sqrt(mu) + 8.0));
+    while (u > cdf && k < kmax) {
+        ++k;
+        pk *= mu / float(k);
+        cdf += pk;
+    }
+    float q = 1.0 - p0;
+    float x = 0.5 * q;
+    if (k > 0) {
+        float t = clamp((u - (cdf - pk)) / max(pk, 1e-30), 0.0, 1.0);
+        x += float(k - 1) + t;
+    }
+    float var_c = q * (mu + 1.0 / 3.0 - 0.25 * q);
+    return mu + (x - mu) * sqrt(mu / max(var_c, 1e-12));
+}
+
+float grain_srgb_decode(float v) {
+    return v <= 0.04045 ? v * (1.0 / 12.92) : pow((v + 0.055) * (1.0 / 1.055), 2.4);
+}
+
+float grain_pixel(float v, ivec2 pos) {
+    float L = grain_srgb_decode(clamp(v, 0.0, 1.0));
+    float D = -log2(max(L, 1e-6)) * 0.30103;
+    float p = clamp(D * (1.0 / GRAIN_DMAX), 0.0, 1.0);
+    float pp = p > 0.0 ? pow(p, grain_gamma) : 0.0;
+
+    float dev = 0.0;
+    if (pp > 0.0) {
+        float sat = 1.0 - GRAIN_UNIFORMITY * pp;
+        for (int i = 0; i < 3; ++i) {
+            float s = i == 0 ? 2.0 : (i == 1 ? 1.0 : 0.5);
+            float n = grain_n / s;
+            float z = grain_field(pos.x, pos.y, grain_cell_px * sqrt(s), grain_seed, uint(i));
+            float X = grain_poisson_quantile(n * pp / sat, z);
+            dev += X * GRAIN_DMAX * sat / n - pp * GRAIN_DMAX;
+        }
+        dev *= 1.0 / 3.0;
+    }
+
+    float Dg = D + dev;
+    if (grain_clump_sigma > 0.0) {
+        float zc = grain_field(pos.x, pos.y, grain_cell_px, grain_seed, GRAIN_CLUMP_LAYER);
+        Dg *= exp(grain_clump_sigma * zc - 0.5 * grain_clump_sigma * grain_clump_sigma);
+    }
+
+    float Lg = min(exp2(-Dg * 3.3219281), 1.0);
+    return clamp(srgb_gamma(Lg), 0.0, 1.0);
 }
 
 float apply_chain(float v, float g, float lut_row) {
@@ -118,13 +246,8 @@ void main() {
     }
 
     // Film grain (post-gamma, post-mask — matches CPU module order)
-    if (grain_enabled > 0.5) {
-        float noise = texture(grain_tex, uv).r;
-        float inv_w = 1.0 / max(grain_response_width, 0.01);
-        float delta = (v - grain_response_center) * inv_w;
-        float response = exp(-0.5 * delta * delta);
-        v = clamp(v + grain_amount * response * noise, 0.0, 1.0);
-    }
+    if (grain_enabled > 0.5)
+        v = grain_pixel(v, gid);
 
     imageStore(final_img, gid, vec4(v, 0.0, 0.0, 0.0));
 }

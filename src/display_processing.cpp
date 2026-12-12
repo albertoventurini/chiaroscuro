@@ -103,11 +103,12 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
 
     // Manual grain overrides
     if (opts.has_manual_grain) {
-        dp.user.grain.enabled   = true;
-        dp.user.grain.amount    = opts.grain_amount;
-        dp.user.grain.size      = opts.grain_size;
-        dp.user.grain.roughness = opts.grain_roughness;
-        dp.user.grain.seed      = opts.grain_seed;
+        dp.user.grain.enabled    = true;
+        dp.user.grain.amount     = opts.grain_amount;
+        dp.user.grain.size       = opts.grain_size;
+        dp.user.grain.clumpiness = opts.grain_clumpiness;
+        dp.user.grain.tonal_bias = opts.grain_tonal_bias;
+        dp.user.grain.seed       = opts.grain_seed;
     }
 
     // Manual channel brightness
@@ -317,7 +318,7 @@ const Module display_chain_modules[] = {
                 apply_coating(w, dp.user.coating, dp.image_seed);
         },
     },
-    // 9: Grain (GPU-capable: noise map uploaded as texture, applied in shader)
+    // 9: Grain (particle model, per pixel; display_chain.comp has the GPU twin)
     {
         "Grain", false, false,
         [](const DisplayParams& dp) -> bool {
@@ -326,16 +327,17 @@ const Module display_chain_modules[] = {
         [](const DisplayParams& dp) -> uint64_t {
             uint64_t h = hash_float(dp.user.grain.amount);
             h = hash_combine(h, hash_float(dp.user.grain.size));
-            h = hash_combine(h, hash_float(dp.user.grain.roughness));
-            h = hash_combine(h, hash_float(dp.user.grain.response_center));
-            h = hash_combine(h, hash_float(dp.user.grain.response_width));
+            h = hash_combine(h, hash_float(dp.user.grain.clumpiness));
+            h = hash_combine(h, hash_float(dp.user.grain.tonal_bias));
             h = hash_combine(h, static_cast<uint64_t>(dp.user.grain.seed));
+            h = hash_combine(h, hash_float(dp.user.crop.width()));
             h = hash_combine(h, dp.image_seed);
             return h;
         },
         [](MonoImage& w, const DisplayParams& dp) {
             if (dp.user.grain.is_active())
-                apply_grain(w, dp.user.grain, dp.image_seed);
+                apply_grain(w, dp.user.grain, dp.image_seed,
+                            grain_output_width(dp, w.width));
         },
     },
 };
@@ -418,6 +420,11 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
 void apply_display_chain(MonoImage& working, const DisplayParams& dp)
 {
     apply_display_chain(working, dp, nullptr);
+}
+
+float grain_output_width(const DisplayParams& dp, int image_width)
+{
+    return dp.user.crop.width() * static_cast<float>(image_width);
 }
 
 MonoImage crop_image(const MonoImage& src, const CropRect& crop)

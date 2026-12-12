@@ -1,5 +1,51 @@
 # Development Log
 
+## 2026-12-12 — Particle-model film grain
+
+Replaces the Gaussian-noise grain, following the grain ADR
+(https://claude.ai/artifact/DZBMG5yoP2YeqJEagv5U8T, accepted today). Ported
+from Spektrafilm `model/grain.py` (GPL-3.0), one channel.
+
+- **Model.** Per pixel, post-gamma: D = −log₁₀(linear), p = D / 2.2;
+  Poisson-then-binomial count, which is exactly Poisson(n·p / (1 − 0.98·p)),
+  so variance ∝ p(1 − 0.98p)/n and skew ∝ 1/√μ. Three particle sizes (area
+  scales 2, 1, 0.5: n/s particles, blobs √s × cell) averaged; lognormal
+  clumping multiplies the density; back to display values.
+- **Spatial structure (decided with the user).** Instead of grain cells plus
+  a final blur, each pixel's draw comes from a smooth Gaussian field mapped
+  through the Poisson quantile (Gaussian copula). Crisper grain, exact
+  per-pixel statistics, no blur pass. The field is sparse lattice noise
+  (4×4 taps, σ = ½ cell, integer hash of seed and position), so it needs no
+  texture and the crop can change for free.
+- **Sampler.** Exact inverse CDF for μ < 30, made continuous (linear within
+  steps, flat k = 0 step, closed-form variance rescale back to μ);
+  Cornish–Fisher skewed normal above. kmax caps the float-saturated tail.
+- **Controls.** Amount sets n = 24 / amount² (decided with the user: heavier
+  grain is coarser and more speckled, not just stronger). Size is ‰ of the
+  output (cropped) width. Tonal bias remaps p → p^exp(−bias), with n
+  rescaled so the peak display strength stays the same. Clumpiness 1 =
+  lognormal σ 0.12. Defaults: amount 0.35, size 0.6 ‰, clumpiness 0, bias 0.
+- **Pipeline.** Still last in the display chain. The masked CPU path now
+  applies grain once after mask blending, as the GPU does. The preview
+  re-renders grain when the crop width changes.
+- **GPU.** `display_chain.comp` computes the same grain per pixel; the old
+  CPU-generated grain texture and its sampler are gone (7 samplers). Cost
+  on the Intel Arrow Lake iGPU at 16 MP: about 30 ms per display-chain
+  dispatch, 38 ms with clumping.
+- **Test harness fix.** `test_display_pipeline`'s readback was vertically
+  flipped (an extra "cancel Y-flip" UV transform). Earlier tests used only
+  x-ramps and flat images, so they could not tell. Grain made it visible.
+- **Sidecars.** New key `film_grain`; old `grain` blocks are ignored, so old
+  edits open with grain off. CLI: `--grain-size` now takes ‰ (0.2–3.0);
+  `--grain-roughness` is replaced by `--grain-clumpiness`; new
+  `--grain-tonal-bias`.
+- Tests: `test_grain` rewritten (15 tests: field statistics, quantile
+  mean/variance/skew/continuity, determinism, mean preserved, extremes stay
+  clean, variance peaks mid-density, highlight skew, amount scaling, size
+  scaling with output width, tonal bias, clumpiness). Four GPU equivalence
+  tests (approximate and exact branches, crop + clumping + bias, after a
+  mask) and three sidecar/crop tests. Fast suite passes.
+
 ## 2026-12-12 — Demosaic-time channel conditioning for RCD (study)
 
 Whether scaling the CFA by something other than the as-shot WB before RCD

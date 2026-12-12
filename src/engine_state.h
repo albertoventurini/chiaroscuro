@@ -85,6 +85,7 @@ struct EngineState {
 
     // GPU change tracking
     float prev_compute_gain = -1.0f;
+    float grain_crop_width = -1.0f;  // crop width the grain was last rendered for
     float prev_clarity_radius = -1.0f;
     float prev_structure_radius = -1.0f;
     bool prev_lut_dirty = true;

@@ -291,31 +291,28 @@ static raw_mono::AdaptiveDenoiseParams adaptive_denoise_from_json(const json& j)
     return ad;
 }
 
+// Particle-model grain, saved under "film_grain". The old noise grain's
+// "grain" key is ignored on load, so old edits open with grain off.
 static json grain_to_json(const raw_mono::GrainParams& g) {
     return {
-        {"enabled",         g.enabled},
-        {"amount",          g.amount},
-        {"size",            g.size},
-        {"roughness",       g.roughness},
-        {"response_center", g.response_center},
-        {"response_width",  g.response_width},
-        {"seed",            g.seed}
+        {"enabled",    g.enabled},
+        {"amount",     g.amount},
+        {"size",       g.size},
+        {"clumpiness", g.clumpiness},
+        {"tonal_bias", g.tonal_bias},
+        {"seed",       g.seed}
     };
 }
 
 static raw_mono::GrainParams grain_from_json(const json& j) {
     raw_mono::GrainParams g;
     if (!j.is_object()) return g;
-    if (j.contains("enabled"))         g.enabled         = j["enabled"].get<bool>();
-    if (j.contains("amount"))          g.amount          = j["amount"].get<float>();
-    if (j.contains("size"))            g.size            = j["size"].get<float>();
-    if (j.contains("roughness"))       g.roughness       = j["roughness"].get<float>();
-    if (j.contains("response_center")) g.response_center = j["response_center"].get<float>();
-    if (j.contains("response_width"))  g.response_width  = j["response_width"].get<float>();
-    if (j.contains("seed"))            g.seed            = j["seed"].get<uint32_t>();
-    // Backward compat: old sidecars without enabled flag
-    if (!j.contains("enabled") && g.amount > 0.0f)
-        g.enabled = true;
+    if (j.contains("enabled"))    g.enabled    = j["enabled"].get<bool>();
+    if (j.contains("amount"))     g.amount     = j["amount"].get<float>();
+    if (j.contains("size"))       g.size       = j["size"].get<float>();
+    if (j.contains("clumpiness")) g.clumpiness = j["clumpiness"].get<float>();
+    if (j.contains("tonal_bias")) g.tonal_bias = j["tonal_bias"].get<float>();
+    if (j.contains("seed"))       g.seed       = j["seed"].get<uint32_t>();
     return g;
 }
 
@@ -381,7 +378,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
     if (up.adaptive_denoise.is_active())
         j["adaptive_denoise"] = adaptive_denoise_to_json(up.adaptive_denoise);
     if (up.grain.is_active())
-        j["grain"] = grain_to_json(up.grain);
+        j["film_grain"] = grain_to_json(up.grain);
     if (up.coating.is_active())
         j["coating"] = coating_to_json(up.coating);
     if (!up.crop.is_full()) {
@@ -473,7 +470,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("lens_correction"))   up.lens_correction    = j["lens_correction"].get<bool>();
     if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
     if (j.contains("adaptive_denoise"))  up.adaptive_denoise   = adaptive_denoise_from_json(j["adaptive_denoise"]);
-    if (j.contains("grain"))             up.grain              = grain_from_json(j["grain"]);
+    if (j.contains("film_grain"))        up.grain              = grain_from_json(j["film_grain"]);
     if (j.contains("coating"))           up.coating            = coating_from_json(j["coating"]);
     if (j.contains("crop") && j["crop"].is_object()) {
         auto& c = j["crop"];

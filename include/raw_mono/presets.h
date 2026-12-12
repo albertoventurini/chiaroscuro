@@ -182,13 +182,15 @@ struct AdaptiveDenoiseParams {
 // ── Film grain ──────────────────────────────────────────────────────────
 
 struct GrainParams {
-    bool  enabled         = false;   // master toggle
-    float amount          = 0.25f;   // 0.0 (off) – 1.0 (heavy)
-    float size            = 1.0f;    // blur sigma in pixels (0.3–3.0)
-    float roughness       = 0.5f;    // 0.0 smooth/tabular – 1.0 clumpy/cubic
-    float response_center = 0.40f;   // luminance where grain peaks [0,1]
-    float response_width  = 0.35f;   // bell-curve width
-    uint32_t seed         = 0;       // 0 = per-image hash, >0 = fixed
+    // Particle-model grain (see src/grain.cpp). Applied post-gamma, last in
+    // the display chain. Saved under the sidecar key "film_grain".
+    bool  enabled    = false;    // master toggle
+    float amount     = 0.35f;    // 0 (off) – 1 (heavy): sets particles per grain cell
+    float size       = 0.0006f;  // grain cell size as a fraction of the output
+                                 // (cropped) frame width (0.0002–0.003)
+    float clumpiness = 0.0f;     // 0 – 1: lognormal clumping micro-structure
+    float tonal_bias = 0.0f;     // -1 (shadows) … 0 (model alone) … +1 (highlights)
+    uint32_t seed    = 0;        // 0 = per-image hash, >0 = fixed
 
     bool is_active() const { return enabled && amount > 0.0f; }
 };

@@ -95,8 +95,11 @@ static void print_help(const char* prog)
 "\n"
 "FILM GRAIN:\n"
 "  --grain <amount>             Grain amount (0.0 to 1.0, default: 0)\n"
-"  --grain-size <px>            Grain size / blur sigma (0.3-3.0, default: 1.0)\n"
-"  --grain-roughness <amount>   Roughness: 0=smooth/tabular, 1=clumpy/cubic (default: 0.5)\n"
+"  --grain-size <permille>      Grain size in thousandths of the output (cropped)\n"
+"                               frame width (0.2-3.0, default: 0.6)\n"
+"  --grain-clumpiness <amount>  Clumping micro-structure (0.0 to 1.0, default: 0)\n"
+"  --grain-tonal-bias <amount>  Lean grain into shadows (-1) or highlights (+1);\n"
+"                               0 = the particle model alone (default: 0)\n"
 "  --grain-seed <n>             RNG seed: 0=per-image hash (default: 0)\n"
 "\n"
 "WHITE BALANCE / NORMALISATION:\n"
@@ -889,20 +892,32 @@ bool parse_args(int argc, char* argv[], Options& opts)
             const char* val = next_arg(argc, argv, i, "--grain-size");
             if (!val) return false;
             char* end = nullptr;
-            opts.grain_size = std::strtof(val, &end);
-            if (end == val || opts.grain_size < 0.3f || opts.grain_size > 3.0f) {
-                std::fprintf(stderr, "Error: --grain-size must be 0.3 to 3.0.\n");
+            float permille = std::strtof(val, &end);
+            if (end == val || permille < 0.2f || permille > 3.0f) {
+                std::fprintf(stderr, "Error: --grain-size must be 0.2 to 3.0.\n");
+                return false;
+            }
+            opts.grain_size = permille * 0.001f;
+            continue;
+        }
+        if (arg == "--grain-clumpiness") {
+            const char* val = next_arg(argc, argv, i, "--grain-clumpiness");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.grain_clumpiness = std::strtof(val, &end);
+            if (end == val || opts.grain_clumpiness < 0.0f || opts.grain_clumpiness > 1.0f) {
+                std::fprintf(stderr, "Error: --grain-clumpiness must be 0.0 to 1.0.\n");
                 return false;
             }
             continue;
         }
-        if (arg == "--grain-roughness") {
-            const char* val = next_arg(argc, argv, i, "--grain-roughness");
+        if (arg == "--grain-tonal-bias") {
+            const char* val = next_arg(argc, argv, i, "--grain-tonal-bias");
             if (!val) return false;
             char* end = nullptr;
-            opts.grain_roughness = std::strtof(val, &end);
-            if (end == val || opts.grain_roughness < 0.0f || opts.grain_roughness > 1.0f) {
-                std::fprintf(stderr, "Error: --grain-roughness must be 0.0 to 1.0.\n");
+            opts.grain_tonal_bias = std::strtof(val, &end);
+            if (end == val || opts.grain_tonal_bias < -1.0f || opts.grain_tonal_bias > 1.0f) {
+                std::fprintf(stderr, "Error: --grain-tonal-bias must be -1.0 to 1.0.\n");
                 return false;
             }
             continue;

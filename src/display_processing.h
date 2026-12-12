@@ -82,6 +82,11 @@ struct PipelineCache;
 void apply_display_chain(MonoImage& working, const DisplayParams& dp,
                          PipelineCache* cache);
 
+// Width in pixels of the output (cropped) frame, for an image of
+// image_width pixels on which the display chain runs uncropped. Grain size
+// is relative to this width.
+float grain_output_width(const DisplayParams& dp, int image_width);
+
 // Crop a MonoImage to the region specified by a normalised CropRect.
 MonoImage crop_image(const MonoImage& src, const CropRect& crop);
 

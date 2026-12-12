@@ -2,6 +2,7 @@
 
 #include "raw_mono/auto_exposure.h"
 #include "raw_mono/display_effects.h"
+#include "raw_mono/grain.h"
 #include "raw_mono/jpeg_writer.h"
 
 #include <algorithm>
@@ -15,9 +16,14 @@ void apply_display_chain_masked(const MonoImage& scene,
                                 MaskList& masks,
                                 const AlphaViewportInfo* vp)
 {
+    // Grain is applied once, after mask blending (as display_chain.comp
+    // does), so masks blend clean images and the grain stays a single layer.
+    DisplayParams dp_clean = dp;
+    dp_clean.user.grain = {};
+
     // Global result
     output = scene;
-    apply_display_chain(output, dp);
+    apply_display_chain(output, dp_clean);
 
     int npx = output.width * output.height;
 
@@ -36,7 +42,7 @@ void apply_display_chain_masked(const MonoImage& scene,
         generate_mask_alpha(mask, scene.width, scene.height, &ref, vp);
 
         // Build per-mask display params by adding deltas
-        DisplayParams mask_dp = dp;
+        DisplayParams mask_dp = dp_clean;
         mask_dp.user.ev += mask.adjustments.ev_offset;
 
         for (int r = 0; r < NUM_REGIONS; ++r)
@@ -81,6 +87,12 @@ void apply_display_chain_masked(const MonoImage& scene,
                 0.0f, 1.0f);
         }
     }
+
+    // Downsampled viewport regions (vp) have no full-resolution pixel grid
+    // to place grain on; interactive previews skip grain.
+    if (dp.user.grain.is_active() && !vp)
+        apply_grain(output, dp.user.grain, dp.image_seed,
+                    grain_output_width(dp, output.width));
 }
 
 RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,

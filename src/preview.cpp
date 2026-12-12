@@ -914,6 +914,14 @@ static void reprocess_if_dirty(EngineState& es)
         }
     }
 
+    // Grain size is relative to the cropped width: a crop change (which
+    // otherwise only redraws the overlay) must re-render the grain.
+    if (es.ds->dp.user.grain.is_active()
+        && es.ds->dp.user.crop.width() != es.grain_crop_width) {
+        es.grain_crop_width = es.ds->dp.user.crop.width();
+        es.ds->dirty = true;
+    }
+
     uint64_t now = SDL_GetTicks();
     if (es.ds->dirty && (now - es.last_process_time >= PROCESS_INTERVAL_MS)) {
         // Histogram always reflects full display chain — recompute whenever dirty
@@ -1122,26 +1130,6 @@ static void reprocess_if_dirty(EngineState& es)
                 es.dc.structure_zones[2] = es.dc.structure_zones[3] = 0.0f;
             }
 
-            // GPU grain: generate noise map on CPU, upload when params change
-            if (dp.user.grain.is_active()) {
-                uint64_t gh = std::hash<float>{}(dp.user.grain.size);
-                gh ^= std::hash<float>{}(dp.user.grain.roughness) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
-                gh ^= std::hash<uint32_t>{}(dp.user.grain.seed) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
-                gh ^= dp.image_seed + 0x9e3779b9 + (gh << 6) + (gh >> 2);
-                gh ^= std::hash<int>{}(es.gpu.full_w) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
-                gh ^= std::hash<int>{}(es.gpu.full_h) + 0x9e3779b9 + (gh << 6) + (gh >> 2);
-
-                if (gh != es.gpu.grain_map_hash) {
-                    ensure_grain_texture(es.gpu);
-                    auto noise = generate_grain_map(es.gpu.full_w, es.gpu.full_h,
-                                                    dp.user.grain, dp.image_seed);
-                    upload_grain_map(es.gpu, noise.data());
-                    es.gpu.grain_map_hash = gh;
-                    std::printf("  [grain] uploaded noise map (%dx%d)\n",
-                                es.gpu.full_w, es.gpu.full_h);
-                }
-            }
-
             // GPU coating: generate noise map on CPU, upload when params change
             if (dp.user.coating.is_active()) {
                 uint64_t ch = std::hash<float>{}(dp.user.coating.scale);
@@ -1175,11 +1163,18 @@ static void reprocess_if_dirty(EngineState& es)
                 dcp.mask_gains[i][0] = es.mc.gains[i].gain;
 
             // Grain shader params
+            // (particle model, computed per pixel in the shader; size is
+            // relative to the cropped width, so a crop change re-scales it)
             if (dp.user.grain.is_active()) {
-                dcp.grain_enabled = 1.0f;
-                dcp.grain_amount = dp.user.grain.amount * 0.10f;  // GRAIN_SCALE
-                dcp.grain_response_center = dp.user.grain.response_center;
-                dcp.grain_response_width = dp.user.grain.response_width;
+                GrainModel gm = make_grain_model(
+                    dp.user.grain, grain_output_width(dp, es.gpu.full_w),
+                    dp.image_seed);
+                dcp.grain_enabled = gm.active ? 1.0f : 0.0f;
+                dcp.grain_n = gm.n_particles;
+                dcp.grain_gamma = gm.gamma;
+                dcp.grain_cell_px = gm.cell_px;
+                dcp.grain_clump_sigma = gm.clump_sigma;
+                dcp.grain_seed = gm.seed;
             }
 
             // Coating shader params
