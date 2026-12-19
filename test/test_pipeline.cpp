@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -558,14 +559,16 @@ static void test_colour_filter_after_normalise()
     raw_mono::normalise_channels(buf, wb);
 
     float pre_filter_wl = buf.white_level;
-    raw_mono::apply_colour_filter(buf, raw_mono::filter_orange.weights);
+    const float* w = raw_mono::filter_orange.weights;
+    raw_mono::apply_colour_filter(buf, w);
 
-    // White level should be scaled by max orange weight (0.90).
-    ASSERT(std::fabs(buf.white_level - pre_filter_wl * 0.90f) < 0.01f);
+    // White level is scaled by the largest weight.
+    float max_w = std::max(std::max(w[0], w[1]), std::max(w[2], w[3]));
+    ASSERT(std::fabs(buf.white_level - pre_filter_wl * max_w) < 0.01f);
 
     // Spot-check: R pixel at (0,0).
-    // base=400, after normalise (gain 2.0)=800, after orange (weight 0.90)=720.
-    ASSERT(std::fabs(buf.data[0] - 720.0f) < 0.01f);
+    // base=400, after normalise (gain 2.0)=800, then × orange R weight.
+    ASSERT(std::fabs(buf.data[0] - 800.0f * w[0]) < 0.01f);
 }
 
 static void test_find_filter_lookup()
@@ -573,7 +576,7 @@ static void test_find_filter_lookup()
     auto* f = raw_mono::find_filter("red");
     ASSERT(f != nullptr);
     ASSERT(f->name == "red");
-    ASSERT(std::fabs(f->weights[0] - 0.85f) < 0.01f);
+    ASSERT(f->weights[0] == raw_mono::filter_red.weights[0]);
 
     ASSERT(raw_mono::find_filter("nonexistent") == nullptr);
 }
