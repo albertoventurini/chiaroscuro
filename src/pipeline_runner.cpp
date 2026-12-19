@@ -317,6 +317,13 @@ void export_image(ProcessedImage& pi,
 {
     // Re-apply upstream chain at full resolution: geometry → denoise → filter → sharpen
     if (pi.has_rgb) {
+        // Start from the pre-dehaze RGB: base_rgb may already carry dehaze
+        // and adaptive denoise (the preview applies them, and so does
+        // load_and_process() for CLI options), and both are re-applied
+        // below from UserParams.
+        if (!pi.pre_dehaze_rgb.data.empty())
+            pi.base_rgb = pi.pre_dehaze_rgb;
+
         // Geometry correction: base_rgb/filter_neutral are pre-geometry during
         // preview (geometry is GPU-only).  Bake it in for export.
         if (!pi.display_params.user.geometry.is_identity()) {
@@ -410,25 +417,67 @@ static raw_mono::MaskList masks_from_snapshot(
     return masks;
 }
 
-// Apply sidecar edits to display_params, respecting CLI overrides.
+// Apply the saved edit to display_params, then re-apply whatever was set
+// explicitly on the command line.  On entry dp.user holds the CLI/preset
+// values from compute_display_params(); the saved edit replaces all of it
+// except the settings the user overrode on this invocation.
 static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
                                      const raw_mono::EditSnapshot& snap,
                                      const Options& opts)
 {
-    if (!opts.has_manual_exposure)
-        dp.user.ev = snap.params.ev;
-    if (!opts.has_manual_contrast)
-        dp.user.contrast = snap.params.contrast;
-    if (!opts.has_manual_clarity) {
-        dp.user.clarity = snap.params.clarity;
-        dp.user.clarity_enabled = snap.params.clarity_enabled;
-        dp.user.clarity_radius = snap.params.clarity_radius;
+    const raw_mono::UserParams cli = dp.user;
+    dp.user = snap.params;
+    auto& u = dp.user;
+    auto set = [&](const char* key) { return opts.cli_set.count(key) > 0; };
+
+    if (set("preset")) {
+        u.base_curve     = cli.base_curve;
+        u.parametric     = cli.parametric;
+        u.clarity        = cli.clarity;
+        u.clarity_enabled = cli.clarity_enabled;
+        u.clarity_radius = cli.clarity_radius;
+        u.structure      = cli.structure;
+        u.fine_details   = cli.fine_details;
+        u.local_contrast = cli.local_contrast;
+        u.split_tone     = cli.split_tone;
+        u.coating        = cli.coating;
+        if (!cli.filter_name.empty()) {
+            u.filter_name = cli.filter_name;
+            for (int c = 0; c < 3; ++c) {
+                u.filter_weights[c]     = cli.filter_weights[c];
+                u.channel_brightness[c] = cli.channel_brightness[c];
+            }
+        }
     }
-    dp.user.base_curve = snap.params.base_curve;
-    dp.user.parametric = snap.params.parametric;
-    dp.user.crop = snap.params.crop;
-    if (opts.cli_set.find("geometry") == opts.cli_set.end())
-        dp.user.geometry = snap.params.geometry;
+    if (opts.has_manual_exposure)      u.ev = cli.ev;
+    if (opts.has_manual_contrast)      u.contrast = cli.contrast;
+    if (opts.has_manual_soft_contrast) u.soft_contrast = cli.soft_contrast;
+    if (opts.has_manual_tonal_shift)   u.tonal_shift = cli.tonal_shift;
+    if (opts.has_manual_lift_whites)   u.lift_whites = cli.lift_whites;
+    if (opts.has_manual_deepen_blacks) u.deepen_blacks = cli.deepen_blacks;
+    if (opts.has_manual_clarity) {
+        u.clarity         = cli.clarity;
+        u.clarity_enabled = cli.clarity_enabled;
+        u.clarity_radius  = cli.clarity_radius;
+    }
+    if (opts.has_manual_structure)      u.structure = cli.structure;
+    if (opts.has_manual_fine_details)   u.fine_details = cli.fine_details;
+    if (opts.has_manual_local_contrast) u.local_contrast = cli.local_contrast;
+    if (opts.has_manual_grain) u.grain = cli.grain;
+    if (opts.has_channel_brightness)
+        for (int c = 0; c < 3; ++c) u.channel_brightness[c] = cli.channel_brightness[c];
+
+    // Upstream RGB settings (export_image() rebuilds from these)
+    if (set("dehaze_strength")) u.dehaze_strength = cli.dehaze_strength;
+    if (set("dehaze_distance")) u.dehaze_distance = cli.dehaze_distance;
+    if (set("denoise"))            u.denoise_enabled = cli.denoise_enabled;
+    if (set("denoise_strength"))   u.denoise_strength = cli.denoise_strength;
+    if (set("denoise_edge_aware")) u.denoise_edge_aware = cli.denoise_edge_aware;
+
+    // Geometry from the CLI is already baked into the RGB by
+    // load_and_process(); keep the CLI value (identity) so it is not
+    // applied twice.
+    if (set("geometry")) u.geometry = cli.geometry;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

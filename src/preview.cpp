@@ -118,6 +118,7 @@ static inline float gain_soft_ceiling(float g, float ceiling) {
 static void apply_debug_view(MonoImage& working, int debug_view,
                              const DemosaicRgbImage& base_rgb,
                              const std::vector<float>& gain_map,
+                             const std::vector<float>& denoise_weight,
                              float filter_strength,
                              float gain_ceiling)
 {
@@ -145,6 +146,12 @@ static void apply_debug_view(MonoImage& working, int debug_view,
             g = gain_soft_ceiling(g, gain_ceiling);
             working.data[i] = std::clamp(g * 0.5f, 0.0f, 1.0f);
         }
+    } else if (debug_view == 4) {
+        // Denoise mask: white = fully denoised, black = untouched.
+        const bool have = denoise_weight.size() == n;
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i)
+            working.data[i] = have ? denoise_weight[i] : 0.0f;
     } else if (debug_view == 2 || debug_view == 3) {
         // Cb or Cr: auto-scale to fill display range
         // First pass: find min/max chroma value
@@ -667,7 +674,7 @@ static void reprocess_if_dirty(EngineState& es)
                 ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.shadow_threshold);
                 ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_protect);
                 ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.structure_radius);
-                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_sensitivity);
+                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_threshold);
                 ad_hash |= 1; // ensure non-zero when active
             }
             bool ad_changed = (ad_hash != es.applied_adaptive_denoise_hash);
@@ -683,8 +690,10 @@ static void reprocess_if_dirty(EngineState& es)
                                          es.ds->dp.user.dehaze_strength,
                                          es.ds->dp.user.dehaze_distance);
                 // Apply adaptive denoise on RGB
+                es.adaptive_denoise_weight.clear();
                 if (adp.is_active())
-                    raw_mono::adaptive_denoise_rgb(pi.base_rgb, adp);
+                    raw_mono::adaptive_denoise_rgb(pi.base_rgb, adp,
+                                                   &es.adaptive_denoise_weight);
                 // Rebuild neutral mono
                 pi.filter_neutral = desaturate_rgb(pi.base_rgb);
                 es.ds->neutral_mono = &pi.filter_neutral;
@@ -1366,6 +1375,7 @@ static void reprocess_if_dirty(EngineState& es)
                     if (es.ds->debug_view > 0 && pi.has_rgb)
                         apply_debug_view(viewport_buf, es.ds->debug_view,
                                          pi.base_rgb, es.cached_smooth_gain,
+                                         es.adaptive_denoise_weight,
                                          es.ds->dp.user.filter_strength,
                                          es.ds->dp.user.gain_ceiling);
 
@@ -1406,6 +1416,7 @@ static void reprocess_if_dirty(EngineState& es)
                 if (es.ds->debug_view > 0 && pi.has_rgb)
                     apply_debug_view(es.working, es.ds->debug_view,
                                      pi.base_rgb, es.cached_smooth_gain,
+                                         es.adaptive_denoise_weight,
                                      es.ds->dp.user.filter_strength,
                                      es.ds->dp.user.gain_ceiling);
 

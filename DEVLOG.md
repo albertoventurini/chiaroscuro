@@ -1,5 +1,45 @@
 # Development Log
 
+## 2026-12-19 — Adaptive denoise: noise-relative mask (clean skies, untouched detail)
+
+Adaptive Denoise did nothing useful: its structure map was
+`var / (var + sensitivity)` with sensitivity 0.001–0.1, but RGB is in raw
+units (white level ~7300), so noise alone gave structure ≈ 1 everywhere and
+the whole frame was "protected". It also used one global noise σ, although
+shot noise grows with brightness.
+
+Rewritten (`src/adaptive_denoise_rgb.cpp`):
+- Fits a noise model var(Y) = a·Y + b from the image (finest wavelet band,
+  binned by local mean, 10th-percentile σ per bin, iterative fit that drops
+  bins inflated by texture). Sample ORF: var = 0.104·Y + 0.08.
+- Generalised Anscombe VST, so noise is ~unit-variance at all levels.
+- Per-band noise σ measured directly (demosaiced noise is correlated).
+- Structure = smoothstep of local detail energy / noise energy − 1
+  (finest 3 bands), plus the same test per band, so coarse coefficients
+  carrying a nearby edge are not shrunk (that caused halos in sky next to
+  branches).
+- Locally adaptive BayesShrink, blended in by the weight; the image is
+  updated by deltas, so weight 0 ⇒ bit-identical RGB. Chroma denoise uses
+  the same weight (it changes mono through the mixer/filters).
+- Params: `detail_sensitivity` → `detail_threshold` (unitless, default 1.0;
+  old sidecar key ignored). Defaults: Smooth Areas 0.8, Detail Protect 1.0.
+- Preview debug view "Denoise Mask" shows the weight.
+- Sample ORF: 40 % mean weight; sky, road and flat signs denoised; branches,
+  foliage and lettering untouched, with a few-px band of original grain kept
+  along edges. Synthetic test: flat-area RMS 46 → 1, textured region
+  bit-identical (`test/test_adaptive_denoise.cpp`).
+- Cost on 16 MP: ~4.4 s luma + ~3.5 s chroma.
+- Headless `--no-gui` export ignored most of the saved edit: it copied only
+  EV, contrast, clarity, curves, crop and geometry. It now takes the whole
+  snapshot and re-applies only settings given explicitly on the command
+  line (`has_manual_*` / `cli_set`). CLI dehaze/denoise/adaptive-denoise
+  now land in `UserParams` via `compute_display_params()`.
+- `export_image()` now rebuilds from `pre_dehaze_rgb`. Before, the preview's
+  `base_rgb` already carried dehaze + adaptive denoise and export applied
+  both a second time.
+- Found, not fixed: CLI `--filter` weights still do not reach
+  `UserParams.filter_weights`, so they are ignored on export.
+
 ## 2026-12-12 — Particle-model film grain
 
 Replaces the Gaussian-noise grain, following the grain ADR

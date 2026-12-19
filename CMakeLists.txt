@@ -361,6 +361,35 @@ endif()
 add_test(NAME denoise COMMAND test_denoise)
 set_tests_properties(denoise PROPERTIES LABELS "slow")
 
+add_executable(test_adaptive_denoise
+    test/test_adaptive_denoise.cpp
+    src/adaptive_denoise_rgb.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
+    src/gaussian_blur.cpp
+    src/wavelet_utils.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/noise_profile.cpp
+)
+target_include_directories(test_adaptive_denoise PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(test_adaptive_denoise PRIVATE PkgConfig::LIBRAW)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_adaptive_denoise PRIVATE OpenMP::OpenMP_CXX)
+endif()
+add_test(NAME adaptive_denoise COMMAND test_adaptive_denoise)
+
 add_executable(test_local_laplacian
     test/test_local_laplacian.cpp
     src/local_laplacian.cpp

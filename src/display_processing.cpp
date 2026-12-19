@@ -121,6 +121,15 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     // Asymmetric gain ceiling (always copied so CLI default and GUI default match)
     dp.user.gain_ceiling = opts.gain_ceiling;
 
+    // Upstream RGB/mono settings from the CLI.  export_image() rebuilds the
+    // image from these (not from what load_and_process() already applied).
+    dp.user.dehaze_strength    = opts.dehaze_strength;
+    dp.user.dehaze_distance    = opts.dehaze_distance;
+    dp.user.denoise_enabled    = opts.denoise;
+    dp.user.denoise_strength   = opts.denoise_strength;
+    dp.user.denoise_edge_aware = opts.denoise_edge_aware;
+    dp.user.adaptive_denoise   = opts.adaptive_denoise;
+
     // Deterministic grain seed from filename
     if (opts.input_path)
         dp.image_seed = std::hash<std::string>{}(std::string(opts.input_path));

@@ -274,7 +274,7 @@ static json adaptive_denoise_to_json(const raw_mono::AdaptiveDenoiseParams& ad) 
         {"shadow_threshold",   ad.shadow_threshold},
         {"detail_protect",     ad.detail_protect},
         {"structure_radius",   ad.structure_radius},
-        {"detail_sensitivity", ad.detail_sensitivity}
+        {"detail_threshold",   ad.detail_threshold}
     };
 }
 
@@ -287,7 +287,8 @@ static raw_mono::AdaptiveDenoiseParams adaptive_denoise_from_json(const json& j)
     if (j.contains("shadow_threshold"))   ad.shadow_threshold   = j["shadow_threshold"].get<float>();
     if (j.contains("detail_protect"))     ad.detail_protect     = j["detail_protect"].get<float>();
     if (j.contains("structure_radius"))   ad.structure_radius   = j["structure_radius"].get<float>();
-    if (j.contains("detail_sensitivity")) ad.detail_sensitivity = j["detail_sensitivity"].get<float>();
+    // The old "detail_sensitivity" key was in raw-level² units and is ignored.
+    if (j.contains("detail_threshold"))   ad.detail_threshold   = j["detail_threshold"].get<float>();
     return ad;
 }
 

@@ -861,8 +861,8 @@ void draw_noise_character_section(DrawState& s, bool& any_active)
 
     if (!ad.enabled) return;
 
-    if (StyledSlider("Smooth Areas##ad", &ad.smooth_denoise, 0.0f, 1.0f, 0.50f, "%.2f",
-                     "Denoise strength in flat/smooth regions."))
+    if (StyledSlider("Smooth Areas##ad", &ad.smooth_denoise, 0.0f, 1.0f, 0.80f, "%.2f",
+                     "How much noise is removed in flat regions such as sky."))
         s.dirty = true;
     if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
     any_active |= ImGui::IsItemActive();
@@ -879,21 +879,23 @@ void draw_noise_character_section(DrawState& s, bool& any_active)
     if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
     any_active |= ImGui::IsItemActive();
 
-    if (StyledSlider("Detail Protect##ad", &ad.detail_protect, 0.0f, 1.0f, 0.70f, "%.2f",
-                     "Protection for textured/detailed regions."))
+    if (StyledSlider("Detail Protect##ad", &ad.detail_protect, 0.0f, 1.0f, 1.00f, "%.2f",
+                     "Protection for textured regions. 1 = texture left untouched."))
         s.dirty = true;
     if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
     any_active |= ImGui::IsItemActive();
 
     if (ImGui::TreeNode("Detection##ad")) {
         if (StyledSlider("Structure Scale##ad", &ad.structure_radius, 1.0f, 8.0f, 3.0f, "%.1f",
-                         "Analysis window size for detecting detail."))
+                         "Analysis window for detecting detail; also the margin\n"
+                         "of untouched noise kept around edges."))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
         any_active |= ImGui::IsItemActive();
 
-        if (StyledSlider("Sensitivity##ad", &ad.detail_sensitivity, 0.001f, 0.1f, 0.01f, "%.3f",
-                         "Detail detection sensitivity (lower = more sensitive)."))
+        if (StyledSlider("Detail Threshold##ad", &ad.detail_threshold, 0.2f, 4.0f, 1.0f, "%.2f",
+                         "Detail-to-noise ratio treated as texture\n"
+                         "(lower = more areas protected)."))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
         any_active |= ImGui::IsItemActive();
@@ -904,8 +906,8 @@ void draw_noise_character_section(DrawState& s, bool& any_active)
     // Debug view selector
     ImGui::Spacing();
     ImGui::TextDisabled("Debug View");
-    const char* view_items[] = {"Normal", "Gain Map", "Cb", "Cr"};
-    if (ImGui::Combo("##debug_view", &s.debug_view, view_items, 4))
+    const char* view_items[] = {"Normal", "Gain Map", "Cb", "Cr", "Denoise Mask"};
+    if (ImGui::Combo("##debug_view", &s.debug_view, view_items, 5))
         s.dirty = true;
 }
 

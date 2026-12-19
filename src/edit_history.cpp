@@ -35,7 +35,7 @@ static bool operator==(const AdaptiveDenoiseParams& a, const AdaptiveDenoisePara
         && a.shadow_threshold == b.shadow_threshold
         && a.detail_protect == b.detail_protect
         && a.structure_radius == b.structure_radius
-        && a.detail_sensitivity == b.detail_sensitivity;
+        && a.detail_threshold == b.detail_threshold;
 }
 
 static bool operator==(const GrainParams& a, const GrainParams& b) {

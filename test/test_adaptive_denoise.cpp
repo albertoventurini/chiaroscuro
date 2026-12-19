@@ -1,0 +1,219 @@
+// Unit tests for adaptive_denoise_rgb (structure-adaptive, noise-relative).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+#include "raw_mono/adaptive_denoise_rgb.h"
+
+static int tests_run    = 0;
+static int tests_passed = 0;
+
+#define RUN_TEST(fn)                                                          \
+    do {                                                                      \
+        ++tests_run;                                                          \
+        std::printf("  %-50s ", #fn);                                         \
+        try {                                                                 \
+            fn();                                                             \
+            ++tests_passed;                                                   \
+            std::printf("PASS\n");                                            \
+        } catch (const std::exception& e) {                                   \
+            std::printf("FAIL: %s\n", e.what());                              \
+        } catch (...) {                                                       \
+            std::printf("FAIL: unknown exception\n");                         \
+        }                                                                     \
+    } while (0)
+
+#define CHECK(cond)                                                           \
+    do {                                                                      \
+        if (!(cond)) throw std::runtime_error("check failed: " #cond);        \
+    } while (0)
+
+using namespace raw_mono;
+
+static constexpr int   W  = 512;
+static constexpr int   H  = 384;
+static constexpr float WL = 4095.0f;
+static constexpr int   SPLIT = W / 2;   // left: flat ramp ("sky"); right: texture
+
+// Clean grey scene: smooth ramp on the left, high-contrast fine texture on
+// the right.
+static std::vector<float> make_truth()
+{
+    std::vector<float> t(static_cast<size_t>(W) * H);
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            float v;
+            if (x < SPLIT) {
+                v = 1500.0f + 1000.0f * static_cast<float>(y) / H;
+            } else {
+                // twig-like fine texture: random ±600 on a 2-px grid
+                v = 2000.0f + 600.0f * u(rng);
+            }
+            t[static_cast<size_t>(y) * W + x] = v;
+        }
+    return t;
+}
+
+// Grey RGB with signal-dependent noise var = a*Y + b, identical in R,G,B
+// plus independent per-channel chroma noise.
+static DemosaicRgbImage make_noisy(const std::vector<float>& truth, float a, float b)
+{
+    DemosaicRgbImage img;
+    img.width = W;
+    img.height = H;
+    img.white_level = WL;
+    img.data.resize(truth.size() * 3);
+    std::mt19937 rng(42);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (size_t i = 0; i < truth.size(); ++i) {
+        float s = std::sqrt(a * truth[i] + b);
+        float lum = s * nd(rng);
+        for (int c = 0; c < 3; ++c)
+            img.data[i * 3 + c] = std::clamp(truth[i] + lum + 0.3f * s * nd(rng), 0.0f, WL);
+    }
+    return img;
+}
+
+static float luma(const DemosaicRgbImage& img, size_t i)
+{
+    return 0.2126f * img.data[i * 3] + 0.7152f * img.data[i * 3 + 1]
+         + 0.0722f * img.data[i * 3 + 2];
+}
+
+static AdaptiveDenoiseParams enabled_params()
+{
+    AdaptiveDenoiseParams p;
+    p.enabled = true;
+    p.smooth_denoise = 1.0f;
+    p.shadow_denoise = 0.0f;
+    return p;
+}
+
+// RMS error vs. truth over the inner part of the flat region.
+static double flat_rms(const DemosaicRgbImage& img, const std::vector<float>& truth)
+{
+    double se = 0.0;
+    size_t cnt = 0;
+    for (int y = 32; y < H - 32; ++y)
+        for (int x = 32; x < SPLIT - 48; ++x) {
+            size_t i = static_cast<size_t>(y) * W + x;
+            double e = luma(img, i) - truth[i];
+            se += e * e;
+            ++cnt;
+        }
+    return std::sqrt(se / cnt);
+}
+
+static void test_flat_area_noise_removed()
+{
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    double before = flat_rms(img, truth);
+    std::vector<float> weight;
+    adaptive_denoise_rgb(img, enabled_params(), &weight);
+    double after = flat_rms(img, truth);
+    std::printf("[rms %.1f -> %.1f] ", before, after);
+    CHECK(after < 0.35 * before);
+
+    // Flat region is (almost) fully weighted
+    double wsum = 0.0;
+    size_t cnt = 0;
+    for (int y = 32; y < H - 32; ++y)
+        for (int x = 32; x < SPLIT - 48; ++x, ++cnt)
+            wsum += weight[static_cast<size_t>(y) * W + x];
+    CHECK(wsum / cnt > 0.85);
+}
+
+static void test_texture_untouched()
+{
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    auto orig = img.data;
+    adaptive_denoise_rgb(img, enabled_params());
+    // Inside the textured region (away from the border with the flat
+    // area) every RGB value must be bit-identical.
+    for (int y = 0; y < H; ++y)
+        for (int x = SPLIT + 24; x < W; ++x) {
+            size_t i = static_cast<size_t>(y) * W + x;
+            for (int c = 0; c < 3; ++c)
+                CHECK(img.data[i * 3 + c] == orig[i * 3 + c]);
+        }
+}
+
+static void test_brightness_dependent_noise()
+{
+    // Strongly signal-dependent noise: a single global sigma would
+    // under-denoise the bright end.  Both ends of the ramp must improve.
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 3.0f, 4.0f);
+    auto noisy = img;
+    adaptive_denoise_rgb(img, enabled_params());
+    auto band_rms = [&](const DemosaicRgbImage& im, int y0, int y1) {
+        double se = 0.0; size_t cnt = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = 32; x < SPLIT - 48; ++x, ++cnt) {
+                size_t i = static_cast<size_t>(y) * W + x;
+                double e = luma(im, i) - truth[i];
+                se += e * e;
+            }
+        return std::sqrt(se / cnt);
+    };
+    double dark_b = band_rms(noisy, 32, 120), dark_a = band_rms(img, 32, 120);
+    double lite_b = band_rms(noisy, H - 120, H - 32), lite_a = band_rms(img, H - 120, H - 32);
+    std::printf("[dark %.1f->%.1f bright %.1f->%.1f] ", dark_b, dark_a, lite_b, lite_a);
+    CHECK(dark_a < 0.4 * dark_b);
+    CHECK(lite_a < 0.4 * lite_b);
+}
+
+static void test_protect_zero_still_runs()
+{
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    auto p = enabled_params();
+    p.detail_protect = 0.0f;
+    std::vector<float> weight;
+    adaptive_denoise_rgb(img, p, &weight);
+    // With no protection the weight is the strength everywhere
+    for (float v : weight) CHECK(std::fabs(v - 1.0f) < 1e-6f);
+}
+
+static void test_disabled_is_noop()
+{
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    auto orig = img.data;
+    AdaptiveDenoiseParams p;   // enabled = false
+    adaptive_denoise_rgb(img, p);
+    CHECK(img.data == orig);
+}
+
+static void test_strength_zero_is_noop()
+{
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    auto orig = img.data;
+    auto p = enabled_params();
+    p.smooth_denoise = 0.0f;
+    p.shadow_denoise = 0.3f;     // active, but boost of zero is zero
+    adaptive_denoise_rgb(img, p);
+    CHECK(img.data == orig);
+}
+
+int main()
+{
+    std::printf("Adaptive denoise tests:\n");
+    RUN_TEST(test_flat_area_noise_removed);
+    RUN_TEST(test_texture_untouched);
+    RUN_TEST(test_brightness_dependent_noise);
+    RUN_TEST(test_protect_zero_still_runs);
+    RUN_TEST(test_disabled_is_noop);
+    RUN_TEST(test_strength_zero_is_noop);
+    std::printf("%d/%d passed\n", tests_passed, tests_run);
+    return tests_passed == tests_run ? 0 : 1;
+}
