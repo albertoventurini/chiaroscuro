@@ -37,8 +37,35 @@ Rewritten (`src/adaptive_denoise_rgb.cpp`):
 - `export_image()` now rebuilds from `pre_dehaze_rgb`. Before, the preview's
   `base_rgb` already carried dehaze + adaptive denoise and export applied
   both a second time.
-- Found, not fixed: CLI `--filter` weights still do not reach
-  `UserParams.filter_weights`, so they are ignored on export.
+- CLI `--filter` and `--weights` were ignored on export (only the preview
+  copied them into `UserParams`). `compute_display_params()` now sets them,
+  and they override a saved edit's filter on headless export.
+
+## 2026-12-19 — Pixel sharpen (why native looked sharper than RCD)
+
+Native looked crisper than RCD in the preview. Cause: native's "spectral
+crosstalk correction" (strength 1.97, at the top of its Optuna search range)
+subtracts ~0.3 × the neighbour mean from each CFA pixel before demosaicing.
+That is a 3×3 unsharp mask. It also darkens the image by ~26 % (≈0.4 EV).
+
+- Sample ORF, brightness-matched, amplitude vs RCD by frequency
+  (0.20 / 0.30 / 0.40 / 0.45 / 0.50 cyc/px):
+  - native: 1.02 / 1.08 / 1.03 / 1.21 / 1.48. Flat noise 1.20 % (RCD 0.91 %).
+  - native without crosstalk: 0.98 / 0.95 / 0.81 / 0.90 / 1.08. So native's
+    demosaic alone is softer than RCD.
+  - RCD + pixel sharpen 0.14: 1.06 / 1.14 / 1.20 / 1.23 / 1.24. Flat noise
+    1.00 %. As much or more detail than native below 0.45 cyc/px, with
+    ~17 % less noise.
+- Added `pixel_sharpen()` (`src/pixel_sharpen.cpp`):
+  `(x − k·mean8) / (1 − k)` on linear mono, after capture sharpen. It is on
+  by default at k = 0.14, in `UserParams` (sidecar, history), the preview
+  (checkbox and Amount slider under Sharpen), export, and the CLI
+  (`--pixel-sharpen`, 0 = off).
+- It also applies when `--fusion native` is selected, which double-sharpens
+  native. Turn it off for native.
+- Found, not fixed: CLI `--capture-sharpen` has no effect on output, because
+  `export_image()` re-derives mono from RGB and only reads `UserParams`. For
+  the same reason, native's luminance weights are not used on export.
 
 ## 2026-12-12 — Particle-model film grain
 

@@ -153,7 +153,6 @@ struct DrawState {
     bool has_image = false;   // true when an image is loaded
     SDL_GPUTexture* logo_texture = nullptr;  // branding logo for empty state
     bool is_loading = false;   // true while async file load is in progress
-    bool is_refining = false;  // true while background high-quality demosaic is running
     bool is_processing = false; // true during on-demand processing (e.g. chroma denoise)
     bool dirty = true;
     bool curve_lut_dirty = true;

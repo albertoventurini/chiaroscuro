@@ -27,6 +27,7 @@
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/capture_sharpen.h"
+#include "raw_mono/pixel_sharpen.h"
 #include "raw_mono/auto_radius.h"
 #include "raw_mono/dng_writer.h"
 #include "raw_mono/metadata.h"
@@ -377,6 +378,10 @@ void export_image(ProcessedImage& pi,
             sp.noise_mask = pi.display_params.user.sharpen_mask;
             raw_mono::capture_sharpen(pi.mono, sp);
         }
+
+        // Pixel sharpen
+        if (pi.display_params.user.pixel_sharpen_enabled)
+            raw_mono::pixel_sharpen(pi.mono, pi.display_params.user.pixel_sharpen_amount);
     }
 
     if (jpeg) {
@@ -449,6 +454,12 @@ static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
             }
         }
     }
+    if (set("filter") || set("weights")) {
+        u.filter_name = cli.filter_name;
+        for (int c = 0; c < 3; ++c) u.filter_weights[c] = cli.filter_weights[c];
+        if (set("filter"))
+            for (int c = 0; c < 3; ++c) u.channel_brightness[c] = cli.channel_brightness[c];
+    }
     if (opts.has_manual_exposure)      u.ev = cli.ev;
     if (opts.has_manual_contrast)      u.contrast = cli.contrast;
     if (opts.has_manual_soft_contrast) u.soft_contrast = cli.soft_contrast;
@@ -463,6 +474,10 @@ static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
     if (opts.has_manual_structure)      u.structure = cli.structure;
     if (opts.has_manual_fine_details)   u.fine_details = cli.fine_details;
     if (opts.has_manual_local_contrast) u.local_contrast = cli.local_contrast;
+    if (opts.has_manual_pixel_sharpen) {
+        u.pixel_sharpen_enabled = cli.pixel_sharpen_enabled;
+        u.pixel_sharpen_amount  = cli.pixel_sharpen_amount;
+    }
     if (opts.has_manual_grain) u.grain = cli.grain;
     if (opts.has_channel_brightness)
         for (int c = 0; c < 3; ++c) u.channel_brightness[c] = cli.channel_brightness[c];
@@ -481,9 +496,8 @@ static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ── Linearised RAW cache (avoids re-loading for progressive demosaic) ────────
-// The bilinear preview loads + linearises the RAW, then the native refinement
-// reuses the cached result.  After linearise(), the RawImage is read-only
+// ── Linearised RAW cache (avoids re-loading when the same file is reopened) ──
+// After linearise(), the RawImage is read-only
 // (subtract_black takes const ref), so sharing via shared_ptr is safe.
 static std::mutex raw_cache_mutex;
 static std::string raw_cache_path;
@@ -517,7 +531,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         opts.preset_name = out.preset_name_storage.c_str();
     }
 
-    // ── Load RAW (with cache for progressive demosaic) ──
+    // ── Load RAW (cached per path) ──
     auto t_raw0 = std::chrono::steady_clock::now();
     bool raw_cache_hit = false;
     std::shared_ptr<raw_mono::RawImage> img_ptr;

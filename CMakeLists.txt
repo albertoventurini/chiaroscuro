@@ -33,6 +33,7 @@ add_executable(raw-mono
     src/dehaze.cpp
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
+    src/pixel_sharpen.cpp
     src/auto_radius.cpp
     src/tone_curve.cpp
     src/display_effects.cpp
@@ -170,6 +171,7 @@ add_executable(test_pipeline
     src/gaussian_blur.cpp
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
+    src/pixel_sharpen.cpp
     src/auto_radius.cpp
 )
 
@@ -983,6 +985,7 @@ add_executable(test_export
     src/dehaze.cpp
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
+    src/pixel_sharpen.cpp
     src/auto_radius.cpp
     src/tone_curve.cpp
     src/display_effects.cpp
@@ -1190,3 +1193,13 @@ install(FILES branding/icon_512x512.png DESTINATION share/icons/hicolor/512x512/
 install(FILES third_party/imgui/misc/fonts/Roboto-Medium.ttf DESTINATION share/chiaroscuro/fonts)
 install(FILES third_party/fonts/fa-solid-900.ttf DESTINATION share/chiaroscuro/fonts)
 
+
+add_executable(test_pixel_sharpen
+    test/test_pixel_sharpen.cpp
+    src/pixel_sharpen.cpp
+)
+target_include_directories(test_pixel_sharpen PRIVATE ${CMAKE_SOURCE_DIR}/include)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_pixel_sharpen PRIVATE OpenMP::OpenMP_CXX)
+endif()
+add_test(NAME pixel_sharpen COMMAND test_pixel_sharpen)

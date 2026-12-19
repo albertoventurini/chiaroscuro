@@ -4,6 +4,7 @@
 #include "raw_mono/denoise.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/presets.h"
+#include "raw_mono/pixel_sharpen.h"
 
 #include <string>
 
@@ -48,6 +49,8 @@ struct UserParams {
     float sharpen_sigma       = 1.0f;   // range 0.0–3.0 (applied when enabled)
     int   sharpen_iterations  = 5;      // range 1–20
     bool  sharpen_mask        = false;  // noise-aware blend mask
+    bool  pixel_sharpen_enabled = true;  // 3x3 pixel-scale sharpen (after capture sharpen)
+    float pixel_sharpen_amount  = PIXEL_SHARPEN_DEFAULT;  // range 0.0–0.4
     float chroma_denoise      = 0.0f;   // gain-map smoothing, range 0.0–3.0
     float dehaze_strength     = 0.0f;    // 0.0–1.0 (0 = off)
     float dehaze_distance     = 0.2f;    // 0.0–1.0 (depth limit)

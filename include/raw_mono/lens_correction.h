@@ -13,6 +13,15 @@ struct LensCorrectionResult {
     std::string lens_name;
 };
 
+// Look up a LensFun profile with distortion or TCA data for this camera/lens
+// at the given focal length and aperture, without touching any pixels.
+// `profile_found` is true exactly when apply_lens_correction() would correct.
+// Always returns profile_found = false when compiled without HAS_LENSFUN.
+LensCorrectionResult find_lens_profile(
+    const std::string& cam_make, const std::string& cam_model,
+    const std::string& lens_make, const std::string& lens_model,
+    float focal_length, float aperture);
+
 // Apply profiled lens correction (distortion + TCA) to a demosaiced RGB image.
 // Modifies `rgb` in-place. Returns info about the matched profile.
 // No-op when compiled without HAS_LENSFUN.

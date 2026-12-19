@@ -28,6 +28,85 @@ namespace raw_mono {
 
 #ifdef HAS_LENSFUN
 
+namespace {
+
+constexpr int kLensFlags = LF_MODIFY_DISTORTION | LF_MODIFY_TCA;
+
+// Owns the LensFun lookup results for one camera/lens pair.
+struct LensMatch {
+    lfDatabase db;
+    const lfCamera** cameras = nullptr;
+    const lfLens** lenses = nullptr;
+    const lfCamera* camera = nullptr;
+    const lfLens* lens = nullptr;
+
+    LensMatch() = default;
+    LensMatch(const LensMatch&) = delete;
+    LensMatch& operator=(const LensMatch&) = delete;
+    ~LensMatch() {
+        if (lenses) lf_free(lenses);
+        if (cameras) lf_free(cameras);
+    }
+
+    // Returns true when both camera and lens are found in the database.
+    bool find(const std::string& cam_make, const std::string& cam_model,
+              const std::string& lens_make, const std::string& lens_model,
+              LensCorrectionResult& result)
+    {
+        if (cam_make.empty() || cam_model.empty())
+            return false;
+        if (db.Load() != LF_NO_ERROR)
+            return false;
+
+        // Find camera (provides crop factor)
+        cameras = db.FindCamerasExt(cam_make.c_str(), cam_model.c_str());
+        if (!cameras || !cameras[0])
+            return false;
+        camera = cameras[0];
+        result.camera_name = std::string(camera->Maker) + " " + camera->Model;
+
+        // Find lens
+        const char* lm = lens_make.empty() ? nullptr : lens_make.c_str();
+        const char* ln = lens_model.empty() ? nullptr : lens_model.c_str();
+        lenses = db.FindLenses(camera, lm, ln);
+        if (!lenses || !lenses[0])
+            return false;
+        lens = lenses[0];
+        result.lens_name = std::string(lens->Maker) + " " + lens->Model;
+        return true;
+    }
+};
+
+// Initialise `modifier` for distortion + TCA; returns true if either is available.
+bool init_modifier(lfModifier& modifier, const lfLens* lens,
+                   float focal_length, float aperture, float scale)
+{
+    int enabled = modifier.Initialize(
+        lens, LF_PF_F32, focal_length, aperture,
+        1000.0f,  // distance: far (doesn't affect distortion/TCA)
+        scale,    // 0 = use GetAutoScale
+        LF_RECTILINEAR, kLensFlags, false);
+    return (enabled & kLensFlags) != 0;
+}
+
+} // anonymous namespace
+
+LensCorrectionResult find_lens_profile(
+    const std::string& cam_make, const std::string& cam_model,
+    const std::string& lens_make, const std::string& lens_model,
+    float focal_length, float aperture)
+{
+    LensCorrectionResult result;
+    LensMatch match;
+    if (!match.find(cam_make, cam_model, lens_make, lens_model, result))
+        return result;
+
+    // Image size does not affect which corrections are available.
+    lfModifier modifier(match.lens, match.camera->CropFactor, 3000, 2000);
+    result.profile_found = init_modifier(modifier, match.lens, focal_length, aperture, 0.0f);
+    return result;
+}
+
 LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& rgb,
     const std::string& cam_make, const std::string& cam_model,
@@ -35,65 +114,27 @@ LensCorrectionResult apply_lens_correction(
     float focal_length, float aperture)
 {
     LensCorrectionResult result;
-
-    if (cam_make.empty() || cam_model.empty())
+    LensMatch match;
+    if (!match.find(cam_make, cam_model, lens_make, lens_model, result))
         return result;
 
-    // Load lens database
-    lfDatabase db;
-    if (db.Load() != LF_NO_ERROR)
-        return result;
-
-    // Find camera (provides crop factor)
-    const lfCamera** cameras = db.FindCamerasExt(
-        cam_make.c_str(), cam_model.c_str());
-    if (!cameras || !cameras[0])
-        return result;
-
-    const lfCamera* camera = cameras[0];
-    float crop = camera->CropFactor;
-    result.camera_name = std::string(camera->Maker) + " " + camera->Model;
-
-    // Find lens
-    const char* lm = lens_make.empty() ? nullptr : lens_make.c_str();
-    const char* ln = lens_model.empty() ? nullptr : lens_model.c_str();
-    const lfLens** lenses = db.FindLenses(camera, lm, ln);
-    if (!lenses || !lenses[0]) {
-        lf_free(cameras);
-        return result;
-    }
-
-    const lfLens* lens = lenses[0];
-    result.lens_name = std::string(lens->Maker) + " " + lens->Model;
-    result.profile_found = true;
-
+    const lfLens* lens = match.lens;
     const int W = rgb.width;
     const int H = rgb.height;
 
     // Create modifier for distortion + TCA
-    lfModifier modifier(lens, crop, W, H);
-    int flags = LF_MODIFY_DISTORTION | LF_MODIFY_TCA;
-    int enabled = modifier.Initialize(
-        lens, LF_PF_F32, focal_length, aperture,
-        1000.0f,  // distance: far (doesn't affect distortion/TCA)
-        0.0f,     // scale: 0 = use GetAutoScale
-        LF_RECTILINEAR, flags, false);
-
-    if (!(enabled & (LF_MODIFY_DISTORTION | LF_MODIFY_TCA))) {
+    lfModifier modifier(lens, match.camera->CropFactor, W, H);
+    if (!init_modifier(modifier, lens, focal_length, aperture, 0.0f)) {
         // No corrections available for this lens/focal/aperture
-        result.profile_found = false;
-        lf_free(lenses);
-        lf_free(cameras);
         return result;
     }
+    result.profile_found = true;
 
     // Get auto-scale to avoid black borders
     float scale = modifier.GetAutoScale(false);
     if (scale > 0.0f && scale != 1.0f) {
         // Re-initialize with the auto-scale factor
-        modifier.Initialize(
-            lens, LF_PF_F32, focal_length, aperture,
-            1000.0f, scale, LF_RECTILINEAR, flags, false);
+        init_modifier(modifier, lens, focal_length, aperture, scale);
     }
 
     // Source data (copy for reading while writing output)
@@ -160,12 +201,18 @@ LensCorrectionResult apply_lens_correction(
         }
     }
 
-    lf_free(lenses);
-    lf_free(cameras);
     return result;
 }
 
 #else // !HAS_LENSFUN
+
+LensCorrectionResult find_lens_profile(
+    const std::string& /*cam_make*/, const std::string& /*cam_model*/,
+    const std::string& /*lens_make*/, const std::string& /*lens_model*/,
+    float /*focal_length*/, float /*aperture*/)
+{
+    return LensCorrectionResult{};
+}
 
 LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& /*rgb*/,

@@ -117,6 +117,10 @@ struct Options {
     float fine_details             = 0.0f;    // -1.0 to +1.0
     bool  has_manual_fine_details  = false;
 
+    // Pixel sharpen (3x3, after capture sharpen); applied via UserParams
+    float pixel_sharpen            = 0.14f;   // 0 = off, max 0.4
+    bool  has_manual_pixel_sharpen = false;
+
     // Local contrast (Local Laplacian, coarse levels)
     float local_contrast             = 0.0f;    // -1.0 to +1.0
     bool  has_manual_local_contrast  = false;

@@ -144,6 +144,8 @@ static void print_help(const char* prog)
 "                               Typical values: 1.5-2.5 for most cameras.\n"
 "\n"
 "SHARPENING:\n"
+"  --pixel-sharpen <amount>     3x3 pixel-scale sharpen after demosaic, 0.0-0.4\n"
+"                               (default: 0.14; 0 = off)\n"
 "  --capture-sharpen <sigma|auto> RL deconvolution PSF sigma (default: off)\n"
 "                               Typical values: 0.5-1.5. 'auto' estimates\n"
 "                               sigma from raw Bayer CFA data.\n"
@@ -179,8 +181,9 @@ static void print_help(const char* prog)
 "  --dehaze-distance <value>    Depth limit 0.0-1.0 (default: 0.2)\n"
 "\n"
 "LENS CORRECTION:\n"
-"  --no-lens-correction         Disable LensFun profiled lens correction\n"
-"  --lens-correction            Enable lens correction (default: on)\n"
+"  --lens-correction            Enable LensFun profiled lens correction\n"
+"                               (distortion + TCA; default: off)\n"
+"  --no-lens-correction         Disable lens correction\n"
 "\n"
 "GEOMETRY:\n"
 "  --rotate <degrees>           Rotation angle, range -45 to +45\n"
@@ -456,6 +459,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.custom_weights[2] = w[2];  // B
             opts.custom_weights[3] = w[1];  // G2 = G
             opts.has_custom_weights = true;
+            opts.cli_set.insert("weights");
             continue;
         }
         if (arg == "--brightness") {
@@ -816,6 +820,18 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.has_manual_fine_details = true;
+            continue;
+        }
+        if (arg == "--pixel-sharpen") {
+            const char* val = next_arg(argc, argv, i, "--pixel-sharpen");
+            if (!val) return false;
+            char* end = nullptr;
+            opts.pixel_sharpen = std::strtof(val, &end);
+            if (end == val || opts.pixel_sharpen < 0.0f || opts.pixel_sharpen > 0.4f) {
+                std::fprintf(stderr, "Error: --pixel-sharpen must be 0.0 to 0.4.\n");
+                return false;
+            }
+            opts.has_manual_pixel_sharpen = true;
             continue;
         }
         if (arg == "--local-contrast") {

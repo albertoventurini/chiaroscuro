@@ -9,7 +9,6 @@
 #include "raw_mono/geometry.h"
 #include "viewport_region.h"
 
-#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,6 +51,7 @@ struct EngineState {
     float applied_sharpen_sigma    = -1.0f;
     int   applied_sharpen_iters    = -1;
     bool  applied_sharpen_mask     = true;
+    float applied_pixel_sharpen    = -1.0f;
     bool  sharpen_stale            = false;
     float applied_chroma_denoise   = -1.0f;
     float applied_dehaze_strength  = -1.0f;
@@ -108,9 +108,6 @@ struct EngineState {
     std::string pending_export;
     bool open_loading = false;
 
-    // Progressive refinement (bilinear preview → native in background)
-    std::atomic<bool> refine_cancel{false};
-    bool refining = false;
 
     // Deferred chroma denoise (only runs when non-neutral filter is first used)
     bool chroma_denoise_done = false;

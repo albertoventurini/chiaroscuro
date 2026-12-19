@@ -6,6 +6,7 @@
 #include "raw_mono/filters.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/capture_sharpen.h"
+#include "raw_mono/pixel_sharpen.h"
 #include "raw_mono/demosaic_common.h"
 #include "denoise_wavelet_gpu.h"
 #include "raw_mono/dehaze.h"
@@ -288,10 +289,16 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.ds->dp.image_seed = std::hash<std::string>{}(std::string(file_path));
     es.ds->current_preset = pi.opts.preset_name ? pi.opts.preset_name : "standard";
 
-    // Lens correction status
-    es.ds->lens_correction_available = pi.lens_correction_applied;
-    if (pi.lens_correction_applied)
-        es.ds->lens_profile_info = pi.lens_profile_lens;
+    // Lens correction status: probe the profile independently of whether
+    // correction was applied at load, so the toggle works when it starts off.
+    {
+        LensCorrectionResult lp = find_lens_profile(
+            pi.metadata.make, pi.metadata.model,
+            pi.metadata.lens_make, pi.metadata.lens_model,
+            pi.metadata.focal_length, pi.metadata.aperture);
+        es.ds->lens_correction_available = lp.profile_found;
+        es.ds->lens_profile_info = lp.profile_found ? lp.lens_name : std::string();
+    }
 
     // Filter state
     es.ds->rgb_ref = pi.has_rgb ? &pi.rgb : nullptr;
@@ -328,6 +335,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.applied_sharpen_sigma    = -1.0f;
     es.applied_sharpen_iters    = -1;
     es.applied_sharpen_mask     = true;
+    es.applied_pixel_sharpen    = -1.0f;
     es.sharpen_stale            = false;
     es.chroma_denoise_done      = pi.chroma_denoised;
     // If chroma denoise was skipped (neutral filter), pretend it matches the
@@ -381,100 +389,8 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.deferred_compute = false;
 }
 
-// ── Progressive refinement helpers ──────────────────────────────────
-
 static bool is_raw_file(const std::string& path) {
     return raw_mono::detect_input_type(path.c_str()) != raw_mono::InputFileType::tiff;
-}
-
-static std::future<ProcessedImage> refine_future;
-
-static void launch_refinement(EngineState& es, const std::string& path,
-                              const Options& opts) {
-    es.refine_cancel.store(false);
-    es.refining = true;
-    auto ropts = opts;
-    ropts.native_params.cancel_flag = &es.refine_cancel;
-    refine_future = std::async(std::launch::async,
-        [path, ropts]() {
-            return load_and_process(path.c_str(), ropts);
-        });
-}
-
-static void cancel_refinement(EngineState& es) {
-    if (!es.refining) return;
-    es.refine_cancel.store(true);
-    if (refine_future.valid())
-        refine_future.get();  // blocks briefly (cancelled quickly)
-    es.refining = false;
-}
-
-// Hot-swap refined image data, preserving user state (params, history, zoom).
-static void hot_swap_refined(EngineState& es, ProcessedImage refined) {
-    auto& pi = *es.image;
-
-    // Swap image data and pipeline opts (so sidecar saves the refined mode)
-    pi.opts             = refined.opts;
-    pi.mono             = std::move(refined.mono);
-    pi.rgb              = std::move(refined.rgb);
-    pi.base_rgb         = std::move(refined.base_rgb);
-    pi.pre_dehaze_rgb   = std::move(refined.pre_dehaze_rgb);
-    pi.raw_demosaic_rgb = std::move(refined.raw_demosaic_rgb);
-    pi.filter_neutral   = std::move(refined.filter_neutral);
-    pi.has_rgb          = refined.has_rgb;
-    pi.baseline_exposure = refined.baseline_exposure;
-    pi.lens_correction_applied = refined.lens_correction_applied;
-    pi.lens_profile_camera     = std::move(refined.lens_profile_camera);
-    pi.lens_profile_lens       = std::move(refined.lens_profile_lens);
-
-    // Update DrawState pointers
-    es.ds->rgb_ref = pi.has_rgb ? &pi.rgb : nullptr;
-    es.ds->neutral_mono = pi.has_rgb ? &pi.filter_neutral : nullptr;
-    es.ds->filter_interactive = (es.ds->rgb_ref && es.ds->neutral_mono);
-    es.ds->lens_correction_available = pi.lens_correction_applied;
-    if (pi.lens_correction_applied)
-        es.ds->lens_profile_info = pi.lens_profile_lens;
-
-    // Reset scene to new mono
-    es.filtered_scene = pi.mono;
-
-    // Invalidate all upstream caches (force full reprocessing)
-    es.cached_smooth_gain.clear();
-    es.denoised_cache = raw_mono::MonoImage{};
-    es.applied_denoise_strength = -1.0f;
-    es.applied_sharpen_sigma    = -1.0f;
-    es.applied_sharpen_iters    = -1;
-    es.chroma_denoise_done      = refined.chroma_denoised;
-    es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
-    es.applied_dehaze_strength  = es.ds->dp.user.dehaze_strength;
-    es.applied_dehaze_distance  = es.ds->dp.user.dehaze_distance;
-    es.applied_lens_correction  = pi.lens_correction_applied;
-    es.sharpen_stale            = false;
-    if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
-        pi.pre_dehaze_rgb = pi.base_rgb;
-
-    // Invalidate GPU display chain
-    es.gpu_chain_active = false;
-    es.prev_lut_dirty = true;
-    es.gpu_llf_dirty = true;
-    es.viewport_cache_valid = false;
-
-    // Trigger full reprocessing
-    es.ds->dirty = true;
-    es.needs_render = true;
-}
-
-static void handle_refinement_ready(EngineState& es) {
-    if (!es.refining || !refine_future.valid()) return;
-    if (refine_future.wait_for(std::chrono::milliseconds(0))
-            != std::future_status::ready) {
-        es.needs_render = true;  // keep spinner animating
-        return;
-    }
-    ProcessedImage refined = refine_future.get();
-    es.refining = false;
-    if (refined.mono.data.empty()) return;  // cancelled
-    hot_swap_refined(es, std::move(refined));
 }
 
 // Two-phase file open. Returns true if caller should continue (skip rest of loop).
@@ -485,9 +401,6 @@ static bool handle_pending_open(EngineState& es, Options& opts)
     // Phase 1: kick off background load
     if (!es.pending_open.empty() && !es.open_loading) {
         es.open_loading = true;
-
-        // Cancel any in-flight refinement
-        cancel_refinement(es);
 
         // Save current sidecar before switching
         if (es.image && es.ds->sidecar_save_pending
@@ -507,11 +420,9 @@ static bool handle_pending_open(EngineState& es, Options& opts)
             es.ds->neutral_mono = nullptr;
         }
 
-        // Launch async load (bilinear for RAW files, normal for TIFF)
+        // Launch async load (full pipeline with the user's demosaicer)
         std::string path = es.pending_open;  // copy for lambda
         auto load_opts = opts;
-        if (is_raw_file(path))
-            load_opts.fusion = Options::FusionMode::bilinear;
         open_future = std::async(std::launch::async, [path, load_opts]() {
             if (is_raw_file(path))
                 return load_and_process(path.c_str(), load_opts);
@@ -548,10 +459,6 @@ static bool handle_pending_open(EngineState& es, Options& opts)
             es.ds = std::make_unique<DrawState>(DrawState{es.empty_dp});
             es.ds->has_image = false;
         }
-
-        // Launch background refinement for RAW files
-        if (es.image && is_raw_file(es.pending_open))
-            launch_refinement(es, es.pending_open, opts);
 
         es.pending_open.clear();
         es.open_loading = false;
@@ -870,12 +777,15 @@ static void reprocess_if_dirty(EngineState& es)
             }
         }
 
-        // Step 3: Capture sharpen (skip during interaction)
+        // Step 3: Capture sharpen, then pixel sharpen (skip during interaction)
         float eff_sharpen = es.ds->dp.user.sharpen_enabled ? es.ds->dp.user.sharpen_sigma : 0.0f;
+        float eff_pixel_sharpen = es.ds->dp.user.pixel_sharpen_enabled
+                                ? es.ds->dp.user.pixel_sharpen_amount : 0.0f;
         bool sharpen_params_changed =
             (eff_sharpen != es.applied_sharpen_sigma
           || es.ds->dp.user.sharpen_iterations != es.applied_sharpen_iters
-          || es.ds->dp.user.sharpen_mask != es.applied_sharpen_mask);
+          || es.ds->dp.user.sharpen_mask != es.applied_sharpen_mask
+          || eff_pixel_sharpen != es.applied_pixel_sharpen);
 
         if ((sharpen_params_changed || es.sharpen_stale) && !es.ds->interacting) {
             // If only sharpen params changed (not upstream), rebuild filtered_scene
@@ -902,6 +812,8 @@ static void reprocess_if_dirty(EngineState& es)
                 raw_mono::capture_sharpen(es.filtered_scene, sp);
                 SDL_SetCursor(SDL_GetDefaultCursor());
             }
+            raw_mono::pixel_sharpen(es.filtered_scene, eff_pixel_sharpen);
+            es.applied_pixel_sharpen = eff_pixel_sharpen;
             es.applied_sharpen_sigma = sig;
             es.applied_sharpen_iters = es.ds->dp.user.sharpen_iterations;
             es.applied_sharpen_mask  = es.ds->dp.user.sharpen_mask;
@@ -1995,7 +1907,6 @@ static void build_imgui_frame(EngineState& es)
     int scene_w = es.image ? es.filtered_scene.width : 0;
     int scene_h = es.image ? es.filtered_scene.height : 0;
     es.ds->is_loading = es.open_loading;
-    es.ds->is_refining = es.refining;
     es.ds->current_zoom_pct = es.view.zoom * 100.0f;
     ViewportRect viewport = draw_layout(*es.ds, scene_w, scene_h);
     es.ds->viewport = viewport;
@@ -2485,7 +2396,7 @@ int show_ui(Options& opts, const char* initial_path)
     es.ds->logo_texture = create_logo_texture(es.gpu.device);
 
     // Eagerly init GPU chroma denoise singleton on the main thread so that
-    // background refinement threads find it already initialised (Vulkan driver
+    // the background open thread finds it already initialised (Vulkan driver
     // crashes if two SDL_GPUDevices are created concurrently from different threads).
     raw_mono::wavelet_gpu_available();
 
@@ -2502,7 +2413,6 @@ int show_ui(Options& opts, const char* initial_path)
         uint64_t frame_start = SDL_GetTicks();
 
         if (handle_pending_open(es, opts)) continue;
-        handle_refinement_ready(es);
         handle_pending_export(es);
         reprocess_if_dirty(es);
         handle_events(es);
@@ -2530,9 +2440,6 @@ int show_ui(Options& opts, const char* initial_path)
     }
 
     // ── Cleanup ──
-
-    // Cancel background refinement before destroying resources
-    cancel_refinement(es);
 
     // Final sidecar save
     if (es.image && !es.ds->sidecar_input_path.empty() && es.ds->sidecar_opts)

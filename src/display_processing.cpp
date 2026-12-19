@@ -62,6 +62,21 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
         }
     }
 
+    // CLI filter (--filter) and raw weights (--weights) override the
+    // preset's filter.  export_image() reads them from UserParams.
+    if (opts.filter) {
+        dp.user.filter_name = std::string(opts.filter->name);
+        for (int c = 0; c < 3; ++c) {
+            dp.user.filter_weights[c]     = opts.filter->weights[c];
+            dp.user.channel_brightness[c] = opts.filter->brightness[c];
+        }
+    }
+    if (opts.has_custom_weights) {
+        dp.user.filter_name = "custom";
+        for (int c = 0; c < 3; ++c)
+            dp.user.filter_weights[c] = opts.custom_weights[c];
+    }
+
     // Manual contrast overrides preset
     if (opts.has_manual_contrast)
         dp.user.contrast = opts.contrast;
@@ -96,6 +111,13 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     // Manual fine details overrides preset
     if (opts.has_manual_fine_details)
         dp.user.fine_details.global = opts.fine_details;
+
+    // Pixel sharpen (0 = off)
+    if (opts.has_manual_pixel_sharpen) {
+        dp.user.pixel_sharpen_enabled = (opts.pixel_sharpen > 0.0f);
+        if (opts.pixel_sharpen > 0.0f)
+            dp.user.pixel_sharpen_amount = opts.pixel_sharpen;
+    }
 
     // Manual local contrast overrides preset
     if (opts.has_manual_local_contrast)

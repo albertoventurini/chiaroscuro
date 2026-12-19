@@ -478,10 +478,45 @@ static void test_sidecar_fusion_compat() {
     rmdir(dir);
 }
 
+static void test_sidecar_pixel_sharpen() {
+    raw_mono::UserParams def;
+    assert(def.pixel_sharpen_enabled);
+    assert(def.pixel_sharpen_amount == raw_mono::PIXEL_SHARPEN_DEFAULT);
+
+    char dir[] = "/tmp/chiaroscuro_psharp_XXXXXX";
+    assert(mkdtemp(dir) != nullptr);
+    std::string input = std::string(dir) + "/img.ORF";
+
+    raw_mono::EditHistory hist;
+    raw_mono::EditSnapshot snap;
+    snap.params.pixel_sharpen_enabled = false;
+    snap.params.pixel_sharpen_amount = 0.27f;
+    hist.push(snap, "Pixel Sharpen");
+
+    Options saved;
+    save_sidecar(input.c_str(), saved, hist);
+    Options loaded;
+    SidecarData sd = load_sidecar(input.c_str(), loaded);
+    assert(sd.loaded);
+    assert(sd.history.current >= 0);
+    const auto& up = sd.history.entries[sd.history.current].snapshot.params;
+    assert(!up.pixel_sharpen_enabled);
+    assert(std::fabs(up.pixel_sharpen_amount - 0.27f) < 1e-6f);
+
+    // Snapshots differing only in pixel sharpen are distinct history states.
+    raw_mono::EditSnapshot a, b;
+    b.params.pixel_sharpen_amount = 0.2f;
+    assert(a != b);
+
+    std::remove(sidecar_path(input.c_str()).c_str());
+    rmdir(dir);
+}
+
 int main() {
     std::printf("test_filter_ui\n");
     RUN_TEST(test_default_fusion_is_rcd);
     RUN_TEST(test_sidecar_fusion_compat);
+    RUN_TEST(test_sidecar_pixel_sharpen);
     RUN_TEST(test_filter_lookup);
     RUN_TEST(test_filter_name_in_user_params);
     RUN_TEST(test_snapshot_equality_filter);

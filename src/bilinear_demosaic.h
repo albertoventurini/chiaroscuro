@@ -5,7 +5,7 @@
 
 namespace raw_mono {
 
-// Fast bilinear CFA demosaic for progressive preview.
+// Fast bilinear CFA demosaic (--fusion bilinear).
 // Produces both RGB (for colour filter gain map) and mono (Rec.709 desaturation).
 // Quality is low (no edge direction, no colour-difference refinement) but speed
 // is near-instant (~20-40 ms for 16 Mpix).

@@ -1110,6 +1110,26 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             ImGui::TreePop();
         }
     }
+
+    // Pixel sharpen toggle
+    if (ImGui::Checkbox("Pixel Sharpen", &s.dp.user.pixel_sharpen_enabled)) {
+        s.dirty = true;
+        s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Pixel Sharpen");
+        s.sidecar_save_pending = true;
+    }
+    WidgetTooltip("Crisps the finest, pixel-level detail after demosaicing. "
+                  "Default matches the crispness of the legacy native demosaicer.");
+    if (s.dp.user.pixel_sharpen_enabled) {
+        if (StyledSlider("Amount##pixel_sharpen", &s.dp.user.pixel_sharpen_amount,
+                         0.0f, raw_mono::PIXEL_SHARPEN_MAX, raw_mono::PIXEL_SHARPEN_DEFAULT, "%.2f",
+                         "Strength of the 3x3 sharpen. Higher values also lift noise.")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Pixel Sharpen";
+        any_active |= ImGui::IsItemActive();
+    }
 }
 
 void draw_split_tone_section(DrawState& s, bool mask_mode,

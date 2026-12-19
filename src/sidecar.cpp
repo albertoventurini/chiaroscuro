@@ -369,6 +369,8 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
         {"sharpen_mask",       up.sharpen_mask},
+        {"pixel_sharpen_enabled", up.pixel_sharpen_enabled},
+        {"pixel_sharpen_amount",  up.pixel_sharpen_amount},
         {"chroma_denoise",     up.chroma_denoise},
         {"dehaze_strength",    up.dehaze_strength},
         {"dehaze_distance",    up.dehaze_distance},
@@ -465,6 +467,8 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
         up.sharpen_enabled = true;
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
     if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
+    if (j.contains("pixel_sharpen_enabled")) up.pixel_sharpen_enabled = j["pixel_sharpen_enabled"].get<bool>();
+    if (j.contains("pixel_sharpen_amount"))  up.pixel_sharpen_amount  = j["pixel_sharpen_amount"].get<float>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
     if (j.contains("dehaze_strength"))   up.dehaze_strength    = j["dehaze_strength"].get<float>();
     if (j.contains("dehaze_distance"))   up.dehaze_distance    = j["dehaze_distance"].get<float>();
