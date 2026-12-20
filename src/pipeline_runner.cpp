@@ -303,6 +303,87 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// render_mono(): the one place that turns the corrected source into the final
+// mono image, from UserParams alone.
+// ─────────────────────────────────────────────────────────────────────────────
+
+void render_mono(ProcessedImage& pi)
+{
+    const raw_mono::UserParams& u = pi.display_params.user;
+
+    if (pi.has_rgb) {
+        // Start from the pre-dehaze RGB: base_rgb may already carry dehaze
+        // and adaptive denoise (the preview and load_and_process() apply
+        // them), and both are re-applied below from UserParams.
+        if (!pi.pre_dehaze_rgb.data.empty())
+            pi.base_rgb = pi.pre_dehaze_rgb;
+
+        // Geometry correction: base_rgb/filter_neutral are pre-geometry during
+        // preview (geometry is GPU-only).  Bake it in for export.
+        if (!u.geometry.is_identity()) {
+            raw_mono::apply_geometry(pi.base_rgb, u.geometry);
+        }
+
+        // Dehaze (on base_rgb, before desaturation)
+        if (u.dehaze_strength > 0.0f)
+            raw_mono::dehaze_rgb(pi.base_rgb, u.dehaze_strength,
+                                 u.dehaze_distance);
+
+        // Adaptive denoise RGB (structure-adaptive wavelet)
+        if (u.adaptive_denoise.is_active())
+            raw_mono::adaptive_denoise_rgb(pi.base_rgb, u.adaptive_denoise);
+
+        pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
+        pi.mono = pi.filter_neutral;
+    } else {
+        // Grayscale source: load keeps it untouched in filter_neutral.
+        pi.mono = pi.filter_neutral;
+    }
+
+    // Denoise
+    if (u.denoise_enabled && u.denoise_strength > 0.0f) {
+        raw_mono::DenoiseParams dp_dn;
+        dp_dn.strength = u.denoise_strength;
+        dp_dn.edge_aware = u.denoise_edge_aware;
+        pi.mono = raw_mono::denoise(pi.mono, dp_dn);
+    }
+
+    if (pi.has_rgb) {
+        // Rebuild chroma-denoised RGB for gain map
+        float cd = u.chroma_denoise;
+        pi.rgb = pi.base_rgb;
+        if (cd > 0.0f)
+            raw_mono::chroma_denoise_rgb(pi.rgb, cd);
+
+        // Filter
+        const float* uw = u.filter_weights;
+        const float* ub = u.channel_brightness;
+        bool weights_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
+        bool brightness_neutral = (ub[0] == 0.0f && ub[1] == 0.0f && ub[2] == 0.0f);
+        if (!weights_neutral || !brightness_neutral) {
+            raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
+                                            uw,
+                                            u.filter_strength,
+                                            ub,
+                                            u.gain_ceiling);
+        }
+    }
+
+    // Capture sharpen
+    if (u.sharpen_enabled && u.sharpen_sigma > 0.0f) {
+        raw_mono::CaptureSharpParams sp;
+        sp.sigma      = u.sharpen_sigma;
+        sp.iterations = u.sharpen_iterations;
+        sp.noise_mask = u.sharpen_mask;
+        raw_mono::capture_sharpen(pi.mono, sp);
+    }
+
+    // Pixel sharpen
+    if (u.pixel_sharpen_enabled)
+        raw_mono::pixel_sharpen(pi.mono, u.pixel_sharpen_amount);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // export_image(): unified export — re-apply filter, write JPEG or DNG.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -316,73 +397,7 @@ void export_image(ProcessedImage& pi,
                   raw_mono::ClipMode clip,
                   int output_bits)
 {
-    // Re-apply upstream chain at full resolution: geometry → denoise → filter → sharpen
-    if (pi.has_rgb) {
-        // Start from the pre-dehaze RGB: base_rgb may already carry dehaze
-        // and adaptive denoise (the preview applies them, and so does
-        // load_and_process() for CLI options), and both are re-applied
-        // below from UserParams.
-        if (!pi.pre_dehaze_rgb.data.empty())
-            pi.base_rgb = pi.pre_dehaze_rgb;
-
-        // Geometry correction: base_rgb/filter_neutral are pre-geometry during
-        // preview (geometry is GPU-only).  Bake it in for export.
-        if (!pi.display_params.user.geometry.is_identity()) {
-            raw_mono::apply_geometry(pi.base_rgb, pi.display_params.user.geometry);
-        }
-
-        // Dehaze (on base_rgb, before desaturation)
-        if (pi.display_params.user.dehaze_strength > 0.0f)
-            raw_mono::dehaze_rgb(pi.base_rgb, pi.display_params.user.dehaze_strength,
-                                 pi.display_params.user.dehaze_distance);
-
-        // Adaptive denoise RGB (structure-adaptive wavelet)
-        if (pi.display_params.user.adaptive_denoise.is_active())
-            raw_mono::adaptive_denoise_rgb(pi.base_rgb, pi.display_params.user.adaptive_denoise);
-
-        pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
-        pi.mono = pi.filter_neutral;
-
-        // Denoise
-        if (pi.display_params.user.denoise_enabled && pi.display_params.user.denoise_strength > 0.0f) {
-            raw_mono::DenoiseParams dp_dn;
-            dp_dn.strength = pi.display_params.user.denoise_strength;
-            dp_dn.edge_aware = pi.display_params.user.denoise_edge_aware;
-            pi.mono = raw_mono::denoise(pi.mono, dp_dn);
-        }
-
-        // Rebuild chroma-denoised RGB for gain map
-        float cd = pi.display_params.user.chroma_denoise;
-        pi.rgb = pi.base_rgb;
-        if (cd > 0.0f)
-            raw_mono::chroma_denoise_rgb(pi.rgb, cd);
-
-        // Filter
-        const float* uw = pi.display_params.user.filter_weights;
-        const float* ub = pi.display_params.user.channel_brightness;
-        bool weights_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-        bool brightness_neutral = (ub[0] == 0.0f && ub[1] == 0.0f && ub[2] == 0.0f);
-        if (!weights_neutral || !brightness_neutral) {
-            raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
-                                            uw,
-                                            pi.display_params.user.filter_strength,
-                                            ub,
-                                            pi.display_params.user.gain_ceiling);
-        }
-
-        // Capture sharpen
-        if (pi.display_params.user.sharpen_enabled && pi.display_params.user.sharpen_sigma > 0.0f) {
-            raw_mono::CaptureSharpParams sp;
-            sp.sigma      = pi.display_params.user.sharpen_sigma;
-            sp.iterations = pi.display_params.user.sharpen_iterations;
-            sp.noise_mask = pi.display_params.user.sharpen_mask;
-            raw_mono::capture_sharpen(pi.mono, sp);
-        }
-
-        // Pixel sharpen
-        if (pi.display_params.user.pixel_sharpen_enabled)
-            raw_mono::pixel_sharpen(pi.mono, pi.display_params.user.pixel_sharpen_amount);
-    }
+    render_mono(pi);
 
     if (jpeg) {
         write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path,
@@ -578,7 +593,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     bool wb_applied = false;
     raw_mono::NoiseAwareParams noise_aware;
     bool noise_profile_loaded = false;
-    float auto_sigma = 0.0f;
 
     auto t_preproc0 = std::chrono::steady_clock::now();
 
@@ -750,13 +764,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     } else if (opts.verbose && !opts.noise_profile) {
         std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
-    }
-
-    // Auto-radius estimation
-    if (opts.sharpen && opts.sharpen_sigma <= 0.0f) {
-        auto_sigma = raw_mono::estimate_psf_sigma(buf);
-        if (opts.verbose)
-            std::printf("  Auto-radius: sigma=%.3f\n", auto_sigma);
     }
 
     if (!opts.quiet) {
@@ -946,98 +953,11 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     }
 
-    // C. Chroma denoise is deferred — only applied when the user explicitly
-    //    sets filter denoise > 0.  The preview on-demand path and the export
-    //    path both read UserParams::chroma_denoise and apply it downstream.
-    bool filter_neutral = (filter_weights[0] == filter_weights[1]
-                        && filter_weights[1] == filter_weights[2]);
-
-    // C. Compute desaturation weights based on fusion mode
-    const float* desat_weights = nullptr;  // nullptr = Rec.709 default
-    float native_weights[3];
-    if (opts.fusion == Options::FusionMode::native) {
-        native_weights[0] = opts.native_params.lum_weight_r;
-        native_weights[1] = 1.0f - opts.native_params.lum_weight_r
-                                 - opts.native_params.lum_weight_b;
-        native_weights[2] = opts.native_params.lum_weight_b;
-        desat_weights = native_weights;
-    }
-
-    // D. Derive mono — always desaturate from unclamped base_rgb
-    //    (chroma_denoise_rgb only affects result.rgb, used solely for gain map)
-    auto t_desat0 = std::chrono::steady_clock::now();
-    raw_mono::MonoImage mono = raw_mono::desaturate_rgb(out.base_rgb, desat_weights);
-
-    // E. Denoise/sharpen on mono (when requested)
-    if (opts.denoise) {
-        raw_mono::DenoiseParams dp;
-        dp.mode = opts.denoise_mode;
-        dp.sigma = opts.denoise_sigma;
-        dp.strength = opts.denoise_strength;
-        dp.edge_aware = opts.denoise_edge_aware;
-        dp.nlm_patch = opts.nlm_patch;
-        dp.nlm_search = opts.nlm_search;
-        if (noise_profile_loaded) {
-            dp.noise_coeffs = &noise_aware.coeffs;
-            dp.raw_white_level = raw_white_level;
-            for (int c = 0; c < 4; ++c)
-                dp.eff_gain[c] = noise_aware.eff_gain[c];
-        }
-        const char* mode_str = "wavelet";
-        if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
-        else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
-        else if (dp.mode == raw_mono::DenoiseMode::bm3d_gpu) mode_str = "BM3D (GPU)";
-        if (!opts.quiet) {
-            std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
-                        mode_str, dp.strength,
-                        dp.sigma > 0 ? "explicit" : "auto");
-        }
-        auto t_denoise0 = std::chrono::steady_clock::now();
-        mono = raw_mono::denoise(mono, dp);
-        if (!opts.quiet) {
-            auto t_denoise1 = std::chrono::steady_clock::now();
-            std::printf("  Denoise:    %lld ms\n",
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_denoise1 - t_denoise0).count()));
-        }
-    }
-
-    if (opts.sharpen) {
-        raw_mono::CaptureSharpParams sp;
-        sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma
-                      : (auto_sigma > 0.0f ? auto_sigma : 0.5f);
-        sp.iterations = opts.sharpen_iterations;
-        sp.damping    = opts.sharpen_damping;
-        sp.range_sigma = opts.sharpen_range_sigma;
-        sp.verbose    = opts.verbose;
-        sp.noise_mask = !opts.no_sharpen_mask;
-        sp.iso             = out.metadata.iso;
-        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(out.metadata.white_level + 1.0f)));
-        if (!opts.quiet)
-            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
-                        sp.sigma, sp.iterations, sp.damping,
-                        sp.noise_mask ? ", mask=on" : "",
-                        sp.range_sigma > 0 ? ", bilateral=on" : "");
-        raw_mono::capture_sharpen(mono, sp);
-    }
-
-
-
-    // F. Save neutral mono and apply colour filter gain map
-    //    (gain map always from chroma-denoised result.rgb, matching main)
+    // D. Neutral mono.  Denoise, filter and sharpen are not applied here:
+    //    render_mono() applies them from UserParams at export, and the
+    //    preview applies them on its first frame.
     if (out.has_rgb)
-        out.filter_neutral = mono;
-
-    if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
-                  && filter_weights[1] == filter_weights[2])) {
-        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights,
-                                        1.0f, nullptr, opts.gain_ceiling);
-    }
-
-    if (!opts.quiet) {
-        auto t_desat1 = std::chrono::steady_clock::now();
-        std::printf("  Post-fusion:%lld ms\n",
-                    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_desat1 - t_desat0).count()));
-    }
+        out.filter_neutral = raw_mono::desaturate_rgb(out.base_rgb);
 
     // ── Compute DNG BaselineExposure ──
     float auto_baseline = 0.0f;
@@ -1082,7 +1002,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // Move results into output struct
-    out.mono = std::move(mono);
+    out.mono = out.filter_neutral;
     out.rgb = std::move(result.rgb);
     auto t_dp0 = std::chrono::steady_clock::now();
     out.display_params = raw_mono::compute_display_params(out.mono, opts);
@@ -1134,11 +1054,6 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
                     path, tiff.demosaic.mono.width, tiff.demosaic.mono.height);
     }
 
-    // ── Virtual colour filter weights ──
-    const float* filter_weights = opts.has_custom_weights
-        ? opts.custom_weights
-        : opts.filter->weights;
-
     auto& result = tiff.demosaic;
     out.has_rgb = result.has_rgb();
 
@@ -1187,77 +1102,18 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
             std::printf("  Adaptive denoise RGB\n");
     }
 
-    // Chroma denoise deferred — applied downstream when user sets filter
-    // denoise > 0 (preview on-demand or export path).
-
-    // Desaturate to mono (always Rec.709 for TIFF input)
-    raw_mono::MonoImage mono;
+    // Neutral mono (Rec.709 for TIFF input); a grayscale TIFF is kept as is.
+    // render_mono() does the rest from UserParams.
     if (out.has_rgb)
-        mono = raw_mono::desaturate_rgb(out.base_rgb);
+        out.filter_neutral = raw_mono::desaturate_rgb(out.base_rgb);
     else
-        mono = std::move(result.mono);
-
-    // Denoise
-    if (opts.denoise) {
-        raw_mono::DenoiseParams dp;
-        dp.mode = opts.denoise_mode;
-        dp.sigma = opts.denoise_sigma;
-        dp.strength = opts.denoise_strength;
-        dp.edge_aware = opts.denoise_edge_aware;
-        dp.nlm_patch = opts.nlm_patch;
-        dp.nlm_search = opts.nlm_search;
-        const char* mode_str = "wavelet";
-        if (dp.mode == raw_mono::DenoiseMode::nlm) mode_str = "NLM";
-        else if (dp.mode == raw_mono::DenoiseMode::bm3d) mode_str = "BM3D";
-        else if (dp.mode == raw_mono::DenoiseMode::bm3d_gpu) mode_str = "BM3D (GPU)";
-        if (!opts.quiet) {
-            std::printf("  Denoise:    %s (strength=%.2f, sigma=%s)\n",
-                        mode_str, dp.strength,
-                        dp.sigma > 0 ? "explicit" : "auto");
-        }
-        auto t_denoise0 = std::chrono::steady_clock::now();
-        mono = raw_mono::denoise(mono, dp);
-        if (!opts.quiet) {
-            auto t_denoise1 = std::chrono::steady_clock::now();
-            std::printf("  Denoise:    %lld ms\n",
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_denoise1 - t_denoise0).count()));
-        }
-    }
-
-    // Sharpen
-    if (opts.sharpen) {
-        raw_mono::CaptureSharpParams sp;
-        sp.sigma      = (opts.sharpen_sigma > 0.0f) ? opts.sharpen_sigma : 0.5f;
-        sp.iterations = opts.sharpen_iterations;
-        sp.damping    = opts.sharpen_damping;
-        sp.range_sigma = opts.sharpen_range_sigma;
-        sp.verbose    = opts.verbose;
-        sp.noise_mask = !opts.no_sharpen_mask;
-        sp.iso             = out.metadata.iso;
-        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(out.metadata.white_level + 1.0f)));
-        if (!opts.quiet)
-            std::printf("  Sharpen:    RL deconv (sigma=%.2f, iter=%d, damp=%.2f%s%s)\n",
-                        sp.sigma, sp.iterations, sp.damping,
-                        sp.noise_mask ? ", mask=on" : "",
-                        sp.range_sigma > 0 ? ", bilateral=on" : "");
-        raw_mono::capture_sharpen(mono, sp);
-    }
-
-    // Save neutral mono and apply colour filter gain map
-    if (out.has_rgb)
-        out.filter_neutral = mono;
-
-    if (out.has_rgb && !(filter_weights[0] == filter_weights[1]
-                  && filter_weights[1] == filter_weights[2])) {
-        raw_mono::apply_direct_gain_map(mono, result.rgb, filter_weights,
-                                        1.0f, nullptr, opts.gain_ceiling);
-    }
+        out.filter_neutral = std::move(result.mono);
 
     // Baseline exposure — no WB gain computation for TIFF
     out.baseline_exposure = opts.baseline_exposure;
 
     // Move results into output struct
-    out.mono = std::move(mono);
+    out.mono = out.filter_neutral;
     out.rgb = std::move(result.rgb);
     out.display_params = raw_mono::compute_display_params(out.mono, opts);
 

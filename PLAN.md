@@ -47,7 +47,7 @@ RAW (LibRaw) or TIFF
   ├─→ linear mono DNG (16-bit)
   │
   │  Display chain (CPU and GPU twins, cached per module)
-  ├─ exposure             auto (zone-based) or manual EV
+  ├─ exposure             auto (zone-based, from the neutral mono) or manual EV
   ├─ tone curve           preset curve + parametric + contrast controls
   ├─ fine details / local contrast   local Laplacian, per-zone
   ├─ wavelet CbDL
@@ -61,8 +61,9 @@ RAW (LibRaw) or TIFF
 ```
 
 Edits are `UserParams`, saved as JSON sidecars and replayed on headless
-export (`--no-gui`). The order above is the export path in
-`export_image()` (`src/pipeline_runner.cpp`).
+export (`--no-gui`). Loading stops after adaptive denoise; everything from
+"RGB → mono" to the DNG is `render_mono()` (`src/pipeline_runner.cpp`),
+which reads only `UserParams` and is the one path every export takes.
 
 ## Design decisions
 

@@ -63,7 +63,7 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     }
 
     // CLI filter (--filter) and raw weights (--weights) override the
-    // preset's filter.  export_image() reads them from UserParams.
+    // preset's filter.  render_mono() reads them from UserParams.
     if (opts.filter) {
         dp.user.filter_name = std::string(opts.filter->name);
         for (int c = 0; c < 3; ++c) {
@@ -143,8 +143,8 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     // Asymmetric gain ceiling (always copied so CLI default and GUI default match)
     dp.user.gain_ceiling = opts.gain_ceiling;
 
-    // Upstream RGB/mono settings from the CLI.  export_image() rebuilds the
-    // image from these (not from what load_and_process() already applied).
+    // Upstream RGB/mono settings from the CLI.  render_mono() builds the
+    // image from these.
     dp.user.dehaze_strength    = opts.dehaze_strength;
     dp.user.dehaze_distance    = opts.dehaze_distance;
     dp.user.denoise_enabled    = opts.denoise;

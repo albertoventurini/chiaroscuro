@@ -9,11 +9,13 @@
 
 #include <string>
 
-// Result of the full RAW-to-mono pipeline (stages 1-7 + post-fusion).
+// Result of loading an image: the corrected source (RGB, or a grayscale
+// TIFF in filter_neutral) plus the edit state.  load_and_process() stops at
+// the corrected source; render_mono() turns it into the final mono image.
 // Used by both headless export and interactive preview.
 struct ProcessedImage {
     raw_mono::MonoImage mono;
-    raw_mono::DemosaicRgbImage rgb;          // effective (denoised+sharpened) RGB
+    raw_mono::DemosaicRgbImage rgb;          // RGB for the filter gain map
     raw_mono::DemosaicRgbImage base_rgb;     // dehazed (or lens-corrected) RGB for downstream
     raw_mono::DemosaicRgbImage pre_dehaze_rgb; // post-lens-correction, pre-dehaze (for re-apply)
     raw_mono::DemosaicRgbImage raw_demosaic_rgb;  // uncorrected demosaic output (for toggle)
@@ -35,11 +37,18 @@ struct ProcessedImage {
     int orientation() const { return metadata.orientation; }
 };
 
-// Run the full RAW-to-mono pipeline, returning all intermediates.
+// Load a RAW: demosaic, lens/geometry correction, dehaze, adaptive denoise.
+// mono and filter_neutral hold the neutral desaturation of base_rgb.
 ProcessedImage load_and_process(const char* path, const Options& base_opts);
 
-// TIFF-to-mono pipeline: bypasses RAW stages 1–6, enters at post-fusion.
+// Load a TIFF: enters at post-fusion, otherwise as load_and_process().
 ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts);
+
+// Build pi.mono from the corrected source and pi.display_params.user alone:
+// geometry → dehaze → adaptive denoise → desaturate → denoise → filter →
+// capture sharpen → pixel sharpen.  Also refreshes base_rgb, filter_neutral
+// and rgb.  Every export goes through this.
+void render_mono(ProcessedImage& pi);
 
 // Headless export: load_and_process() + write output file.
 int run_headless_export(Options opts);

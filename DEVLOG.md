@@ -1,5 +1,33 @@
 # Development Log
 
+## 2026-12-20 — One render path: `render_mono()`
+
+Step 1 of making CLI, sidecar and preview share one pipeline. The rebuild
+that `export_image()` did from `UserParams` (geometry → dehaze → adaptive
+denoise → desaturate → denoise → filter → capture sharpen → pixel sharpen)
+is now `render_mono()`, and `load_and_process()` / `load_and_process_tiff()`
+stop after adaptive denoise, handing over the neutral mono. Load used to
+denoise, sharpen and apply the filter from the CLI options as well, but
+export threw that work away and rebuilt from `UserParams`, so it was pure
+cost: `--denoise --capture-sharpen auto` export goes from 44.3 s to 21.6 s
+with byte-identical output. The preview already redid all three steps on
+its first frame, from a mono load had already processed once; it now
+starts from the neutral mono.
+
+Grayscale TIFFs now go through the same denoise and sharpen steps from
+`UserParams`; before, export skipped them and kept load's CLI processing.
+
+One intended golden change, `raw_jpg_filter_red`: auto-exposure is now
+measured on the neutral mono instead of load's filtered one (+1.46 EV
+instead of +1.49 EV). With the exposure pinned, old and new outputs are
+byte-identical. The other 78 cases are unchanged. Measuring before the
+filter keeps the filter's overall brightening or darkening instead of
+compensating it, which is what the photographer chose the filter for.
+
+The three CLI options export ignores (`--capture-sharpen`,
+`--denoise-mode`, `--denoise-sigma`) are still ignored: that is step 2,
+CLI options written straight into `UserParams`.
+
 ## 2026-12-20 — Keep asserts on in test builds
 
 CI builds with `CMAKE_BUILD_TYPE=Release`, which defines `NDEBUG`, and every
