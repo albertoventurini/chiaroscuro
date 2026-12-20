@@ -146,6 +146,29 @@ static void test_texture_untouched()
         }
 }
 
+// No "noise halo": the protected zone must hug the texture.  Flat pixels
+// a few pixels from the texture boundary are denoised (almost) fully,
+// and noise there drops like in the open flat area.
+static void test_mask_hugs_texture()
+{
+    auto truth = make_truth();
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    auto noisy = img;
+    std::vector<float> weight;
+    adaptive_denoise_rgb(img, enabled_params(), &weight);
+    double wsum = 0.0, se_b = 0.0, se_a = 0.0;
+    size_t cnt = 0;
+    for (int y = 16; y < H - 16; ++y)
+        for (int x = SPLIT - 6; x < SPLIT - 2; ++x, ++cnt) {
+            size_t i = static_cast<size_t>(y) * W + x;
+            wsum += weight[i];
+            double eb = luma(noisy, i) - truth[i], ea = luma(img, i) - truth[i];
+            se_b += eb * eb; se_a += ea * ea;
+        }
+    CHECK(wsum / cnt > 0.8);
+    CHECK(std::sqrt(se_a / cnt) < 0.5 * std::sqrt(se_b / cnt));
+}
+
 static void test_brightness_dependent_noise()
 {
     // Strongly signal-dependent noise: a single global sigma would
@@ -210,6 +233,7 @@ int main()
     std::printf("Adaptive denoise tests:\n");
     RUN_TEST(test_flat_area_noise_removed);
     RUN_TEST(test_texture_untouched);
+    RUN_TEST(test_mask_hugs_texture);
     RUN_TEST(test_brightness_dependent_noise);
     RUN_TEST(test_protect_zero_still_runs);
     RUN_TEST(test_disabled_is_noop);

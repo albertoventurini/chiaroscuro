@@ -1,5 +1,40 @@
 # Development Log
 
+## 2026-12-20 — Adaptive denoise: pixel-tight mask (no noise halo)
+
+The 12-19 version left a ring of original noise, several px wide, around
+branches and trunks in cleaned sky, with a hard edge. Two causes: structure
+was a box average of detail energy (radius ≈ 3 px plus the wavelet support),
+so energy from an edge leaked into the sky next to it; and the band σ's were
+measured over the whole frame, so texture inflated them on real images
+(guide σ 5× too high).
+
+Changes (`src/adaptive_denoise_rgb.cpp`):
+- Texture test on a 3×3 high-pass (reaches ±1 px). Its energy (in noise
+  units, capped at 16 so one strong edge can't dominate) is averaged with a
+  *cross-bilateral* filter steered by the level-2 edge-avoiding wavelet
+  image. The average doesn't cross the branch/sky boundary, so sky right
+  next to a branch reads as flat. A second plain 3×3 term (3–6× threshold)
+  catches isolated high-contrast pixels.
+- 3×3 median on the weight: drops lone mask specks (0.3 % of flat area),
+  keeps outlines and lines ≥ 2 px.
+- Per-band energy for the shrink and per-band protection use the same
+  cross-bilateral average, so coarse bands don't carry edge energy into sky.
+- Noise per scale is *predicted*, not measured: band-0 and pixel-difference
+  σ are taken in automatically found flat 64-px blocks. A correlation
+  coefficient c (kernel [c, 1−2c, c]) is fitted to their ratio, and the
+  wavelet σ's of a synthetic correlated-noise patch are scaled to match.
+  Sample ORF: c = 0.038; σ 0.88, 0.23, 0.10, 0.05, 0.02, 0.01 (VST units).
+- Shrink at 2σ inside the mask: the mask has already ruled out texture.
+- Edge-avoiding wavelet step: separable, with a rational fall-off instead
+  of exp(); cross-bilateral vertical pass walks rows.
+- Sample ORF: the mask follows branches to ~1–2 px; gaps between twigs
+  are cleaned. Synthetic: flat RMS 46 → 2.7, texture still bit-identical.
+  New `test_mask_hugs_texture` (denoising reaches 3–6 px from the texture
+  edge); the 12-19 version fails it.
+- Cost on 16 MP: ~7–10 s luma (was 4.4 s) + ~4.5 s chroma.
+  `CHIAROSCURO_AD_TIMING=1` prints per-stage times.
+
 ## 2026-12-19 — Adaptive denoise: noise-relative mask (clean skies, untouched detail)
 
 Adaptive Denoise did nothing useful: its structure map was
