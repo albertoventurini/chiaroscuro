@@ -4,13 +4,8 @@
 #include "raw_mono/tone_curve.h"
 #include "raw_mono/jpeg_writer.h"
 #include "raw_mono/filters.h"
-#include "raw_mono/denoise.h"
-#include "raw_mono/capture_sharpen.h"
-#include "raw_mono/pixel_sharpen.h"
-#include "raw_mono/demosaic_common.h"
+#include "raw_mono/colour_filter.h"
 #include "denoise_wavelet_gpu.h"
-#include "raw_mono/dehaze.h"
-#include "raw_mono/adaptive_denoise_rgb.h"
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/fourier_local_laplacian.h"
@@ -18,6 +13,7 @@
 #include "mask_composite.h"
 #include "viewport_region.h"
 #include "pipeline_runner.h"
+#include "upstream.h"
 #include "pyramid.h"
 #include "sidecar.h"
 #include "raw_mono/tiff_import.h"
@@ -103,17 +99,6 @@ static SDL_GPUTexture* create_logo_texture(SDL_GPUDevice* device) {
     return tex;
 }
 
-// Soft ceiling: identity for g <= 1, asymptotes to `ceiling` for g > 1.
-// Used by both apply_debug_view (visualisation) and apply_cached_gain
-// (display-time application). Must match the math in colour_filter.cpp's
-// soft_ceiling_above_one — keep them in sync.
-static inline float gain_soft_ceiling(float g, float ceiling) {
-    if (ceiling <= 1.0f || g <= 1.0f) return g;
-    float excess     = g - 1.0f;
-    float max_excess = ceiling - 1.0f;
-    return 1.0f + (excess * max_excess) / (max_excess + excess);
-}
-
 // Apply debug view: overwrite working image with a visualization.
 // Writes display-referred [0,1] sRGB values directly (post-display-chain).
 static void apply_debug_view(MonoImage& working, int debug_view,
@@ -143,9 +128,8 @@ static void apply_debug_view(MonoImage& working, int debug_view,
         // gain that actually multiplies the mono pixel downstream.
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; ++i) {
-            float g = (filter_strength == 1.0f) ? gain_map[i]
-                        : std::pow(gain_map[i], filter_strength);
-            g = gain_soft_ceiling(g, gain_ceiling);
+            float g = raw_mono::shaped_gain(gain_map[i], filter_strength,
+                                            gain_ceiling);
             working.data[i] = std::clamp(g * 0.5f, 0.0f, 1.0f);
         }
     } else if (debug_view == 4) {
@@ -186,41 +170,6 @@ static void apply_debug_view(MonoImage& working, int debug_view,
             float c = (debug_view == 2) ? (b - y) : (r - y);
             working.data[i] = (c - c_min) * c_inv;
         }
-    }
-}
-
-// Compute direct (unsmoothed) gain map for interactive filter switching.
-// Returns per-pixel gain values (strength=1). Caller applies pow() for strength.
-static std::vector<float> compute_direct_gain(
-    const DemosaicRgbImage& rgb, const float filter_weights[3],
-    const float* channel_brightness = nullptr,
-    float gain_ceiling = 0.0f)
-{
-    return compute_colour_gain_map(rgb, filter_weights,
-                                   channel_brightness, gain_ceiling);
-}
-
-// Apply a cached smooth gain map with strength exponent and asymmetric ceiling.
-// out = neutral * soft_ceiling(pow(cached_gain, strength), ceiling), clamped.
-// The ceiling MUST be applied after the strength exponent — applying it
-// before would let strength re-amplify the brightening past the cap.
-static void apply_cached_gain(MonoImage& out, const MonoImage& neutral,
-                              const std::vector<float>& smooth_gain,
-                              float strength, float gain_ceiling)
-{
-    const size_t N = neutral.data.size();
-    const float wl = neutral.white_level;
-    out.width = neutral.width;
-    out.height = neutral.height;
-    out.white_level = wl;
-    out.data.resize(N);
-
-    #pragma omp parallel for schedule(static)
-    for (size_t i = 0; i < N; ++i) {
-        float g = (strength == 1.0f) ? smooth_gain[i]
-                                     : std::pow(smooth_gain[i], strength);
-        g = gain_soft_ceiling(g, gain_ceiling);
-        out.data[i] = std::clamp(neutral.data[i] * g, 0.0f, wl);
     }
 }
 
@@ -272,6 +221,9 @@ static void init_image_state(EngineState& es, const char* file_path)
 {
     auto& pi = *es.image;
     DisplayParams& dp = pi.display_params;
+    // The edit load_and_process() rendered with (restoring the sidecar
+    // snapshot below may change dp.user).
+    const raw_mono::UserParams loaded_user = dp.user;
 
     // Stabilise preset_name pointer after move (SSO invalidation)
     if (!pi.preset_name_storage.empty())
@@ -308,9 +260,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     }
 
     // Filter state
-    es.ds->rgb_ref = pi.has_rgb ? &pi.rgb : nullptr;
-    es.ds->neutral_mono = pi.has_rgb ? &pi.filter_neutral : nullptr;
-    es.ds->filter_interactive = (es.ds->rgb_ref != nullptr && es.ds->neutral_mono != nullptr);
+    es.ds->filter_interactive = pi.has_rgb;
     es.ds->current_filter = es.ds->dp.user.filter_name;
 
     // Initialize edit history
@@ -324,36 +274,15 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.ds->history.push(capture_snapshot(*es.ds), "Initial");
     }
 
-    // Reset upstream cache
-    es.cached_smooth_gain.clear();
-    es.denoised_cache = MonoImage{};
-    es.applied_denoise_strength = -1.0f;
-    es.applied_denoise_mode     = DenoiseMode::wavelet;
-    es.applied_denoise_edge_aware = true;
-    es.applied_sharpen_sigma    = -1.0f;
-    es.applied_sharpen_iters    = -1;
-    es.applied_sharpen_mask     = true;
-    es.applied_pixel_sharpen    = -1.0f;
-    es.sharpen_stale            = false;
-    es.chroma_denoise_done      = pi.chroma_denoised;
-    // If chroma denoise was skipped (neutral filter), pretend it matches the
-    // user param so the slider step doesn't trigger a spurious re-run.
-    es.applied_chroma_denoise   = es.ds->dp.user.chroma_denoise;
-    es.applied_dehaze_strength  = es.ds->dp.user.dehaze_strength;
-    es.applied_dehaze_distance  = es.ds->dp.user.dehaze_distance;
-    es.applied_lens_correction  = pi.lens_correction_applied;
-    // Ensure pre_dehaze_rgb is available for interactive re-apply
+    // Upstream steps: load_and_process() has applied dehaze and adaptive
+    // denoise to base_rgb; the first frame runs the rest.
+    es.applied_lens_correction = pi.lens_correction_applied;
     if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
         pi.pre_dehaze_rgb = pi.base_rgb;
-
-    // Set up filtered_scene and preview_scene
-    es.filtered_scene = pi.mono;
-    // filtered_scene is the neutral mono, so nothing is applied yet: the
-    // first frame computes the gain map for the current filter.
-    for (int c = 0; c < 3; ++c) {
-        es.applied_weights[c]    = 1.0f;
-        es.applied_brightness[c] = 0.0f;
-    }
+    es.upstream = UpstreamState{};
+    if (pi.has_rgb)
+        es.upstream.mark_rgb_current(loaded_user);
+    es.upstream.scene = pi.mono;
 
     // View state
     int orientation = pi.orientation();
@@ -407,8 +336,6 @@ static bool handle_pending_open(EngineState& es, Options& opts)
             release_image_textures(es.gpu);
             es.image.reset();
             es.ds->has_image = false;
-            es.ds->rgb_ref = nullptr;
-            es.ds->neutral_mono = nullptr;
         }
 
         // Launch async load (full pipeline with the user's demosaicer)
@@ -486,7 +413,7 @@ static void reprocess_if_dirty(EngineState& es)
     auto& pi = *es.image;
     DisplayParams& dp = pi.display_params;
 
-    // ── Upstream chain: lens correction → chroma denoise → denoise → filter → sharpen ──
+    // ── Upstream chain: lens correction, then the steps shared with export ──
     {
         bool upstream_rebuilt = false;
 
@@ -510,307 +437,36 @@ static void reprocess_if_dirty(EngineState& es)
                 // Revert to uncorrected
                 pi.pre_dehaze_rgb = pi.raw_demosaic_rgb;
             }
-            pi.base_rgb = pi.pre_dehaze_rgb;
-            // Rebuild neutral mono from new base_rgb
-            pi.filter_neutral = desaturate_rgb(pi.base_rgb);
-            es.ds->neutral_mono = &pi.filter_neutral;
-            // Force full downstream rebuild
             es.applied_lens_correction = want_lc;
-            es.applied_dehaze_strength = -1.0f;
-            es.applied_dehaze_distance = -1.0f;
-            es.applied_chroma_denoise = -1.0f;
-            es.applied_denoise_strength = -1.0f;
-            es.cached_smooth_gain.clear();
-            es.denoised_cache = MonoImage{};
-            es.sharpen_stale = true;
-            upstream_rebuilt = true;
+            es.upstream.invalidate();
             SDL_SetCursor(SDL_GetDefaultCursor());
         }
 
-        // Step -0.5: Dehaze RGB (skip during interaction — expensive)
-        bool dehaze_changed = (es.ds->dp.user.dehaze_strength != es.applied_dehaze_strength
-                            || es.ds->dp.user.dehaze_distance != es.applied_dehaze_distance);
-        if (dehaze_changed && !es.ds->interacting && pi.has_rgb
-            && !pi.pre_dehaze_rgb.data.empty()) {
-            SDL_SetCursor(es.wait_cursor);
-            es.ds->is_processing = true;
-            SDL_PumpEvents();
-            float dh_str = es.ds->dp.user.dehaze_strength;
-            float dh_dist = es.ds->dp.user.dehaze_distance;
-            pi.base_rgb = pi.pre_dehaze_rgb;  // restore clean copy
-            if (dh_str > 0.0f)
-                raw_mono::dehaze_rgb(pi.base_rgb, dh_str, dh_dist);
-            // Rebuild neutral mono
-            pi.filter_neutral = desaturate_rgb(pi.base_rgb);
-            es.ds->neutral_mono = &pi.filter_neutral;
-            // Cascade invalidation
-            es.applied_dehaze_strength = dh_str;
-            es.applied_dehaze_distance = dh_dist;
-            es.applied_chroma_denoise = -1.0f;
-            es.applied_denoise_strength = -1.0f;
-            es.cached_smooth_gain.clear();
-            es.denoised_cache = MonoImage{};
-            es.sharpen_stale = true;
-            upstream_rebuilt = true;
-            es.ds->is_processing = false;
-            SDL_SetCursor(SDL_GetDefaultCursor());
-        }
-
-        // Step -0.25: Adaptive denoise RGB (skip during interaction — expensive)
+        // Upstream steps, shared with export (src/upstream.cpp)
         {
-            const auto& adp = es.ds->dp.user.adaptive_denoise;
-            // Simple hash of all adaptive denoise params
-            uint64_t ad_hash = 0;
-            if (adp.is_active()) {
-                std::uint32_t bits;
-                auto hf = [&](float f) -> uint64_t {
-                    std::memcpy(&bits, &f, sizeof(bits));
-                    return static_cast<uint64_t>(bits);
-                };
-                ad_hash = hf(adp.smooth_denoise);
-                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.shadow_denoise);
-                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.shadow_threshold);
-                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_protect);
-                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.structure_radius);
-                ad_hash = ad_hash * 6364136223846793005ULL + hf(adp.detail_threshold);
-                ad_hash |= 1; // ensure non-zero when active
-            }
-            bool ad_changed = (ad_hash != es.applied_adaptive_denoise_hash);
-            if (ad_changed && !es.ds->interacting && pi.has_rgb
-                && !pi.pre_dehaze_rgb.data.empty()) {
-                SDL_SetCursor(es.wait_cursor);
-                es.ds->is_processing = true;
-                SDL_PumpEvents();
-                // Restore from pre-dehaze and re-apply dehaze
-                pi.base_rgb = pi.pre_dehaze_rgb;
-                if (es.ds->dp.user.dehaze_strength > 0.0f)
-                    raw_mono::dehaze_rgb(pi.base_rgb,
-                                         es.ds->dp.user.dehaze_strength,
-                                         es.ds->dp.user.dehaze_distance);
-                // Apply adaptive denoise on RGB
-                es.adaptive_denoise_weight.clear();
-                if (adp.is_active())
-                    raw_mono::adaptive_denoise_rgb(pi.base_rgb, adp,
-                                                   &es.adaptive_denoise_weight);
-                // Rebuild neutral mono
-                pi.filter_neutral = desaturate_rgb(pi.base_rgb);
-                es.ds->neutral_mono = &pi.filter_neutral;
-                // Cascade invalidation
-                es.applied_adaptive_denoise_hash = ad_hash;
-                es.applied_chroma_denoise = -1.0f;
-                es.applied_denoise_strength = -1.0f;
-                es.cached_smooth_gain.clear();
-                es.denoised_cache = MonoImage{};
-                es.sharpen_stale = true;
+            UpstreamHooks hooks;
+            hooks.wavelet_denoise = [](const MonoImage& in, float sigma,
+                                       const raw_mono::WaveletDenoiseParams& wp) {
+                return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+            };
+            hooks.chroma_denoise = [](DemosaicRgbImage& rgb, float strength) {
+                raw_mono::chroma_denoise_rgb_gpu(rgb, strength);
+            };
+            hooks.busy = [&es](bool b) {
+                es.ds->is_processing = b;
+                SDL_SetCursor(b ? es.wait_cursor : SDL_GetDefaultCursor());
+                if (b) SDL_PumpEvents();
+            };
+            hooks.debug_masks = true;
+            hooks.log_timing = true;
+            UpstreamResult ur = update_upstream(es.upstream, pi, es.ds->dp.user,
+                                                es.ds->interacting, hooks);
+            if (ur.scene_changed)
                 upstream_rebuilt = true;
-                es.ds->is_processing = false;
-                SDL_SetCursor(SDL_GetDefaultCursor());
-            }
-        }
-
-        // Step 0: Chroma denoise RGB (skip during interaction — expensive)
-        bool chroma_changed = (es.ds->dp.user.chroma_denoise != es.applied_chroma_denoise);
-        if (chroma_changed && !es.ds->interacting && pi.has_rgb) {
-            SDL_SetCursor(es.wait_cursor);
-            es.ds->is_processing = true;
-            SDL_PumpEvents();
-            float cd = es.ds->dp.user.chroma_denoise;
-            pi.rgb = pi.base_rgb;
-            if (cd > 0.0f)
-                raw_mono::chroma_denoise_rgb_gpu(pi.rgb, cd);
-            es.cached_smooth_gain.clear();
-            es.applied_chroma_denoise = cd;
-            es.chroma_denoise_done = true;
-            upstream_rebuilt = true;
-            es.ds->is_processing = false;
-            SDL_SetCursor(SDL_GetDefaultCursor());
-        }
-
-        // Step 1: Denoise (skip during interaction)
-        float eff_denoise = es.ds->dp.user.denoise_enabled ? es.ds->dp.user.denoise_strength : 0.0f;
-        auto eff_mode = es.ds->dp.user.denoise_mode;
-        bool eff_eaw = es.ds->dp.user.denoise_edge_aware;
-        bool denoise_changed = (eff_denoise != es.applied_denoise_strength)
-                             || (eff_mode != es.applied_denoise_mode)
-                             || (eff_eaw != es.applied_denoise_edge_aware);
-        if (denoise_changed && !es.ds->interacting && es.ds->neutral_mono) {
-            SDL_SetCursor(es.wait_cursor);
-            SDL_PumpEvents();
-            float str = eff_denoise;
-            if (str > 0.0f) {
-                raw_mono::DenoiseParams dp_dn;
-                dp_dn.strength = str;
-                dp_dn.mode = eff_mode;
-                dp_dn.edge_aware = eff_eaw;
-                auto t_dn0 = std::chrono::steady_clock::now();
-                const char* dn_label = nullptr;
-
-                // For wavelet mode, try GPU first
-                if (eff_mode == raw_mono::DenoiseMode::wavelet) {
-                    float sigma = raw_mono::estimate_sigma(*es.ds->neutral_mono, dp_dn);
-                    raw_mono::WaveletDenoiseParams wp;
-                    wp.strength = str;
-                    wp.edge_aware = eff_eaw;
-                    es.denoised_cache = raw_mono::denoise_wavelet_gpu(
-                        *es.ds->neutral_mono, sigma, wp);
-                    if (!es.denoised_cache.data.empty()) {
-                        dn_label = "Wavelet (GPU)";
-                    } else {
-                        // GPU unavailable — fall back to CPU
-                        es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
-                        dn_label = "Wavelet";
-                    }
-                } else {
-                    es.denoised_cache = raw_mono::denoise(*es.ds->neutral_mono, dp_dn);
-                    dn_label =
-                        (eff_mode == raw_mono::DenoiseMode::bm3d_gpu) ? "BM3D (GPU)" :
-                        (eff_mode == raw_mono::DenoiseMode::bm3d)     ? "BM3D (CPU)" :
-                        (eff_mode == raw_mono::DenoiseMode::nlm)      ? "NLM" :
-                                                                        "Wavelet";
-                }
-
-                auto t_dn1 = std::chrono::steady_clock::now();
-                double dn_ms = std::chrono::duration<double, std::milli>(t_dn1 - t_dn0).count();
-                std::printf("  [timing] Denoise %-14s %7.1f ms\n", dn_label, dn_ms);
-            } else {
-                es.denoised_cache = MonoImage{};
-            }
-            es.applied_denoise_strength = str;
-            es.applied_denoise_mode = eff_mode;
-            es.applied_denoise_edge_aware = eff_eaw;
-            upstream_rebuilt = true;
-            es.sharpen_stale = true;
-            SDL_SetCursor(SDL_GetDefaultCursor());
-        }
-
-        // Step 2: Filter gain
-        const MonoImage& effective_neutral =
-            (!es.denoised_cache.data.empty()) ? es.denoised_cache : *es.ds->neutral_mono;
-
-        const float* uw = es.ds->dp.user.filter_weights;
-        const float* ub = es.ds->dp.user.channel_brightness;
-        const float ugc = es.ds->dp.user.gain_ceiling;
-        bool filter_changed = es.ds->filter_interactive
-            && (uw[0] != es.applied_weights[0]
-             || uw[1] != es.applied_weights[1]
-             || uw[2] != es.applied_weights[2]
-             || ub[0] != es.applied_brightness[0]
-             || ub[1] != es.applied_brightness[1]
-             || ub[2] != es.applied_brightness[2]
-             || ugc != es.applied_gain_ceiling
-             || es.ds->dp.user.filter_strength != es.applied_strength);
-
-        if (filter_changed || upstream_rebuilt) {
-            bool brightness_active = (ub[0] != 0.0f || ub[1] != 0.0f || ub[2] != 0.0f);
-            bool is_neutral = (uw[0] == uw[1] && uw[1] == uw[2]) && !brightness_active;
-
-            // On-demand chroma denoise: run when a non-neutral filter is first
-            // applied and we haven't evaluated the chroma denoise step yet.
-            if (!es.chroma_denoise_done && !is_neutral && pi.has_rgb) {
-                float cd = es.ds->dp.user.chroma_denoise;
-                if (cd > 0.0f) {
-                    SDL_SetCursor(es.wait_cursor);
-                    es.ds->is_processing = true;
-                    SDL_PumpEvents();
-                    pi.rgb = pi.base_rgb;
-                    raw_mono::chroma_denoise_rgb_gpu(pi.rgb, cd);
-                    es.cached_smooth_gain.clear();
-                    es.applied_chroma_denoise = cd;
-                    es.ds->is_processing = false;
-                    SDL_SetCursor(SDL_GetDefaultCursor());
-                }
-                es.chroma_denoise_done = true;
-            }
-
-            // The cached gain map is strength=1, ceiling-free. Both strength
-            // and ceiling are applied per-pixel at display time, so changing
-            // only those does not require recomputing the cache.
-            bool need_gain_recompute = (uw[0] != es.applied_weights[0]
-                                     || uw[1] != es.applied_weights[1]
-                                     || uw[2] != es.applied_weights[2]
-                                     || ub[0] != es.applied_brightness[0]
-                                     || ub[1] != es.applied_brightness[1]
-                                     || ub[2] != es.applied_brightness[2]);
-            if (need_gain_recompute || (es.cached_smooth_gain.empty() && !is_neutral)) {
-                SDL_SetCursor(es.wait_cursor);
-                SDL_PumpEvents();
-                if (!is_neutral) {
-                    es.cached_smooth_gain = compute_direct_gain(
-                        *es.ds->rgb_ref, uw, ub);
-                } else {
-                    es.cached_smooth_gain.clear();
-                }
-            }
-
-            if (!es.cached_smooth_gain.empty()) {
-                apply_cached_gain(es.filtered_scene, effective_neutral,
-                                  es.cached_smooth_gain,
-                                  es.ds->dp.user.filter_strength,
-                                  es.ds->dp.user.gain_ceiling);
-            } else {
-                es.filtered_scene = effective_neutral;
-            }
-
-            es.applied_weights[0] = uw[0];
-            es.applied_weights[1] = uw[1];
-            es.applied_weights[2] = uw[2];
-            es.applied_brightness[0] = ub[0];
-            es.applied_brightness[1] = ub[1];
-            es.applied_brightness[2] = ub[2];
-            es.applied_gain_ceiling = ugc;
-            es.applied_strength = es.ds->dp.user.filter_strength;
-            es.ds->current_filter = es.ds->dp.user.filter_name;
-            es.sharpen_stale = true;
-            upstream_rebuilt = true;
-            SDL_SetCursor(SDL_GetDefaultCursor());
-            if (need_gain_recompute) {
+            if (ur.gain_changed) {
+                es.ds->current_filter = es.ds->dp.user.filter_name;
                 es.gpu_chain_active = false;
             }
-        }
-
-        // Step 3: Capture sharpen, then pixel sharpen (skip during interaction)
-        float eff_sharpen = es.ds->dp.user.sharpen_enabled ? es.ds->dp.user.sharpen_sigma : 0.0f;
-        float eff_pixel_sharpen = es.ds->dp.user.pixel_sharpen_enabled
-                                ? es.ds->dp.user.pixel_sharpen_amount : 0.0f;
-        bool sharpen_params_changed =
-            (eff_sharpen != es.applied_sharpen_sigma
-          || es.ds->dp.user.sharpen_iterations != es.applied_sharpen_iters
-          || es.ds->dp.user.sharpen_mask != es.applied_sharpen_mask
-          || eff_pixel_sharpen != es.applied_pixel_sharpen);
-
-        if ((sharpen_params_changed || es.sharpen_stale) && !es.ds->interacting) {
-            // If only sharpen params changed (not upstream), rebuild filtered_scene
-            // from filter cache to remove previously baked-in sharpening
-            if (sharpen_params_changed && !es.sharpen_stale) {
-                if (!es.cached_smooth_gain.empty()) {
-                    apply_cached_gain(es.filtered_scene, effective_neutral,
-                                      es.cached_smooth_gain,
-                                      es.ds->dp.user.filter_strength,
-                                      es.ds->dp.user.gain_ceiling);
-                } else {
-                    es.filtered_scene = effective_neutral;
-                }
-            }
-
-            float sig = eff_sharpen;
-            if (sig > 0.0f) {
-                SDL_SetCursor(es.wait_cursor);
-                SDL_PumpEvents();
-                raw_mono::CaptureSharpParams sp;
-                sp.sigma      = sig;
-                sp.iterations = es.ds->dp.user.sharpen_iterations;
-                sp.noise_mask = es.ds->dp.user.sharpen_mask;
-                raw_mono::capture_sharpen(es.filtered_scene, sp);
-                SDL_SetCursor(SDL_GetDefaultCursor());
-            }
-            raw_mono::pixel_sharpen(es.filtered_scene, eff_pixel_sharpen,
-                                    &es.pixel_sharpen_mask);
-            es.applied_pixel_sharpen = eff_pixel_sharpen;
-            es.applied_sharpen_sigma = sig;
-            es.applied_sharpen_iters = es.ds->dp.user.sharpen_iterations;
-            es.applied_sharpen_mask  = es.ds->dp.user.sharpen_mask;
-            es.sharpen_stale = false;
-            upstream_rebuilt = true;
         }
 
         // Step 4: Downsample if upstream changed
@@ -820,7 +476,7 @@ static void reprocess_if_dirty(EngineState& es)
             es.viewport_cache_valid = false;
             es.display_cache.invalidate();
             if (es.gpu_chain_active) {
-                upload_texture(es.gpu, es.filtered_scene.data.data(), false);
+                upload_texture(es.gpu, es.upstream.scene.data.data(), false);
                 es.applied_geometry_gpu = {};  // force geometry re-dispatch
                 es.geometry_lanczos_done = false;
             }
@@ -874,7 +530,7 @@ static void reprocess_if_dirty(EngineState& es)
             es.viewport_region_active = false;
             bool first_gpu_frame = !es.gpu_chain_active;
             if (first_gpu_frame) {
-                upload_texture(es.gpu, es.filtered_scene.data.data(), false);
+                upload_texture(es.gpu, es.upstream.scene.data.data(), false);
                 es.active_texture = es.gpu.texture;
                 es.gpu_chain_active = true;
                 es.applied_geometry_gpu = {};  // force geometry re-dispatch
@@ -898,20 +554,20 @@ static void reprocess_if_dirty(EngineState& es)
                                        dp.user.deepen_blacks);
 
             es.dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
-                    / es.filtered_scene.white_level;
+                    / es.upstream.scene.white_level;
             es.dc.bypass = 0.0f;
 
             es.mc = {};
             es.mc.overlay_idx = -1;
             es.overlay_spare_mask_idx = -1;
-            SceneRef scene_ref{es.filtered_scene.data.data(), es.filtered_scene.width, es.filtered_scene.height,
-                               es.filtered_scene.white_level};
+            SceneRef scene_ref{es.upstream.scene.data.data(), es.upstream.scene.width, es.upstream.scene.height,
+                               es.upstream.scene.white_level};
 
             float alpha_scale = std::min(1.0f, std::min(
-                float(es.view.win_w) / es.filtered_scene.width,
-                float(es.view.win_h) / es.filtered_scene.height));
-            int alpha_w = std::max(1, int(es.filtered_scene.width * alpha_scale));
-            int alpha_h = std::max(1, int(es.filtered_scene.height * alpha_scale));
+                float(es.view.win_w) / es.upstream.scene.width,
+                float(es.view.win_h) / es.upstream.scene.height));
+            int alpha_w = std::max(1, int(es.upstream.scene.width * alpha_scale));
+            int alpha_h = std::max(1, int(es.upstream.scene.height * alpha_scale));
             bool alpha_resized = (es.gpu.alpha_w != alpha_w || es.gpu.alpha_h != alpha_h);
             ensure_alpha_texture(es.gpu, alpha_w, alpha_h);
 
@@ -1124,7 +780,7 @@ static void reprocess_if_dirty(EngineState& es)
                 if (gpu_llf_available
                     && (!dp.user.fine_details.is_zero() || !dp.user.local_contrast.is_zero())) {
                     static constexpr int FINE_DETAIL_LEVELS = 3;
-                    float sigma_abs = 0.2f * es.filtered_scene.white_level;
+                    float sigma_abs = 0.2f * es.upstream.scene.white_level;
                     int K = 6;
                     std::vector<float> c_k, omega_k;
                     compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
@@ -1143,7 +799,7 @@ static void reprocess_if_dirty(EngineState& es)
                     dispatch_fourier_llf(es.gpu,
                         es.gpu.toned_texture, es.gpu.toned_texture,
                         es.gpu.full_w, es.gpu.full_h,
-                        es.filtered_scene.white_level,
+                        es.upstream.scene.white_level,
                         za_fine, 1, FINE_DETAIL_LEVELS,
                         za_contrast, FINE_DETAIL_LEVELS, total_levels,
                         c_k.data(), omega_k.data(), K);
@@ -1242,12 +898,12 @@ static void reprocess_if_dirty(EngineState& es)
                 } else {
                     // Non-geometry change: viewport-based interactive preview
                     ViewportRegion vr = compute_viewport_region(es.view,
-                        es.filtered_scene.width, es.filtered_scene.height);
+                        es.upstream.scene.width, es.upstream.scene.height);
 
                     // Reuse cached extraction if viewport geometry hasn't changed
                     if (!es.viewport_cache_valid
                         || !viewport_region_same_geometry(vr, es.cached_viewport_vr)) {
-                        es.cached_viewport_scene = extract_viewport_region(es.filtered_scene, vr);
+                        es.cached_viewport_scene = extract_viewport_region(es.upstream.scene, vr);
                         es.cached_viewport_vr = vr;
                         es.viewport_cache_valid = true;
                     }
@@ -1259,7 +915,7 @@ static void reprocess_if_dirty(EngineState& es)
                     dp_interactive.user.grain = {};
 
                     if (es.ds->masks.has_active_masks()) {
-                        AlphaViewportInfo avp{es.filtered_scene.width, es.filtered_scene.height,
+                        AlphaViewportInfo avp{es.upstream.scene.width, es.upstream.scene.height,
                                               vr.x0, vr.y0, vr.src_w, vr.src_h};
                         MonoImage vr_input = vr_working;
                         vr_working.width = vr_input.width;
@@ -1278,9 +934,9 @@ static void reprocess_if_dirty(EngineState& es)
                     // Debug view: override viewport with visualization
                     if (es.ds->debug_view > 0 && pi.has_rgb)
                         apply_debug_view(viewport_buf, es.ds->debug_view,
-                                         pi.base_rgb, es.cached_smooth_gain,
-                                         es.adaptive_denoise_weight,
-                                         es.pixel_sharpen_mask,
+                                         pi.base_rgb, es.upstream.gain,
+                                         es.upstream.adaptive_denoise_weight,
+                                         es.upstream.pixel_sharpen_mask,
                                          es.ds->dp.user.filter_strength,
                                          es.ds->dp.user.gain_ceiling);
 
@@ -1299,7 +955,7 @@ static void reprocess_if_dirty(EngineState& es)
                 SDL_PumpEvents();
 
                 // Apply CPU geometry warp (Lanczos-3 for release quality)
-                MonoImage scene_for_chain = es.filtered_scene;
+                MonoImage scene_for_chain = es.upstream.scene;
                 if (!dp.user.geometry.is_identity())
                     apply_geometry(scene_for_chain, dp.user.geometry);
 
@@ -1320,9 +976,9 @@ static void reprocess_if_dirty(EngineState& es)
                 // Debug view: override working image with visualization
                 if (es.ds->debug_view > 0 && pi.has_rgb)
                     apply_debug_view(es.working, es.ds->debug_view,
-                                     pi.base_rgb, es.cached_smooth_gain,
-                                         es.adaptive_denoise_weight,
-                                         es.pixel_sharpen_mask,
+                                     pi.base_rgb, es.upstream.gain,
+                                         es.upstream.adaptive_denoise_weight,
+                                         es.upstream.pixel_sharpen_mask,
                                      es.ds->dp.user.filter_strength,
                                      es.ds->dp.user.gain_ceiling);
 
@@ -1500,9 +1156,9 @@ static void handle_events(EngineState& es)
                     if (shift) {
                         int col, row;
                         if (screen_to_image_pixel(es.view, mx, my, col, row)) {
-                            float scene_val = es.filtered_scene.data[row * es.filtered_scene.width + col];
+                            float scene_val = es.upstream.scene.data[row * es.upstream.scene.width + col];
                             float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-                            float exposed = scene_val * total_gain / es.filtered_scene.white_level;
+                            float exposed = scene_val * total_gain / es.upstream.scene.white_level;
                             int region = value_to_region(exposed);
                             dp.user.parametric[region] += 0.01f * ev.wheel.y;
                             es.ds->dirty = true;
@@ -1564,7 +1220,7 @@ static void handle_events(EngineState& es)
                                     if (screen_to_image_pixel(es.view, btn_x, btn_y, col, row)) {
                                         lum->sample_x = nx;
                                         lum->sample_y = ny;
-                                        lum->target = es.filtered_scene.data[row * es.filtered_scene.width + col];
+                                        lum->target = es.upstream.scene.data[row * es.upstream.scene.width + col];
                                         mask.alpha_dirty = true;
                                         es.ds->dirty = true;
                                         es.ds->history.push(capture_snapshot(*es.ds), mask.name);
@@ -1897,8 +1553,8 @@ static void build_imgui_frame(EngineState& es)
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 
-    int scene_w = es.image ? es.filtered_scene.width : 0;
-    int scene_h = es.image ? es.filtered_scene.height : 0;
+    int scene_w = es.image ? es.upstream.scene.width : 0;
+    int scene_h = es.image ? es.upstream.scene.height : 0;
     es.ds->is_loading = es.open_loading;
     es.ds->current_zoom_pct = es.view.zoom * 100.0f;
     ViewportRect viewport = draw_layout(*es.ds, scene_w, scene_h);
@@ -2009,7 +1665,7 @@ static void build_imgui_frame(EngineState& es)
 
         // Mask overlays (only while mask panel is open)
         if (es.ds->mask_mode)
-            draw_mask_overlays(*es.ds, es.view, &es.filtered_scene, es.gpu_chain_active);
+            draw_mask_overlays(*es.ds, es.view, &es.upstream.scene, es.gpu_chain_active);
 
         // Crop overlay
         if (es.ds->crop_mode)
@@ -2042,9 +1698,9 @@ static void build_imgui_frame(EngineState& es)
             float my = io.MousePos.y - viewport.y;
             int col, row;
             if (screen_to_image_pixel(es.view, mx, my, col, row)) {
-                float scene_val = es.filtered_scene.data[row * es.filtered_scene.width + col];
+                float scene_val = es.upstream.scene.data[row * es.upstream.scene.width + col];
                 float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
-                float exposed = std::clamp(scene_val * total_gain / es.filtered_scene.white_level,
+                float exposed = std::clamp(scene_val * total_gain / es.upstream.scene.white_level,
                                            0.0f, 1.0f);
                 int region = value_to_region(exposed);
                 ImGui::SetNextWindowBgAlpha(0.7f);
@@ -2248,13 +1904,13 @@ static void render_gpu_frame(EngineState& es)
                 } else {
                     int layer = std::min(es.mc.mask_count, 3);
                     bool need_upload = mask.alpha_dirty || es.overlay_spare_mask_idx != mi;
-                    SceneRef scene_ref{es.filtered_scene.data.data(), es.filtered_scene.width, es.filtered_scene.height,
-                                       es.filtered_scene.white_level};
+                    SceneRef scene_ref{es.upstream.scene.data.data(), es.upstream.scene.width, es.upstream.scene.height,
+                                       es.upstream.scene.white_level};
                     float ov_scale = std::min(1.0f, std::min(
-                        float(es.view.win_w) / es.filtered_scene.width,
-                        float(es.view.win_h) / es.filtered_scene.height));
-                    int ov_w = std::max(1, int(es.filtered_scene.width * ov_scale));
-                    int ov_h = std::max(1, int(es.filtered_scene.height * ov_scale));
+                        float(es.view.win_w) / es.upstream.scene.width,
+                        float(es.view.win_h) / es.upstream.scene.height));
+                    int ov_w = std::max(1, int(es.upstream.scene.width * ov_scale));
+                    int ov_h = std::max(1, int(es.upstream.scene.height * ov_scale));
                     generate_mask_alpha(mask, ov_w, ov_h, &scene_ref);
                     if (need_upload) {
                         ensure_alpha_texture(es.gpu, ov_w, ov_h);

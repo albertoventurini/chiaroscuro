@@ -39,6 +39,7 @@
 #include "display_processing.h"
 #include "edit_history.h"
 #include "mask_composite.h"
+#include "upstream.h"
 
 // Build auto output path: replace extension with suffix + ext
 std::string make_output_path(const char* input, const char* suffix,
@@ -311,93 +312,15 @@ void render_mono(ProcessedImage& pi)
 {
     const raw_mono::UserParams& u = pi.display_params.user;
 
-    if (pi.has_rgb) {
-        // Start from the pre-dehaze RGB: base_rgb may already carry dehaze
-        // and adaptive denoise (the preview and load_and_process() apply
-        // them), and both are re-applied below from UserParams.
-        if (!pi.pre_dehaze_rgb.data.empty())
-            pi.base_rgb = pi.pre_dehaze_rgb;
+    // The same steps the preview runs (src/upstream.cpp), from scratch and
+    // on the CPU.
+    UpstreamState st;
+    update_upstream(st, pi, u, /*interacting=*/false);
+    pi.mono = std::move(st.scene);
 
-        // Geometry correction: base_rgb/filter_neutral are pre-geometry during
-        // preview (geometry is GPU-only).  Bake it in for export.
-        if (!u.geometry.is_identity()) {
-            raw_mono::apply_geometry(pi.base_rgb, u.geometry);
-        }
-
-        // Dehaze (on base_rgb, before desaturation)
-        if (u.dehaze_strength > 0.0f)
-            raw_mono::dehaze_rgb(pi.base_rgb, u.dehaze_strength,
-                                 u.dehaze_distance);
-
-        // Adaptive denoise RGB (structure-adaptive wavelet)
-        if (u.adaptive_denoise.is_active())
-            raw_mono::adaptive_denoise_rgb(pi.base_rgb, u.adaptive_denoise);
-
-        pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
-        pi.mono = pi.filter_neutral;
-    } else {
-        // Grayscale source: load keeps it untouched in filter_neutral.
-        pi.mono = pi.filter_neutral;
-    }
-
-    // Denoise
-    if (u.denoise_enabled && u.denoise_strength > 0.0f) {
-        raw_mono::DenoiseParams dp_dn;
-        dp_dn.mode       = u.denoise_mode;
-        dp_dn.sigma      = u.denoise_sigma;
-        dp_dn.strength   = u.denoise_strength;
-        dp_dn.edge_aware = u.denoise_edge_aware;
-        dp_dn.nlm_patch  = u.nlm_patch;
-        dp_dn.nlm_search = u.nlm_search;
-        if (pi.noise_profile_loaded) {
-            dp_dn.noise_coeffs    = &pi.noise_aware.coeffs;
-            dp_dn.raw_white_level = pi.raw_white_level;
-            for (int c = 0; c < 4; ++c)
-                dp_dn.eff_gain[c] = pi.noise_aware.eff_gain[c];
-        }
-        pi.mono = raw_mono::denoise(pi.mono, dp_dn);
-    }
-
-    if (pi.has_rgb) {
-        // Rebuild chroma-denoised RGB for gain map
-        float cd = u.chroma_denoise;
-        pi.rgb = pi.base_rgb;
-        if (cd > 0.0f)
-            raw_mono::chroma_denoise_rgb(pi.rgb, cd);
-
-        // Filter
-        const float* uw = u.filter_weights;
-        const float* ub = u.channel_brightness;
-        bool weights_neutral = (uw[0] == uw[1] && uw[1] == uw[2]);
-        bool brightness_neutral = (ub[0] == 0.0f && ub[1] == 0.0f && ub[2] == 0.0f);
-        if (!weights_neutral || !brightness_neutral) {
-            raw_mono::apply_direct_gain_map(pi.mono, pi.rgb,
-                                            uw,
-                                            u.filter_strength,
-                                            ub,
-                                            u.gain_ceiling);
-        }
-    }
-
-    // Capture sharpen
-    if (u.sharpen_enabled && (u.sharpen_auto || u.sharpen_sigma > 0.0f)) {
-        raw_mono::CaptureSharpParams sp;
-        sp.sigma = !u.sharpen_auto            ? u.sharpen_sigma
-                 : pi.auto_sharpen_sigma > 0.0f ? pi.auto_sharpen_sigma
-                                               : 0.5f;
-        sp.iterations      = u.sharpen_iterations;
-        sp.damping         = u.sharpen_damping;
-        sp.range_sigma     = u.sharpen_range_sigma;
-        sp.noise_mask      = u.sharpen_mask;
-        sp.iso             = pi.metadata.iso;
-        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(pi.metadata.white_level + 1.0f)));
-        sp.verbose         = pi.opts.verbose;
-        raw_mono::capture_sharpen(pi.mono, sp);
-    }
-
-    // Pixel sharpen
-    if (u.pixel_sharpen_enabled)
-        raw_mono::pixel_sharpen(pi.mono, u.pixel_sharpen_amount);
+    // Geometry after the sensor-space steps, as in the preview.
+    if (!u.geometry.is_identity())
+        raw_mono::apply_geometry(pi.mono, u.geometry);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

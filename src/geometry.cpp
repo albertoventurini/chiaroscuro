@@ -113,6 +113,26 @@ void build_inverse_homography(const GeometryParams& params,
     }
 }
 
+// Anti-ringing: Lanczos-3 overshoots next to strong edges, and beside a
+// bright highlight its negative lobes can pull a pixel below zero (a black
+// dot in the output).  The result is limited to the range of the four
+// nearest source pixels, as in a bilinear footprint, which keeps the
+// kernel's sharpness elsewhere.
+static inline float clamp_to_footprint(float v, const float* img, int stride,
+                                       int channels, int w, int h,
+                                       int ix, int iy)
+{
+    int x0 = std::clamp(ix, 0, w - 1), x1 = std::clamp(ix + 1, 0, w - 1);
+    int y0 = std::clamp(iy, 0, h - 1), y1 = std::clamp(iy + 1, 0, h - 1);
+    float a = img[(static_cast<size_t>(y0) * stride + x0) * channels];
+    float b = img[(static_cast<size_t>(y0) * stride + x1) * channels];
+    float c = img[(static_cast<size_t>(y1) * stride + x0) * channels];
+    float d = img[(static_cast<size_t>(y1) * stride + x1) * channels];
+    float lo = std::min(std::min(a, b), std::min(c, d));
+    float hi = std::max(std::max(a, b), std::max(c, d));
+    return std::clamp(v, lo, hi);
+}
+
 void apply_geometry(MonoImage& mono, const GeometryParams& params)
 {
     if (params.is_identity()) return;
@@ -169,7 +189,9 @@ void apply_geometry(MonoImage& mono, const GeometryParams& params)
                 }
             }
 
-            dst[oy * w + ox] = (wsum > 1e-6f) ? sum / wsum : 0.0f;
+            dst[oy * w + ox] = (wsum > 1e-6f)
+                ? clamp_to_footprint(sum / wsum, mono.data.data(), w, 1, w, h, ix, iy)
+                : 0.0f;
         }
     }
 
@@ -293,9 +315,10 @@ void apply_geometry(DemosaicRgbImage& rgb, const GeometryParams& params)
 
             if (wsum > 1e-6f) {
                 float inv_w = 1.0f / wsum;
-                dst[dst_idx + 0] = sumR * inv_w;
-                dst[dst_idx + 1] = sumG * inv_w;
-                dst[dst_idx + 2] = sumB * inv_w;
+                const float* src = rgb.data.data();
+                dst[dst_idx + 0] = clamp_to_footprint(sumR * inv_w, src + 0, w, 3, w, h, ix, iy);
+                dst[dst_idx + 1] = clamp_to_footprint(sumG * inv_w, src + 1, w, 3, w, h, ix, iy);
+                dst[dst_idx + 2] = clamp_to_footprint(sumB * inv_w, src + 2, w, 3, w, h, ix, iy);
             } else {
                 dst[dst_idx + 0] = 0.0f;
                 dst[dst_idx + 1] = 0.0f;

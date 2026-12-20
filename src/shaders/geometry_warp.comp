@@ -65,6 +65,19 @@ void main() {
             }
         }
         result = sum / max(wsum, 1e-6);
+
+        // Anti-ringing, as in geometry.cpp: limit the result to the range
+        // of the four nearest source pixels (no black dots beside
+        // highlights from the kernel's negative lobes).
+        vec2 px_size = 1.0 / vec2(width, height);
+        vec2 uv00 = clamp((vec2(ix, iy) + 0.5) * px_size, 0.0, 1.0);
+        vec2 uv11 = clamp((vec2(ix + 1, iy + 1) + 0.5) * px_size, 0.0, 1.0);
+        float a = texture(scene_tex, uv00).r;
+        float b = texture(scene_tex, vec2(uv11.x, uv00.y)).r;
+        float c = texture(scene_tex, vec2(uv00.x, uv11.y)).r;
+        float d = texture(scene_tex, uv11).r;
+        result = clamp(result, min(min(a, b), min(c, d)),
+                               max(max(a, b), max(c, d)));
     } else {
         // Bilinear: single hardware texture sample (fast, used during drag)
         result = texture(scene_tex, src_uv).r;

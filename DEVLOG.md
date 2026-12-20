@@ -1,5 +1,68 @@
 # Development Log
 
+## 2026-12-20 — Preview and export share the upstream steps; geometry last
+
+Step 3 of one pipeline for CLI, sidecar and preview. Dehaze, adaptive
+denoise, desaturate, denoise, chroma denoise, filter gain, capture sharpen
+and pixel sharpen are now one function, `update_upstream()`
+(`src/upstream.cpp`), used by both. It is incremental: each step keeps the
+inputs it last ran with and reruns only when they change, and while a
+slider is dragged the slow steps wait for release. `render_mono()` runs it
+from an empty state on the CPU and then applies geometry; the preview keeps
+one state per image and passes GPU twins for wavelet and chroma denoise.
+This replaces ~370 lines of hand-written caching in the preview (and the
+steps in `render_mono()`) with ~390 shared ones. The preview copy
+had drifted from export:
+- denoise ignored `denoise_sigma`, the NLM radii and the noise profile;
+- capture sharpen ignored `sharpen_auto`, damping, bilateral range and the
+  ISO for the noise mask;
+- the preview crashed on opening a grayscale TIFF (it copied a null
+  neutral image on the first frame), at least at the previous commit;
+- before a chroma-denoise run, the gain map was computed from the
+  pre-dehaze RGB, not the dehazed one.
+
+Geometry moved after the sensor-space steps in export, to match the
+preview (which always warped last, on the GPU or CPU): denoise, the noise
+estimate and capture sharpen's PSF are defined per sensor pixel, and
+resampling first correlates the noise and widens the PSF.
+
+Warping after pixel sharpen exposed Lanczos-3 ringing: beside unclipped
+highlights the kernel's negative lobes pulled single pixels to black. The
+warp (CPU mono and RGB, and the GPU shader) now limits each result to the
+range of the four nearest source pixels. Measured on the E-M10 sample with
+`--rotate 3`: the clamp alone changes 50.9 dB PSNR (JPEG, edge contrast
+−1%); old vs new order 47.2 dB, edge contrast −1.5% (pixel sharpen now
+runs before the warp's slight softening instead of after it); the black
+dots are gone. Without pixel sharpen the two orders match to 84.8 dB
+before the clamp.
+
+Before/after preview check: both binaries, built with a temporary hook
+that saves the settled preview (upstream scene and final displayed image)
+and quits, opened the E-M10 sample and the test TIFFs in 16 cases.
+Bit-identical: default, filter, filter + adaptive denoise, filter + chroma
+denoise, capture sharpen (mask off), wavelet denoise, NLM (TIFF), TIFF
+default and filter. Different, each traced to its cause:
+- filter + dehaze, capture sharpen with mask, and the upstream sidecar: the
+  old preview disagreed with its own export (39–44 dB); the new one
+  matches export to 98–99 dB (the 16-bit DNG's limit), or 62.7 dB where
+  the GPU denoise twins run. The exports themselves are unchanged.
+- rotation, and the display sidecar (2° rotation): scene identical; with
+  the anti-ringing clamp removed, the final image is identical too.
+- grayscale TIFF: the old binary crashed; the new one opens and denoises it.
+
+Golden changes, all intended: the 7 cases with geometry (`raw_dng_rotate`,
+`raw_dng_perspective`, `tif_dng_rotate`, and the 4 using the `SC_DISPLAY`
+sidecar, which rotates 2°). No case without geometry changed.
+
+Tests: `test_upstream` checks that after every edit (each step's every
+input, singly and as a sequence with undo, with drag frames in between)
+the preview's incremental scene is bit-identical to a fresh export render,
+and that each edit changes the output; dropping one input from a step's
+key makes it fail. The adaptive-denoise cases run as `upstream_adaptive`
+(slow: ~0.3 s fixed cost per run). `upstream_gpu` compares the GPU twins
+with the CPU path: 50 dB with denoise, 48.5 dB chroma only (threshold
+45 dB). `test_geometry` gains a ringing case.
+
 ## 2026-12-20 — Command-line edits write straight into `UserParams`
 
 Step 2 of one pipeline for CLI, sidecar and preview. Edit options no

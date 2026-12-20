@@ -191,9 +191,7 @@ struct DrawState {
     std::string current_preset;
 
     // Filter tracking (interactive filter switching for gain-map modes)
-    const DemosaicRgbImage* rgb_ref = nullptr;
-    const MonoImage* neutral_mono = nullptr;
-    bool filter_interactive = false;  // true when rgb_ref && neutral_mono are set
+    bool filter_interactive = false;  // true for RGB sources (filters apply)
     bool gpu_llf = true;             // use GPU Fourier LLF when available
     std::string current_filter;
 

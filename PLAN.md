@@ -33,7 +33,6 @@ RAW (LibRaw) or TIFF
   │
   │  RGB domain
   ├─ lens correction      lensfun, optional
-  ├─ geometry             rotation + perspective, one homography, Lanczos-3
   ├─ dehaze
   ├─ adaptive denoise     noise-relative, pixel-tight detail mask
   │
@@ -43,6 +42,7 @@ RAW (LibRaw) or TIFF
   ├─ colour filter        per-pixel gain map from chroma-denoised RGB, strength exponent
   ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, noise mask
   ├─ pixel sharpen        noise-adaptive, overshoot-limited
+  ├─ geometry             rotation + perspective, one homography, Lanczos-3
   │
   ├─→ linear mono DNG (16-bit)
   │
@@ -64,8 +64,16 @@ Edits are `UserParams`, saved as JSON sidecars and replayed on headless
 export (`--no-gui`). Command-line edit options are setters on `UserParams`,
 applied over the sidecar (or the preset) by `resolve_user_params()`;
 `Options` holds only load-time and output settings. Loading stops after adaptive denoise; everything from
-"RGB → mono" to the DNG is `render_mono()` (`src/pipeline_runner.cpp`),
+dehaze to the DNG is `render_mono()` (`src/pipeline_runner.cpp`),
 which reads only `UserParams` and is the one path every export takes.
+
+Dehaze through pixel sharpen is `update_upstream()` (`src/upstream.cpp`),
+shared by export and the preview. It is incremental: each step reruns
+only when its inputs change, and while a slider is dragged the slow steps
+wait for release. Export runs it once from an empty state on the CPU; the
+preview keeps one state per image and passes GPU twins for wavelet and
+chroma denoise. `test_upstream` checks that the preview's incremental
+result after any edit is bit-identical to a fresh export render.
 
 ## Design decisions
 
@@ -82,7 +90,14 @@ which reads only `UserParams` and is the one path every export takes.
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.
 - **Display modules have GPU twins** for real-time sliders; export runs
-  the CPU versions, so the two must stay visually equivalent.
+  the CPU versions, so the two must stay visually equivalent. Upstream,
+  the preview and export share one step sequence and parameter mapping
+  (`update_upstream()`), and only the GPU denoise twins differ
+  (the `upstream_gpu` test requires PSNR above 45 dB).
+- **Geometry after the sensor-space steps.** Denoise and capture sharpen
+  run before the rotation/perspective warp, where the noise model, the
+  noise estimate and the PSF are defined per sensor pixel; resampling first
+  would correlate the noise and widen the PSF.
 - **GPL-3.0-or-later**, because the RCD port is RawTherapee code.
 
 ## Roadmap

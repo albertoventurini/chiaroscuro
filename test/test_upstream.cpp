@@ -1,0 +1,464 @@
+// The upstream steps are shared by export (render_mono) and the preview
+// (update_upstream with a persistent state).  The preview updates
+// incrementally: each step reruns only when its inputs change, and during a
+// drag the slow steps are deferred.  These tests check that, after any edit,
+// the preview's incrementally updated scene is bit-identical to a fresh
+// export render, so that a step that forgets one of its inputs (and shows a
+// stale result) fails here.  They also check that each edit changes the
+// output, so the comparison is not vacuous.
+
+#include "pipeline_runner.h"
+#include "upstream.h"
+
+#if HAS_PREVIEW
+#include "denoise_wavelet_gpu.h"
+#endif
+#include "raw_mono/demosaic_common.h"
+#include "raw_mono/geometry.h"
+
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+#define RUN_TEST(name) do { \
+    std::printf("  %-50s", #name); \
+    auto t0_ = std::chrono::steady_clock::now(); \
+    name(); \
+    std::printf(" OK (%.1f s)\n", std::chrono::duration<double>( \
+        std::chrono::steady_clock::now() - t0_).count()); \
+} while(0)
+
+using raw_mono::UserParams;
+
+namespace {
+
+constexpr int W = 128, H = 96;
+constexpr float WL = 4095.0f;
+// GPU twins vs CPU: measured 50 dB with denoise, 48.5 dB without (12-bit,
+// relative to white).  45 dB leaves room for driver differences.
+constexpr double GPU_MIN_PSNR_DB = 45.0;
+
+// Deterministic noise in [-1, 1]
+float noise(uint32_t& s)
+{
+    s = s * 1664525u + 1013904223u;
+    return static_cast<float>(s >> 8) / static_cast<float>(1u << 23) - 1.0f;
+}
+
+// A colour scene with gradients, edges and fine texture, plus noise.
+ProcessedImage make_rgb_image()
+{
+    ProcessedImage pi;
+    raw_mono::DemosaicRgbImage rgb;
+    rgb.width = W;
+    rgb.height = H;
+    rgb.white_level = WL;
+    rgb.data.resize(static_cast<size_t>(W) * H * 3);
+    uint32_t s = 12345;
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            float fx = float(x) / W, fy = float(y) / H;
+            float r = 0.15f + 0.6f * fx;
+            float g = 0.2f + 0.5f * fy;
+            float b = 0.5f - 0.3f * fx * fy;
+            if (x > W / 2 && y > H / 3 && y < 2 * H / 3) { r = 0.8f; g = 0.2f; b = 0.1f; }
+            float tex = 0.04f * std::sin(x * 1.3f) * std::sin(y * 0.9f);
+            float* p = &rgb.data[(static_cast<size_t>(y) * W + x) * 3];
+            p[0] = WL * std::max(0.0f, r + tex + 0.02f * noise(s));
+            p[1] = WL * std::max(0.0f, g + tex + 0.02f * noise(s));
+            p[2] = WL * std::max(0.0f, b + tex + 0.02f * noise(s));
+        }
+    }
+    pi.has_rgb = true;
+    pi.pre_dehaze_rgb = rgb;
+    pi.base_rgb = rgb;
+    pi.rgb = rgb;
+    pi.filter_neutral = raw_mono::desaturate_rgb(rgb);
+    pi.mono = pi.filter_neutral;
+    pi.metadata.white_level = WL;
+    pi.metadata.iso = 400.0f;
+    return pi;
+}
+
+ProcessedImage make_gray_image()
+{
+    ProcessedImage pi;
+    raw_mono::MonoImage m;
+    m.width = W;
+    m.height = H;
+    m.white_level = WL;
+    m.data.resize(static_cast<size_t>(W) * H);
+    uint32_t s = 777;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            m.data[static_cast<size_t>(y) * W + x] =
+                WL * (0.2f + 0.6f * float(x) / W + 0.03f * noise(s));
+    pi.has_rgb = false;
+    pi.filter_neutral = m;
+    pi.mono = m;
+    pi.metadata.white_level = WL;
+    return pi;
+}
+
+// An edit with most steps on, so that every setting has something to act
+// on.  Adaptive denoise is off: it has a fixed calibration cost of ~0.3 s
+// per run, so only the edits that need it turn it on (Edit::adaptive).
+UserParams busy_edit()
+{
+    UserParams u;
+    u.dehaze_strength = 0.3f;
+    u.dehaze_distance = 0.2f;
+    u.denoise_enabled = true;
+    u.denoise_strength = 0.8f;
+    u.filter_name = "red";
+    u.filter_weights[0] = 0.7f;
+    u.filter_weights[1] = 0.2f;
+    u.filter_weights[2] = 0.1f;
+    u.filter_strength = 1.0f;
+    u.chroma_denoise = 1.0f;
+    u.sharpen_enabled = true;
+    u.sharpen_sigma = 0.7f;
+    u.sharpen_iterations = 5;
+    u.pixel_sharpen_enabled = true;
+    u.pixel_sharpen_amount = 0.3f;
+    return u;
+}
+
+raw_mono::MonoImage fresh(const ProcessedImage& src, const UserParams& u)
+{
+    ProcessedImage pi = src;
+    UpstreamState st;
+    update_upstream(st, pi, u, /*interacting=*/false);
+    return st.scene;
+}
+
+bool same(const raw_mono::MonoImage& a, const raw_mono::MonoImage& b)
+{
+    return a.width == b.width && a.height == b.height && a.data == b.data;
+}
+
+struct Edit {
+    const char* name;
+    std::function<void(UserParams&)> apply;
+    bool adaptive = false;   // start from busy_edit() with adaptive denoise on
+};
+
+// Every input of every step.  A new setting read by update_upstream()
+// belongs here.
+std::vector<Edit> all_edits()
+{
+    return {
+        {"dehaze_strength",      [](UserParams& u) { u.dehaze_strength = 0.6f; }},
+        {"dehaze_distance",      [](UserParams& u) { u.dehaze_distance = 0.6f; }},
+        {"adaptive.enabled",     [](UserParams& u) { u.adaptive_denoise.enabled = false; }, true},
+        {"adaptive.smooth",      [](UserParams& u) { u.adaptive_denoise.smooth_denoise = 0.3f; }, true},
+        {"adaptive.shadow",      [](UserParams& u) { u.adaptive_denoise.shadow_denoise = 0.9f;
+                                                     u.adaptive_denoise.smooth_denoise = 0.2f; }, true},
+        {"adaptive.shadow_thr",  [](UserParams& u) { u.adaptive_denoise.shadow_threshold = 0.6f;
+                                                     u.adaptive_denoise.smooth_denoise = 0.2f; }, true},
+        {"adaptive.detail",      [](UserParams& u) { u.adaptive_denoise.detail_protect = 0.0f; }, true},
+        {"adaptive.radius",      [](UserParams& u) { u.adaptive_denoise.structure_radius = 7.0f; }, true},
+        {"adaptive.detail_thr",  [](UserParams& u) { u.adaptive_denoise.detail_threshold = 0.3f; }, true},
+        {"denoise_enabled",      [](UserParams& u) { u.denoise_enabled = false; }},
+        {"denoise_strength",     [](UserParams& u) { u.denoise_strength = 0.3f; }},
+        {"denoise_mode nlm",     [](UserParams& u) { u.denoise_mode = raw_mono::DenoiseMode::nlm; }},
+        {"denoise_mode bm3d",    [](UserParams& u) { u.denoise_mode = raw_mono::DenoiseMode::bm3d; }},
+        {"denoise_sigma",        [](UserParams& u) { u.denoise_sigma = 200.0f; }},
+        {"denoise_edge_aware",   [](UserParams& u) { u.denoise_edge_aware = !u.denoise_edge_aware; }},
+        {"nlm_patch",            [](UserParams& u) { u.denoise_mode = raw_mono::DenoiseMode::nlm;
+                                                     u.nlm_patch = 1; }},
+        {"nlm_search",           [](UserParams& u) { u.denoise_mode = raw_mono::DenoiseMode::nlm;
+                                                     u.nlm_search = 3; }},
+        {"chroma_denoise",       [](UserParams& u) { u.chroma_denoise = 0.4f; }},
+        {"filter_weights",       [](UserParams& u) { u.filter_weights[0] = 0.1f;
+                                                     u.filter_weights[2] = 0.7f; }},
+        {"filter neutral",       [](UserParams& u) { u.filter_weights[0] = u.filter_weights[1]
+                                                         = u.filter_weights[2] = 1.0f; }},
+        {"channel_brightness",   [](UserParams& u) { u.channel_brightness[1] = 0.7f; }},
+        {"filter_strength",      [](UserParams& u) { u.filter_strength = 0.4f; }},
+        {"filter_strength 0",    [](UserParams& u) { u.filter_strength = 0.0f; }},
+        {"gain_ceiling",         [](UserParams& u) { u.filter_weights[0] = 1.4f;
+                                                     u.gain_ceiling = 1.1f; }},
+        {"sharpen_enabled",      [](UserParams& u) { u.sharpen_enabled = false; }},
+        {"sharpen_sigma",        [](UserParams& u) { u.sharpen_sigma = 1.2f; }},
+        {"sharpen_iterations",   [](UserParams& u) { u.sharpen_iterations = 12; }},
+        {"sharpen_damping",      [](UserParams& u) { u.sharpen_damping = 0.5f; }},
+        {"sharpen_range_sigma",  [](UserParams& u) { u.sharpen_range_sigma = 0.0f; }},
+        {"sharpen_mask",         [](UserParams& u) { u.sharpen_mask = !u.sharpen_mask; }},
+        {"sharpen_auto",         [](UserParams& u) { u.sharpen_auto = true; u.sharpen_sigma = 0.0f; }},
+        {"pixel_sharpen_enabled",[](UserParams& u) { u.pixel_sharpen_enabled = false; }},
+        {"pixel_sharpen_amount", [](UserParams& u) { u.pixel_sharpen_amount = 0.8f; }},
+    };
+}
+
+// The preview's sequence for one edit: some frames while dragging, then
+// the release frame.
+void preview_edit(UpstreamState& st, ProcessedImage& pi, const UserParams& u)
+{
+    update_upstream(st, pi, u, /*interacting=*/true);
+    update_upstream(st, pi, u, /*interacting=*/true);
+    update_upstream(st, pi, u, /*interacting=*/false);
+}
+
+} // namespace
+
+// Each edit, applied to a preview state built for busy_edit(), gives the
+// same scene as a fresh render, and differs from the scene before it.
+static void check_each_edit(bool adaptive)
+{
+    const ProcessedImage src = make_rgb_image();
+
+    // The preview state for the base edit, built once and copied.
+    UserParams base_u = busy_edit();
+    base_u.adaptive_denoise.enabled = adaptive;
+    ProcessedImage base_pi = src;
+    UpstreamState base_st;
+    update_upstream(base_st, base_pi, base_u, false);
+    const raw_mono::MonoImage& before = base_st.scene;
+    assert(same(before, fresh(src, base_u)));
+
+    bool ok = true;
+    for (const auto& e : all_edits()) {
+        if (e.adaptive != adaptive) continue;
+        UserParams u = base_u;
+        e.apply(u);
+
+        ProcessedImage pi = base_pi;
+        UpstreamState st = base_st;
+        preview_edit(st, pi, u);
+
+        const raw_mono::MonoImage want = fresh(src, u);
+        if (same(want, before)) {
+            std::printf("\n    edit '%s' has no effect", e.name);
+            ok = false;
+        }
+        if (!same(st.scene, want)) {
+            std::printf("\n    edit '%s': preview differs from export", e.name);
+            ok = false;
+        }
+    }
+    assert(ok);
+}
+
+static void test_each_edit_matches_fresh_render() { check_each_edit(false); }
+
+static void test_each_adaptive_edit_matches_fresh_render() { check_each_edit(true); }
+
+// All edits applied one after another to one preview state (as in a real
+// session), then undone in reverse, matching a fresh render at every step.
+// The adaptive denoise edits are left out for time; the test above has them.
+static void test_edit_sequence_matches_fresh_render()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u = busy_edit();
+    ProcessedImage pi = src;
+    UpstreamState st;
+    update_upstream(st, pi, u, false);
+
+    std::vector<Edit> edits;
+    for (const auto& e : all_edits())
+        if (!e.adaptive) edits.push_back(e);
+
+    std::vector<UserParams> history{u};
+    bool ok = true;
+    for (const auto& e : edits) {
+        e.apply(u);
+        history.push_back(u);
+        preview_edit(st, pi, u);
+        if (!same(st.scene, fresh(src, u))) {
+            std::printf("\n    after '%s': preview differs from export", e.name);
+            ok = false;
+        }
+    }
+    for (auto it = history.rbegin(); it != history.rend(); ++it) {
+        preview_edit(st, pi, *it);
+        if (!same(st.scene, fresh(src, *it))) {
+            std::printf("\n    undo: preview differs from export");
+            ok = false;
+            break;
+        }
+    }
+    assert(ok);
+}
+
+// Mid-drag, the scene is built from the previous slow-step results; after
+// release it is complete.  Also: the debug masks don't change the image.
+static void test_drag_then_release()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u = busy_edit();
+    u.adaptive_denoise.enabled = true;
+    ProcessedImage pi = src;
+    UpstreamState st;
+    UpstreamHooks dbg;
+    dbg.debug_masks = true;
+    update_upstream(st, pi, u, false, dbg);
+    assert(same(st.scene, fresh(src, u)));
+    assert(!st.adaptive_denoise_weight.empty());
+    assert(!st.pixel_sharpen_mask.empty());
+
+    u.denoise_strength = 0.2f;
+    UpstreamResult r = update_upstream(st, pi, u, true, dbg);
+    assert(r.pending);
+    r = update_upstream(st, pi, u, false, dbg);
+    assert(!r.pending && r.scene_changed);
+    assert(same(st.scene, fresh(src, u)));
+
+    // Nothing changed: nothing reruns.
+    r = update_upstream(st, pi, u, false, dbg);
+    assert(!r.pending && !r.scene_changed && !r.gain_changed);
+}
+
+// The preview starts from load_and_process()'s base_rgb, which already has
+// dehaze and adaptive denoise; mark_rgb_current() must not skip a change.
+static void test_mark_rgb_current()
+{
+    ProcessedImage src = make_rgb_image();
+    UserParams loaded = busy_edit();
+    {   // what load_and_process() leaves behind
+        ProcessedImage tmp = src;
+        UpstreamState st;
+        update_upstream(st, tmp, loaded, false);
+        src.base_rgb = tmp.base_rgb;
+        src.filter_neutral = tmp.filter_neutral;
+    }
+    ProcessedImage pi = src;
+    UpstreamState st;
+    st.mark_rgb_current(loaded);
+    update_upstream(st, pi, loaded, false);
+    assert(same(st.scene, fresh(src, loaded)));
+
+    // A snapshot restored over the loaded edit with different dehaze.
+    UserParams restored = loaded;
+    restored.dehaze_strength = 0.7f;
+    ProcessedImage pi2 = src;
+    UpstreamState st2;
+    st2.mark_rgb_current(loaded);
+    update_upstream(st2, pi2, restored, false);
+    assert(same(st2.scene, fresh(src, restored)));
+}
+
+// Grayscale sources skip the RGB steps but still denoise and sharpen.
+static void test_grayscale_source()
+{
+    const ProcessedImage src = make_gray_image();
+    UserParams u;
+    u.denoise_enabled = false;
+    u.sharpen_enabled = false;
+    u.pixel_sharpen_enabled = false;
+    const raw_mono::MonoImage plain = fresh(src, u);
+    assert(same(plain, src.filter_neutral));
+
+    ProcessedImage pi = src;
+    UpstreamState st;
+    update_upstream(st, pi, u, false);
+    u.denoise_enabled = true;
+    u.denoise_strength = 1.0f;
+    preview_edit(st, pi, u);
+    assert(!same(st.scene, plain));
+    assert(same(st.scene, fresh(src, u)));
+
+    u.sharpen_enabled = true;
+    u.sharpen_sigma = 0.8f;
+    preview_edit(st, pi, u);
+    assert(same(st.scene, fresh(src, u)));
+}
+
+// Export is the shared steps followed by geometry.
+static void test_render_mono_is_upstream_then_geometry()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u = busy_edit();
+    u.geometry.rotation = 3.0f;
+
+    ProcessedImage pi = src;
+    pi.display_params.user = u;
+    render_mono(pi);
+
+    raw_mono::MonoImage want = fresh(src, u);
+    raw_mono::apply_geometry(want, u.geometry);
+    assert(same(pi.mono, want));
+}
+
+#if HAS_PREVIEW
+// The preview's GPU twins (wavelet denoise, chroma denoise) against the
+// CPU path that export uses: different implementations, so equal within a
+// tolerance rather than bit for bit.
+static double psnr(const raw_mono::MonoImage& a, const raw_mono::MonoImage& b)
+{
+    double se = 0.0;
+    for (size_t i = 0; i < a.data.size(); ++i) {
+        double d = a.data[i] - b.data[i];
+        se += d * d;
+    }
+    double mse = se / a.data.size();
+    return mse > 0.0 ? 10.0 * std::log10(double(WL) * WL / mse) : 999.0;
+}
+
+static void test_gpu_twins_match_cpu()
+{
+    if (!raw_mono::wavelet_gpu_available()) {
+        std::printf("(GPU unavailable, skipped) ");
+        return;
+    }
+    UpstreamHooks gpu;
+    gpu.wavelet_denoise = [](const raw_mono::MonoImage& in, float sigma,
+                             const raw_mono::WaveletDenoiseParams& wp) {
+        return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+    };
+    gpu.chroma_denoise = [](raw_mono::DemosaicRgbImage& rgb, float strength) {
+        raw_mono::chroma_denoise_rgb_gpu(rgb, strength);
+    };
+
+    const ProcessedImage src = make_rgb_image();
+    const UserParams u = busy_edit();   // wavelet denoise, filter, chroma
+    const raw_mono::MonoImage cpu = fresh(src, u);
+
+    ProcessedImage pi = src;
+    UpstreamState st;
+    update_upstream(st, pi, u, false, gpu);
+    const double db = psnr(cpu, st.scene);
+    std::printf("(PSNR %.1f dB) ", db);
+    assert(db > GPU_MIN_PSNR_DB);
+
+    // Denoise off: the GPU twins can only touch the gain map.
+    UserParams u2 = u;
+    u2.denoise_enabled = false;
+    ProcessedImage pi2 = src;
+    UpstreamState st2;
+    update_upstream(st2, pi2, u2, false, gpu);
+    const double db2 = psnr(fresh(src, u2), st2.scene);
+    std::printf("(no denoise: PSNR %.1f dB) ", db2);
+    assert(db2 > GPU_MIN_PSNR_DB);
+}
+#endif
+
+// Adaptive denoise has a fixed cost of ~0.3 s per run, so the tests that
+// use it run separately (--adaptive, CTest upstream_adaptive, label slow).
+int main(int argc, char** argv)
+{
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep output if an assert aborts
+    const std::string mode = argc > 1 ? argv[1] : "";
+    std::printf("test_upstream %s\n", mode.c_str());
+    if (mode == "--gpu") {
+#if HAS_PREVIEW
+        RUN_TEST(test_gpu_twins_match_cpu);
+#endif
+    } else if (mode == "--adaptive") {
+        RUN_TEST(test_each_adaptive_edit_matches_fresh_render);
+        RUN_TEST(test_drag_then_release);
+    } else {
+        RUN_TEST(test_each_edit_matches_fresh_render);
+        RUN_TEST(test_edit_sequence_matches_fresh_render);
+        RUN_TEST(test_mark_rgb_current);
+        RUN_TEST(test_grayscale_source);
+        RUN_TEST(test_render_mono_is_upstream_then_geometry);
+    }
+    std::printf("All upstream tests passed.\n");
+    return 0;
+}

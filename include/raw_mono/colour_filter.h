@@ -34,6 +34,17 @@ void apply_gain_ceiling(std::vector<float>& gain, float ceiling);
 // RGB, applies strength exponent, then multiplies. No guided filter, no
 // spatial smoothing — relies on the input RGB being pixel-accurate.
 // No-op if filter_weights are neutral (all equal) or strength is 0.
+// The gain a pixel actually receives: gain^strength, then the soft ceiling.
+// The ceiling is applied after the strength exponent, so strength cannot
+// push brightening past the cap.
+float shaped_gain(float gain, float strength, float ceiling);
+
+// out = clamp(in * shaped_gain(gain, strength, ceiling), 0, white_level).
+// gain is a strength-1 map from compute_colour_gain_map(); out may be in.
+void apply_gain_map(MonoImage& out, const MonoImage& in,
+                    const std::vector<float>& gain,
+                    float strength, float ceiling);
+
 void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,
                            const float filter_weights[3],
                            float strength = 1.0f,

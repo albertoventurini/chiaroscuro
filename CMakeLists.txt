@@ -23,6 +23,7 @@ add_executable(raw-mono
     src/main.cpp
     src/cli_parser.cpp
     src/pipeline_runner.cpp
+    src/upstream.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp
@@ -1041,6 +1042,7 @@ add_test(NAME tiff_import COMMAND test_tiff_import)
 add_executable(test_export
     test/test_export.cpp
     src/pipeline_runner.cpp
+    src/upstream.cpp
     src/cli_parser.cpp
     src/tiff_import.cpp
     src/raw_import.cpp
@@ -1131,6 +1133,129 @@ endif()
 
 add_test(NAME export COMMAND test_export)
 set_tests_properties(export PROPERTIES LABELS "slow")
+
+add_executable(test_upstream
+    test/test_upstream.cpp
+    src/pipeline_runner.cpp
+    src/upstream.cpp
+    src/cli_parser.cpp
+    src/tiff_import.cpp
+    src/raw_import.cpp
+    src/pipeline.cpp
+    src/bayer_to_mono.cpp
+    src/dng_writer.cpp
+    src/metadata.cpp
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
+    src/dehaze.cpp
+    src/bilateral_blur.cpp
+    src/capture_sharpen.cpp
+    src/pixel_sharpen.cpp
+    src/auto_radius.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
+    src/auto_exposure.cpp
+    src/noise_profile.cpp
+    src/wavelet_utils.cpp
+    src/native_demosaic.cpp
+    src/bilinear_demosaic.cpp
+    src/cnn_conv.cpp
+    src/direction_cnn.cpp
+    src/cfa_denoise_cnn.cpp
+    src/jddcnn.cpp
+    src/jddcnn_weights.cpp
+    src/demosaic_common.cpp
+    src/denoise_wavelet_gpu.cpp
+    src/colour_filter.cpp
+    src/libraw_desat.cpp
+    src/amaze_demosaic.cpp
+    src/rcd_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
+    src/edit_history.cpp
+    src/sidecar.cpp
+    src/mask.cpp
+    src/mask_composite.cpp
+    src/display_processing.cpp
+    src/grain.cpp
+    src/coating.cpp
+
+    src/adaptive_denoise_rgb.cpp
+    src/noise_estimate.cpp
+    src/lens_correction.cpp
+    src/geometry.cpp
+)
+
+target_include_directories(test_upstream PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_upstream PRIVATE
+    PkgConfig::LIBRAW
+    PkgConfig::LIBTIFF
+    PkgConfig::EXIV2
+    PkgConfig::LIBJPEG
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_upstream PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+if(LENSFUN_FOUND)
+    target_compile_definitions(test_upstream PRIVATE HAS_LENSFUN=1)
+    target_link_libraries(test_upstream PRIVATE PkgConfig::LENSFUN)
+endif()
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_upstream PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME upstream COMMAND test_upstream)
+add_test(NAME upstream_adaptive COMMAND test_upstream --adaptive)
+set_tests_properties(upstream_adaptive PROPERTIES LABELS "slow")
+
+# The same test built with the GPU twins, comparing them with the CPU path.
+if(SDL3_FOUND)
+    get_target_property(UPSTREAM_TEST_SOURCES test_upstream SOURCES)
+    add_executable(test_upstream_gpu ${UPSTREAM_TEST_SOURCES})
+    target_include_directories(test_upstream_gpu PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_compile_definitions(test_upstream_gpu PRIVATE HAS_PREVIEW=1)
+    target_link_libraries(test_upstream_gpu PRIVATE
+        PkgConfig::LIBRAW
+        PkgConfig::LIBTIFF
+        PkgConfig::EXIV2
+        PkgConfig::LIBJPEG
+        PkgConfig::SDL3
+    )
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(test_upstream_gpu PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    if(LENSFUN_FOUND)
+        target_compile_definitions(test_upstream_gpu PRIVATE HAS_LENSFUN=1)
+        target_link_libraries(test_upstream_gpu PRIVATE PkgConfig::LENSFUN)
+    endif()
+    add_test(NAME upstream_gpu COMMAND test_upstream_gpu --gpu)
+    set_tests_properties(upstream_gpu PROPERTIES LABELS "gpu")
+endif()
 
 add_executable(test_grain
     test/test_grain.cpp

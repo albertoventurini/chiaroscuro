@@ -6,6 +6,7 @@
 #include "preview_state.h"
 #include "preview_gpu.h"
 #include "pipeline_runner.h"
+#include "upstream.h"
 #include "raw_mono/geometry.h"
 #include "viewport_region.h"
 
@@ -32,32 +33,10 @@ struct EngineState {
 
     // Per-image pixel buffers
     ViewState view = {};
-    MonoImage filtered_scene;
     MonoImage working;
 
-    // Filter cache
-    std::vector<float> cached_smooth_gain;
-    std::vector<float> adaptive_denoise_weight;  // debug view "Denoise Mask"
-    std::vector<float> pixel_sharpen_mask;       // debug view "Sharpen Mask"
-    float applied_weights[3] = {1.0f, 1.0f, 1.0f};
-    float applied_brightness[3] = {0.0f, 0.0f, 0.0f};
-    float applied_strength = 1.0f;
-    float applied_gain_ceiling = 0.0f;
-
-    // Upstream cache (denoise + sharpen)
-    MonoImage denoised_cache;
-    float applied_denoise_strength = -1.0f;
-    DenoiseMode applied_denoise_mode = DenoiseMode::wavelet;
-    bool  applied_denoise_edge_aware = true;
-    float applied_sharpen_sigma    = -1.0f;
-    int   applied_sharpen_iters    = -1;
-    bool  applied_sharpen_mask     = true;
-    float applied_pixel_sharpen    = -1.0f;
-    bool  sharpen_stale            = false;
-    float applied_chroma_denoise   = -1.0f;
-    float applied_dehaze_strength  = -1.0f;
-    float applied_dehaze_distance  = -1.0f;
-    uint64_t applied_adaptive_denoise_hash = 0;
+    // Upstream steps (shared with export): scene, caches and debug masks
+    UpstreamState upstream;
     bool  applied_lens_correction  = false;
 
     // Geometry warp GPU tracking
@@ -108,10 +87,6 @@ struct EngineState {
     std::string pending_open;
     std::string pending_export;
     bool open_loading = false;
-
-
-    // Deferred chroma denoise (only runs when non-neutral filter is first used)
-    bool chroma_denoise_done = false;
 
     // Loop control
     bool running = true;

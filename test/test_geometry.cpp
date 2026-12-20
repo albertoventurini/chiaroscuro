@@ -308,6 +308,28 @@ static void test_boundary_black() {
 
 // --- Auto-inscribed crop ---
 
+// Lanczos-3 rings next to strong edges; beside a highlight far above the
+// background its negative lobes used to pull pixels below zero (black dots
+// in the output).  Inside the image, the warp must stay within the range
+// of its neighbourhood.
+static void test_no_ringing_beside_highlights() {
+    const int w = 64, h = 64;
+    raw_mono::MonoImage img;
+    img.width = w; img.height = h; img.white_level = 1.0f;
+    img.data.assign(static_cast<size_t>(w) * h, 0.1f);
+    for (int y = 30; y < 33; ++y)
+        for (int x = 30; x < 33; ++x)
+            img.data[y * w + x] = 20.0f;   // specular highlight, unclipped
+    raw_mono::GeometryParams g;
+    g.rotation = 3.0f;
+    raw_mono::apply_geometry(img, g);
+    for (int y = 16; y < 48; ++y)
+        for (int x = 16; x < 48; ++x) {
+            float v = img.data[y * w + x];
+            assert(v >= 0.1f - 1e-5f && v <= 20.0f + 1e-4f);
+        }
+}
+
 static void test_auto_crop_identity() {
     raw_mono::GeometryParams g;
     auto crop = raw_mono::auto_inscribed_crop(100, 100, g);
@@ -354,6 +376,7 @@ int main() {
     std::printf("test_geometry:\n");
 
     RUN_TEST(test_identity_defaults);
+    RUN_TEST(test_no_ringing_beside_highlights);
     RUN_TEST(test_non_identity);
     RUN_TEST(test_equality);
 
