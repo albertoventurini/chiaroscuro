@@ -1,5 +1,38 @@
 # Development Log
 
+## 2026-12-20 — Adaptive denoise: noise calibration for real (non-Gaussian) noise; strong-filter noise study
+
+Trigger: red filter at strength 3 on PC160674 (dense tree crown against an
+underexposed sky) showed clean islands in a noisy crown.
+
+- **Bug: open sky only ~0.67 denoised on underexposed images.** Band σ was a
+  pooled 25th-percentile (Gaussian-quantile) estimate, but the mask compares
+  *mean* energies against it. Demosaiced Bayer noise has a variance that changes
+  from pixel to pixel (R/B sites carry white-balance gain): kurtosis 4.3 in the
+  finest band of that sky, RMS 1.17× the quantile σ. Fix: σ = median over flat
+  64-px blocks of each block's RMS. Open sky 0.67 → 0.99; sample ORF mean weight
+  0.59 → 0.66, still tight on branches. New `test_heavy_tailed_noise_flat`
+  (2×2 site noise amplitudes 2.0/0.6); the old code fails it (0.83). Pure
+  Laplacian or sparse-outlier noise does *not* reproduce it: the high-pass
+  averages those back toward Gaussian.
+- **Boundary refinement (partial weights at the edge, "sub-pixel" mask): not
+  done.** In that crown 79 % of pixels are protected texture and only 0.9 % lie
+  within 2 px of a denoised region, so it could change ~1 % of the crown. The
+  visible noise is inside the twig mesh, which the mask is right to protect
+  (faint twigs at 1.5–3× noise energy everywhere).
+- **Why strong filters are noisy there:** out = Y·G^s with G = filtered/neutral
+  luma, a colour ratio. At s = 3 the output is Lf³/Y² and the chroma noise of
+  protected pixels is amplified several-fold; dark-under-red sky makes it worse.
+- **Smoothing the gain map, tried again (in the harness), both rejected:**
+  - G from a fully denoised copy (protect = 0): noise gone, but sunlit twigs
+    lose their filter brightness and a trunk turns dark (twig colour smoothed
+    into sky colour).
+  - Log-gain joint bilateral guided by VST luma (radius 4, range 2σ): calmer, but
+    bright twigs come out fragmented and dimmer. At 1–2 px width and this SNR,
+    twig colour cannot be separated from noise; any gain smoothing costs exactly
+    the detail a red filter is chosen for. Conclusion: very high filter
+    strength on noisy images is a capture limit, not a pipeline bug.
+
 ## 2026-12-20 — Adaptive denoise: pixel-tight mask (no noise halo)
 
 The 12-19 version left a ring of original noise, several px wide, around

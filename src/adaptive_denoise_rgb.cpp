@@ -104,24 +104,33 @@ static FlatBlocks find_flat_blocks(const float* d0, int w, int h)
 // Lower-quartile σ of a band pooled over the flat blocks (whole frame if
 // there are none).  The lower quartile also shrugs off what soft signal
 // a flat block still holds at coarse scales.
-static float band_sigma(const float* d, int w, int h, const FlatBlocks& fb, int spacing)
+// Noise σ of a band.  In flat blocks: the median over blocks of each
+// block's RMS.  RMS, not a robust quantile, because the mask compares mean
+// energies against it: real noise is often heavier-tailed than Gaussian
+// (deep shadows, read noise), and a quantile-based σ then reads open sky as
+// texture.  The median across blocks still rejects blocks with some
+// content.  Without flat blocks: robust quantile over the whole frame.
+static float band_sigma(const float* d, int w, int h, const FlatBlocks& fb)
 {
     const int B = FlatBlocks::kBlock;
-    const int stride = std::max(1, spacing / 2);
     std::vector<float> v;
     if (fb.origins.empty()) {
-        int st = std::max(stride, 3);
-        for (int y = 0; y < h; y += st)
-            for (int x = 0; x < w; x += st)
+        for (int y = 0; y < h; y += 3)
+            for (int x = 0; x < w; x += 3)
                 v.push_back(std::fabs(d[static_cast<size_t>(y) * w + x]));
-    } else {
-        v.reserve(fb.origins.size() * static_cast<size_t>(B / stride) * (B / stride));
-        for (auto [bx, by] : fb.origins)
-            for (int y = by; y < by + B; y += stride)
-                for (int x = bx; x < bx + B; x += stride)
-                    v.push_back(std::fabs(d[static_cast<size_t>(y) * w + x]));
+        return q25_abs(v) * kQ25ToSigma;
     }
-    return q25_abs(v) * kQ25ToSigma;
+    v.reserve(fb.origins.size());
+    for (auto [bx, by] : fb.origins) {
+        double s = 0.0;
+        for (int y = by; y < by + B; ++y)
+            for (int x = bx; x < bx + B; ++x) {
+                double q = d[static_cast<size_t>(y) * w + x];
+                s += q * q;
+            }
+        v.push_back(static_cast<float>(std::sqrt(s / (B * B))));
+    }
+    return quantile_abs(v, 0.5f);
 }
 
 // ── Noise at every scale ───────────────────────────────────────────────
@@ -212,14 +221,14 @@ static NoiseScales predict_noise_scales(const float* f, int w, int h, int num_sc
     for (size_t i = 0; i < n; ++i) d0[i] = f[i] - blur[i];
     FlatBlocks flat = find_flat_blocks(d0, w, h);
     ns.flat_blocks = flat.origins.size();
-    const float m_d0 = band_sigma(d0, w, h, flat, 1);
+    const float m_d0 = band_sigma(d0, w, h, flat);
     #pragma omp parallel for schedule(static)
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             size_t i = static_cast<size_t>(y) * w + x;
             blur[i] = (x + 1 < w) ? f[i + 1] - f[i] : 0.0f;
         }
-    const float m_diff = band_sigma(blur.data(), w, h, flat, 1);
+    const float m_diff = band_sigma(blur.data(), w, h, flat);
     if (m_d0 <= 0.0f || m_diff <= 0.0f) return ns;
     const float target = m_d0 / m_diff;
 

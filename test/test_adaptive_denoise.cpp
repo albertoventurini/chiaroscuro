@@ -34,6 +34,21 @@ static int tests_passed = 0;
 
 using namespace raw_mono;
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 static constexpr int   W  = 512;
 static constexpr int   H  = 384;
 static constexpr float WL = 4095.0f;
@@ -169,6 +184,38 @@ static void test_mask_hugs_texture()
     CHECK(std::sqrt(se_a / cnt) < 0.5 * std::sqrt(se_b / cnt));
 }
 
+// Noise whose variance changes from pixel to pixel must still read as
+// flat.  Demosaiced Bayer noise is like that (R and B sites carry the
+// white-balance gain): heavy-tailed overall (kurtosis ≈ 4.3 measured in a
+// real underexposed sky).  A Gaussian-quantile σ estimate then under-states
+// the mean energy, and open sky was only partly denoised.
+static void test_heavy_tailed_noise_flat()
+{
+    auto truth = make_truth();
+    DemosaicRgbImage img;
+    img.width = W; img.height = H; img.white_level = WL;
+    img.data.resize(truth.size() * 3);
+    std::mt19937 rng(11);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    const float site[2][2] = {{2.0f, 0.6f}, {0.6f, 2.0f}};   // R G / G B
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            size_t i = static_cast<size_t>(y) * W + x;
+            float s = std::sqrt(truth[i] + 25.0f) * site[y & 1][x & 1];
+            float lum = s * nd(rng);
+            for (int c = 0; c < 3; ++c)
+                img.data[i * 3 + c] = std::clamp(truth[i] + lum + 0.3f * s * nd(rng), 0.0f, WL);
+        }
+    std::vector<float> weight;
+    adaptive_denoise_rgb(img, enabled_params(), &weight);
+    double wsum = 0.0;
+    size_t cnt = 0;
+    for (int y = 32; y < H - 32; ++y)
+        for (int x = 32; x < SPLIT - 48; ++x, ++cnt)
+            wsum += weight[static_cast<size_t>(y) * W + x];
+    CHECK(wsum / cnt > 0.9);
+}
+
 static void test_brightness_dependent_noise()
 {
     // Strongly signal-dependent noise: a single global sigma would
@@ -234,6 +281,7 @@ int main()
     RUN_TEST(test_flat_area_noise_removed);
     RUN_TEST(test_texture_untouched);
     RUN_TEST(test_mask_hugs_texture);
+    RUN_TEST(test_heavy_tailed_noise_flat);
     RUN_TEST(test_brightness_dependent_noise);
     RUN_TEST(test_protect_zero_still_runs);
     RUN_TEST(test_disabled_is_noop);
