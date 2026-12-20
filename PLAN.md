@@ -1,816 +1,124 @@
-# Raw Monochrome — Project Plan
+# Chiaroscuro — Plan
 
-A dedicated black-and-white photo editor with a high-quality RAW processing
-pipeline and a purpose-built UI/UX for full artistic expression through the
-monochrome medium.
+What the pipeline is today, the decisions behind it, and what's left to do.
+History lives in `DEVLOG.md` and git; this file describes only the current
+state.
 
-## 1. Problem Statement
+## Premise
 
-General-purpose RAW editors treat black-and-white as an afterthought: a
-desaturation checkbox buried in a colour-oriented workflow. The photographer
-loses on two fronts:
+The best monochrome comes from the best RGB. The 2026-12 ground-truth study
+(DEVLOG 2026-12-06) found that a mono-specific single-frame demosaic does
+not beat a good colour demosaicer: separating luminance from the chroma
+carriers is the hard part either way. So the pipeline is built in two
+halves:
 
-1. **Image quality.** The conventional pipeline — demosaic for colour, then
-   desaturate — is not optimised for monochrome. Demosaicing tuned for colour
-   fidelity does not necessarily produce optimal luminance detail. A pipeline
-   aware that the final output is monochrome can make better choices at every
-   stage: joint demosaic+denoise, noise-optimal channel weighting, and
-   monochrome-aware sharpening.
+1. **Upstream:** make the cleanest possible full-resolution linear RGB.
+2. **Mono and display:** give the photographer precise control over how
+   colour maps to grey, and over tone, local contrast and texture.
 
-2. **Editing experience.** B&W photography is its own art form with a rich
-   tradition (zone system, colour filters, film stocks, dodging & burning).
-   Existing tools force the photographer to think in colour first and convert
-   later, rather than providing controls designed from the ground up for tonal
-   expression.
-
-**Our approach:** build a complete black-and-white editor on a strong RGB
-foundation. High-quality demosaicing and denoising (algorithmic and ML-based)
-produce a clean linear RGB intermediate. A monochrome-optimised channel mixer,
-virtual colour filters, and tonal controls then give the photographer precise
-artistic control over how scene colours map to grey tones — all within a UI
-designed exclusively for B&W work.
-
-
-## 2. Architecture Overview
-
-A complete black-and-white RAW editor with two main stages: an upstream pipeline
-that produces a high-quality linear RGB intermediate from Bayer sensor data, and
-a display/output pipeline that gives the photographer full artistic control over
-the monochrome conversion.
+## Pipeline
 
 ```
-  Camera RAW (.CR3, .NEF, .ARW, .RAF, .DNG, ...)
-                │
-                ▼
-  ┌─────────────────────────────────────┐
-  │  Upstream (RAW → linear RGB)        │
-  │                                     │
-  │  1. RAW import        (LibRaw)      │
-  │  2. Defect correction               │
-  │  3. Black level subtraction         │
-  │  4. Linearisation                   │
-  │  5. Channel normalisation           │
-  │  6. Demosaic + denoise              │
-  │     (native / AMaZE / AHD / CNN)    │
-  │  7. Capture sharpening              │
-  │                                     │
-  │  Result: linear RGB at full res     │
-  └─────────────────────────────────────┘
-                │
-                ▼
-  ┌─────────────────────────────────────┐
-  │  Monochrome conversion & editing    │
-  │                                     │
-  │  • Channel mixer / colour filter    │
-  │  • Exposure & tone curve            │
-  │  • Clarity / structure              │
-  │  • Local adjustments (masks)        │
-  │  • Film presets                     │
-  │                                     │
-  │  Output: DNG / JPEG / TIFF          │
-  └─────────────────────────────────────┘
-                │
-                ▼
-  ┌─────────────────────────────────────┐
-  │  Interactive preview (SDL3 + ImGui) │
-  │  GPU-accelerated, real-time         │
-  │  Purpose-built B&W editing UI       │
-  └─────────────────────────────────────┘
+RAW (LibRaw) or TIFF
+  │
+  │  Bayer domain (float)
+  ├─ linearise            LUT, runs before black subtraction (DNG spec)
+  ├─ subtract black       per channel
+  ├─ normalise channels   white balance: camera | daylight | none | custom; min(mul) = 1
+  ├─ equalise noise       attenuate WB-amplified channel noise (darktable profiles)
+  │
+  │  Demosaic → linear RGB
+  ├─ RCD (default)        port of RawTherapee 5.11, bit-identical to upstream
+  │    alternatives: amaze-native, ahd-native, bilinear, libraw, jddcnn, native (legacy)
+  │
+  │  RGB domain
+  ├─ lens correction      lensfun, optional
+  ├─ geometry             rotation + perspective, one homography, Lanczos-3
+  ├─ dehaze
+  ├─ adaptive denoise     noise-relative, pixel-tight detail mask
+  │
+  │  RGB → mono
+  ├─ desaturate           Rec.709 luminance
+  ├─ denoise              wavelet (default) | NLM | BM3D (CPU or GPU)
+  ├─ colour filter        per-pixel gain map from chroma-denoised RGB, strength exponent
+  ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, noise mask
+  ├─ pixel sharpen        noise-adaptive, overshoot-limited
+  │
+  ├─→ linear mono DNG (16-bit)
+  │
+  │  Display chain (CPU and GPU twins, cached per module)
+  ├─ exposure             auto (zone-based) or manual EV
+  ├─ tone curve           preset curve + parametric + contrast controls
+  ├─ fine details / local contrast   local Laplacian, per-zone
+  ├─ wavelet CbDL
+  ├─ structure, clarity   zone-weighted USM
+  ├─ sRGB gamma
+  ├─ coating unevenness   alternative-process presets
+  ├─ grain                particle model
+  ├─ masks                linear, radial, luminance; local copies of the above, split toning
+  │
+  └─→ JPEG (8-bit), with EXIF
 ```
 
-
-## 3. Processing Pipeline — Detailed Design
-
-### Stage 1: RAW Import (implemented)
-
-Read raw sensor data and camera metadata via LibRaw (`open_file()` → `unpack()`).
-Extracts Bayer mosaic, black/white levels, WB multipliers, CFA pattern, and EXIF.
-See `src/raw_import.cpp`.
-
-
-### Stage 2: Defect Correction
-
-**Purpose:** Fix hot pixels, dead pixels, and sensor banding before any channel
-mixing (defects are per-pixel properties that must be corrected in the Bayer domain).
-
-**Algorithm — hot/dead pixel detection:**
-1. For each pixel at position `(row, col)`:
-2. Find its same-channel neighbours (nearest 4-8 pixels with the same CFA colour,
-   typically in a 5×5 window — every other pixel in each direction).
-3. Compute the median of these neighbours.
-4. If `|pixel - median| > threshold * median`, flag as defective.
-5. Replace defective pixel value with the median.
-
-**Algorithm — row/column banding (optional, phase 2):**
-1. For each row, compute the median offset relative to adjacent rows (same channel).
-2. Subtract the systematic offset.
-3. Repeat for columns.
-
-**Threshold:** Configurable, default ~3-5x the local noise estimate. Can also
-accept an external defect map (some cameras provide one).
-
-**MVP simplification:** Skip this stage initially. Most modern cameras have
-in-camera defect correction. Add in phase 2.
-
-
-### Stage 3: Black Level Subtraction (implemented)
-
-Per-channel dark current subtraction, converting to 32-bit float. Supports
-CLI override via `--black-level` / `--black-level-ch`. See `src/pipeline.cpp`.
-
-
-### Stage 4: Linearisation (implemented)
-
-Applies linearisation LUT (if present) to correct non-linear ADC response.
-No-op for most cameras. See `src/pipeline.cpp`.
-
-**Execution order gotcha:** Despite the stage numbering, `linearise()` runs
-BEFORE `subtract_black()`. The DNG spec requires linearisation first because
-`L[raw - black] ≠ L[raw] - L[black]`. The LUT transforms pixel data, black
-levels, AND white level.
-
-
-### Stage 5: Channel Normalisation (implemented)
-
-Equalise per-channel gain so neutral grey produces equal values across all CFA
-channels. Normalise so `min(multiplier) = 1.0` to avoid amplifying noise.
-See `src/pipeline.cpp`.
-
-**WB modes** (referenced by CLI and future tasks):
-- `camera` (default): `cam_mul[]` — respects photographer's intent.
-- `daylight`: `pre_mul[]` — fixed reference illuminant.
-- `none`: skip normalisation (raw channel gains preserved).
-- Custom: `--wb-multipliers R,G,B,G2`.
-- Normalisation method: `--normalise-method min|green`.
-
-**Note:** Differential WB amplification creates Bayer-pattern noise; mitigated
-by Stage 5.5 (noise equalisation).
-
-
-### Stage 5.5: Per-Channel Noise Equalisation (implemented)
-
-Attenuate excess noise on WB-amplified channels using darktable noise profiles.
-Blends toward same-channel local mean with per-channel attenuation factors.
-CLI: `--noise-eq <strength>`, `--no-noise-eq`. See `src/pipeline.cpp`.
-
-
-### Stage 6: Virtual Colour Filter (implemented)
-
-Per-channel weights applied in the Bayer domain (before mono conversion) to
-control how scene colours map to grey tones. See `src/pipeline.cpp` and
-`include/raw_mono/filters.h`.
-
-**Preset filters** (quick reference):
-
-| Filter      | R    | G    | B    | Photographic effect |
-|-------------|------|------|------|---------------------|
-| Neutral     | 1.00 | 1.00 | 1.00 | Equal weighting, no filter |
-| Yellow #8   | 1.20 | 1.10 | 0.60 | Subtle sky darkening, natural tones |
-| Orange #21  | 1.50 | 1.00 | 0.40 | Classic landscape, moderate contrast |
-| Red #25     | 2.00 | 0.70 | 0.25 | Dramatic dark skies, bright skin |
-| Green #11   | 0.50 | 1.60 | 0.60 | Bright foliage, dark skin |
-| Blue #47    | 0.30 | 0.60 | 2.00 | Bright skies, dark foliage, ethereal |
-| IR (approx) | 2.50 | 0.50 | 0.10 | Simulates infrared: white foliage, black sky |
-
-CLI: `--filter <name>` or `--weights R,G,B`.
-
-
-### Stage 7: Bayer-to-Mono Conversion (Core Innovation)
-
-Fuse gain-normalised, filter-weighted Bayer pixels into a single monochrome
-channel at full sensor resolution. See `src/bayer_to_mono.cpp`.
-
-**Default: RCD** (`--fusion rcd`, since 2026-12-12). A port of RawTherapee
-5.11's RCD (`src/rcd_demosaic.cpp`) produces full-resolution linear RGB.
-Mono is Rec.709 luminance of that RGB, and colour filters apply through
-the post-demosaic gain map. Validated against `rawtherapee-cli` and against
-ground truth (`doc/RCD_VALIDATION_RESULTS.md`): it beats `native` by
-1.3–6.4 dB on held-out images and ties RawTherapee's AMaZE. `native`
-(below) remains selectable as a legacy mode.
-
-#### RCD (default)
-
-Ratio Corrected Demosaicing (Luis Sanz Rodríguez), RawTherapee's tiled
-implementation, ported verbatim and bit-identical to upstream (differential
-test against the unmodified source in `third_party/rawtherapee/`). One
-deviation: a fix for an upstream uninitialised read on tile seam lines.
-Spec: `doc/TASK_RCD_DEFAULT.md`.
-
-CLI: `--fusion rcd` (default).
-
-#### Direct Readout (internal utility)
-
-Direct pixel passthrough — each normalised/weighted pixel is already a luminance
-estimate. Used internally as a baseline by other fusion modes. See
-`bayer_to_mono()` in `src/bayer_to_mono.cpp`.
-
-#### Adaptive Local Fusion (removed)
-
-Removed. Was an internal utility for edge-directed cross-channel blending.
-Superseded by native demosaicing. See `src/bayer_to_mono.cpp` for direct
-readout (still used as baseline).
-
-#### Frequency-Domain Fusion (removed)
-
-Removed. Was an à trous wavelet decomposition with spatially-adaptive channel
-weighting. Superseded by native demosaicing.
-
-#### Direct-Source Wavelet Notch Fusion (removed)
-
-Removed. Was a single-pass wavelet notch filter on scale 1 to suppress Bayer
-grid artifacts. Superseded by native demosaicing.
-
-#### Native Monochrome Demosaic (legacy)
-
-CFA-aware, edge-directed demosaicing that operates directly on the Bayer mosaic
-to produce an optimal luminance image.  Takes ideas from AMaZE (variance-based
-direction weighting, adaptive ratio/HA fallback, Nyquist awareness) and RCD
-(ratio-corrected interpolation, extended oscillation-energy direction
-discrimination), redesigned for monochrome-only output.  Five phases:
-
-1. **Directional analysis**: 4-direction (H, V, D+, D−) extended high-pass
-   oscillation energy with neighbourhood refinement.
-2. **Green channel interpolation**: RCD ratio-corrected estimates at R/B sites
-   with AMaZE HA fallback, extended gradients (reach 4), variance-based
-   direction selection.
-3. **Colour difference interpolation**: Compute dGR=G−R at R sites and dGB=G−B
-   at B sites, interpolate to all positions using 2D multi-directional
-   inverse-gradient weighting from all available neighbours.
-4. **Luminance assembly**: L = G_est − w_R·dGR − w_B·dGB with noise-optimal
-   channel weights.  Alpha-blended with direct readout to preserve raw sensor
-   values in neutral areas.
-5. **Nyquist texture refinement** (optional): detect Nyquist-frequency texture
-   and reduce chrominance correction to preserve detail.
-
-Border = 5 pixels.  Pass-based processing.  No LibRaw demosaic dependency.
-See `doc/TASK_NATIVE_MONO_DEMOSAIC.md` for full algorithm specification.
-
-CLI: `--fusion native` (legacy; the default was `native` until 2026-12-12).
-Shared: `--noise-profile`.
-
-
-## 4. Output: Linear Monochrome DNG (implemented)
-
-Two-IFD DNG: IFD0 = thumbnail (NewSubFileType=1, 8-bit), SubIFD = main image
-(NewSubFileType=0, 16-bit). Key tags: DNGVersion 1.4, UniqueCameraModel,
-PhotometricInterpretation=1 (BlackIsZero), SamplesPerPixel=1. No CFA/ColorMatrix
-tags needed. EXIF copied via exiv2. See `src/dng_writer.cpp` and `src/metadata.cpp`.
-
-CLI: `--clip clamp|scale`, `--output-bits 16|8`.
-
-darktable auto-detects monochrome DNG and disables demosaic/WB/colour modules.
-
-
-## 5. Dependencies
-
-Chiaroscuro is licensed **GPL-3.0-or-later** (`LICENSE`). The RCD demosaicer
-(`src/rcd_demosaic.cpp`) is a port of RawTherapee's GPL-3 code; the
-unmodified upstream files used by its differential test live in
-`third_party/rawtherapee/` (test-only, not linked into the application).
-
-| Library | Purpose | License | Notes |
-|---------|---------|---------|-------|
-| **LibRaw** | RAW file reading | LGPL 2.1 / CDDL | Supports 1000+ cameras. C++ API. |
-| **libtiff** | DNG/TIFF writing | MIT-like | Supports DNG tags natively. Mature, universal. |
-| **exiv2** | EXIF metadata copy | GPL 2+ | Read EXIF from source RAW, write to output DNG. |
-| **FFTW3** (optional) | FFT for deconvolution | GPL 2+ | Single-precision (`fftwf`). Required by PnP-ADMM and IDD-BM3D sharpening methods. Not needed for RL, TV-RL, or Local Laplacian. |
-
-**Build requirements:**
-- C++17 compiler (GCC 10+, Clang 12+)
-- CMake 3.16+
-- pkg-config (for library discovery)
-
-**Optional future dependencies:**
-- Vulkan SDK (for GPU compute shaders in later phases)
-- OpenMP (for CPU parallelism as an intermediate step)
-
-
-## 6. CLI Interface
-
-### Basic Usage
-
-```bash
-# Default: neutral filter, 16-bit, camera white balance
-raw-mono input.ARW -o output.dng
-
-# Short form (output name auto-generated)
-raw-mono input.ARW
-# → produces input_mono.dng
-
-# With a virtual colour filter preset
-raw-mono input.ARW -o output.dng --filter red
-raw-mono input.ARW -o output.dng --filter orange
-raw-mono input.ARW -o output.dng --filter yellow
-raw-mono input.ARW -o output.dng --filter green
-raw-mono input.ARW -o output.dng --filter blue
-
-# Custom channel weights (R,G,B)
-raw-mono input.ARW -o output.dng --weights 1.5,1.0,0.4
-
-# Use daylight white balance instead of camera WB
-raw-mono input.ARW -o output.dng --wb daylight
-
-# Batch processing
-raw-mono *.ARW --outdir ./mono/
-
-# Info: show RAW metadata without converting
-raw-mono --info input.ARW
-
-# List available filter presets
-raw-mono --list-filters
-```
-
-### Full CLI Options
-
-```
-raw-mono [OPTIONS] <input-file(s)>
-
-INPUT:
-  <input-file(s)>            One or more RAW files (any format LibRaw supports)
-
-OUTPUT:
-  -o, --output <path>        Output DNG path (single file mode)
-  --outdir <dir>             Output directory (batch mode)
-  --suffix <str>             Suffix for auto-named files (default: "_mono")
-
-BLACK LEVEL:
-  --black-level <value>      Override global black level (default: auto from camera)
-  --black-level-ch <R,G,B,G2> Override per-channel black levels
-
-WHITE BALANCE / NORMALISATION:
-  --wb <mode>                White balance source: camera (default) | daylight | none
-  --wb-multipliers <R,G,B,G2> Custom WB multipliers (overrides --wb)
-  --normalise-method <method> Channel normalisation: min (default) | green
-
-SHARPENING:
-  --capture-sharpen <sigma|auto> RL deconvolution PSF sigma. 'auto' estimates
-                             sigma from raw Bayer CFA data (centre 60%).
-                             Typical values: 0.5-1.5
-  --sharpen-method <method>  Sharpening algorithm: rl (default) | pnp_admm |
-                             idd_bm3d | none
-  --sharpen-iterations <n>   RL iterations (default: 5, range 1-100)
-  --sharpen-damping <f>      Damping 0.0-1.0 (default: 0.0)
-  --no-sharpen-mask          Disable noise-aware blend mask
-  --tv-lambda <F>            TV regularization weight for RL (0=off, default: 0)
-  --admm-iterations <N>      PnP-ADMM outer iterations (default: 10)
-  --admm-rho <F>             PnP-ADMM penalty parameter (default: auto)
-
-CONVERSION:
-  --filter <name>            Virtual colour filter preset
-                             (neutral|yellow|orange|red|green|blue|ir)
-  --weights <R,G,B>          Custom channel weights (comma-separated floats)
-  --no-defect-correction     Skip hot/dead pixel correction
-  --anti-grid <strength>     Bayer grid suppression: 0.0 (off) to 1.0 (full)
-                             Default: 0.3
-  --anti-grid-kernel <size>  Anti-grid filter kernel: 3 (default) | 5
-  --anti-grid-weights <c,s,x> Anti-grid kernel weights: centre, same-channel,
-                             cross-channel (default: 0.50,0.15,0.05)
-  --fusion <mode>            Demosaicer: rcd (default) | amaze-native |
-                             ahd-native | bilinear | libraw | jddcnn |
-                             native (legacy)
-  --clip <mode>              Highlight clipping: clamp (default) | scale
-
-NOISE:
-  --noise-profile <path>     Explicit path to noiseprofiles.json
-  --no-noise-profile         Disable noise-aware fusion thresholds
-  --noise-sigma <n>          Noise threshold factor (default: 3.0, range 1-6)
-  --noise-eq <strength>      Noise equalisation 0.0-1.0 (default: 1.0)
-  --no-noise-eq              Disable noise equalisation
-
-OUTPUT:
-  --output-bits <n>          Output bit depth: 16 (default) | 8
-
-METADATA:
-  --info                     Print RAW metadata and exit (no conversion)
-  --list-filters             List available filter presets and exit
-
-GENERAL:
-  -v, --verbose              Verbose output
-  -q, --quiet                Suppress all output except errors
-  -h, --help                 Show help
-  --version                  Show version
-```
-
-
-## 7. Project Structure
-
-```
-raw_monochrome/
-├── PLAN.md                  # This document
-├── CMakeLists.txt           # Build configuration
-├── src/
-│   ├── main.cpp             # CLI entry point, argument parsing
-│   ├── raw_import.h/.cpp    # Stage 1: LibRaw wrapper
-│   ├── defect.h/.cpp        # Stage 2: Hot/dead pixel correction
-│   ├── pipeline.h/.cpp      # Stages 3-7: The processing pipeline
-│   ├── bayer_to_mono.h/.cpp # Stage 7: The core conversion algorithm (direct readout)
-│   ├── native_demosaic.h/.cpp # Stage 7: Native monochrome demosaicing (RCD/AMaZE-inspired)
-│   ├── amaze_demosaic.h/.cpp # Clean-room AMaZE demosaicing (buffer-based)
-│   ├── ahd_demosaic.h/.cpp  # Native AHD demosaicing (buffer-based)
-│   ├── wavelet_utils.h/.cpp # Shared wavelet utilities (à trous, alpha map, notch filter)
-│   ├── auto_radius.h/.cpp  # PSF sigma estimation from Bayer CFA data
-│   ├── pyramid.h/.cpp      # Gaussian/Laplacian pyramid utilities
-│   ├── local_laplacian.cpp  # Local Laplacian halo-free detail enhancement
-│   ├── dng_writer.h/.cpp    # DNG output via libtiff
-│   └── metadata.h/.cpp      # EXIF copying via exiv2
-├── include/
-│   └── raw_mono/
-│       └── filters.h        # Virtual colour filter presets
-├── test/
-│   ├── test_pipeline.cpp    # Unit tests for pipeline stages
-│   └── samples/             # Sample RAW files for testing
-└── doc/
-    ├── filters.md           # Documentation of filter presets
-    ├── TASK_LUMINANCE_WEIGHTS.md    # Research: cam_xyz analysis (superseded, see below)
-    ├── TASK_LUMINANCE_FILTER.md     # Task: luminance filter preset using sRGB Y coefficients
-    ├── TASK_NOISE_WEIGHTED_FUSION.md # Task: noise-variance-weighted Bayer-to-mono fusion
-    ├── TASK_ADAPTIVE_FUSION_TUNING.md # Task: incremental improvements to adaptive fusion
-    ├── TASK_ADVANCED_FUSION.md      # Task: new algorithmic approaches (guided, notch, LMMSE)
-    ├── TASK_TV_REGULARIZED_RL.md   # Task: TV regularisation for existing RL deconvolution
-    ├── TASK_LOCAL_LAPLACIAN.md     # Task: Local Laplacian halo-free detail enhancement
-    ├── TASK_PNP_ADMM_BM3D.md      # Task: PnP-ADMM joint denoise+deblur with BM3D
-    ├── TASK_IDD_BM3D.md           # Task: IDD-BM3D joint denoise+deblur (BM3D frames)
-    ├── TASK_NATIVE_MONO_DEMOSAIC.md # Task: Native monochrome demosaicing (RCD/AMaZE-inspired)
-    ├── TASK_CLEANROOM_AMAZE.md    # Task: Clean-room AMaZE demosaicing
-    └── TASK_DENOISE_SHARPEN_UI.md # Task: Denoise & capture sharpen UI controls
-```
-
-
-## 8. Implementation Roadmap
-
-### Principles
-
-- **All tasks are independent.** Any task below can be implemented in any order
-  unless it explicitly depends on another. Two tracks exist: "upstream" (stages
-  1–7, RAW → MonoImage) and "JPEG pipeline" (scene-referred and display-referred
-  processing → JPEG). They can be mixed and matched freely.
-- **Priority groups signal impact, not ordering.** Priority 1 items deliver
-  the biggest quality improvements — they exploit sensor information that
-  conventional tools discard. But any task from any group can be picked up
-  at any time.
-- **Detailed JPEG pipeline design** is in `doc/JPEG_PIPELINE_PLAN.md`.
-- **JPEG pipeline research** (film stocks, camera approaches, algorithms) is in
-  `doc/JPEG_PIPELINE_RESEARCH.md`.
-
-### Completed
-
-- [x] Project setup (CMake, dependencies)
-- [x] Stage 1: RAW import via LibRaw (unpack + metadata extraction)
-- [x] Stage 3: Black level subtraction
-- [x] Stage 4: Linearisation
-- [x] Stage 5: Channel normalisation (camera WB)
-- [x] Stage 6: Virtual colour filter (neutral + 6 presets)
-- [x] Stage 7: Bayer-to-mono direct readout (internal utility for other fusion modes)
-- [x] DNG writer: write valid monochrome Linear DNG via libtiff
-- [x] EXIF: copy basic metadata via exiv2
-- [x] CLI: basic argument parsing, single-file conversion
-- [x] JPEG pipeline: tone curve + sRGB gamma + JPEG writer (libjpeg-turbo)
-- [x] JPEG pipeline: local contrast / clarity (large-radius USM)
-- [x] Noise profile parser (darktable noiseprofiles.json, maker+model match, ISO interpolation)
-- [x] Stage 5.5: Per-channel noise variance equalisation
-- [x] ~~Stage 7 Level 2: Noise-aware adaptive fusion thresholds~~ — removed (adaptive fusion removed)
-- [x] TIFF input: load 8/16/32-bit RGB or grayscale TIFF, bypass RAW stages, enter at post-fusion pipeline (for Lightroom integration)
-- [x] Geometry tools: rotation (±45°, crop panel) + vertical/horizontal perspective correction (Geometry panel). Single 3×3 homography, Lanczos-3 interpolation. GPU compute warp for real-time preview (bilinear during drag, Lanczos-3 on release), CPU Lanczos-3 for export. Lens correction relocated to Geometry panel. See `include/raw_mono/geometry.h`, `src/geometry.cpp`, `src/shaders/geometry_warp.comp`.
-
-### Priority 1 — Core Quality (Information Extraction)
-
-These are the features that make this tool genuinely superior. Each one exploits
-information that conventional colour-then-desaturate pipelines discard.
-
-- [x] ~~**Stage 7 Level 2: Adaptive local fusion**~~ — **removed.** Was
-  edge-directed cross-channel blending. Superseded by native demosaicing.
-- [x] **RCD as the default demosaicer** (2026-12-12). `--fusion rcd` is
-  the default; `native` is legacy. The port matches `rawtherapee-cli` RCD
-  at 110.8–119.5 dB on matched input. The equivalence bar against RT as
-  it really runs was accepted although not met, because the remaining
-  differences come from RT's demosaic-time channel scaling, not from RCD.
-  Spec: `doc/TASK_RCD_DEFAULT.md`; results: `doc/RCD_VALIDATION_RESULTS.md`.
-  Still open from the spec: highlight, full-res visual, colour-filter
-  gain-map and timing checks.
-- [ ] **Highlight recovery** — cross-channel Bayer reconstruction for clipped
-  pixels. When one channel saturates, unclipped channels at adjacent positions
-  still have valid luminance measurements. Unique advantage: neither native
-  mono sensors nor colour-desaturate pipelines can do this.
-- [x] **Per-channel noise variance equalisation** — Stage 5.5, after WB
-  normalisation, before colour filter. Uses darktable's per-channel noise
-  profiles to attenuate excess noise on amplified channels. Per-channel
-  constant attenuation at mid-tone: blend toward same-channel local mean.
-  CLI: `--noise-eq`, `--no-noise-eq`.
-- [ ] **Stage 2: Hot/dead pixel correction** — defect correction in the Bayer
-  domain (comparing against same-channel neighbours) is strictly more correct
-  than post-conversion correction.
-- [ ] **Luminance filter preset** — add `--filter luminance` using sRGB Y
-  coefficients `{0.297, 1.0, 0.101, 1.0}` as a Stage 6 colour filter preset.
-  This is a tonal rendering choice (perceptual luminance), not an information
-  extraction optimisation — 1:1:1 (neutral filter) already maximises sensor
-  information. The original plan to derive weights from `cam_xyz` was abandoned:
-  `cam_xyz` is XYZ→Camera (not Camera→XYZ), and per-pixel luminance weights
-  cannot be extracted from a 3×3 matrix. See `doc/TASK_LUMINANCE_WEIGHTS.md`
-  for the full analysis and `doc/TASK_LUMINANCE_FILTER.md` for the implementation
-  spec.
-- ~~**Noise-variance-weighted Bayer-to-mono fusion**~~ — **removed.** Depended on
-  adaptive fusion (Stage 7 Level 2), which has been removed. Noise-optimal
-  channel weights are incorporated into native demosaicing instead.
-- ~~**Adaptive fusion tuning (Avenue 1)**~~ — **removed.** Adaptive fusion
-  has been removed; superseded by native demosaicing. Sub-task (E) capture
-  sharpening was implemented independently (see capture sharpening items).
-- [x] ~~**Wavelet-scale-selective residual fusion**~~ — removed. Superseded by
-  native demosaicing. Implementation and tests deleted.
-- [x] **Native monochrome demosaicing** — CFA-aware, edge-directed demosaicing
-  inspired by RCD (ratio-corrected interpolation, oscillation-energy direction
-  discrimination) and AMaZE (variance-based direction selection, adaptive
-  ratio/HA fallback), redesigned for monochrome-only output.  Operates directly
-  on the ProcessingBuffer — no LibRaw demosaic dependency.  4+1 phases:
-  directional analysis (4-direction: H/V/D+/D−), green channel interpolation,
-  2D edge-directed colour-difference interpolation, noise-optimal luminance
-  assembly, optional Nyquist refinement.  See `src/native_demosaic.cpp` and
-  `doc/TASK_NATIVE_MONO_DEMOSAIC.md`.
-  CLI: `--fusion native`.  Phase B tunable params: `--notch-strength`,
-  `--lum-weights`, `--refine-iters`, `--arthresh`, `--homo-eps`.
-  Optimisation: `scripts/optimize_native.py` (Optuna Bayesian search).
-- [x] ~~**Native hybrid wavelet**~~ — **removed.** The `(direct − native)` diff
-  is near-zero (mean 0.39% of wl) because native already incorporates raw CFA
-  values via alpha blending.  The wavelet decomposes noise-floor signal and the
-  blur smears edges, making the result marginally softer than plain native.
-- [ ] **Advanced fusion approaches (Avenue 2)** — new algorithmic approaches
-  for Bayer-to-mono fusion. Remaining sub-tasks: ~~(A) guided filter fusion~~
-  (depended on adaptive fusion, removed), ~~(B) residual correction~~
-  (superseded by wavelet-scale-selective residual fusion), (C) frequency-domain
-  notch filter (surgically remove chrominance at modulation frequencies),
-  (D) LMMSE luminance estimation (statistically optimal linear fusion),
-  (E) green-channel detail injection (exploit 2× green sampling density). See
-  `doc/TASK_ADVANCED_FUSION.md` for detailed design.
-
-### Priority 2 — Upstream Refinements
-
-Further upstream improvements. Lower urgency but still benefit core quality.
-
-- [x] **LibRaw desaturation comparison mode** — `--fusion libraw` uses LibRaw's
-  demosaic → Rec.709 desaturation as a conventional baseline. Source:
-  `src/libraw_desat.cpp`. Completely separate code path (own LibRaw instance).
-- [x] **LibRaw hybrid wavelet fusion** — spatially-selective wavelet-domain
-  hybrid. Decomposes (direct − ref) into wavelet scales, notch-filters
-  scale 1 only in coloured areas (alpha-modulated), passes scales 2+ and
-  neutral areas untouched. See `src/libraw_hybrid_wavelet.cpp`.
-  CLI: `--fusion libraw-hybrid-wavelet`, `--hybrid-strength`, `--hybrid-s1`.
-  Shared: `--noise-profile`.
-- [x] **Native AHD demosaicing** — AHD (Hirakawa & Parks 2005) on ProcessingBuffer
-  with CIELab homogeneity-directed selection. CLI: `--fusion ahd-native`.
-  See `src/ahd_demosaic.{h,cpp}`, `doc/TASK_NATIVE_AHD.md`.
-- [x] **Clean-room AMaZE demosaicing** — independent implementation from
-  Konecny's thesis (2025), operating on in-memory ProcessingBuffer.
-  CLI: `--fusion amaze-native`.
-  See `src/amaze_demosaic.{h,cpp}`, `doc/TASK_CLEANROOM_AMAZE.md`.
-- [ ] Row/column banding correction
-- [x] ~~Stage 7 Level 3: Frequency-domain fusion~~ — **removed.** Superseded by native demosaicing.
-- [x] **Colour filter strength slider** — power-curve exponent on the gain map
-  (`gain = pow(raw_gain, strength)`). Range 1–3, default 1.0, no numeric readout. UI-only (not CLI).
-  Applies to gain-map fusion modes. Deferred blur during drag.
-  See `src/demosaic_common.cpp` (`apply_gain_strength`), `src/preview_widgets.cpp`.
-- [ ] Virtual colour filter preset tuning (against real images)
-- [x] **Pre-output noise reduction** — Multi-backend denoiser with shared sigma
-  estimation (noise profile or MAD fallback). Three modes: a-trous wavelet +
-  BayesShrink (default, fast), NLM with integral-image acceleration, BM3D
-  (slow, highest quality). Now operates in RGB domain (`denoise_rgb()`) before
-  desaturation — eliminates gain map mismatch. CLI: `--denoise`,
-  `--denoise-mode wavelet|nlm|bm3d`, `--nlm-patch`, `--nlm-search`.
-  Edge-aware (bilateral) à trous decomposition prevents smoothing across edges
-  (darktable-style), enabled by default. CLI: `--no-denoise-edge-aware` to disable.
-  See `src/denoise.cpp`, `src/denoise_wavelet.cpp`, `src/denoise_nlm.cpp`.
-- [ ] **GPU-accelerated BM3D denoising** — SDL3 GPU compute implementation of
-  BM3D for 15-30x speedup over CPU (minutes → seconds on 16MP). Same algorithm
-  as CPU BM3D, new `--denoise-mode bm3d_gpu` mode. Five GLSL 450 compute shaders
-  (block match, filter S1/S2, normalize, clear), compiled to SPIR-V + MSL for
-  cross-platform (Linux/macOS/Windows). Fixed-point int32 atomics for scatter
-  aggregation. Headless GPU device for CLI, graceful fallback to CPU BM3D.
-  Four implementation phases:
-  - [x] Phase 1: Scaffold + buffer pipeline (enum, CLI, device, clear/normalize shaders, upload/download)
-  - [ ] Phase 2: Block matching shader (top-16 selection, validate vs CPU)
-  - [ ] Phase 3: Stage 1 filter (DCT + hard threshold + scatter, validate basic estimate)
-  - [ ] Phase 4: Stage 2 filter + polish (Bior-1.5 + Wiener, full pipeline, perf test)
-  Design spec: `.claude/plans/imperative-gliding-quokka.md`.
-  See `src/bm3d_gpu/`, `src/shaders/bm3d_*.comp`.
-- [x] Capture sharpening — Richardson-Lucy deconvolution, now per-channel RGB
-  with shared luminance blend mask (`capture_sharpen_rgb()`). Operates before
-  desaturation. See `src/capture_sharpen.cpp`, `--capture-sharpen`.
-- [x] **Capture sharpening optimisation & improvements** — OpenMP threading
-  on blur passes and RL per-pixel loops, buffer reuse across RL iterations,
-  mirror elimination from interior pixels, convergence early-exit, noise-aware
-  per-pixel blend mask (darktable-style), auto-radius estimation from Bayer
-  CFA data (max green-pair ratio × 0.8 conservative scale). Defaults tuned
-  to iter=5, auto-sigma ~0.52 on E-M10 (+17% p99 sharpness, no visible halos).
-  See `src/capture_sharpen.cpp`, `src/gaussian_blur.cpp`,
-  `src/auto_radius.cpp`. CLI: `--capture-sharpen auto`, `--no-sharpen-mask`.
-- [x] **Joint bilateral adjoint for RL sharpening** — Replaces the second
-  Gaussian blur (adjoint step) with a joint bilateral filter that uses the
-  current estimate as guide. Prevents correction ratios from leaking across
-  strong edges, suppressing halos in textured regions. Enabled by default
-  (`range_sigma=0.02`). See `src/bilateral_blur.cpp`,
-  `include/raw_mono/bilateral_blur.h`.
-  CLI: `--sharpen-bilateral <f>`, `--no-sharpen-bilateral`.
-- ~~**TV-Regularized RL**~~ — **abandoned.** Simple explicit TV gradient
-  descent (both pure L1 and Huber-smoothed) causes unacceptable detail loss
-  on real images. L1 produces staircasing; Huber softens fine texture. The
-  approach is too blunt without spatially-adaptive lambda or full Chambolle
-  projection. See DEVLOG 2026-02-14.
-- ~~**Local Laplacian detail enhancement**~~ — **moved to JPEG pipeline**
-  (Priority 3). Algorithm implemented (`src/local_laplacian.cpp`,
-  `src/pyramid.{h,cpp}`) but removed from the upstream linear pipeline:
-  Local Laplacian is designed for perceptual (gamma-encoded) images and
-  produces severe distortion on linear scene-referred data (over-amplified
-  shadow micro-contrast, unnatural HDR look). Belongs in display-referred
-  creative sharpening, not capture sharpening. See DEVLOG 2026-02-14.
-- [ ] **PnP-ADMM capture sharpening** — Plug-and-Play ADMM framework using
-  the existing BM3D denoiser as a black-box regulariser for joint
-  denoise+deblur. FFT-domain x-update + BM3D v-update in ~10 outer
-  iterations. Treats BM3D as a black box — no BM3D internals modified.
-  Depends on FFTW3 (new external dependency). Also requires extracting
-  noise estimation from `denoise.cpp` into shared `noise_estimate.h/.cpp`.
-  Effort: **medium-large** (~500-700 LoC).
-  CLI: `--sharpen-method pnp_admm`, `--admm-iterations`, `--admm-rho`.
-  See `doc/TASK_PNP_ADMM_BM3D.md`.
-- [x] ~~**IDD-BM3D capture sharpening**~~ — **abandoned**. Implemented and
-  tested; no mu value produced results better than plain BM3D denoise.
-  Iterative hard-threshold shrinkage erodes fine texture that the Fourier
-  update cannot restore. RL deconvolution remains the better approach.
-  See DEVLOG 2026-02-14 and `doc/TASK_IDD_BM3D.md`.
-- [x] **Move denoise & capture sharpen to RGB domain** — Pipeline reordered:
-  demosaic → chroma_denoise → denoise_rgb → capture_sharpen_rgb → desaturate
-  → filter. `DemosaicRgbImage` converted from uint16 to float (zero precision
-  loss). `base_rgb` cached in `ProcessedImage` for future UI re-processing.
-  Filter changes now cheap (no re-sharpen needed).
-  See `src/pipeline_runner.cpp`, `src/denoise.cpp`, `src/capture_sharpen.cpp`.
-- [x] **Denoise & capture sharpen UI controls** — interactive preview sliders
-  for wavelet denoise (strength 0–2) and RL capture sharpen (sigma, iterations,
-  noise mask). Upstream chain in preview: denoise → filter → sharpen, with
-  caching and deferred recomputation (skipped during interaction). Serialised
-  to sidecar and applied in export. See `src/preview_widgets.cpp` (draw_upstream_section),
-  `src/preview.cpp` (reprocess_if_dirty upstream chain), `src/pipeline_runner.cpp`.
-- [ ] Support for X-Trans sensors (Fujifilm)
-- [ ] Support for CFA-removed (monochrome-converted) cameras
-- ~~Sensor-specific adaptive fusion tuning~~ — **removed.** Adaptive fusion
-  has been removed; native demosaicing does not use these parameters.
-
-### Priority 3 — JPEG Pipeline & Convenience
-
-Delivery mechanism. Useful but doesn't improve core information extraction.
-
-JPEG artistic controls (each adds one visual knob, any order):
-
-- [x] **Auto-exposure** — zone-system-based auto-exposure for JPEG output.
-  Log2 histogram analysis, geometric mean as Zone V candidate, gain to map
-  to 18% of white_level, highlight protection, contrast adaptation (N+/N-).
-  See `src/auto_exposure.cpp`, `include/raw_mono/auto_exposure.h`.
-  CLI: `--exposure <EV>` (manual), `--no-auto-exposure` (disable).
-- [ ] Auto levels (histogram-based black/white point stretch)
-- [ ] Creative sharpening (USM with threshold) — needs Gaussian blur utility.
-- [x] Fine Details & Local Contrast (Local Laplacian, halo-free).
-  Per-zone tonal weighting via `apply_local_laplacian_zoned()`.
-  Fine Details = fine pyramid levels (0–2), Local Contrast = coarse levels (3+).
-  GUI sliders, CLI `--fine-details`/`--local-contrast`, sidecar, per-mask support.
-  See `src/local_laplacian.cpp`, `src/jpeg_pipeline.cpp`.
-- [x] Film grain (noise + blur + luminance modulation) — `src/grain.cpp`, `include/raw_mono/grain.h`
-- [x] **Particle-model grain** — replaces the noise grain. Spektrafilm's
-  Poisson/binomial particle model on density (−log₁₀ linear), one channel,
-  three particle sizes, lognormal clumping; per-pixel random draw from a
-  smooth frame-relative Gaussian field. Controls: amount, size (‰ of the
-  cropped width), clumpiness, tonal bias. Same maths on CPU and GPU
-  (`display_chain.comp`), equivalence tested. Sidecar key `film_grain`; old
-  `grain` settings are ignored.
-  ADR: https://claude.ai/artifact/DZBMG5yoP2YeqJEagv5U8T
-- [ ] Halation / glow (salvaged from the rejected Spektrafilm ADR; separate item)
-- [ ] Vignette (radial falloff)
-- [ ] Highlight / shadow recovery (Gaussian-masked local adjustment)
-- [x] Tone curve redesign: ToneCurve (arbitrary control points) + ParametricAdjust
-  (shadow lift, highlight comp, midtone contrast). Replaces fixed 11-zone ZoneCurve.
-  Parametric sliders + curve display in preview UI. See `include/raw_mono/presets.h`.
-- [x] EXIF copying to JPEG
-
-JPEG presets & batch:
-
-- [x] Film simulation presets (built-in definitions + `--preset` CLI + GUI selector)
-  ToneCurve control points + Fritsch-Carlson monotone cubic → 65536-entry LUT.
-  8 presets: flat, standard, l-mono-d, tri-x, acros, hp5, tmax100, high-contrast.
-  Preview GUI combo box in Develop panel (global mode only). Persists via sidecar.
-  See `include/raw_mono/presets.h`.
-- [ ] Resize (Lanczos-3 downsampling, `--resize WxH`)
-- [ ] Output sharpening (USM after resize)
-- [ ] Batch processing (`--outdir`, `--parallel`)
-- [ ] JSON preset loading (`--preset-file`)
-- [ ] Preset tuning against real film scans and camera JPEGs
-
-### Priority 4 — Infrastructure
-
-- [ ] Comprehensive EXIF copying (GPS, XMP, IPTC, lens data)
-- [ ] Embedded thumbnail in DNG
-- [x] GPU compute shaders for clarity (SDL3 compute, SPIRV)
-- [x] Structure control (mid-frequency micro-contrast with per-zone weighting).
-  Per-pixel zone-weighted USM at small radius (~10px). 4 display-space zones
-  (shadows/darks/lights/highlights). CPU `apply_structure()` in jpeg_pipeline,
-  GPU via structure blur textures + fragment shader. CLI: `--structure`,
-  `--structure-radius`. Preview UI: collapsible Structure section with global +
-  per-zone sliders. Sidecar, mask composite, edit history all wired up.
-  See `src/jpeg_pipeline.cpp`, `src/shaders/preview.frag`.
-- [ ] GUI (optional)
-
-
-## 9. Key Design Decisions
-
-### Why Linear DNG and not TIFF?
-
-- DNG carries camera metadata in a standardised way that darktable understands
-- darktable auto-detects monochrome DNG and adjusts its module stack
-- A plain TIFF would lose the camera identity, breaking noise profiling and lens
-  correction
-- DNG is an open format (Adobe, but no licensing restrictions)
-
-### Why not output a mosaic DNG with monochrome metadata hints?
-
-- darktable's "passthrough (monochrome)" demosaic is designed for CFA-removed
-  cameras. It just sets R=G=B at each pixel — no gain normalisation, no virtual
-  filter.
-- Our value is in the intelligent channel normalisation and fusion. That must
-  happen in our tool, and the result is a demosaiced (linear) image.
-- A linear DNG is the correct container for "partially processed but still
-  scene-referred linear data."
-
-### Why 32-bit float internal, 16-bit integer output?
-
-- 32-bit float throughout the pipeline avoids quantisation errors during
-  multi-step processing (especially the multiply-heavy normalisation/weighting).
-- 16-bit unsigned integer output (0-65535) is the standard for linear DNG and
-  is universally supported. The quantisation at output is negligible for 14-bit
-  sensor data.
-- EXR (32-bit float) output can be added later for maximum fidelity.
-
-### Why exiv2 for metadata instead of just libtiff?
-
-- libtiff can write basic TIFF/DNG tags, but camera-specific EXIF (MakerNote,
-  lens info, GPS, etc.) is complex.
-- exiv2 can read the full EXIF/XMP/IPTC block from the source RAW and write it
-  to the output DNG in one operation, preserving everything.
-
-### Virtual colour filter: why apply before Bayer-to-mono, not after?
-
-- After mono conversion, all channel information is lost — you can't recover
-  "what was the red channel's contribution."
-- Applying the filter in the Bayer domain means each pixel is weighted according
-  to both its channel identity and the user's filter preference. This is physically
-  analogous to how a real glass filter works: it attenuates light *before* it
-  hits the (monochrome) film.
-
-
-## 10. References
-
-### Software References
-
-- [AccuRaw Monochrome](https://www.mcguffogco.com/accurawmonochromemac) — the
-  closest existing product to what we're building; monochrome-optimised demosaic
-- [Monochrome2DNG (FastRawViewer)](https://www.fastrawviewer.com/Monochrome2DNG) —
-  converts CFA-removed camera RAWs to true monochrome DNG
-- [darktable](https://docs.darktable.org/usermanual/development/en/guides-tutorials/monochrome/) —
-  monochrome workflow documentation
-- [darktable demosaic module](https://docs.darktable.org/usermanual/development/en/module-reference/processing-modules/demosaic/) —
-  passthrough monochrome mode
-- [darktable sigmoid module](https://docs.darktable.org/usermanual/4.6/en/module-reference/processing-modules/sigmoid/) —
-  scene-referred tone mapping
-- [RawTherapee toolchain pipeline](https://rawpedia.rawtherapee.com/Toolchain_Pipeline) —
-  reference processing order
-- [makeDNG](https://github.com/ifb/makeDNG) — reference for writing DNG files
-  with libtiff
-
-### Library Documentation
-
+Edits are `UserParams`, saved as JSON sidecars and replayed on headless
+export (`--no-gui`). The order above is the export path in
+`export_image()` (`src/pipeline_runner.cpp`).
+
+## Design decisions
+
+- **Linear DNG as the archival output.** It keeps camera identity and
+  metadata in a standard form; darktable recognises monochrome DNG and turns
+  off demosaic, white balance and colour modules. A mosaic DNG with mono hints
+  would just make darktable set R=G=B and lose our normalisation and filter.
+- **Colour filter as a post-demosaic gain map**, not as Bayer-domain
+  weights. Demosaicing and denoising see the unweighted sensor data; the
+  filter then decides grey tones from clean RGB. The strength exponent and
+  the chroma-denoised gain source trade noise against halos (DEVLOG
+  2026-03-13).
+- **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
+- **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
+  step.
+- **Display modules have GPU twins** for real-time sliders; export runs
+  the CPU versions, so the two must stay visually equivalent.
+- **GPL-3.0-or-later**, because the RCD port is RawTherapee code.
+
+## Roadmap
+
+Tasks are independent unless a dependency is stated.
+
+Image quality:
+- [ ] Highlight recovery: rebuild clipped pixels from the unclipped channels
+  next to them.
+- [ ] Hot/dead pixel correction in the Bayer domain, against same-channel
+  neighbours.
+- [ ] Row/column banding correction.
+- [ ] Finish the RCD checks the spec left open: highlights, full-resolution
+  visual review, colour filter gain map, timing (`doc/TASK_RCD_DEFAULT.md`).
+- [ ] X-Trans sensors (Fujifilm).
+- [ ] CFA-removed (monochrome-converted) cameras.
+- [ ] Handheld burst merge, from the research in `scripts/burst_*`
+  (DEVLOG 2026-12-06).
+
+Creative controls:
+- [ ] Halation / glow (salvaged from the rejected Spektrafilm ADR).
+- [ ] Vignette.
+- [ ] Auto levels.
+- [ ] Tune colour filter presets and film presets against real images and
+  film scans.
+
+Output and workflow:
+- [ ] Resize (Lanczos-3) and output sharpening after it.
+- [ ] Batch export (`--outdir`, several inputs).
+- [ ] Fuller metadata: XMP, IPTC, lens data; embedded DNG thumbnail.
+
+## References
+
+- [AccuRaw Monochrome](https://www.mcguffogco.com/accurawmonochromemac) —
+  closest existing product
+- [darktable monochrome guide](https://docs.darktable.org/usermanual/development/en/guides-tutorials/monochrome/)
+- [RawTherapee toolchain pipeline](https://rawpedia.rawtherapee.com/Toolchain_Pipeline)
 - [LibRaw C++ API](https://www.libraw.org/docs/API-CXX.html)
-- [LibRaw data structures](https://www.libraw.org/docs/API-datastruct-eng.html)
-- [LibRaw: order of operations](https://www.libraw.org/node/2514)
-- [libtiff documentation](https://libtiff.gitlab.io/libtiff/libtiff.html)
-- [exiv2](https://exiv2.org/)
-
-### Technical References
-
-- [LibRaw: decoding RAW without Bayer interpolation](https://www.libraw.org/node/1993) —
-  discussion of approaches for greyscale from Bayer data
-- [darktable: bypassing demosaicing without Bayer filter](https://discuss.pixls.us/t/by-passing-demosaicing-when-no-bayer-filter/25736) —
-  technical discussion of monochrome sensor handling
-- [Monochrome processing (MaxMax)](https://maxmax.com/faq/camera-tech/monochrome-processing) —
-  technical details on monochrome-specific RAW processing
-- [DNG Specification 1.6.0.0](https://paulbourke.net/dataformats/dng/dng_spec_1_6_0_0.pdf)
-- [Megapixels 2.0: DNG exporting](https://blog.brixit.nl/megapixels-2-0-dng-exporting/) —
-  practical guide to writing DNG with libtiff
-- [DNG minimum required tags (Adobe forum)](https://community.adobe.com/t5/camera-raw-discussions/what-are-the-minimum-required-tags-for-a-dng-file/m-p/8962268)
-
-### Academic / Algorithm References
-
-- [Stanford CS448A: Post-processing pipeline](https://graphics.stanford.edu/courses/cs448a-10/post-processing-21jan10-opt.pdf) —
-  ISP pipeline lecture notes
-- [Tone mapping survey (Cambridge)](https://www.cl.cam.ac.uk/~rkm38/pdfs/eilertsen2017tmo_star.pdf) —
-  comparative review of tone mapping operators
-- [Realistic Film Grain Rendering (IPOL)](https://www.ipol.im/pub/art/2017/192/article_lr.pdf) —
-  physically-based grain synthesis
-- [Stochastic grain synthesis from crystallographic simulation](https://eng.aurelienpierre.com/2023/07/stochastic-photographic-grain-synthesis-from-crystallographic-structure-simulation/) —
-  Aurélien Pierre's approach (darktable developer)
-- [Bayer filter and resolution (DPReview)](https://www.dpreview.com/articles/3560214217/resolution-aliasing-and-light-loss-why-we-love-bryce-bayers-baby-anyway) —
-  technical analysis of Bayer sampling
-- [Zone System (Wikipedia)](https://en.wikipedia.org/wiki/Zone_System) —
-  Ansel Adams' tonal control framework
+- [DNG Specification 1.6](https://paulbourke.net/dataformats/dng/dng_spec_1_6_0_0.pdf)
+- [Realistic Film Grain Rendering (IPOL)](https://www.ipol.im/pub/art/2017/192/article_lr.pdf)
+- [Stochastic grain synthesis (Aurélien Pierre)](https://eng.aurelienpierre.com/2023/07/stochastic-photographic-grain-synthesis-from-crystallographic-structure-simulation/)
+- [Zone System](https://en.wikipedia.org/wiki/Zone_System)
