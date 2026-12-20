@@ -818,6 +818,70 @@ endif()
 
 add_test(NAME crop COMMAND test_crop)
 
+add_executable(test_sidecar
+    test/test_sidecar.cpp
+    src/edit_history.cpp
+    src/sidecar.cpp
+    src/mask.cpp
+    src/display_processing.cpp
+    src/grain.cpp
+    src/coating.cpp
+
+    src/gaussian_blur.cpp
+    src/guided_filter.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/jpeg_writer.cpp
+    src/auto_exposure.cpp
+    src/demosaic_common.cpp
+    src/colour_filter.cpp
+    src/amaze_demosaic.cpp
+    src/ahd_demosaic.cpp
+    src/pipeline.cpp
+    src/raw_import.cpp
+    src/wavelet_utils.cpp
+    src/denoise.cpp
+    src/denoise_wavelet.cpp
+    src/denoise_nlm.cpp
+    src/bm3d/bm3d_transform.cpp
+    src/bm3d/bm3d_patch.cpp
+    src/bm3d/bm3d_group.cpp
+    src/bm3d/bm3d_stage1.cpp
+    src/bm3d/bm3d_stage2.cpp
+    src/bm3d_gpu/bm3d_gpu.cpp
+)
+
+target_include_directories(test_sidecar PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(test_sidecar PRIVATE
+    PkgConfig::LIBJPEG
+    PkgConfig::LIBRAW
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_sidecar PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME sidecar COMMAND test_sidecar)
+
+# Golden-output tests: run the real binary on fixed inputs and compare output
+# hashes with test/golden/exports.json. Re-record with --update (see script).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME golden_exports
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/golden/golden_exports.py
+                --binary $<TARGET_FILE:raw-mono>
+                --raw ${CMAKE_SOURCE_DIR}/test/samples/olympus_em10.ORF)
+    set_tests_properties(golden_exports PROPERTIES LABELS "slow" TIMEOUT 1800)
+endif()
+
 if(SDL3_FOUND)
     add_executable(test_gpu_alpha_upload
         test/test_gpu_alpha_upload.cpp
@@ -1217,3 +1281,12 @@ if(OpenMP_CXX_FOUND)
     target_link_libraries(test_pixel_sharpen PRIVATE OpenMP::OpenMP_CXX)
 endif()
 add_test(NAME pixel_sharpen COMMAND test_pixel_sharpen)
+
+# Tests check with assert(). Release builds (CI) define NDEBUG, which would
+# turn every check into a no-op, so keep asserts on in all test targets.
+get_property(_all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_t IN LISTS _all_targets)
+    if(_t MATCHES "^test_")
+        target_compile_options(${_t} PRIVATE -UNDEBUG)
+    endif()
+endforeach()

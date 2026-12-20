@@ -1,0 +1,302 @@
+// Sidecar round-trip tests.
+//
+// Every serialised field is set to a non-default value, saved, loaded and
+// saved again; the two files must be identical. A field the loader forgets
+// comes back as its default and shows up as a difference. A second check
+// fails when the saver writes a field this test leaves at its default, so a
+// newly added field cannot slip past the round trip unnoticed.
+
+#include "cli_options.h"
+#include "display_processing.h"
+#include "edit_history.h"
+#include "sidecar.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+
+#define RUN_TEST(name) do { \
+    std::printf("  %-50s", #name); \
+    name(); \
+    std::printf(" OK\n"); \
+} while(0)
+
+using nlohmann::json;
+using namespace raw_mono;
+
+static std::string tmp_base() {
+    static int n = 0;
+    return "/tmp/test_sidecar_" + std::to_string(getpid()) + "_" +
+           std::to_string(n++) + ".ORF";
+}
+
+static std::string read_file(const std::string& path) {
+    std::ifstream f(path);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+static UserParams all_non_default_params() {
+    UserParams up;
+    up.ev = 0.7f;
+    up.base_curve.num_points = 3;
+    up.base_curve.points[0] = {0.0f, 0.05f};
+    up.base_curve.points[1] = {0.5f, 0.55f};
+    up.base_curve.points[2] = {1.0f, 0.95f};
+    up.parametric[0] = 0.1f;  up.parametric[1] = -0.2f;
+    up.parametric[2] = 0.3f;  up.parametric[3] = -0.4f;
+    up.contrast = 0.25f;
+    up.soft_contrast = 0.15f;
+    up.tonal_shift = -0.2f;
+    up.lift_whites = 0.4f;
+    up.deepen_blacks = 0.6f;
+    up.clarity = 0.35f;
+    up.clarity_enabled = true;
+    up.clarity_radius = 33.0f;
+    up.structure = {0.2f, 0.1f, -0.1f, 0.05f, -0.05f, 7.0f};
+    up.fine_details = {0.3f, 0.1f, 0.2f, -0.1f, 0.15f};
+    up.local_contrast = {0.4f, -0.1f, 0.1f, 0.2f, -0.2f};
+    for (int i = 0; i < 5; ++i) up.wavelet_cbdl[i] = 0.1f * (i + 1);
+    up.split_tone.global = {200.0f, 0.2f};
+    up.split_tone.shadows = {30.0f, 0.1f};
+    up.split_tone.darks = {60.0f, 0.15f};
+    up.split_tone.lights = {90.0f, 0.05f};
+    up.split_tone.highlights = {120.0f, 0.25f};
+    up.filter_name = "red";
+    up.filter_strength = 1.7f;
+    up.filter_weights[0] = 2.0f; up.filter_weights[1] = 0.7f;
+    up.filter_weights[2] = 0.25f;
+    up.channel_brightness[0] = 0.3f; up.channel_brightness[1] = -0.1f;
+    up.channel_brightness[2] = 0.2f;
+    up.gain_ceiling = 1.8f;
+    up.denoise_enabled = true;
+    up.denoise_strength = 1.4f;
+    up.denoise_mode = DenoiseMode::nlm;
+    up.denoise_edge_aware = false;
+    up.sharpen_enabled = true;
+    up.sharpen_sigma = 1.3f;
+    up.sharpen_iterations = 9;
+    up.sharpen_mask = true;
+    up.pixel_sharpen_enabled = false;
+    up.pixel_sharpen_amount = 0.12f;
+    up.chroma_denoise = 1.1f;
+    up.dehaze_strength = 0.45f;
+    up.dehaze_distance = 0.6f;
+    up.lens_correction = true;
+    up.geometry = {3.5f, 12.0f, -8.0f};
+    up.adaptive_denoise.enabled = true;
+    up.adaptive_denoise.smooth_denoise = 0.6f;
+    up.adaptive_denoise.shadow_denoise = 0.5f;
+    up.adaptive_denoise.shadow_threshold = 0.3f;
+    up.adaptive_denoise.detail_protect = 0.7f;
+    up.adaptive_denoise.structure_radius = 4.0f;
+    up.adaptive_denoise.detail_threshold = 2.0f;
+    up.grain = {};
+    up.grain.enabled = true;
+    up.grain.amount = 0.5f;
+    up.grain.size = 0.001f;
+    up.grain.clumpiness = 0.4f;
+    up.grain.tonal_bias = -0.3f;
+    up.grain.seed = 99;
+    up.coating.enabled = true;
+    up.coating.amount = 0.3f;
+    up.coating.scale = 150.0f;
+    up.coating.seed = 5;
+    up.crop = {0.1f, 0.15f, 0.85f, 0.9f};
+    up.crop_aspect = 3;
+    return up;
+}
+
+static std::vector<MaskSnapshot> all_shape_masks() {
+    MaskSnapshot m;
+    m.name = "all shapes";
+    m.enabled = true;
+    m.inverted = true;
+    m.combine = CombineMode::Subtract;
+    m.blur = 2.5f;
+    m.feathering = 0.3f;
+    m.shapes.push_back({LinearGradientParams{0.1f, 0.2f, 0.8f, 0.9f, 0.4f}});
+    m.shapes.push_back({RadialGradientParams{0.4f, 0.6f, 0.3f, 0.7f}});
+    m.shapes.push_back({LuminanceSelectionParams{0.2f, 0.3f, 0.18f, 1.5f, 0.8f}});
+    PathParams path;
+    path.closed = true;
+    path.vertices = {{0.1f, 0.1f, true}, {0.9f, 0.2f, false},
+                     {0.5f, 0.8f, false}};
+    m.shapes.push_back({path});
+    MaskAdjustments& a = m.adjustments;
+    a.ev_offset = -0.6f;
+    a.parametric[0] = 0.1f; a.parametric[3] = -0.1f;
+    a.contrast = 0.2f;
+    a.soft_contrast = 0.1f;
+    a.tonal_shift = 0.05f;
+    a.lift_whites = 0.3f;
+    a.deepen_blacks = 0.4f;
+    a.clarity = 0.25f;
+    a.clarity_radius = 45.0f;
+    a.structure = {0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 12.0f};
+    a.fine_details = {0.2f, 0.0f, 0.0f, 0.0f, 0.0f};
+    a.local_contrast = {0.15f, 0.0f, 0.0f, 0.0f, 0.0f};
+    a.split_tone.global = {40.0f, 0.3f};
+
+    MaskSnapshot other;
+    other.name = "second";
+    other.enabled = false;
+    other.inverted = false;
+    other.combine = CombineMode::Intersect;
+    other.shapes.push_back({RadialGradientParams{}});
+    return {m, other};
+}
+
+static EditHistory history_with(const UserParams& up,
+                                const std::vector<MaskSnapshot>& masks) {
+    EditHistory h;
+    HistoryEntry e;
+    e.control_name = "first";
+    e.snapshot.params = UserParams{};
+    h.entries.push_back(e);
+    e.control_name = "second";
+    e.snapshot.params = up;
+    e.snapshot.masks = masks;
+    e.snapshot.preset_name = "tri-x";
+    h.entries.push_back(e);
+    h.current = 1;
+    NamedSnapshot ns;
+    ns.name = "saved";
+    ns.history_entries = h.entries;
+    ns.history_current = 0;
+    h.snapshots.push_back(ns);
+    return h;
+}
+
+// save → load → save must give the same file.
+static void test_round_trip_is_lossless() {
+    std::string a = tmp_base(), b = tmp_base();
+    Options opts;
+    save_sidecar(a.c_str(), opts, history_with(all_non_default_params(),
+                                               all_shape_masks()));
+
+    Options loaded_opts;
+    SidecarData sd = load_sidecar(a.c_str(), loaded_opts);
+    assert(sd.loaded);
+    if (!sd.preset_name_storage.empty())
+        loaded_opts.preset_name = sd.preset_name_storage.c_str();
+    save_sidecar(b.c_str(), loaded_opts, sd.history);
+
+    std::string ta = read_file(sidecar_path(a.c_str()));
+    std::string tb = read_file(sidecar_path(b.c_str()));
+    if (ta != tb) {
+        std::printf("\n    sidecar changed across save/load/save:\n"
+                    "    %s\n    %s\n",
+                    sidecar_path(a.c_str()).c_str(),
+                    sidecar_path(b.c_str()).c_str());
+        assert(false);
+    }
+    std::remove(sidecar_path(a.c_str()).c_str());
+    std::remove(sidecar_path(b.c_str()).c_str());
+}
+
+// Every params key the saver writes for default UserParams must differ in
+// the non-default set above; otherwise the round trip cannot tell whether
+// that key survives. Fails when a field is added to the sidecar but not to
+// all_non_default_params().
+static void test_every_saved_field_is_exercised() {
+    std::string a = tmp_base(), d = tmp_base();
+    Options opts;
+    save_sidecar(a.c_str(), opts, history_with(all_non_default_params(), {}));
+    save_sidecar(d.c_str(), opts, history_with(UserParams{}, {}));
+
+    json ja = json::parse(read_file(sidecar_path(a.c_str())));
+    json jd = json::parse(read_file(sidecar_path(d.c_str())));
+    const json& pa = ja["history"]["entries"][1]["params"];
+    const json& pd = jd["history"]["entries"][1]["params"];
+
+    bool ok = true;
+    for (auto it = pd.begin(); it != pd.end(); ++it) {
+        if (!pa.contains(it.key()) || pa[it.key()] == it.value()) {
+            std::printf("\n    params key '%s' is at its default; set it in "
+                        "all_non_default_params()", it.key().c_str());
+            ok = false;
+        }
+    }
+    // Keys written only when active must be present too.
+    for (const char* k : {"split_tone", "adaptive_denoise", "film_grain",
+                          "coating", "crop", "crop_aspect", "geometry"}) {
+        if (!pa.contains(k)) {
+            std::printf("\n    optional params key '%s' missing", k);
+            ok = false;
+        }
+    }
+    assert(ok);
+    std::remove(sidecar_path(a.c_str()).c_str());
+    std::remove(sidecar_path(d.c_str()).c_str());
+}
+
+// The pipeline section mirrors Options; it must round-trip as well.
+static void test_pipeline_section_round_trip() {
+    std::string a = tmp_base(), b = tmp_base();
+    Options opts;
+    opts.wb_mode = Options::WbMode::daylight;
+    opts.norm_method = NormMethod::green;
+    opts.fusion = Options::FusionMode::amaze_native;
+    opts.denoise = true;
+    opts.denoise_mode = DenoiseMode::bm3d;
+    opts.denoise_strength = 1.6f;
+    opts.denoise_sigma = 0.02f;
+    opts.denoise_edge_aware = false;
+    opts.sharpen = true;
+    opts.sharpen_sigma = 0.9f;
+    opts.sharpen_iterations = 11;
+    opts.sharpen_damping = 0.2f;
+    opts.sharpen_range_sigma = 0.05f;
+    opts.no_sharpen_mask = false;
+    opts.noise_profile = true;
+    opts.noise_sigma = 4.0f;
+    opts.noise_eq = 0.8f;
+    opts.dehaze_strength = 0.3f;
+    opts.dehaze_distance = 0.7f;
+    opts.lens_correction = true;
+    opts.clip = ClipMode::scale;
+    opts.output_bits = 8;
+    opts.baseline_exposure = 0.5f;
+    opts.output_jpeg = true;
+    opts.jpeg_quality = 77;
+    opts.preset_name = "hp5";
+    save_sidecar(a.c_str(), opts, history_with(UserParams{}, {}), nullptr,
+                 "orange");
+
+    Options loaded;
+    SidecarData sd = load_sidecar(a.c_str(), loaded);
+    if (!sd.preset_name_storage.empty())
+        loaded.preset_name = sd.preset_name_storage.c_str();
+    save_sidecar(b.c_str(), loaded, sd.history);
+
+    json ja = json::parse(read_file(sidecar_path(a.c_str())));
+    json jb = json::parse(read_file(sidecar_path(b.c_str())));
+    bool ok = true;
+    for (auto it = ja["pipeline"].begin(); it != ja["pipeline"].end(); ++it) {
+        if (jb["pipeline"][it.key()] != it.value()) {
+            std::printf("\n    pipeline key '%s' lost: %s -> %s",
+                        it.key().c_str(), it.value().dump().c_str(),
+                        jb["pipeline"][it.key()].dump().c_str());
+            ok = false;
+        }
+    }
+    assert(ok);
+    std::remove(sidecar_path(a.c_str()).c_str());
+    std::remove(sidecar_path(b.c_str()).c_str());
+}
+
+int main() {
+    std::printf("test_sidecar\n");
+    RUN_TEST(test_round_trip_is_lossless);
+    RUN_TEST(test_every_saved_field_is_exercised);
+    RUN_TEST(test_pipeline_section_round_trip);
+    std::printf("All sidecar tests passed.\n");
+    return 0;
+}

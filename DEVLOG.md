@@ -1,5 +1,49 @@
 # Development Log
 
+## 2026-12-20 — Keep asserts on in test builds
+
+CI builds with `CMAKE_BUILD_TYPE=Release`, which defines `NDEBUG`, and every
+test checks with `assert()`, so in CI the tests ran but could not fail. All
+`test_*` targets now compile with `-UNDEBUG`; the app itself is unchanged.
+A Release build passes the fast suite (25/25), and every test binary whose
+source uses `assert()` now links `__assert_fail`.
+
+## 2026-12-20 — Golden export tests and sidecar round-trip test
+
+Safety net for restructuring how CLI options, sidecars and the export
+pipeline fit together. Until now nothing checked that an option reached
+the output, and two had silently stopped doing so.
+
+- **`test/golden/golden_exports.py`** (CTest `golden_exports`, label `slow`):
+  79 headless exports through the real binary. They cover each CLI image
+  option, DNG and JPEG, every demosaicer, a small generated TIFF (where
+  NLM/BM3D are affordable), and sidecars with display, upstream and mask
+  edits plus CLI overrides. SHA-256 of each output is pinned in
+  `test/golden/exports.json`. Each case is also compared against its
+  baseline, so an option with no effect fails. Outputs were bit-identical
+  across runs.
+- **`test/test_sidecar.cpp`**: every `UserParams` field and mask shape is set
+  non-default and must survive save → load → save byte for byte, as must
+  the pipeline section. A second check fails if the saver writes a field
+  the test leaves at its default. Confirmed it catches a dropped field by
+  breaking the `chroma_denoise` loader line on purpose.
+
+Known bugs pinned as expected no-ops (`KNOWN_NO_EFFECT`), to be fixed by the
+restructure: headless export ignores CLI `--capture-sharpen`,
+`--denoise-mode` and `--denoise-sigma`, because `export_image()` rebuilds
+from `UserParams` and those are never copied in.
+
+Found while writing the cases:
+- `--denoise 1.0` and `--denoise 2.0` give identical output on the sample:
+  global BayesShrink already zeroes every detail band at strength 1, so the
+  upper half of the slider does nothing there.
+- `--normalise-method green` equals `min` whenever green has the smallest
+  WB multiplier (true for this camera).
+- A sidecar without `denoise_enabled` / `sharpen_enabled` keys turns both
+  on (backward compatibility for old sidecars).
+- Default grain seeds from a hash of the input *path*, so the same file
+  exported from another folder gets different grain.
+
 ## 2026-12-20 — Pixel sharpen: noise-adaptive with overshoot limit; default 0.14 → 0.3
 
 Pixel sharpen boosted every pixel the same, so a stronger setting mostly

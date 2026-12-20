@@ -52,4 +52,11 @@ ctest --test-dir build                  # full suite
   `slow`, and tests that need a GPU `gpu`.
 - Integration tests need `-DTEST_RAW_FILE=<path>` at configure time; the
   sample is `test/samples/olympus_em10.ORF` (Olympus E-M10, 12-bit).
+- `test/golden/golden_exports.py` (CTest `golden_exports`, slow, ~6 min) runs
+  the real binary over a table of CLI options and sidecars and compares
+  output hashes with `test/golden/exports.json`. It also fails when an option
+  has no effect. Any change to its hashes must be intended: explain it, then
+  re-record with `--update`. Hashes are specific to this machine's build.
+- `test/test_sidecar.cpp` checks that every sidecar field survives
+  save → load → save; new `UserParams` fields must be added to it.
 - `scripts/compare_images.py` gives PSNR/SSIM between two outputs.
