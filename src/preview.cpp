@@ -120,6 +120,7 @@ static void apply_debug_view(MonoImage& working, int debug_view,
                              const DemosaicRgbImage& base_rgb,
                              const std::vector<float>& gain_map,
                              const std::vector<float>& denoise_weight,
+                             const std::vector<float>& sharpen_mask,
                              float filter_strength,
                              float gain_ceiling)
 {
@@ -153,6 +154,12 @@ static void apply_debug_view(MonoImage& working, int debug_view,
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; ++i)
             working.data[i] = have ? denoise_weight[i] : 0.0f;
+    } else if (debug_view == 5) {
+        // Sharpen mask: white = full pixel sharpen, black = untouched.
+        const bool have = sharpen_mask.size() == n;
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i)
+            working.data[i] = have ? sharpen_mask[i] : 0.0f;
     } else if (debug_view == 2 || debug_view == 3) {
         // Cb or Cr: auto-scale to fill display range
         // First pass: find min/max chroma value
@@ -812,7 +819,8 @@ static void reprocess_if_dirty(EngineState& es)
                 raw_mono::capture_sharpen(es.filtered_scene, sp);
                 SDL_SetCursor(SDL_GetDefaultCursor());
             }
-            raw_mono::pixel_sharpen(es.filtered_scene, eff_pixel_sharpen);
+            raw_mono::pixel_sharpen(es.filtered_scene, eff_pixel_sharpen,
+                                    &es.pixel_sharpen_mask);
             es.applied_pixel_sharpen = eff_pixel_sharpen;
             es.applied_sharpen_sigma = sig;
             es.applied_sharpen_iters = es.ds->dp.user.sharpen_iterations;
@@ -1288,6 +1296,7 @@ static void reprocess_if_dirty(EngineState& es)
                         apply_debug_view(viewport_buf, es.ds->debug_view,
                                          pi.base_rgb, es.cached_smooth_gain,
                                          es.adaptive_denoise_weight,
+                                         es.pixel_sharpen_mask,
                                          es.ds->dp.user.filter_strength,
                                          es.ds->dp.user.gain_ceiling);
 
@@ -1329,6 +1338,7 @@ static void reprocess_if_dirty(EngineState& es)
                     apply_debug_view(es.working, es.ds->debug_view,
                                      pi.base_rgb, es.cached_smooth_gain,
                                          es.adaptive_denoise_weight,
+                                         es.pixel_sharpen_mask,
                                      es.ds->dp.user.filter_strength,
                                      es.ds->dp.user.gain_ceiling);
 

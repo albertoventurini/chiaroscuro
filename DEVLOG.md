@@ -1,5 +1,43 @@
 # Development Log
 
+## 2026-12-20 — Pixel sharpen: noise-adaptive with overshoot limit; default 0.14 → 0.3
+
+Pixel sharpen boosted every pixel the same, so a stronger setting mostly
+added grain: at 0.14 flat-area noise rose 9 % (sample ORF) to 14 % (PC160674),
+and at 0.25 by 22–28 %. Two changes (`src/pixel_sharpen.cpp`):
+
+- **Detail mask.** The same 3×3 high-pass (x − mean8) is measured in the
+  VST image (unit noise), divided by its own noise σ (flat-block RMS, as in
+  adaptive denoise), capped at 16, and averaged over 5×5. That ratio goes
+  through a smoothstep from 1.4 to 3.0: 0 where the area holds only noise,
+  1 on clear detail. Sky, road and smooth walls get ~0; twigs, grass, lettering
+  and brickwork get 1. PC160674 sky: mean mask 0.023.
+- **Overshoot limit.** Results beyond the 3×3 min/max are compressed in log
+  space (L·tanh(e/L), L = ln 1.25), so they stay within 25 % of the local
+  extreme. A dark twig against bright sky used to clamp to 0 at high amounts;
+  it now darkens by at most 1.25×. Fine-detail peaks keep most of their boost.
+- The noise model, VST and flat-block σ moved from `adaptive_denoise_rgb.cpp`
+  to the shared `src/noise_estimate.{h,cpp}`. Its fit and flat-block search are
+  now parallel (deterministic chunking); adaptive denoise output is unchanged.
+  Pixel sharpen costs ~0.5 s per 16 MP.
+
+Amplitude vs no sharpening at 0.40/0.45/0.50 cyc/px, and flat-area noise
+(the unsharpened baseline is 0.912 % on the sample, 2.185 % on PC160674):
+
+| variant | sample | noise | PC160674 | noise |
+|---|---|---|---|---|
+| old uniform 0.14 | 1.20/1.23/1.24 | 0.997 % | 1.19/1.21/1.22 | 2.487 % |
+| uniform 0.25 (with limit) | 1.41/1.46/1.47 | 1.111 % | 1.39/1.42/1.45 | 2.805 % |
+| adaptive 0.25 | 1.41/1.45/1.47 | 0.917 % | 1.31/1.33/1.34 | 2.210 % |
+| **adaptive 0.30** | 1.52/1.58/1.60 | 0.918 % | 1.40/1.43/1.44 | 2.224 % |
+| adaptive 0.40 | 1.78/1.86/1.89 | 0.918 % | 1.62/1.66/1.68 | 2.242 % |
+
+Default is now 0.3. Crops show no halos at 0.3–0.4, and sign faces stay clean
+where the old 0.14 grained them. At 0.4, grass starts to look gritty: texture
+noise inside detail is still boosted, since the mask can't separate it there.
+New debug view "Sharpen Mask". Sidecars already store an amount, so photos
+edited before this keep their stored 0.14.
+
 ## 2026-12-20 — Adaptive denoise: noise calibration for real (non-Gaussian) noise; strong-filter noise study
 
 Trigger: red filter at strength 3 on PC160674 (dense tree crown against an

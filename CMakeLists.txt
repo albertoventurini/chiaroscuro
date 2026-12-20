@@ -87,6 +87,7 @@ add_executable(raw-mono
     src/grain.cpp
     src/coating.cpp
     src/adaptive_denoise_rgb.cpp
+    src/noise_estimate.cpp
     src/geometry.cpp
 )
 set_target_properties(raw-mono PROPERTIES OUTPUT_NAME chiaroscuro)
@@ -172,6 +173,8 @@ add_executable(test_pipeline
     src/bilateral_blur.cpp
     src/capture_sharpen.cpp
     src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/auto_radius.cpp
 )
 
@@ -366,6 +369,7 @@ set_tests_properties(denoise PROPERTIES LABELS "slow")
 add_executable(test_adaptive_denoise
     test/test_adaptive_denoise.cpp
     src/adaptive_denoise_rgb.cpp
+    src/noise_estimate.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
     src/denoise_nlm.cpp
@@ -1029,6 +1033,7 @@ add_executable(test_export
     src/coating.cpp
 
     src/adaptive_denoise_rgb.cpp
+    src/noise_estimate.cpp
     src/lens_correction.cpp
     src/geometry.cpp
 )
@@ -1197,8 +1202,17 @@ install(FILES third_party/fonts/fa-solid-900.ttf DESTINATION share/chiaroscuro/f
 add_executable(test_pixel_sharpen
     test/test_pixel_sharpen.cpp
     src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
+    src/pipeline.cpp
+    src/raw_import.cpp
+    src/bayer_to_mono.cpp
 )
-target_include_directories(test_pixel_sharpen PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(test_pixel_sharpen PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(test_pixel_sharpen PRIVATE PkgConfig::LIBRAW)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(test_pixel_sharpen PRIVATE OpenMP::OpenMP_CXX)
 endif()

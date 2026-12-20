@@ -906,8 +906,9 @@ void draw_noise_character_section(DrawState& s, bool& any_active)
     // Debug view selector
     ImGui::Spacing();
     ImGui::TextDisabled("Debug View");
-    const char* view_items[] = {"Normal", "Gain Map", "Cb", "Cr", "Denoise Mask"};
-    if (ImGui::Combo("##debug_view", &s.debug_view, view_items, 5))
+    const char* view_items[] = {"Normal", "Gain Map", "Cb", "Cr", "Denoise Mask",
+                                "Sharpen Mask"};
+    if (ImGui::Combo("##debug_view", &s.debug_view, view_items, 6))
         s.dirty = true;
 }
 
@@ -1119,11 +1120,13 @@ void draw_upstream_section(DrawState& s, bool& any_active)
         s.sidecar_save_pending = true;
     }
     WidgetTooltip("Crisps the finest, pixel-level detail after demosaicing. "
-                  "Default matches the crispness of the legacy native demosaicer.");
+                  "Noise-adaptive: areas with no detail beyond noise (sky, smooth "
+                  "tones) are left alone. Debug View > Sharpen Mask shows where it acts.");
     if (s.dp.user.pixel_sharpen_enabled) {
         if (StyledSlider("Amount##pixel_sharpen", &s.dp.user.pixel_sharpen_amount,
                          0.0f, raw_mono::PIXEL_SHARPEN_MAX, raw_mono::PIXEL_SHARPEN_DEFAULT, "%.2f",
-                         "Strength of the 3x3 sharpen. Higher values also lift noise.")) {
+                         "Strength of the 3x3 sharpen on detail. High values make "
+                         "fine texture such as grass look gritty.")) {
             s.dirty = true;
             s.hist_dirty = true;
         }

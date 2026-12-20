@@ -38,6 +38,7 @@ struct EngineState {
     // Filter cache
     std::vector<float> cached_smooth_gain;
     std::vector<float> adaptive_denoise_weight;  // debug view "Denoise Mask"
+    std::vector<float> pixel_sharpen_mask;       // debug view "Sharpen Mask"
     float applied_weights[3] = {1.0f, 1.0f, 1.0f};
     float applied_brightness[3] = {0.0f, 0.0f, 0.0f};
     float applied_strength = 1.0f;

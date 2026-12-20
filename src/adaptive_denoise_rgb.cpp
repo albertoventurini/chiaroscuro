@@ -2,6 +2,7 @@
 #include "raw_mono/denoise.h"
 #include "raw_mono/denoise_wavelet.h"
 #include "raw_mono/gaussian_blur.h"
+#include "noise_estimate.h"
 #include "wavelet_utils.h"
 
 #include <algorithm>
@@ -17,6 +18,8 @@
 #endif
 
 namespace raw_mono {
+
+using namespace noise;
 
 // ── Overview ───────────────────────────────────────────────────────────
 //
@@ -39,99 +42,9 @@ namespace raw_mono {
 // The image is updated by adding deltas, so wherever the weight is 0 the
 // output equals the input exactly.
 
-// ── Robust noise estimation ────────────────────────────────────────────
+// Noise estimation (noise model, VST, flat-block band σ) lives in
+// noise_estimate.h; it is shared with pixel sharpen.
 
-// Low quantiles of |x| estimate Gaussian σ while ignoring texture, which
-// only adds large values.  P(|x| <= 0.3186σ) = 0.25; P(|x| <= 0.1257σ) = 0.10.
-static constexpr float kQ25ToSigma = 1.0f / 0.31864f;
-static constexpr float kQ10ToSigma = 1.0f / 0.12566f;
-
-static float quantile_abs(std::vector<float>& v, float q)
-{
-    if (v.empty()) return 0.0f;
-    size_t k = static_cast<size_t>(v.size() * q);
-    std::nth_element(v.begin(), v.begin() + k, v.end());
-    return v[k];
-}
-static float q25_abs(std::vector<float>& v) { return quantile_abs(v, 0.25f); }
-
-// Noise σ of detail bands, measured only where the image is flat.
-//
-// In a real photo every band beyond the finest is mostly image content
-// (gradients, shading, texture), so no statistic over the whole frame —
-// global or per block — measures noise there.  Instead, blocks that are
-// flat at the finest scale are found once, and every band's σ is taken
-// from those blocks only.  After the VST the noise is ~unit everywhere,
-// so blocks far below that (clipped or empty regions) are excluded.
-struct FlatBlocks {
-    static constexpr int kBlock = 64;
-    std::vector<std::pair<int, int>> origins;   // top-left of each flat block
-};
-
-static float block_median_sigma(const float* d, int w, int bx, int by, int block, int stride)
-{
-    std::vector<float> v;
-    v.reserve(static_cast<size_t>(block / stride + 1) * (block / stride + 1));
-    for (int y = by; y < by + block; y += stride)
-        for (int x = bx; x < bx + block; x += stride)
-            v.push_back(std::fabs(d[static_cast<size_t>(y) * w + x]));
-    return quantile_abs(v, 0.5f) / 0.6745f;
-}
-
-// `d0` is the finest detail band (spacing 1) of the VST image.
-static FlatBlocks find_flat_blocks(const float* d0, int w, int h)
-{
-    const int B = FlatBlocks::kBlock;
-    std::vector<std::pair<float, std::pair<int, int>>> blocks;
-    for (int by = 0; by + B <= h; by += B)
-        for (int bx = 0; bx + B <= w; bx += B)
-            blocks.push_back({block_median_sigma(d0, w, bx, by, B, 2), {bx, by}});
-    FlatBlocks fb;
-    if (blocks.empty()) return fb;
-
-    // Unit noise after the VST puts the finest band near 0.9; anything
-    // under 0.3 has had its noise removed (clipping, flat fill).
-    std::vector<float> sig;
-    for (auto& b : blocks) if (b.first > 0.3f) sig.push_back(b.first);
-    if (sig.empty()) return fb;
-    float ref = quantile_abs(sig, 0.20f);
-    for (auto& b : blocks)
-        if (b.first >= 0.7f * ref && b.first <= 1.2f * ref)
-            fb.origins.push_back(b.second);
-    return fb;
-}
-
-// Lower-quartile σ of a band pooled over the flat blocks (whole frame if
-// there are none).  The lower quartile also shrugs off what soft signal
-// a flat block still holds at coarse scales.
-// Noise σ of a band.  In flat blocks: the median over blocks of each
-// block's RMS.  RMS, not a robust quantile, because the mask compares mean
-// energies against it: real noise is often heavier-tailed than Gaussian
-// (deep shadows, read noise), and a quantile-based σ then reads open sky as
-// texture.  The median across blocks still rejects blocks with some
-// content.  Without flat blocks: robust quantile over the whole frame.
-static float band_sigma(const float* d, int w, int h, const FlatBlocks& fb)
-{
-    const int B = FlatBlocks::kBlock;
-    std::vector<float> v;
-    if (fb.origins.empty()) {
-        for (int y = 0; y < h; y += 3)
-            for (int x = 0; x < w; x += 3)
-                v.push_back(std::fabs(d[static_cast<size_t>(y) * w + x]));
-        return q25_abs(v) * kQ25ToSigma;
-    }
-    v.reserve(fb.origins.size());
-    for (auto [bx, by] : fb.origins) {
-        double s = 0.0;
-        for (int y = by; y < by + B; ++y)
-            for (int x = bx; x < bx + B; ++x) {
-                double q = d[static_cast<size_t>(y) * w + x];
-                s += q * q;
-            }
-        v.push_back(static_cast<float>(std::sqrt(s / (B * B))));
-    }
-    return quantile_abs(v, 0.5f);
-}
 
 // ── Noise at every scale ───────────────────────────────────────────────
 //
@@ -268,120 +181,6 @@ static NoiseScales predict_noise_scales(const float* f, int w, int h, int num_sc
     return ns;
 }
 
-struct NoiseModel {
-    float a = 0.0f;   // pixel noise variance = a*Y + b
-    float b = 0.0f;
-    bool valid() const { return a > 0.0f || b > 0.0f; }
-};
-
-// Fit var = a*Y + b from finest-scale wavelet detail binned by local mean.
-static NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl)
-{
-    const size_t n = static_cast<size_t>(w) * h;
-    std::vector<float> mean(n), tmp(n);
-    detail::atrous_blur(y_img, mean.data(), tmp.data(), w, h, 1);
-
-    // Noise variance of the spacing-1 B3 detail band relative to pixel
-    // variance for white noise: 1 - 2*h0 + Σh² with h0 = (6/16)², Σh² = (70/256)².
-    constexpr float kDetailVar = 1.0f - 2.0f * 0.140625f + 0.0747681f;
-
-    constexpr int kBins = 48;
-    std::vector<std::vector<float>> bins(kBins);
-    std::vector<double> bin_level(kBins, 0.0);
-    const int stride = (n > 4'000'000) ? 2 : 1;
-    const float clip = 0.9f * wl;
-
-    for (int y = 2; y < h - 2; y += stride) {
-        for (int x = 2; x < w - 2; x += stride) {
-            size_t i = static_cast<size_t>(y) * w + x;
-            float m = mean[i];
-            if (m <= 0.0f || m >= clip) continue;
-            // sqrt spacing: finer bins in the shadows
-            int b = static_cast<int>(std::sqrt(m / wl) * kBins);
-            b = std::clamp(b, 0, kBins - 1);
-            bins[b].push_back(std::fabs(y_img[i] - m));
-            bin_level[b] += m;
-        }
-    }
-
-    struct BinStat { double level, var, cnt; };
-    std::vector<BinStat> stats;
-    for (int b = 0; b < kBins; ++b) {
-        size_t cnt = bins[b].size();
-        if (cnt < 400) continue;
-        double level = bin_level[b] / static_cast<double>(cnt);
-        // Bins can be dominated by textured pixels at the same level, so
-        // use the 10th percentile here.
-        float sig = quantile_abs(bins[b], 0.10f) * kQ10ToSigma;
-        double var = static_cast<double>(sig) * sig / kDetailVar;
-        if (var > 0.0) stats.push_back({level, var, static_cast<double>(cnt)});
-    }
-
-    NoiseModel nm;
-    if (stats.empty()) return nm;
-    float min_var = 1e30f;
-    for (const auto& st : stats) min_var = std::min(min_var, static_cast<float>(st.var));
-
-    // Weighted least squares on (level, variance); estimates have roughly
-    // constant relative error, so weight ∝ count / var².  Texture can only
-    // inflate a bin, so bins well above the fit are dropped and the fit is
-    // repeated: the result follows the lower envelope (the flat areas).
-    std::vector<bool> keep(stats.size(), true);
-    for (int iter = 0; iter < 8; ++iter) {
-        double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-        int used = 0;
-        for (size_t k = 0; k < stats.size(); ++k) {
-            if (!keep[k]) continue;
-            const auto& st = stats[k];
-            double wgt = st.cnt / (st.var * st.var);
-            sw += wgt; sx += wgt * st.level; sy += wgt * st.var;
-            sxx += wgt * st.level * st.level; sxy += wgt * st.level * st.var;
-            ++used;
-        }
-        if (used == 0 || sw <= 0.0) break;
-        double det = sw * sxx - sx * sx;
-        nm.a = 0.0f;
-        if (used >= 3 && det > 0.0)
-            nm.a = static_cast<float>((sw * sxy - sx * sy) / det);
-        if (nm.a > 0.0f) {
-            nm.b = static_cast<float>((sy - nm.a * sx) / sw);
-        } else {
-            nm.a = 0.0f;
-            nm.b = static_cast<float>(sy / sw);
-        }
-
-        bool changed = false;
-        for (size_t k = 0; k < stats.size(); ++k) {
-            double pred = std::max(static_cast<double>(nm.a) * stats[k].level + nm.b,
-                                   0.1 * min_var);
-            bool k_keep = stats[k].var <= 1.3 * pred;
-            if (k_keep != keep[k]) { keep[k] = k_keep; changed = true; }
-        }
-        if (!changed) break;
-    }
-    // Negative intercepts occur from black-level offsets; keep the
-    // transform well-defined at Y = 0.
-    nm.b = std::max(nm.b, 0.1f * min_var);
-    return nm;
-}
-
-// Generalised Anscombe transform: var(f(Y)) ≈ 1.
-static inline float vst_fwd(float y, const NoiseModel& nm)
-{
-    y = std::max(y, 0.0f);
-    if (nm.a <= 0.0f) return y / std::sqrt(nm.b);
-    return (2.0f / nm.a) * std::sqrt(nm.a * y + nm.b);
-}
-
-// Algebraic inverse.  The asymptotic bias correction is added separately,
-// scaled by the denoise weight, so untouched pixels stay exact.
-static inline float vst_inv(float f, const NoiseModel& nm)
-{
-    if (nm.a <= 0.0f) return f * std::sqrt(nm.b);
-    f = std::max(f, 0.0f);
-    float u = 0.5f * nm.a * f;
-    return (u * u - nm.b) / nm.a;
-}
 
 // ── Adaptive luminance denoise ─────────────────────────────────────────
 //

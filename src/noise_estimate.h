@@ -1,0 +1,82 @@
+#ifndef RAW_MONO_NOISE_ESTIMATE_H
+#define RAW_MONO_NOISE_ESTIMATE_H
+
+// Noise estimation from the image itself, shared by adaptive denoise and
+// pixel sharpen:
+//   * a signal-dependent noise model var(Y) = a*Y + b, fitted to the
+//     lower envelope of finest-scale detail binned by brightness;
+//   * the generalised Anscombe transform (VST) that makes that noise
+//     ~unit-variance everywhere;
+//   * the σ of any detail band, measured only in blocks that are flat at
+//     the finest scale (median over blocks of each block's RMS).
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace raw_mono {
+namespace noise {
+
+// Low quantiles of |x| estimate Gaussian σ while ignoring texture, which
+// only adds large values.  P(|x| <= 0.3186σ) = 0.25; P(|x| <= 0.1257σ) = 0.10.
+constexpr float kQ25ToSigma = 1.0f / 0.31864f;
+constexpr float kQ10ToSigma = 1.0f / 0.12566f;
+
+// q-quantile of v (reorders v).  Returns 0 for an empty vector.
+float quantile_abs(std::vector<float>& v, float q);
+inline float q25_abs(std::vector<float>& v) { return quantile_abs(v, 0.25f); }
+
+// Noise σ of detail bands, measured only where the image is flat.
+//
+// In a real photo every band beyond the finest is mostly image content
+// (gradients, shading, texture), so no statistic over the whole frame —
+// global or per block — measures noise there.  Instead, blocks that are
+// flat at the finest scale are found once, and every band's σ is taken
+// from those blocks only.  After the VST the noise is ~unit everywhere,
+// so blocks far below that (clipped or empty regions) are excluded.
+struct FlatBlocks {
+    static constexpr int kBlock = 64;
+    std::vector<std::pair<int, int>> origins;   // top-left of each flat block
+};
+
+// `d0` is the finest detail band (spacing 1) of the VST image.
+FlatBlocks find_flat_blocks(const float* d0, int w, int h);
+
+// Noise σ of a detail band: median over the flat blocks of each block's
+// RMS; robust lower-quartile estimate over the whole frame if there are
+// no flat blocks.
+float band_sigma(const float* d, int w, int h, const FlatBlocks& fb);
+
+struct NoiseModel {
+    float a = 0.0f;   // pixel noise variance = a*Y + b
+    float b = 0.0f;
+    bool valid() const { return a > 0.0f || b > 0.0f; }
+};
+
+// Fit var = a*Y + b from finest-scale wavelet detail binned by local mean.
+// `wl` is the white level of y_img.
+NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl);
+
+// Generalised Anscombe transform: var(f(Y)) ≈ 1.
+inline float vst_fwd(float y, const NoiseModel& nm)
+{
+    y = std::max(y, 0.0f);
+    if (nm.a <= 0.0f) return y / std::sqrt(nm.b);
+    return (2.0f / nm.a) * std::sqrt(nm.a * y + nm.b);
+}
+
+// Algebraic inverse.  The asymptotic bias correction is added separately,
+// scaled by the denoise weight, so untouched pixels stay exact.
+inline float vst_inv(float f, const NoiseModel& nm)
+{
+    if (nm.a <= 0.0f) return f * std::sqrt(nm.b);
+    f = std::max(f, 0.0f);
+    float u = 0.5f * nm.a * f;
+    return (u * u - nm.b) / nm.a;
+}
+
+} // namespace noise
+} // namespace raw_mono
+
+#endif // RAW_MONO_NOISE_ESTIMATE_H
