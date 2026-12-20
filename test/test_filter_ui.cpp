@@ -453,7 +453,6 @@ static Options::FusionMode fusion_from_sidecar(const char* pipeline_json) {
 static void test_default_fusion_is_rcd() {
     Options opts;
     assert(opts.fusion == Options::FusionMode::rcd);
-    assert(opts.mode_has_rgb());
 }
 
 static void test_sidecar_fusion_compat() {

@@ -365,10 +365,16 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"denoise_strength",   up.denoise_strength},
         {"denoise_mode",       denoise_mode_str(up.denoise_mode)},
         {"denoise_edge_aware", up.denoise_edge_aware},
+        {"denoise_sigma",      up.denoise_sigma},
+        {"nlm_patch",          up.nlm_patch},
+        {"nlm_search",         up.nlm_search},
         {"sharpen_enabled",    up.sharpen_enabled},
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
         {"sharpen_mask",       up.sharpen_mask},
+        {"sharpen_auto",       up.sharpen_auto},
+        {"sharpen_damping",    up.sharpen_damping},
+        {"sharpen_range_sigma", up.sharpen_range_sigma},
         {"pixel_sharpen_enabled", up.pixel_sharpen_enabled},
         {"pixel_sharpen_amount",  up.pixel_sharpen_amount},
         {"chroma_denoise",     up.chroma_denoise},
@@ -457,6 +463,9 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
     if (j.contains("denoise_mode"))       up.denoise_mode       = parse_denoise_mode(j["denoise_mode"].get<std::string>());
     if (j.contains("denoise_edge_aware")) up.denoise_edge_aware = j["denoise_edge_aware"].get<bool>();
+    if (j.contains("denoise_sigma"))      up.denoise_sigma      = j["denoise_sigma"].get<float>();
+    if (j.contains("nlm_patch"))          up.nlm_patch          = j["nlm_patch"].get<int>();
+    if (j.contains("nlm_search"))         up.nlm_search         = j["nlm_search"].get<int>();
     // Backward compat: old sidecars with strength > 0 but no enabled flag
     if (!j.contains("denoise_enabled") && up.denoise_strength > 0.0f)
         up.denoise_enabled = true;
@@ -467,6 +476,9 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
         up.sharpen_enabled = true;
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
     if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
+    if (j.contains("sharpen_auto"))       up.sharpen_auto       = j["sharpen_auto"].get<bool>();
+    if (j.contains("sharpen_damping"))    up.sharpen_damping    = j["sharpen_damping"].get<float>();
+    if (j.contains("sharpen_range_sigma")) up.sharpen_range_sigma = j["sharpen_range_sigma"].get<float>();
     if (j.contains("pixel_sharpen_enabled")) up.pixel_sharpen_enabled = j["pixel_sharpen_enabled"].get<bool>();
     if (j.contains("pixel_sharpen_amount"))  up.pixel_sharpen_amount  = j["pixel_sharpen_amount"].get<float>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
@@ -708,7 +720,7 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         return sd;
     }
 
-    // ── Pipeline section ──
+    // ── Pipeline section: load-time and output settings ──
     if (root.contains("pipeline") && root["pipeline"].is_object()) {
         auto& p = root["pipeline"];
 
@@ -723,45 +735,8 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         apply("norm_method", [&](const json& v) {
             opts.norm_method = parse_norm_method(v.get<std::string>());
         });
-        apply("filter", [&](const json& v) {
-            auto* f = raw_mono::find_filter(v.get<std::string>());
-            if (f) opts.filter = f;
-        });
         apply("fusion", [&](const json& v) {
             opts.fusion = parse_fusion_mode(v.get<std::string>());
-        });
-        apply("denoise", [&](const json& v) {
-            opts.denoise = v.get<bool>();
-        });
-        apply("denoise_mode", [&](const json& v) {
-            opts.denoise_mode = parse_denoise_mode(v.get<std::string>());
-        });
-        apply("denoise_strength", [&](const json& v) {
-            opts.denoise_strength = v.get<float>();
-        });
-        apply("denoise_sigma", [&](const json& v) {
-            opts.denoise_sigma = v.get<float>();
-        });
-        apply("denoise_edge_aware", [&](const json& v) {
-            opts.denoise_edge_aware = v.get<bool>();
-        });
-        apply("sharpen", [&](const json& v) {
-            opts.sharpen = v.get<bool>();
-        });
-        apply("sharpen_sigma", [&](const json& v) {
-            opts.sharpen_sigma = v.get<float>();
-        });
-        apply("sharpen_iterations", [&](const json& v) {
-            opts.sharpen_iterations = v.get<int>();
-        });
-        apply("sharpen_damping", [&](const json& v) {
-            opts.sharpen_damping = v.get<float>();
-        });
-        apply("sharpen_range_sigma", [&](const json& v) {
-            opts.sharpen_range_sigma = v.get<float>();
-        });
-        apply("no_sharpen_mask", [&](const json& v) {
-            opts.no_sharpen_mask = v.get<bool>();
         });
         apply("noise_profile", [&](const json& v) {
             opts.noise_profile = v.get<bool>();
@@ -771,12 +746,6 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         });
         apply("noise_eq", [&](const json& v) {
             opts.noise_eq = v.get<float>();
-        });
-        apply("dehaze_strength", [&](const json& v) {
-            opts.dehaze_strength = v.get<float>();
-        });
-        apply("dehaze_distance", [&](const json& v) {
-            opts.dehaze_distance = v.get<float>();
         });
         apply("lens_correction", [&](const json& v) {
             opts.lens_correction = v.get<bool>();
@@ -859,8 +828,7 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
 void save_sidecar(const char* input_path,
                   const Options& opts,
                   const raw_mono::EditHistory& history,
-                  const char* preset_override,
-                  const char* filter_override) {
+                  const char* preset_override) {
     std::string path = sidecar_path(input_path);
     std::string tmp_path = path + ".tmp";
 
@@ -872,25 +840,10 @@ void save_sidecar(const char* input_path,
         json p;
         p["wb_mode"]             = wb_mode_str(opts.wb_mode);
         p["norm_method"]         = norm_method_str(opts.norm_method);
-        p["filter"]              = filter_override ? std::string(filter_override)
-                                                      : std::string(opts.filter->name);
         p["fusion"]              = fusion_mode_str(opts.fusion);
-        p["denoise"]             = opts.denoise;
-        p["denoise_mode"]        = denoise_mode_str(opts.denoise_mode);
-        p["denoise_strength"]    = opts.denoise_strength;
-        p["denoise_sigma"]       = opts.denoise_sigma;
-        p["denoise_edge_aware"]  = opts.denoise_edge_aware;
-        p["sharpen"]             = opts.sharpen;
-        p["sharpen_sigma"]       = opts.sharpen_sigma;
-        p["sharpen_iterations"]  = opts.sharpen_iterations;
-        p["sharpen_damping"]     = opts.sharpen_damping;
-        p["sharpen_range_sigma"] = opts.sharpen_range_sigma;
-        p["no_sharpen_mask"]     = opts.no_sharpen_mask;
         p["noise_profile"]       = opts.noise_profile;
         p["noise_sigma"]         = opts.noise_sigma;
         p["noise_eq"]            = opts.noise_eq;
-        p["dehaze_strength"]     = opts.dehaze_strength;
-        p["dehaze_distance"]     = opts.dehaze_distance;
         p["lens_correction"]     = opts.lens_correction;
         p["clip"]                = clip_mode_str(opts.clip);
         p["output_bits"]         = opts.output_bits;

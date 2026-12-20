@@ -29,6 +29,12 @@ struct ProcessedImage {
     bool has_rgb = false;
     bool chroma_denoised = false;  // true if pi.rgb has been chroma-denoised
 
+    // Measured at load for render_mono()
+    float auto_sharpen_sigma = 0.0f;        // PSF sigma from the Bayer data
+    bool  noise_profile_loaded = false;     // noise_aware is valid
+    raw_mono::NoiseAwareParams noise_aware;
+    float raw_white_level = 0.0f;
+
     // Lens correction status
     bool lens_correction_applied = false;
     std::string lens_profile_camera;

@@ -22,5 +22,4 @@ SidecarData load_sidecar(const char* input_path, Options& opts);
 void save_sidecar(const char* input_path,
                   const Options& opts,
                   const raw_mono::EditHistory& history,
-                  const char* preset_override = nullptr,
-                  const char* filter_override = nullptr);
+                  const char* preset_override = nullptr);

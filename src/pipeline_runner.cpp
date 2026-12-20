@@ -343,8 +343,18 @@ void render_mono(ProcessedImage& pi)
     // Denoise
     if (u.denoise_enabled && u.denoise_strength > 0.0f) {
         raw_mono::DenoiseParams dp_dn;
-        dp_dn.strength = u.denoise_strength;
+        dp_dn.mode       = u.denoise_mode;
+        dp_dn.sigma      = u.denoise_sigma;
+        dp_dn.strength   = u.denoise_strength;
         dp_dn.edge_aware = u.denoise_edge_aware;
+        dp_dn.nlm_patch  = u.nlm_patch;
+        dp_dn.nlm_search = u.nlm_search;
+        if (pi.noise_profile_loaded) {
+            dp_dn.noise_coeffs    = &pi.noise_aware.coeffs;
+            dp_dn.raw_white_level = pi.raw_white_level;
+            for (int c = 0; c < 4; ++c)
+                dp_dn.eff_gain[c] = pi.noise_aware.eff_gain[c];
+        }
         pi.mono = raw_mono::denoise(pi.mono, dp_dn);
     }
 
@@ -370,11 +380,18 @@ void render_mono(ProcessedImage& pi)
     }
 
     // Capture sharpen
-    if (u.sharpen_enabled && u.sharpen_sigma > 0.0f) {
+    if (u.sharpen_enabled && (u.sharpen_auto || u.sharpen_sigma > 0.0f)) {
         raw_mono::CaptureSharpParams sp;
-        sp.sigma      = u.sharpen_sigma;
-        sp.iterations = u.sharpen_iterations;
-        sp.noise_mask = u.sharpen_mask;
+        sp.sigma = !u.sharpen_auto            ? u.sharpen_sigma
+                 : pi.auto_sharpen_sigma > 0.0f ? pi.auto_sharpen_sigma
+                                               : 0.5f;
+        sp.iterations      = u.sharpen_iterations;
+        sp.damping         = u.sharpen_damping;
+        sp.range_sigma     = u.sharpen_range_sigma;
+        sp.noise_mask      = u.sharpen_mask;
+        sp.iso             = pi.metadata.iso;
+        sp.bits_per_sample = static_cast<int>(std::ceil(std::log2(pi.metadata.white_level + 1.0f)));
+        sp.verbose         = pi.opts.verbose;
         raw_mono::capture_sharpen(pi.mono, sp);
     }
 
@@ -437,77 +454,15 @@ static raw_mono::MaskList masks_from_snapshot(
     return masks;
 }
 
-// Apply the saved edit to display_params, then re-apply whatever was set
-// explicitly on the command line.  On entry dp.user holds the CLI/preset
-// values from compute_display_params(); the saved edit replaces all of it
-// except the settings the user overrode on this invocation.
-static void apply_sidecar_to_display(raw_mono::DisplayParams& dp,
-                                     const raw_mono::EditSnapshot& snap,
-                                     const Options& opts)
+// The edit to render: the sidecar's current state (if any) with the
+// command-line edits on top.
+static raw_mono::UserParams resolve_user_params(const Options& opts,
+                                                const SidecarData& sidecar)
 {
-    const raw_mono::UserParams cli = dp.user;
-    dp.user = snap.params;
-    auto& u = dp.user;
-    auto set = [&](const char* key) { return opts.cli_set.count(key) > 0; };
-
-    if (set("preset")) {
-        u.base_curve     = cli.base_curve;
-        u.parametric     = cli.parametric;
-        u.clarity        = cli.clarity;
-        u.clarity_enabled = cli.clarity_enabled;
-        u.clarity_radius = cli.clarity_radius;
-        u.structure      = cli.structure;
-        u.fine_details   = cli.fine_details;
-        u.local_contrast = cli.local_contrast;
-        u.split_tone     = cli.split_tone;
-        u.coating        = cli.coating;
-        if (!cli.filter_name.empty()) {
-            u.filter_name = cli.filter_name;
-            for (int c = 0; c < 3; ++c) {
-                u.filter_weights[c]     = cli.filter_weights[c];
-                u.channel_brightness[c] = cli.channel_brightness[c];
-            }
-        }
-    }
-    if (set("filter") || set("weights")) {
-        u.filter_name = cli.filter_name;
-        for (int c = 0; c < 3; ++c) u.filter_weights[c] = cli.filter_weights[c];
-        if (set("filter"))
-            for (int c = 0; c < 3; ++c) u.channel_brightness[c] = cli.channel_brightness[c];
-    }
-    if (opts.has_manual_exposure)      u.ev = cli.ev;
-    if (opts.has_manual_contrast)      u.contrast = cli.contrast;
-    if (opts.has_manual_soft_contrast) u.soft_contrast = cli.soft_contrast;
-    if (opts.has_manual_tonal_shift)   u.tonal_shift = cli.tonal_shift;
-    if (opts.has_manual_lift_whites)   u.lift_whites = cli.lift_whites;
-    if (opts.has_manual_deepen_blacks) u.deepen_blacks = cli.deepen_blacks;
-    if (opts.has_manual_clarity) {
-        u.clarity         = cli.clarity;
-        u.clarity_enabled = cli.clarity_enabled;
-        u.clarity_radius  = cli.clarity_radius;
-    }
-    if (opts.has_manual_structure)      u.structure = cli.structure;
-    if (opts.has_manual_fine_details)   u.fine_details = cli.fine_details;
-    if (opts.has_manual_local_contrast) u.local_contrast = cli.local_contrast;
-    if (opts.has_manual_pixel_sharpen) {
-        u.pixel_sharpen_enabled = cli.pixel_sharpen_enabled;
-        u.pixel_sharpen_amount  = cli.pixel_sharpen_amount;
-    }
-    if (opts.has_manual_grain) u.grain = cli.grain;
-    if (opts.has_channel_brightness)
-        for (int c = 0; c < 3; ++c) u.channel_brightness[c] = cli.channel_brightness[c];
-
-    // Upstream RGB settings (export_image() rebuilds from these)
-    if (set("dehaze_strength")) u.dehaze_strength = cli.dehaze_strength;
-    if (set("dehaze_distance")) u.dehaze_distance = cli.dehaze_distance;
-    if (set("denoise"))            u.denoise_enabled = cli.denoise_enabled;
-    if (set("denoise_strength"))   u.denoise_strength = cli.denoise_strength;
-    if (set("denoise_edge_aware")) u.denoise_edge_aware = cli.denoise_edge_aware;
-
-    // Geometry from the CLI is already baked into the RGB by
-    // load_and_process(); keep the CLI value (identity) so it is not
-    // applied twice.
-    if (set("geometry")) u.geometry = cli.geometry;
+    const raw_mono::UserParams* saved = nullptr;
+    if (sidecar.loaded && sidecar.history.current >= 0)
+        saved = &sidecar.history.entries[sidecar.history.current].snapshot.params;
+    return raw_mono::resolve_user_params(opts, saved);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -545,6 +500,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         out.preset_name_storage = sidecar.preset_name_storage;
         opts.preset_name = out.preset_name_storage.c_str();
     }
+    const raw_mono::UserParams user = resolve_user_params(opts, sidecar);
 
     // ── Load RAW (cached per path) ──
     auto t_raw0 = std::chrono::steady_clock::now();
@@ -579,12 +535,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // ── Pipeline ──
-
-    // Stage 6: Virtual colour filter weights (needed for all paths)
-    const float* filter_weights = opts.has_custom_weights
-        ? opts.custom_weights
-        : opts.filter->weights;
-    const bool uses_gain_map = opts.mode_has_rgb();
 
     // ── Pre-fusion stages (3–6): only for non-libraw modes ──
     raw_mono::ProcessingBuffer buf;
@@ -695,22 +645,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
             std::printf("  Noise EQ:   skipped (no WB applied)\n");
     }
 
-    // Apply colour filter in the Bayer domain.
-    if (!uses_gain_map)
-        raw_mono::apply_colour_filter(buf, filter_weights);
-
-    if (opts.verbose) {
-        if (opts.has_custom_weights) {
-            std::printf("  Filter:     custom (%.2f, %.2f, %.2f)\n",
-                        filter_weights[0], filter_weights[1], filter_weights[2]);
-        } else {
-            std::printf("  Filter:     %.*s (%.2f, %.2f, %.2f)\n",
-                        static_cast<int>(opts.filter->name.size()),
-                        opts.filter->name.data(),
-                        filter_weights[0], filter_weights[1], filter_weights[2]);
-        }
-    }
-
     // ── Noise profile lookup ──
     if (opts.noise_profile && opts.fusion == Options::FusionMode::native) {
         auto np = raw_mono::match_noise_profile(
@@ -740,8 +674,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                     wb_gain[c] = wb[c] / divisor;
             }
             for (int c = 0; c < 4; ++c)
-                noise_aware.eff_gain[c] = wb_gain[c]
-                    * (uses_gain_map ? 1.0f : filter_weights[c]);
+                noise_aware.eff_gain[c] = wb_gain[c];
 
             if (opts.verbose) {
                 std::printf("  Noise:      %s %s, ISO %.0f"
@@ -764,6 +697,13 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     } else if (opts.verbose && !opts.noise_profile) {
         std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
+    }
+
+    // Auto capture-sharpen radius, measured on the Bayer data
+    if (user.sharpen_enabled && user.sharpen_auto) {
+        out.auto_sharpen_sigma = raw_mono::estimate_psf_sigma(buf);
+        if (opts.verbose)
+            std::printf("  Auto-radius: sigma=%.3f\n", out.auto_sharpen_sigma);
     }
 
     if (!opts.quiet) {
@@ -909,29 +849,21 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         }
     }
 
-    // A. Geometry correction (rotation + perspective) on demosaiced RGB
-    if (out.has_rgb && !opts.geometry.is_identity()) {
-        raw_mono::apply_geometry(result.rgb, opts.geometry);
-        if (opts.verbose)
-            std::printf("  Geometry:   rotate=%.2f° perspective_v=%.1f perspective_h=%.1f\n",
-                        opts.geometry.rotation, opts.geometry.perspective_v,
-                        opts.geometry.perspective_h);
-    }
-
-    // B. Cache base RGB BEFORE chroma denoise (after lens + geometry correction)
+    // B. Cache base RGB (after lens correction; geometry is applied by
+    //    render_mono() and, in the preview, on the GPU)
     if (out.has_rgb) {
         out.pre_dehaze_rgb = result.rgb;  // pre-dehaze copy for interactive re-apply
         out.base_rgb = result.rgb;        // working copy (dehaze modifies this)
     }
 
     // B2. Dehaze (on base_rgb, before desaturation)
-    if (out.has_rgb && opts.dehaze_strength > 0.0f) {
+    if (out.has_rgb && user.dehaze_strength > 0.0f) {
         auto t_dh0 = std::chrono::steady_clock::now();
-        raw_mono::dehaze_rgb(out.base_rgb, opts.dehaze_strength, opts.dehaze_distance);
+        raw_mono::dehaze_rgb(out.base_rgb, user.dehaze_strength, user.dehaze_distance);
         if (!opts.quiet) {
             auto t_dh1 = std::chrono::steady_clock::now();
             std::printf("  Dehaze:     strength=%.2f distance=%.2f (%lld ms)\n",
-                        opts.dehaze_strength, opts.dehaze_distance,
+                        user.dehaze_strength, user.dehaze_distance,
                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_dh1 - t_dh0).count()));
         }
     }
@@ -943,9 +875,9 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // B3. Adaptive denoise RGB (structure-adaptive wavelet on YCbCr)
-    if (out.has_rgb && opts.adaptive_denoise.is_active()) {
+    if (out.has_rgb && user.adaptive_denoise.is_active()) {
         auto t_ad0 = std::chrono::steady_clock::now();
-        raw_mono::adaptive_denoise_rgb(out.base_rgb, opts.adaptive_denoise);
+        raw_mono::adaptive_denoise_rgb(out.base_rgb, user.adaptive_denoise);
         if (!opts.quiet) {
             auto t_ad1 = std::chrono::steady_clock::now();
             std::printf("  Adaptive denoise RGB: %lld ms\n",
@@ -981,11 +913,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                 eff[c] = wb[c] / divisor;
         }
 
-        if (!uses_gain_map) {
-            for (int c = 0; c < 4; ++c)
-                eff[c] *= filter_weights[c];
-        }
-
         float max_g = *std::max_element(eff, eff + 4);
         float avg_g = 0.2126f * eff[0]
                     + 0.7152f * 0.5f * (eff[1] + eff[3])
@@ -1001,11 +928,15 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                     auto_baseline, opts.baseline_exposure, out.baseline_exposure);
     }
 
+    out.noise_profile_loaded = noise_profile_loaded;
+    out.noise_aware = noise_aware;
+    out.raw_white_level = raw_white_level;
+
     // Move results into output struct
     out.mono = out.filter_neutral;
     out.rgb = std::move(result.rgb);
     auto t_dp0 = std::chrono::steady_clock::now();
-    out.display_params = raw_mono::compute_display_params(out.mono, opts);
+    out.display_params = raw_mono::compute_display_params(out.mono, opts, user);
     if (!opts.quiet) {
         auto t_dp1 = std::chrono::steady_clock::now();
         std::printf("  DisplayP:   %lld ms\n",
@@ -1044,6 +975,7 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         out.preset_name_storage = sidecar.preset_name_storage;
         opts.preset_name = out.preset_name_storage.c_str();
     }
+    const raw_mono::UserParams user = resolve_user_params(opts, sidecar);
 
     // ── Load TIFF ──
     auto tiff = raw_mono::load_tiff(path);
@@ -1077,10 +1009,6 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         }
     }
 
-    // Geometry correction (rotation + perspective) on demosaiced RGB
-    if (out.has_rgb && !opts.geometry.is_identity())
-        raw_mono::apply_geometry(result.rgb, opts.geometry);
-
     // Cache base RGB before chroma denoise
     if (out.has_rgb) {
         out.pre_dehaze_rgb = result.rgb;
@@ -1088,16 +1016,16 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
     }
 
     // Dehaze (on base_rgb, before desaturation)
-    if (out.has_rgb && opts.dehaze_strength > 0.0f) {
-        raw_mono::dehaze_rgb(out.base_rgb, opts.dehaze_strength, opts.dehaze_distance);
+    if (out.has_rgb && user.dehaze_strength > 0.0f) {
+        raw_mono::dehaze_rgb(out.base_rgb, user.dehaze_strength, user.dehaze_distance);
         if (!opts.quiet)
             std::printf("  Dehaze:     strength=%.2f distance=%.2f\n",
-                        opts.dehaze_strength, opts.dehaze_distance);
+                        user.dehaze_strength, user.dehaze_distance);
     }
 
     // Adaptive denoise RGB (structure-adaptive wavelet on YCbCr)
-    if (out.has_rgb && opts.adaptive_denoise.is_active()) {
-        raw_mono::adaptive_denoise_rgb(out.base_rgb, opts.adaptive_denoise);
+    if (out.has_rgb && user.adaptive_denoise.is_active()) {
+        raw_mono::adaptive_denoise_rgb(out.base_rgb, user.adaptive_denoise);
         if (!opts.quiet)
             std::printf("  Adaptive denoise RGB\n");
     }
@@ -1115,7 +1043,7 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
     // Move results into output struct
     out.mono = out.filter_neutral;
     out.rgb = std::move(result.rgb);
-    out.display_params = raw_mono::compute_display_params(out.mono, opts);
+    out.display_params = raw_mono::compute_display_params(out.mono, opts, user);
 
     // Edit history from sidecar
     if (sidecar.loaded)
@@ -1181,13 +1109,11 @@ int run_headless_export(Options opts)
         out_path = make_output_path(opts.input_path, opts.suffix, ext);
     }
 
-    // ── Apply sidecar edits and write output ──
+    // ── Write output (the edit was resolved at load; masks come from the
+    //    sidecar) ──
     raw_mono::MaskList masks;
-    if (!pi.history.entries.empty() && pi.history.current >= 0) {
-        auto& snap = pi.history.entries[pi.history.current].snapshot;
-        apply_sidecar_to_display(pi.display_params, snap, pi.opts);
-        masks = masks_from_snapshot(snap);
-    }
+    if (!pi.history.entries.empty() && pi.history.current >= 0)
+        masks = masks_from_snapshot(pi.history.entries[pi.history.current].snapshot);
 
     try {
         export_image(pi, masks, out_path.c_str(), opts.input_path,

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <string_view>
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -266,12 +267,112 @@ void print_preset_list()
     }
 }
 
+// ── Edit options with one numeric value ─────────────────────────────────
+
+namespace {
+
+using U = raw_mono::UserParams;
+constexpr float kAny = std::numeric_limits<float>::max();
+
+struct FloatEdit {
+    const char* flag;
+    float lo, hi;
+    const char* range;  // for the error message
+    void (*set)(U&, float);
+};
+
+const FloatEdit float_edits[] = {
+    {"--contrast",         -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.contrast = v; }},
+    {"--soft-contrast",    -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.soft_contrast = v; }},
+    {"--tonal-shift",      -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.tonal_shift = v; }},
+    {"--lift-whites",       0.0f, 2.0f, "0.0 to 2.0",   [](U& u, float v) { u.lift_whites = v; }},
+    {"--deepen-blacks",     0.0f, 2.0f, "0.0 to 2.0",   [](U& u, float v) { u.deepen_blacks = v; }},
+    {"--fine-details",     -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.fine_details.global = v; }},
+    {"--local-contrast",   -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.local_contrast.global = v; }},
+    {"--clarity",          -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.clarity = v; u.clarity_enabled = (v != 0.0f); }},
+    {"--clarity-radius",    1.0f, 500.0f, "1-500",      [](U& u, float v) { u.clarity_radius = v; }},
+    {"--structure",        -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.structure.global = v; }},
+    {"--structure-radius",  1.0f, 100.0f, "1-100",      [](U& u, float v) { u.structure.radius = v; }},
+    {"--pixel-sharpen",     0.0f, 0.4f, "0.0 to 0.4",   [](U& u, float v) {
+        u.pixel_sharpen_enabled = (v > 0.0f);
+        if (v > 0.0f) u.pixel_sharpen_amount = v;
+    }},
+    {"--grain",             0.0f, 1.0f, "0.0 to 1.0",   [](U& u, float v) { u.grain.enabled = true; u.grain.amount = v; }},
+    {"--grain-size",        0.2f, 3.0f, "0.2 to 3.0",   [](U& u, float v) { u.grain.size = v * 0.001f; }},  // per mille
+    {"--grain-clumpiness",  0.0f, 1.0f, "0.0 to 1.0",   [](U& u, float v) { u.grain.clumpiness = v; }},
+    {"--grain-tonal-bias", -1.0f, 1.0f, "-1.0 to 1.0",  [](U& u, float v) { u.grain.tonal_bias = v; }},
+    {"--dehaze-distance",   0.0f, 1.0f, "0.0-1.0",      [](U& u, float v) { u.dehaze_distance = v; }},
+    {"--rotate",           -kAny, kAny, "a number",     [](U& u, float v) { u.geometry.rotation = v; }},
+    {"--perspective-v",    -kAny, kAny, "a number",     [](U& u, float v) { u.geometry.perspective_v = v; }},
+    {"--perspective-h",    -kAny, kAny, "a number",     [](U& u, float v) { u.geometry.perspective_h = v; }},
+    {"--denoise-sigma",     0.0f, kAny, ">= 0",         [](U& u, float v) { u.denoise_enabled = true; u.denoise_sigma = v; }},
+    {"--sharpen-bilateral", 0.0f, 1.0f, "0.0-1.0",      [](U& u, float v) { u.sharpen_range_sigma = v; }},
+    {"--sharpen-damping",   0.0f, 1.0f, "0.0-1.0",      [](U& u, float v) { u.sharpen_damping = v; }},
+};
+
+struct IntEdit {
+    const char* flag;
+    long lo, hi;
+    const char* range;
+    void (*set)(U&, long);
+};
+
+const IntEdit int_edits[] = {
+    {"--nlm-patch",          1, 10,  "1-10",  [](U& u, long v) { u.nlm_patch = static_cast<int>(v); }},
+    {"--nlm-search",         1, 30,  "1-30",  [](U& u, long v) { u.nlm_search = static_cast<int>(v); }},
+    {"--sharpen-iterations", 1, 100, "1-100", [](U& u, long v) { u.sharpen_iterations = static_cast<int>(v); }},
+    {"--grain-seed",         0, 0xffffffffL, "a non-negative integer",
+                                      [](U& u, long v) { u.grain.seed = static_cast<uint32_t>(v); }},
+};
+
+// 1 = handled, 0 = not a numeric edit option, -1 = error.
+int parse_numeric_edit(std::string_view arg, int argc, char* argv[], int& i,
+                       Options& opts)
+{
+    for (const auto& e : float_edits) {
+        if (arg != e.flag) continue;
+        const char* val = next_arg(argc, argv, i, e.flag);
+        if (!val) return -1;
+        char* end = nullptr;
+        float v = std::strtof(val, &end);
+        if (end == val || !(v >= e.lo && v <= e.hi)) {
+            std::fprintf(stderr, "Error: %s must be %s.\n", e.flag, e.range);
+            return -1;
+        }
+        auto set = e.set;
+        opts.edit([set, v](U& u) { set(u, v); });
+        return 1;
+    }
+    for (const auto& e : int_edits) {
+        if (arg != e.flag) continue;
+        const char* val = next_arg(argc, argv, i, e.flag);
+        if (!val) return -1;
+        char* end = nullptr;
+        long v = std::strtol(val, &end, 10);
+        if (end == val || *end != '\0' || v < e.lo || v > e.hi) {
+            std::fprintf(stderr, "Error: %s must be %s.\n", e.flag, e.range);
+            return -1;
+        }
+        auto set = e.set;
+        opts.edit([set, v](U& u) { set(u, v); });
+        return 1;
+    }
+    return 0;
+}
+
+} // namespace
+
 // ── Argument parsing ─────────────────────────────────────────────────────
 
 bool parse_args(int argc, char* argv[], Options& opts)
 {
     for (int i = 1; i < argc; ++i) {
         std::string_view arg(argv[i]);
+
+        if (int r = parse_numeric_edit(arg, argc, argv, i, opts)) {
+            if (r < 0) return false;
+            continue;
+        }
 
         // ── Flags (no argument) ──
         if (arg == "-h" || arg == "--help") {
@@ -319,29 +420,17 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         // ── Dehaze flags ──
         if (arg == "--dehaze") {
-            opts.dehaze_strength = 0.5f;  // default when flag given without value
+            float v = 0.5f;  // default when flag given without value
             // Optional strength argument
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 char* end = nullptr;
-                float v = std::strtof(argv[i + 1], &end);
-                if (end != argv[i + 1] && *end == '\0' && v >= 0.0f && v <= 1.0f) {
-                    opts.dehaze_strength = v;
+                float x = std::strtof(argv[i + 1], &end);
+                if (end != argv[i + 1] && *end == '\0' && x >= 0.0f && x <= 1.0f) {
+                    v = x;
                     i++;
                 }
             }
-            opts.cli_set.insert("dehaze_strength");
-            continue;
-        }
-        if (arg == "--dehaze-distance") {
-            const char* val = next_arg(argc, argv, i, "--dehaze-distance");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.dehaze_distance = std::strtof(val, &end);
-            if (end == val || opts.dehaze_distance < 0.0f || opts.dehaze_distance > 1.0f) {
-                std::fprintf(stderr, "Error: --dehaze-distance must be 0.0-1.0.\n");
-                return false;
-            }
-            opts.cli_set.insert("dehaze_distance");
+            opts.edit([v](U& u) { u.dehaze_strength = v; });
             continue;
         }
 
@@ -357,27 +446,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
 
         // ── Geometry flags ──
-        if (arg == "--rotate") {
-            const char* val = next_arg(argc, argv, i, "--rotate");
-            if (!val) return false;
-            opts.geometry.rotation = static_cast<float>(std::atof(val));
-            opts.cli_set.insert("geometry");
-            continue;
-        }
-        if (arg == "--perspective-v") {
-            const char* val = next_arg(argc, argv, i, "--perspective-v");
-            if (!val) return false;
-            opts.geometry.perspective_v = static_cast<float>(std::atof(val));
-            opts.cli_set.insert("geometry");
-            continue;
-        }
-        if (arg == "--perspective-h") {
-            const char* val = next_arg(argc, argv, i, "--perspective-h");
-            if (!val) return false;
-            opts.geometry.perspective_h = static_cast<float>(std::atof(val));
-            opts.cli_set.insert("geometry");
-            continue;
-        }
 
         // ── Options with argument ──
         if (arg == "-o" || arg == "--output") {
@@ -436,14 +504,21 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--filter") {
             const char* val = next_arg(argc, argv, i, "--filter");
             if (!val) return false;
-            opts.filter = raw_mono::find_filter(val);
-            if (!opts.filter) {
+            const raw_mono::ColourFilter* f = raw_mono::find_filter(val);
+            if (!f) {
                 std::fprintf(stderr, "Error: unknown filter '%s'."
                              " Use --list-filters to see available presets.\n",
                              val);
                 return false;
             }
-            opts.cli_set.insert("filter");
+            // Pass 0, so --weights and --brightness win whatever the order.
+            opts.edit([f](U& u) {
+                u.filter_name = std::string(f->name);
+                for (int c = 0; c < 3; ++c) {
+                    u.filter_weights[c]     = f->weights[c];
+                    u.channel_brightness[c] = f->brightness[c];
+                }
+            }, 0);
             continue;
         }
         if (arg == "--weights") {
@@ -455,12 +530,12 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              "comma-separated floats (R,G,B).\n");
                 return false;
             }
-            opts.custom_weights[0] = w[0];  // R
-            opts.custom_weights[1] = w[1];  // G
-            opts.custom_weights[2] = w[2];  // B
-            opts.custom_weights[3] = w[1];  // G2 = G
-            opts.has_custom_weights = true;
-            opts.cli_set.insert("weights");
+            opts.edit([w0 = w[0], w1 = w[1], w2 = w[2]](U& u) {
+                u.filter_name = "custom";
+                u.filter_weights[0] = w0;
+                u.filter_weights[1] = w1;
+                u.filter_weights[2] = w2;
+            });
             continue;
         }
         if (arg == "--brightness") {
@@ -472,11 +547,11 @@ bool parse_args(int argc, char* argv[], Options& opts)
                              "comma-separated floats (R,G,B).\n");
                 return false;
             }
-            opts.channel_brightness[0] = b[0];
-            opts.channel_brightness[1] = b[1];
-            opts.channel_brightness[2] = b[2];
-            opts.has_channel_brightness = true;
-            opts.cli_set.insert("channel_brightness");
+            opts.edit([b0 = b[0], b1 = b[1], b2 = b[2]](U& u) {
+                u.channel_brightness[0] = b0;
+                u.channel_brightness[1] = b1;
+                u.channel_brightness[2] = b2;
+            });
             continue;
         }
         if (arg == "--fusion") {
@@ -751,206 +826,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
             opts.cli_set.insert("preset");
             continue;
         }
-        if (arg == "--contrast") {
-            const char* val = next_arg(argc, argv, i, "--contrast");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.contrast = std::strtof(val, &end);
-            if (end == val || opts.contrast < -1.0f || opts.contrast > 1.0f) {
-                std::fprintf(stderr, "Error: --contrast must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_contrast = true;
-            continue;
-        }
-        if (arg == "--soft-contrast") {
-            const char* val = next_arg(argc, argv, i, "--soft-contrast");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.soft_contrast = std::strtof(val, &end);
-            if (end == val || opts.soft_contrast < -1.0f || opts.soft_contrast > 1.0f) {
-                std::fprintf(stderr, "Error: --soft-contrast must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_soft_contrast = true;
-            continue;
-        }
-        if (arg == "--tonal-shift") {
-            const char* val = next_arg(argc, argv, i, "--tonal-shift");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.tonal_shift = std::strtof(val, &end);
-            if (end == val || opts.tonal_shift < -1.0f || opts.tonal_shift > 1.0f) {
-                std::fprintf(stderr, "Error: --tonal-shift must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_tonal_shift = true;
-            continue;
-        }
-        if (arg == "--lift-whites") {
-            const char* val = next_arg(argc, argv, i, "--lift-whites");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.lift_whites = std::strtof(val, &end);
-            if (end == val || opts.lift_whites < 0.0f || opts.lift_whites > 2.0f) {
-                std::fprintf(stderr, "Error: --lift-whites must be 0.0 to 2.0.\n");
-                return false;
-            }
-            opts.has_manual_lift_whites = true;
-            continue;
-        }
-        if (arg == "--deepen-blacks") {
-            const char* val = next_arg(argc, argv, i, "--deepen-blacks");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.deepen_blacks = std::strtof(val, &end);
-            if (end == val || opts.deepen_blacks < 0.0f || opts.deepen_blacks > 2.0f) {
-                std::fprintf(stderr, "Error: --deepen-blacks must be 0.0 to 2.0.\n");
-                return false;
-            }
-            opts.has_manual_deepen_blacks = true;
-            continue;
-        }
-        if (arg == "--fine-details") {
-            const char* val = next_arg(argc, argv, i, "--fine-details");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.fine_details = std::strtof(val, &end);
-            if (end == val || opts.fine_details < -1.0f || opts.fine_details > 1.0f) {
-                std::fprintf(stderr, "Error: --fine-details must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_fine_details = true;
-            continue;
-        }
-        if (arg == "--pixel-sharpen") {
-            const char* val = next_arg(argc, argv, i, "--pixel-sharpen");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.pixel_sharpen = std::strtof(val, &end);
-            if (end == val || opts.pixel_sharpen < 0.0f || opts.pixel_sharpen > 0.4f) {
-                std::fprintf(stderr, "Error: --pixel-sharpen must be 0.0 to 0.4.\n");
-                return false;
-            }
-            opts.has_manual_pixel_sharpen = true;
-            continue;
-        }
-        if (arg == "--local-contrast") {
-            const char* val = next_arg(argc, argv, i, "--local-contrast");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.local_contrast = std::strtof(val, &end);
-            if (end == val || opts.local_contrast < -1.0f || opts.local_contrast > 1.0f) {
-                std::fprintf(stderr, "Error: --local-contrast must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_local_contrast = true;
-            continue;
-        }
-        if (arg == "--clarity") {
-            const char* val = next_arg(argc, argv, i, "--clarity");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.clarity = std::strtof(val, &end);
-            if (end == val || opts.clarity < -1.0f || opts.clarity > 1.0f) {
-                std::fprintf(stderr, "Error: --clarity must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_clarity = true;
-            continue;
-        }
-        if (arg == "--clarity-radius") {
-            const char* val = next_arg(argc, argv, i, "--clarity-radius");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.clarity_radius = std::strtof(val, &end);
-            if (end == val || opts.clarity_radius < 1.0f || opts.clarity_radius > 500.0f) {
-                std::fprintf(stderr, "Error: --clarity-radius must be 1-500.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--structure") {
-            const char* val = next_arg(argc, argv, i, "--structure");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.structure = std::strtof(val, &end);
-            if (end == val || opts.structure < -1.0f || opts.structure > 1.0f) {
-                std::fprintf(stderr, "Error: --structure must be -1.0 to +1.0.\n");
-                return false;
-            }
-            opts.has_manual_structure = true;
-            continue;
-        }
-        if (arg == "--structure-radius") {
-            const char* val = next_arg(argc, argv, i, "--structure-radius");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.structure_radius = std::strtof(val, &end);
-            if (end == val || opts.structure_radius < 1.0f || opts.structure_radius > 100.0f) {
-                std::fprintf(stderr, "Error: --structure-radius must be 1-100.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--grain") {
-            const char* val = next_arg(argc, argv, i, "--grain");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.grain_amount = std::strtof(val, &end);
-            if (end == val || opts.grain_amount < 0.0f || opts.grain_amount > 1.0f) {
-                std::fprintf(stderr, "Error: --grain must be 0.0 to 1.0.\n");
-                return false;
-            }
-            opts.has_manual_grain = true;
-            continue;
-        }
-        if (arg == "--grain-size") {
-            const char* val = next_arg(argc, argv, i, "--grain-size");
-            if (!val) return false;
-            char* end = nullptr;
-            float permille = std::strtof(val, &end);
-            if (end == val || permille < 0.2f || permille > 3.0f) {
-                std::fprintf(stderr, "Error: --grain-size must be 0.2 to 3.0.\n");
-                return false;
-            }
-            opts.grain_size = permille * 0.001f;
-            continue;
-        }
-        if (arg == "--grain-clumpiness") {
-            const char* val = next_arg(argc, argv, i, "--grain-clumpiness");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.grain_clumpiness = std::strtof(val, &end);
-            if (end == val || opts.grain_clumpiness < 0.0f || opts.grain_clumpiness > 1.0f) {
-                std::fprintf(stderr, "Error: --grain-clumpiness must be 0.0 to 1.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--grain-tonal-bias") {
-            const char* val = next_arg(argc, argv, i, "--grain-tonal-bias");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.grain_tonal_bias = std::strtof(val, &end);
-            if (end == val || opts.grain_tonal_bias < -1.0f || opts.grain_tonal_bias > 1.0f) {
-                std::fprintf(stderr, "Error: --grain-tonal-bias must be -1.0 to 1.0.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--grain-seed") {
-            const char* val = next_arg(argc, argv, i, "--grain-seed");
-            if (!val) return false;
-            char* end = nullptr;
-            long v = std::strtol(val, &end, 10);
-            if (end == val || v < 0) {
-                std::fprintf(stderr, "Error: --grain-seed must be a non-negative integer.\n");
-                return false;
-            }
-            opts.grain_seed = static_cast<uint32_t>(v);
-            continue;
-        }
         if (arg == "--exposure") {
             const char* val = next_arg(argc, argv, i, "--exposure");
             if (!val) return false;
@@ -961,6 +836,9 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 return false;
             }
             opts.has_manual_exposure = true;
+            // The total exposure is this value: it replaces auto-exposure
+            // (base gain) and the saved EV.
+            opts.edit([](U& u) { u.ev = 0.0f; });
             continue;
         }
         if (arg == "--no-auto-exposure") {
@@ -1013,147 +891,76 @@ bool parse_args(int argc, char* argv[], Options& opts)
             continue;
         }
         if (arg == "--denoise") {
-            opts.denoise = true;
+            float v = -1.0f;
             // Optional strength argument: use next arg if it doesn't look like a flag
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 char* end = nullptr;
-                float v = std::strtof(argv[i + 1], &end);
-                if (end != argv[i + 1] && *end == '\0' && v >= 0.0f && v <= 2.0f) {
-                    opts.denoise_strength = v;
+                float x = std::strtof(argv[i + 1], &end);
+                if (end != argv[i + 1] && *end == '\0' && x >= 0.0f && x <= 2.0f) {
+                    v = x;
                     i++;
                 }
             }
-            opts.cli_set.insert("denoise");
-            opts.cli_set.insert("denoise_strength");
-            continue;
-        }
-        if (arg == "--denoise-sigma") {
-            const char* val = next_arg(argc, argv, i, "--denoise-sigma");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.denoise_sigma = std::strtof(val, &end);
-            if (end == val || opts.denoise_sigma < 0.0f) {
-                std::fprintf(stderr, "Error: --denoise-sigma must be >= 0.\n");
-                return false;
-            }
-            opts.denoise = true;  // implies --denoise
-            opts.cli_set.insert("denoise");
-            opts.cli_set.insert("denoise_sigma");
+            opts.edit([v](U& u) {
+                u.denoise_enabled = true;
+                u.denoise_strength = (v >= 0.0f) ? v : 1.0f;
+            });
             continue;
         }
         if (arg == "--denoise-mode") {
             const char* val = next_arg(argc, argv, i, "--denoise-mode");
             if (!val) return false;
+            raw_mono::DenoiseMode m;
             if (std::strcmp(val, "wavelet") == 0)
-                opts.denoise_mode = raw_mono::DenoiseMode::wavelet;
+                m = raw_mono::DenoiseMode::wavelet;
             else if (std::strcmp(val, "nlm") == 0)
-                opts.denoise_mode = raw_mono::DenoiseMode::nlm;
+                m = raw_mono::DenoiseMode::nlm;
             else if (std::strcmp(val, "bm3d") == 0)
-                opts.denoise_mode = raw_mono::DenoiseMode::bm3d;
+                m = raw_mono::DenoiseMode::bm3d;
             else if (std::strcmp(val, "bm3d_gpu") == 0)
-                opts.denoise_mode = raw_mono::DenoiseMode::bm3d_gpu;
+                m = raw_mono::DenoiseMode::bm3d_gpu;
             else {
                 std::fprintf(stderr, "Error: unknown --denoise-mode '%s'"
                              " (use: wavelet, nlm, bm3d, bm3d_gpu).\n", val);
                 return false;
             }
-            opts.denoise = true;  // implies --denoise
-            opts.cli_set.insert("denoise");
-            opts.cli_set.insert("denoise_mode");
+            opts.edit([m](U& u) { u.denoise_enabled = true; u.denoise_mode = m; });
             continue;
         }
         if (arg == "--denoise-edge-aware") {
-            opts.denoise_edge_aware = true;
-            opts.cli_set.insert("denoise_edge_aware");
+            opts.edit([](U& u) { u.denoise_edge_aware = true; });
             continue;
         }
         if (arg == "--no-denoise-edge-aware") {
-            opts.denoise_edge_aware = false;
-            opts.cli_set.insert("denoise_edge_aware");
-            continue;
-        }
-        if (arg == "--nlm-patch") {
-            const char* val = next_arg(argc, argv, i, "--nlm-patch");
-            if (!val) return false;
-            opts.nlm_patch = std::atoi(val);
-            if (opts.nlm_patch < 1 || opts.nlm_patch > 10) {
-                std::fprintf(stderr, "Error: --nlm-patch must be 1-10.\n");
-                return false;
-            }
-            continue;
-        }
-        if (arg == "--nlm-search") {
-            const char* val = next_arg(argc, argv, i, "--nlm-search");
-            if (!val) return false;
-            opts.nlm_search = std::atoi(val);
-            if (opts.nlm_search < 1 || opts.nlm_search > 30) {
-                std::fprintf(stderr, "Error: --nlm-search must be 1-30.\n");
-                return false;
-            }
+            opts.edit([](U& u) { u.denoise_edge_aware = false; });
             continue;
         }
         if (arg == "--capture-sharpen") {
             const char* val = next_arg(argc, argv, i, "--capture-sharpen");
             if (!val) return false;
-            opts.sharpen = true;
-            if (std::strcmp(val, "auto") == 0) {
-                opts.sharpen_sigma = 0.0f;  // 0 = auto
-            } else {
+            float sigma = 0.0f;  // 0 = auto
+            if (std::strcmp(val, "auto") != 0) {
                 char* end = nullptr;
-                opts.sharpen_sigma = std::strtof(val, &end);
-                if (end == val || opts.sharpen_sigma < 0.0f) {
+                sigma = std::strtof(val, &end);
+                if (end == val || sigma < 0.0f) {
                     std::fprintf(stderr, "Error: --capture-sharpen must be"
                                  " 'auto' or >= 0.\n");
                     return false;
                 }
             }
-            opts.cli_set.insert("sharpen");
-            opts.cli_set.insert("sharpen_sigma");
+            opts.edit([sigma](U& u) {
+                u.sharpen_enabled = true;
+                u.sharpen_auto = (sigma <= 0.0f);
+                if (sigma > 0.0f) u.sharpen_sigma = sigma;
+            });
             continue;
         }
         if (arg == "--no-sharpen-mask") {
-            opts.no_sharpen_mask = true;
-            opts.cli_set.insert("no_sharpen_mask");
-            continue;
-        }
-        if (arg == "--sharpen-bilateral") {
-            const char* val = next_arg(argc, argv, i, "--sharpen-bilateral");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.sharpen_range_sigma = std::strtof(val, &end);
-            if (end == val || opts.sharpen_range_sigma < 0.0f || opts.sharpen_range_sigma > 1.0f) {
-                std::fprintf(stderr, "Error: --sharpen-bilateral must be 0.0-1.0.\n");
-                return false;
-            }
-            opts.cli_set.insert("sharpen_range_sigma");
+            opts.edit([](U& u) { u.sharpen_mask = false; });
             continue;
         }
         if (arg == "--no-sharpen-bilateral") {
-            opts.sharpen_range_sigma = 0.0f;
-            opts.cli_set.insert("sharpen_range_sigma");
-            continue;
-        }
-        if (arg == "--sharpen-iterations") {
-            const char* val = next_arg(argc, argv, i, "--sharpen-iterations");
-            if (!val) return false;
-            opts.sharpen_iterations = std::atoi(val);
-            if (opts.sharpen_iterations < 1 || opts.sharpen_iterations > 100) {
-                std::fprintf(stderr, "Error: --sharpen-iterations must be 1-100.\n");
-                return false;
-            }
-            opts.cli_set.insert("sharpen_iterations");
-            continue;
-        }
-        if (arg == "--sharpen-damping") {
-            const char* val = next_arg(argc, argv, i, "--sharpen-damping");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.sharpen_damping = std::strtof(val, &end);
-            if (end == val || opts.sharpen_damping < 0.0f || opts.sharpen_damping > 1.0f) {
-                std::fprintf(stderr, "Error: --sharpen-damping must be 0.0-1.0.\n");
-                return false;
-            }
-            opts.cli_set.insert("sharpen_damping");
+            opts.edit([](U& u) { u.sharpen_range_sigma = 0.0f; });
             continue;
         }
         // ── Positional argument (input file) ──

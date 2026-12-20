@@ -311,16 +311,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     es.ds->rgb_ref = pi.has_rgb ? &pi.rgb : nullptr;
     es.ds->neutral_mono = pi.has_rgb ? &pi.filter_neutral : nullptr;
     es.ds->filter_interactive = (es.ds->rgb_ref != nullptr && es.ds->neutral_mono != nullptr);
-    es.ds->current_filter = (pi.opts.filter) ? std::string(pi.opts.filter->name) : "neutral";
-    es.ds->dp.user.filter_name = es.ds->current_filter;
-    if (pi.opts.filter) {
-        es.ds->dp.user.filter_weights[0] = pi.opts.filter->weights[0];
-        es.ds->dp.user.filter_weights[1] = pi.opts.filter->weights[1];
-        es.ds->dp.user.filter_weights[2] = pi.opts.filter->weights[2];
-        es.ds->dp.user.channel_brightness[0] = pi.opts.filter->brightness[0];
-        es.ds->dp.user.channel_brightness[1] = pi.opts.filter->brightness[1];
-        es.ds->dp.user.channel_brightness[2] = pi.opts.filter->brightness[2];
-    }
+    es.ds->current_filter = es.ds->dp.user.filter_name;
 
     // Initialize edit history
     EditHistory* init_hist = !pi.history.entries.empty() ? &pi.history : nullptr;
@@ -357,17 +348,11 @@ static void init_image_state(EngineState& es, const char* file_path)
 
     // Set up filtered_scene and preview_scene
     es.filtered_scene = pi.mono;
-    if (pi.opts.filter) {
-        es.applied_weights[0] = pi.opts.filter->weights[0];
-        es.applied_weights[1] = pi.opts.filter->weights[1];
-        es.applied_weights[2] = pi.opts.filter->weights[2];
-        es.applied_brightness[0] = pi.opts.filter->brightness[0];
-        es.applied_brightness[1] = pi.opts.filter->brightness[1];
-        es.applied_brightness[2] = pi.opts.filter->brightness[2];
-    } else {
-        es.applied_brightness[0] = 0.0f;
-        es.applied_brightness[1] = 0.0f;
-        es.applied_brightness[2] = 0.0f;
+    // filtered_scene is the neutral mono, so nothing is applied yet: the
+    // first frame computes the gain map for the current filter.
+    for (int c = 0; c < 3; ++c) {
+        es.applied_weights[c]    = 1.0f;
+        es.applied_brightness[c] = 0.0f;
     }
 
     // View state
@@ -414,8 +399,7 @@ static bool handle_pending_open(EngineState& es, Options& opts)
             && !es.ds->sidecar_input_path.empty() && es.ds->sidecar_opts) {
             save_sidecar(es.ds->sidecar_input_path.c_str(),
                          *es.ds->sidecar_opts, es.ds->history,
-                         es.ds->current_preset.c_str(),
-                         es.ds->current_filter.c_str());
+                         es.ds->current_preset.c_str());
         }
         // Release old textures and mark UI as image-less so draw code
         // doesn't access freed data while the async load runs.
@@ -1898,8 +1882,7 @@ static void coalesce_and_save(EngineState& es)
         && es.ds->sidecar_opts) {
         save_sidecar(es.ds->sidecar_input_path.c_str(),
                      *es.ds->sidecar_opts, es.ds->history,
-                     es.ds->current_preset.c_str(),
-                     es.ds->current_filter.c_str());
+                     es.ds->current_preset.c_str());
         es.ds->sidecar_save_pending = false;
     }
 }
@@ -2455,8 +2438,7 @@ int show_ui(Options& opts, const char* initial_path)
     if (es.image && !es.ds->sidecar_input_path.empty() && es.ds->sidecar_opts)
         save_sidecar(es.ds->sidecar_input_path.c_str(),
                      *es.ds->sidecar_opts, es.ds->history,
-                     es.ds->current_preset.c_str(),
-                     es.ds->current_filter.c_str());
+                     es.ds->current_preset.c_str());
 
     if (es.image)
         es.masks = es.ds->masks;

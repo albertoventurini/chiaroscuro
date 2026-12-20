@@ -79,10 +79,16 @@ static UserParams all_non_default_params() {
     up.denoise_strength = 1.4f;
     up.denoise_mode = DenoiseMode::nlm;
     up.denoise_edge_aware = false;
+    up.denoise_sigma = 0.03f;
+    up.nlm_patch = 5;
+    up.nlm_search = 14;
     up.sharpen_enabled = true;
     up.sharpen_sigma = 1.3f;
     up.sharpen_iterations = 9;
     up.sharpen_mask = true;
+    up.sharpen_auto = true;
+    up.sharpen_damping = 0.15f;
+    up.sharpen_range_sigma = 0.07f;
     up.pixel_sharpen_enabled = false;
     up.pixel_sharpen_amount = 0.12f;
     up.chroma_denoise = 1.1f;
@@ -237,29 +243,16 @@ static void test_every_saved_field_is_exercised() {
     std::remove(sidecar_path(d.c_str()).c_str());
 }
 
-// The pipeline section mirrors Options; it must round-trip as well.
+// The pipeline section holds the load-time Options; it must round-trip too.
 static void test_pipeline_section_round_trip() {
     std::string a = tmp_base(), b = tmp_base();
     Options opts;
     opts.wb_mode = Options::WbMode::daylight;
     opts.norm_method = NormMethod::green;
     opts.fusion = Options::FusionMode::amaze_native;
-    opts.denoise = true;
-    opts.denoise_mode = DenoiseMode::bm3d;
-    opts.denoise_strength = 1.6f;
-    opts.denoise_sigma = 0.02f;
-    opts.denoise_edge_aware = false;
-    opts.sharpen = true;
-    opts.sharpen_sigma = 0.9f;
-    opts.sharpen_iterations = 11;
-    opts.sharpen_damping = 0.2f;
-    opts.sharpen_range_sigma = 0.05f;
-    opts.no_sharpen_mask = false;
     opts.noise_profile = true;
     opts.noise_sigma = 4.0f;
     opts.noise_eq = 0.8f;
-    opts.dehaze_strength = 0.3f;
-    opts.dehaze_distance = 0.7f;
     opts.lens_correction = true;
     opts.clip = ClipMode::scale;
     opts.output_bits = 8;
@@ -267,8 +260,7 @@ static void test_pipeline_section_round_trip() {
     opts.output_jpeg = true;
     opts.jpeg_quality = 77;
     opts.preset_name = "hp5";
-    save_sidecar(a.c_str(), opts, history_with(UserParams{}, {}), nullptr,
-                 "orange");
+    save_sidecar(a.c_str(), opts, history_with(UserParams{}, {}), nullptr);
 
     Options loaded;
     SidecarData sd = load_sidecar(a.c_str(), loaded);

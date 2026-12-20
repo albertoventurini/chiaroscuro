@@ -40,14 +40,7 @@ GOLDEN_FILE = os.path.join(HERE, "exports.json")
 
 # Cases expected to have no effect today, with the reason. Remove an entry
 # when the bug is fixed (the test fails until you do).
-KNOWN_NO_EFFECT = {
-    "raw_dng_capture_sharpen": "export_image() ignores CLI --capture-sharpen",
-    "raw_dng_capture_sharpen_auto": "export_image() ignores CLI --capture-sharpen",
-    "tif_dng_capture_sharpen": "export_image() ignores CLI --capture-sharpen",
-    "tif_dng_denoise_nlm": "export_image() ignores --denoise-mode",
-    "tif_dng_denoise_bm3d": "export_image() ignores --denoise-mode",
-    "tif_dng_denoise_sigma": "export_image() ignores --denoise-sigma",
-}
+KNOWN_NO_EFFECT = {}
 
 
 # ── Inputs ──────────────────────────────────────────────────────────────────

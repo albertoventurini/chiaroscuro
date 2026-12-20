@@ -156,7 +156,7 @@ static void test_sidecar_crop_roundtrip() {
     // Save sidecar
     Options opts;
     opts.preset_name = "standard";
-    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, history, "standard");
 
     // Reload
     Options opts2;
@@ -190,7 +190,7 @@ static void test_sidecar_no_crop_when_full() {
 
     Options opts;
     opts.preset_name = "standard";
-    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, history, "standard");
 
     // Read the JSON file and check "crop" key is absent
     std::string path = sidecar_path(tmp_input);
@@ -231,7 +231,7 @@ static void test_sidecar_crop_restore_cycle() {
     // Save
     Options opts;
     opts.preset_name = "standard";
-    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, history, "standard");
 
     // Reload (simulates what pipeline_runner does)
     Options opts2;
@@ -284,7 +284,7 @@ static void test_sidecar_crop_aspect_roundtrip() {
     // Save sidecar (as the on-exit save does)
     Options opts;
     opts.preset_name = "standard";
-    save_sidecar(tmp_input, opts, state.history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, state.history, "standard");
 
     // --- Simulate reopening ---
     Options opts2;
@@ -311,7 +311,7 @@ static void test_sidecar_crop_aspect_roundtrip() {
     dp3.user.crop = {0.1f, 0.2f, 0.9f, 0.8f};
     dp3.user.crop_aspect = 0;
     state3.history.push(capture_snapshot(state3), "Crop Free");
-    save_sidecar(tmp_input, opts, state3.history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, state3.history, "standard");
 
     std::string path = sidecar_path(tmp_input);
     std::ifstream f(path);
@@ -354,7 +354,7 @@ static void test_sidecar_film_grain_roundtrip() {
 
     Options opts;
     opts.preset_name = "standard";
-    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, history, "standard");
 
     std::string path = sidecar_path(tmp_input);
     std::ifstream f(path);
@@ -388,7 +388,7 @@ static void test_sidecar_old_grain_ignored() {
     history.push(snap, "Initial");
     Options opts;
     opts.preset_name = "standard";
-    save_sidecar(tmp_input, opts, history, "standard", "neutral");
+    save_sidecar(tmp_input, opts, history, "standard");
 
     // Inject an old-style grain block into every params object.
     std::string path = sidecar_path(tmp_input);

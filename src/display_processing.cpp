@@ -21,136 +21,67 @@ namespace raw_mono {
 
 // ── Display params ──────────────────────────────────────────────────────
 
-DisplayParams compute_display_params(const MonoImage& scene, const Options& opts)
+// The preset that supplies the base edit (without a sidecar) and the output
+// black and white point.
+static const FilmPreset& resolve_preset(const Options& opts)
+{
+    if (opts.preset_name) {
+        // Already validated by the CLI parser or the sidecar loader
+        if (const FilmPreset* p = find_preset(opts.preset_name))
+            return *p;
+    }
+    return (opts.output_jpeg || !opts.no_gui) ? preset_standard : preset_flat;
+}
+
+static void apply_preset(UserParams& u, const FilmPreset& p)
+{
+    u.base_curve      = p.curve;
+    u.parametric      = ParametricAdjust{};
+    u.clarity         = p.clarity;
+    u.clarity_enabled = (p.clarity != 0.0f);
+    u.clarity_radius  = p.clarity_radius;
+    u.structure       = p.structure;
+    u.fine_details    = p.fine_details;
+    u.local_contrast  = p.local_contrast;
+    u.split_tone      = p.split_tone;
+    u.coating         = p.coating;
+    if (!p.filter_name.empty()) {
+        if (const auto* f = find_filter(p.filter_name)) {
+            u.filter_name = std::string(f->name);
+            for (int c = 0; c < 3; ++c) {
+                u.filter_weights[c]     = f->weights[c];
+                u.channel_brightness[c] = f->brightness[c];
+            }
+        }
+    }
+}
+
+UserParams resolve_user_params(const Options& opts, const UserParams* saved)
+{
+    UserParams u;
+    if (saved) {
+        u = *saved;
+        if (opts.cli_set.count("preset"))
+            apply_preset(u, resolve_preset(opts));
+    } else {
+        apply_preset(u, resolve_preset(opts));
+    }
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto& e : opts.edits)
+            if (e.pass == pass)
+                e.apply(u);
+    return u;
+}
+
+DisplayParams compute_display_params(const MonoImage& scene, const Options& opts,
+                                     const UserParams& user)
 {
     DisplayParams dp;
+    dp.user = user;
 
-    // Resolve preset
-    const FilmPreset* preset = nullptr;
-    if (opts.preset_name) {
-        preset = find_preset(opts.preset_name);
-        // Already validated by CLI parser, so preset is non-null
-    } else if (opts.output_jpeg || !opts.no_gui) {
-        preset = &preset_standard;
-    } else {
-        preset = &preset_flat;
-    }
-
-    dp.user.base_curve  = preset->curve;
-    dp.black_point      = preset->black_point;
-    dp.white_point      = preset->white_point;
-    dp.user.clarity     = preset->clarity;
-    dp.user.clarity_enabled = (preset->clarity != 0.0f);
-    dp.user.clarity_radius = preset->clarity_radius;
-    dp.user.structure      = preset->structure;
-    dp.user.fine_details   = preset->fine_details;
-    dp.user.local_contrast = preset->local_contrast;
-    dp.user.split_tone     = preset->split_tone;
-    dp.user.coating        = preset->coating;
-
-    // Apply preset filter (if specified)
-    if (!preset->filter_name.empty()) {
-        const auto* f = find_filter(preset->filter_name);
-        if (f) {
-            dp.user.filter_name = std::string(f->name);
-            dp.user.filter_weights[0] = f->weights[0];
-            dp.user.filter_weights[1] = f->weights[1];
-            dp.user.filter_weights[2] = f->weights[2];
-            dp.user.channel_brightness[0] = f->brightness[0];
-            dp.user.channel_brightness[1] = f->brightness[1];
-            dp.user.channel_brightness[2] = f->brightness[2];
-        }
-    }
-
-    // CLI filter (--filter) and raw weights (--weights) override the
-    // preset's filter.  render_mono() reads them from UserParams.
-    if (opts.filter) {
-        dp.user.filter_name = std::string(opts.filter->name);
-        for (int c = 0; c < 3; ++c) {
-            dp.user.filter_weights[c]     = opts.filter->weights[c];
-            dp.user.channel_brightness[c] = opts.filter->brightness[c];
-        }
-    }
-    if (opts.has_custom_weights) {
-        dp.user.filter_name = "custom";
-        for (int c = 0; c < 3; ++c)
-            dp.user.filter_weights[c] = opts.custom_weights[c];
-    }
-
-    // Manual contrast overrides preset
-    if (opts.has_manual_contrast)
-        dp.user.contrast = opts.contrast;
-
-    // Manual soft contrast overrides preset
-    if (opts.has_manual_soft_contrast)
-        dp.user.soft_contrast = opts.soft_contrast;
-
-    // Manual tonal shift
-    if (opts.has_manual_tonal_shift)
-        dp.user.tonal_shift = opts.tonal_shift;
-
-    // Manual lift whites / deepen blacks
-    if (opts.has_manual_lift_whites)
-        dp.user.lift_whites = opts.lift_whites;
-    if (opts.has_manual_deepen_blacks)
-        dp.user.deepen_blacks = opts.deepen_blacks;
-
-    // Manual clarity overrides preset
-    if (opts.has_manual_clarity) {
-        dp.user.clarity        = opts.clarity;
-        dp.user.clarity_enabled = (opts.clarity != 0.0f);
-        dp.user.clarity_radius = opts.clarity_radius;
-    }
-
-    // Manual structure overrides preset
-    if (opts.has_manual_structure) {
-        dp.user.structure.global = opts.structure;
-        dp.user.structure.radius = opts.structure_radius;
-    }
-
-    // Manual fine details overrides preset
-    if (opts.has_manual_fine_details)
-        dp.user.fine_details.global = opts.fine_details;
-
-    // Pixel sharpen (0 = off)
-    if (opts.has_manual_pixel_sharpen) {
-        dp.user.pixel_sharpen_enabled = (opts.pixel_sharpen > 0.0f);
-        if (opts.pixel_sharpen > 0.0f)
-            dp.user.pixel_sharpen_amount = opts.pixel_sharpen;
-    }
-
-    // Manual local contrast overrides preset
-    if (opts.has_manual_local_contrast)
-        dp.user.local_contrast.global = opts.local_contrast;
-
-    // Manual grain overrides
-    if (opts.has_manual_grain) {
-        dp.user.grain.enabled    = true;
-        dp.user.grain.amount     = opts.grain_amount;
-        dp.user.grain.size       = opts.grain_size;
-        dp.user.grain.clumpiness = opts.grain_clumpiness;
-        dp.user.grain.tonal_bias = opts.grain_tonal_bias;
-        dp.user.grain.seed       = opts.grain_seed;
-    }
-
-    // Manual channel brightness
-    if (opts.has_channel_brightness) {
-        dp.user.channel_brightness[0] = opts.channel_brightness[0];
-        dp.user.channel_brightness[1] = opts.channel_brightness[1];
-        dp.user.channel_brightness[2] = opts.channel_brightness[2];
-    }
-
-    // Asymmetric gain ceiling (always copied so CLI default and GUI default match)
-    dp.user.gain_ceiling = opts.gain_ceiling;
-
-    // Upstream RGB/mono settings from the CLI.  render_mono() builds the
-    // image from these.
-    dp.user.dehaze_strength    = opts.dehaze_strength;
-    dp.user.dehaze_distance    = opts.dehaze_distance;
-    dp.user.denoise_enabled    = opts.denoise;
-    dp.user.denoise_strength   = opts.denoise_strength;
-    dp.user.denoise_edge_aware = opts.denoise_edge_aware;
-    dp.user.adaptive_denoise   = opts.adaptive_denoise;
+    const FilmPreset& preset = resolve_preset(opts);
+    dp.black_point = preset.black_point;
+    dp.white_point = preset.white_point;
 
     // Deterministic grain seed from filename
     if (opts.input_path)
@@ -158,8 +89,8 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
 
     if (opts.verbose)
         std::printf("  Preset:     %.*s\n",
-                    static_cast<int>(preset->name.size()),
-                    preset->name.data());
+                    static_cast<int>(preset.name.size()),
+                    preset.name.data());
 
     // Exposure
     if (opts.has_manual_exposure) {

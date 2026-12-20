@@ -45,10 +45,16 @@ struct UserParams {
     float denoise_strength    = 1.0f;   // range 0.0–2.0 (applied when enabled)
     DenoiseMode denoise_mode  = DenoiseMode::wavelet;
     bool  denoise_edge_aware  = true;   // edge-aware wavelet decomposition
+    float denoise_sigma       = 0.0f;   // explicit noise sigma; 0 = estimate
+    int   nlm_patch           = 3;      // NLM patch radius
+    int   nlm_search          = 10;     // NLM search radius
     bool  sharpen_enabled     = false;  // master toggle for sharpening
     float sharpen_sigma       = 1.0f;   // range 0.0–3.0 (applied when enabled)
     int   sharpen_iterations  = 5;      // range 1–20
     bool  sharpen_mask        = false;  // noise-aware blend mask
+    bool  sharpen_auto        = false;  // estimate sigma from the raw data
+    float sharpen_damping     = 0.0f;   // 0 = full deconvolution, 1 = none
+    float sharpen_range_sigma = 0.02f;  // bilateral adjoint; 0 = Gaussian
     bool  pixel_sharpen_enabled = true;  // 3x3 pixel-scale sharpen (after capture sharpen)
     float pixel_sharpen_amount  = PIXEL_SHARPEN_DEFAULT;  // range 0.0–0.4
     float chroma_denoise      = 0.0f;   // gain-map smoothing, range 0.0–3.0
@@ -72,9 +78,15 @@ struct DisplayParams {
     UserParams user;
 };
 
-// Compute display params from scene-referred image + Options.
-// Runs histogram analysis (compute_auto_exposure) but does NOT mutate the image.
-DisplayParams compute_display_params(const MonoImage& scene, const Options& opts);
+// The edit to render: the saved edit (or, without one, the preset), then
+// --preset over a saved edit, then every edit option given on the command
+// line.  This is the only place command-line edits reach UserParams.
+UserParams resolve_user_params(const Options& opts, const UserParams* saved);
+
+// Display params around an already resolved edit: preset black/white point,
+// grain seed, and base gain (manual --exposure or auto-exposure on scene).
+DisplayParams compute_display_params(const MonoImage& scene, const Options& opts,
+                                     const UserParams& user);
 
 // Apply full display chain to a working copy.
 // Total gain = base_gain * 2^user.ev.

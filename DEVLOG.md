@@ -1,5 +1,43 @@
 # Development Log
 
+## 2026-12-20 — Command-line edits write straight into `UserParams`
+
+Step 2 of one pipeline for CLI, sidecar and preview. Edit options no
+longer live in `Options`: the parser turns each into a small setter on
+`UserParams` (`Options::edits`), and `resolve_user_params()` applies them
+over the sidecar's current edit, or over the preset when there is no
+sidecar. That one function replaces the two hand-written copies
+(`compute_display_params()` copying every option in, and
+`apply_sidecar_to_display()` putting the set ones back over a sidecar).
+`Options` keeps only load-time and output settings, and the sidecar's
+"pipeline" section no longer stores edit settings, which were a third copy.
+Numeric edit flags are a table in `cli_parser.cpp`; adding one is one row.
+
+`UserParams` gains the settings that only the CLI could express:
+`denoise_sigma`, `nlm_patch`, `nlm_search`, `sharpen_auto`,
+`sharpen_damping` and `sharpen_range_sigma`. `render_mono()` now passes the
+full denoise and sharpen settings, including the noise profile and the
+auto sharpen radius that load measures on the Bayer data. Load applies
+dehaze and adaptive denoise from the resolved edit and no longer bakes
+CLI geometry into the RGB; `render_mono()` applies it, as for a sidecar.
+
+Golden changes, all intended (8 of 79, verified against the step-1 binary):
+- `--capture-sharpen` (3 cases), `--denoise-mode nlm|bm3d` and
+  `--denoise-sigma` now take effect; before, export ignored them. The
+  KNOWN_NO_EFFECT list in the golden test is empty.
+- `raw_dng_sc_upstream`: the sharpen noise mask now gets the camera ISO
+  (before, export passed none and the threshold assumed ISO 400). With the
+  mask off, old and new are byte-identical. GUI edits with NLM/BM3D denoise
+  also export with that mode now, not wavelet.
+- `raw_jpg_preset_cyanotype`: the preset's own filter is now applied.
+  The old code always replaced it with `--filter`'s default (neutral);
+  the output is byte-identical to the old binary with `--filter cyanotype`.
+
+Smaller behaviour changes with no golden case: `--clarity` and
+`--structure` no longer reset the preset's radius to the CLI default;
+`--clarity-radius`, `--structure-radius` and the grain sub-options work
+on their own; over a sidecar, `--grain` changes only the amount.
+
 ## 2026-12-20 — One render path: `render_mono()`
 
 Step 1 of making CLI, sidecar and preview share one pipeline. The rebuild

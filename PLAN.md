@@ -61,7 +61,9 @@ RAW (LibRaw) or TIFF
 ```
 
 Edits are `UserParams`, saved as JSON sidecars and replayed on headless
-export (`--no-gui`). Loading stops after adaptive denoise; everything from
+export (`--no-gui`). Command-line edit options are setters on `UserParams`,
+applied over the sidecar (or the preset) by `resolve_user_params()`;
+`Options` holds only load-time and output settings. Loading stops after adaptive denoise; everything from
 "RGB → mono" to the DNG is `render_mono()` (`src/pipeline_runner.cpp`),
 which reads only `UserParams` and is the one path every export takes.
 
