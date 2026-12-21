@@ -3,25 +3,11 @@
 #include <cstdio>
 
 #ifdef HAS_LENSFUN
+#include "lanczos.h"
 #include <lensfun/lensfun.h>
 #include <algorithm>
 #include <cmath>
 #include <vector>
-
-namespace {
-
-inline float sinc(float x) {
-    if (std::abs(x) < 1e-7f) return 1.0f;
-    float px = static_cast<float>(M_PI) * x;
-    return std::sin(px) / px;
-}
-
-inline float lanczos3(float x) {
-    if (std::abs(x) >= 3.0f) return 0.0f;
-    return sinc(x) * sinc(x / 3.0f);
-}
-
-} // anonymous namespace
 #endif
 
 namespace raw_mono {
@@ -205,7 +191,10 @@ LensCorrectionResult apply_lens_correction(
                     }
                     val += wy[j] * row_val;
                 }
-                out_rgb[ch] = val;
+                // Anti-ringing, as in the geometry warp: capture and
+                // pixel sharpen run after this and would amplify it.
+                out_rgb[ch] = clamp_to_footprint(val, src.data() + ch, W, 3,
+                                                 W, H, ix0 + 2, iy0 + 2);
             }
 
             size_t idx = static_cast<size_t>(y) * W * 3 + x * 3;

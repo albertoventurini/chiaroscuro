@@ -4,7 +4,8 @@
 // the source position of every output pixel exactly, since Lanczos-3 with
 // normalised weights reproduces linear functions.  Uses the lensfun
 // database entry for the E-M10 sample (Lumix 14-140 at 14 mm, f/8); the
-// test is skipped if the database lacks it.
+// test is skipped if the database lacks it.  A line grid checks the
+// anti-ringing clamp.
 
 #include "raw_mono/lens_correction.h"
 
@@ -112,6 +113,37 @@ void test_no_drift_along_rows()
     }
 }
 
+// Ringing: bright one-pixel lines on a dark background.  Lanczos-3 alone
+// undershoots beside them (and overshoots on them); the anti-ringing clamp
+// keeps every output within the source range.
+void test_no_ringing()
+{
+    DemosaicRgbImage img;
+    img.width = W;
+    img.height = H;
+    img.white_level = 65535.0f;
+    img.data.resize(static_cast<size_t>(W) * H * 3);
+    const float lo = 10.0f, hi = 1000.0f;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            for (int c = 0; c < 3; ++c)
+                img.data[(static_cast<size_t>(y) * W + x) * 3 + c] =
+                    (x % 97 == 0 || y % 89 == 0) ? hi : lo;
+    auto r = raw_mono::apply_lens_correction(img, kMake, kModel, "", kLensModel,
+                                             14.0f, 8.0f);
+    assert(r.profile_found);
+    float mn = hi, mx = lo;
+    for (float v : img.data) {
+        mn = std::fmin(mn, v);
+        mx = std::fmax(mx, v);
+    }
+    if (mn < lo || mx > hi) {
+        std::printf("\n  output range [%.2f, %.2f], source [%.0f, %.0f]\n", mn, mx, lo, hi);
+        std::fflush(stdout);
+        assert(false);
+    }
+}
+
 } // namespace
 
 int main()
@@ -125,6 +157,7 @@ int main()
     RUN_TEST(test_single_pass_with_auto_scale);
     RUN_TEST(test_tca_once);
     RUN_TEST(test_no_drift_along_rows);
+    RUN_TEST(test_no_ringing);
     std::printf("All lens correction tests passed.\n");
     return 0;
 }

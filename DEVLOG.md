@@ -1,5 +1,21 @@
 # Development Log
 
+## 2026-12-21 — Anti-ringing clamp on the lens correction warp
+
+The lens warp's Lanczos-3 now limits each result to the range of the four
+nearest source pixels, as the geometry warp has since 2026-12-20. Capture
+and pixel sharpen run after this warp and amplified its ringing. On a grid
+of one-pixel bright lines (source 10–1000) the warp gave values down to
+−305; now it stays in range (new case in `test_lens_correction`). In the
+lens-order experiments the clamp alone gave +0.2 dB against a clean
+reference at every noise level.
+
+Sample export with `--lens-correction`, JPEG, before vs after: 48.9 dB,
+0.9 % of pixels change by 4 levels or more (max 33, beside highlights),
+edge contrast −0.7 %. `sinc`, `lanczos3` and `clamp_to_footprint` moved to
+`src/lanczos.h`, shared by both warps; the geometry golden cases are
+unchanged. Golden change, intended: `raw_dng_lens`.
+
 ## 2026-12-21 — RCD for mono: luminance analysis and green refinement (study)
 
 Prototype only; write-up in `doc/RCD_MONO_STUDY.md`.

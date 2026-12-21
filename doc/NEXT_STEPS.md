@@ -261,8 +261,8 @@ branches against the sky.
 
 - **Bug 5 fixed (2026-12-21).** Every lens-corrected image was
   over-corrected about 2×, which cost far more than any ordering effect.
-- **Add the anti-ringing clamp to the early warp:** +0.2 dB everywhere,
-  trivial.
+- **Anti-ringing clamp on the early warp: done (2026-12-21).** +0.2 dB
+  everywhere.
 - **Late distortion is a modest, real gain** when denoise is on: +0.6–0.8
   dB and +0.006–0.009 SSIM in the centre, less residual noise, a
   noise-model fit that is not biased by the warp. It costs 0.1–0.3 dB
