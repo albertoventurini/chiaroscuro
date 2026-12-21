@@ -153,7 +153,6 @@ static void print_help(const char* prog)
 "                               sigma from raw Bayer CFA data.\n"
 "  --sharpen-iterations <n>     RL iterations (default: 5, range 1-100)\n"
 "  --sharpen-damping <f>        Damping 0.0-1.0 (default: 0.0)\n"
-"  --no-sharpen-mask            Disable noise-aware blend mask\n"
 "  --sharpen-bilateral <f>      Bilateral range sigma 0.0-1.0 (default: 0.02)\n"
 "                               Controls edge-aware halo suppression.\n"
 "  --no-sharpen-bilateral       Disable bilateral adjoint (use plain Gaussian)\n"
@@ -953,10 +952,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 u.sharpen_auto = (sigma <= 0.0f);
                 if (sigma > 0.0f) u.sharpen_sigma = sigma;
             });
-            continue;
-        }
-        if (arg == "--no-sharpen-mask") {
-            opts.edit([](U& u) { u.sharpen_mask = false; });
             continue;
         }
         if (arg == "--no-sharpen-bilateral") {

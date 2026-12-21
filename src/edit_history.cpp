@@ -141,7 +141,9 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.sharpen_enabled == b.sharpen_enabled
         && a.sharpen_sigma == b.sharpen_sigma
         && a.sharpen_iterations == b.sharpen_iterations
-        && a.sharpen_mask == b.sharpen_mask
+        && a.sharpen_auto == b.sharpen_auto
+        && a.sharpen_damping == b.sharpen_damping
+        && a.sharpen_range_sigma == b.sharpen_range_sigma
         && a.pixel_sharpen_enabled == b.pixel_sharpen_enabled
         && a.pixel_sharpen_amount == b.pixel_sharpen_amount
         && a.chroma_denoise == b.chroma_denoise

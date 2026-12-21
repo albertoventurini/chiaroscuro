@@ -37,7 +37,7 @@ struct UpstreamHooks {
     std::function<void(bool)> busy;
 
     bool debug_masks = false;   // keep the denoise and sharpen masks
-    bool log_timing  = false;   // print denoise timing
+    bool log_timing  = false;   // print each step's time
 };
 
 struct UpstreamState {

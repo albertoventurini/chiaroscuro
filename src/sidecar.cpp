@@ -371,7 +371,6 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"sharpen_enabled",    up.sharpen_enabled},
         {"sharpen_sigma",      up.sharpen_sigma},
         {"sharpen_iterations", up.sharpen_iterations},
-        {"sharpen_mask",       up.sharpen_mask},
         {"sharpen_auto",       up.sharpen_auto},
         {"sharpen_damping",    up.sharpen_damping},
         {"sharpen_range_sigma", up.sharpen_range_sigma},
@@ -475,7 +474,6 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (!j.contains("sharpen_enabled") && up.sharpen_sigma > 0.0f)
         up.sharpen_enabled = true;
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
-    if (j.contains("sharpen_mask"))       up.sharpen_mask       = j["sharpen_mask"].get<bool>();
     if (j.contains("sharpen_auto"))       up.sharpen_auto       = j["sharpen_auto"].get<bool>();
     if (j.contains("sharpen_damping"))    up.sharpen_damping    = j["sharpen_damping"].get<float>();
     if (j.contains("sharpen_range_sigma")) up.sharpen_range_sigma = j["sharpen_range_sigma"].get<float>();

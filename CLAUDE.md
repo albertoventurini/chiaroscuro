@@ -42,7 +42,7 @@ Chiaroscuro, never the internal name.
 ## Build & test
 
 ```
-cmake -B build && cmake --build build -j
+cmake -B build && cmake --build build -j4   # Release unless -DCMAKE_BUILD_TYPE is given
 ctest --test-dir build -LE 'slow|gpu'   # fast tests, what CI runs
 ctest --test-dir build                  # full suite
 ```

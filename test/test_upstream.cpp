@@ -189,7 +189,6 @@ std::vector<Edit> all_edits()
         {"sharpen_iterations",   [](UserParams& u) { u.sharpen_iterations = 12; }},
         {"sharpen_damping",      [](UserParams& u) { u.sharpen_damping = 0.5f; }},
         {"sharpen_range_sigma",  [](UserParams& u) { u.sharpen_range_sigma = 0.0f; }},
-        {"sharpen_mask",         [](UserParams& u) { u.sharpen_mask = !u.sharpen_mask; }},
         {"sharpen_auto",         [](UserParams& u) { u.sharpen_auto = true; u.sharpen_sigma = 0.0f; }},
         {"pixel_sharpen_enabled",[](UserParams& u) { u.pixel_sharpen_enabled = false; }},
         {"pixel_sharpen_amount", [](UserParams& u) { u.pixel_sharpen_amount = 0.8f; }},

@@ -152,7 +152,6 @@ SC_UPSTREAM = sidecar({
     "denoise_enabled": True, "denoise_strength": 1.2,
     "denoise_edge_aware": False,
     "sharpen_enabled": True, "sharpen_sigma": 1.2, "sharpen_iterations": 8,
-    "sharpen_mask": True,
     "pixel_sharpen_enabled": True, "pixel_sharpen_amount": 0.2,
     "dehaze_strength": 0.4, "dehaze_distance": 0.5,
     "adaptive_denoise": {"enabled": True, "smooth_denoise": 0.8,
@@ -348,6 +347,9 @@ def run_case(name, case, binary, inputs, workdir):
         return name, None, elapsed, f"exit {proc.returncode}: {proc.stderr.strip()[-400:]}"
     with open(out_path, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
+    # Drop the output now: the work directory is often on a RAM-backed
+    # tmpfs, and 79 outputs would hold ~2 GB until the end of the run.
+    os.remove(out_path)
     return name, digest, elapsed, None
 
 

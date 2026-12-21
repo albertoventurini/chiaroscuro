@@ -112,8 +112,8 @@ inline float limit_overshoot(float v, float lo, float hi)
     return std::max(v, 0.0f);
 }
 
-// Detail mask in [0,1] (1 = full sharpening).  Empty when no noise
-// estimate is possible; callers then sharpen uniformly.
+} // namespace
+
 std::vector<float> detail_mask(const MonoImage& img)
 {
     const int w = img.width, h = img.height;
@@ -150,8 +150,6 @@ std::vector<float> detail_mask(const MonoImage& img)
     for (size_t i = 0; i < n; ++i) f[i] = detail::smoothstep(kMaskLo, kMaskHi, a[i]);
     return f;
 }
-
-} // namespace
 
 void pixel_sharpen(MonoImage& img, float amount, std::vector<float>* mask_out)
 {

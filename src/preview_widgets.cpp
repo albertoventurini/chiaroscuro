@@ -9,6 +9,7 @@
 
 #include "imgui.h"
 
+#include <cstdio>
 #include <cstring>
 
 namespace raw_mono {
@@ -1076,40 +1077,73 @@ void draw_upstream_section(DrawState& s, bool& any_active)
         }
     }
 
-    // Sharpen toggle
-    if (ImGui::Checkbox("Sharpen", &s.dp.user.sharpen_enabled)) {
-        if (s.dp.user.sharpen_enabled && s.dp.user.sharpen_sigma <= 0.0f)
-            s.dp.user.sharpen_sigma = 1.0f;
+    // Capture sharpen: Richardson-Lucy deconvolution of the capture blur
+    auto& u = s.dp.user;
+    auto sharpen_changed = [&](const char* what) {
         s.dirty = true;
         s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Sharpen");
+        s.history.push(capture_snapshot(s), what);
         s.sidecar_save_pending = true;
+    };
+    auto sharpen_slider_active = [&]() {
+        if (ImGui::IsItemActive()) s.last_active_control = "Capture Sharpen";
+        any_active |= ImGui::IsItemActive();
+    };
+    if (ImGui::Checkbox("Capture Sharpen", &u.sharpen_enabled)) {
+        if (u.sharpen_enabled && !u.sharpen_auto && u.sharpen_sigma <= 0.0f)
+            u.sharpen_sigma = 0.5f;
+        sharpen_changed("Capture Sharpen");
     }
-    if (s.dp.user.sharpen_enabled) {
-        if (ImGui::TreeNode("Sharpen Settings")) {
-            if (StyledSlider("Sigma##sharpen", &s.dp.user.sharpen_sigma, 0.01f, 3.0f, 1.0f, "%.2f",
-                             "Sharpening radius. Smaller = fine edges, larger = broader halos.")) {
-                s.dirty = true;
-                s.hist_dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
-            any_active |= ImGui::IsItemActive();
-
-            if (StyledSliderInt("Iterations", &s.dp.user.sharpen_iterations, 1, 20, 5)) {
-                s.dirty = true;
-                s.hist_dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = "Sharpen";
-            any_active |= ImGui::IsItemActive();
-
-            if (ImGui::Checkbox("Noise mask", &s.dp.user.sharpen_mask)) {
-                s.dirty = true;
-                s.hist_dirty = true;
-                s.history.push(capture_snapshot(s), "Sharpen Mask");
-                s.sidecar_save_pending = true;
-            }
-            ImGui::TreePop();
+    WidgetTooltip("Undoes the blur added at capture (lens, anti-aliasing filter, "
+                  "pixel size, demosaicing) by Richardson-Lucy deconvolution. "
+                  "Unlike Structure or Clarity it restores detail rather than "
+                  "adding contrast. Noise-adaptive like Pixel Sharpen: areas "
+                  "with no detail beyond noise are left alone.");
+    if (u.sharpen_enabled) {
+        const bool have_auto = s.auto_sharpen_sigma > 0.0f;
+        char auto_label[64];
+        if (have_auto)
+            std::snprintf(auto_label, sizeof auto_label,
+                          "Auto radius (%.2f px)##sharpen", s.auto_sharpen_sigma);
+        else
+            std::snprintf(auto_label, sizeof auto_label, "Auto radius##sharpen");
+        if (ImGui::Checkbox(auto_label, &u.sharpen_auto)) {
+            // Start manual mode from the measured radius.
+            if (!u.sharpen_auto && have_auto)
+                u.sharpen_sigma = s.auto_sharpen_sigma;
+            sharpen_changed("Capture Sharpen Auto");
         }
+        WidgetTooltip(have_auto
+            ? "Measure the blur radius from the raw data (centre of the frame)."
+            : "Measure the blur radius from the raw data. Not available for "
+              "this image; 0.50 px is used.");
+
+        if (u.sharpen_auto) ImGui::BeginDisabled();
+        if (StyledSlider("Radius##sharpen", &u.sharpen_sigma, 0.2f, 1.5f, 0.5f, "%.2f px",
+                         "Width (Gaussian sigma) of the blur to undo. Too large "
+                         "a radius gives halos and boosts noise."))
+            s.dirty = true, s.hist_dirty = true;
+        sharpen_slider_active();
+        if (u.sharpen_auto) ImGui::EndDisabled();
+
+        if (StyledSliderInt("Iterations##sharpen", &u.sharpen_iterations, 1, 20, 5,
+                            "More iterations recover more detail, with more "
+                            "ringing and noise."))
+            s.dirty = true, s.hist_dirty = true;
+        sharpen_slider_active();
+
+        if (StyledSlider("Damping##sharpen", &u.sharpen_damping, 0.0f, 1.0f, 0.0f, "%.2f",
+                         "Blends the result back toward the unsharpened image. "
+                         "0 = full deconvolution, 1 = none."))
+            s.dirty = true, s.hist_dirty = true;
+        sharpen_slider_active();
+
+        if (StyledSlider("Edge range##sharpen", &u.sharpen_range_sigma, 0.0f, 0.1f, 0.02f, "%.3f",
+                         "Halo control: corrections do not spread across edges "
+                         "with more contrast than this (fraction of white). "
+                         "Smaller = fewer halos; 0 = off."))
+            s.dirty = true, s.hist_dirty = true;
+        sharpen_slider_active();
     }
 
     // Pixel sharpen toggle

@@ -19,20 +19,14 @@ struct CaptureSharpParams {
     float range_sigma     = 0.02f;  // bilateral range sigma as fraction of white_level
                                     // 0 = off (use standard Gaussian adjoint)
 
-    // Noise-aware blend mask (item 5)
-    bool  noise_mask      = true;   // enable noise-aware blend mask
-    float iso             = 0.0f;   // from EXIF (0 = unknown)
-    int   bits_per_sample = 12;     // sensor bit depth (for threshold calc)
+    // Noise-adaptive mask: each iteration's correction is scaled by
+    // detail_mask() of the input (pixel_sharpen.h), so areas with no detail
+    // beyond noise are left alone.  Off only in tests on noise-free images.
+    bool  noise_mask      = true;
 };
 
 // Richardson-Lucy deconvolution. No-op when sigma <= 0 or iterations <= 0.
 void capture_sharpen(MonoImage& img, const CaptureSharpParams& params = {});
-
-// Per-channel RL capture sharpening on RGB with shared luminance blend mask.
-// Computes blend mask from luminance, then sharpens each R/G/B channel
-// independently using capture_sharpen() with the shared mask for blending.
-// No-op when sigma <= 0 or iterations <= 0.
-void capture_sharpen_rgb(DemosaicRgbImage& rgb, const CaptureSharpParams& params = {});
 
 } // namespace raw_mono
 

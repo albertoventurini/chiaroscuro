@@ -259,6 +259,8 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.ds->lens_profile_info = lp.profile_found ? lp.lens_name : std::string();
     }
 
+    es.ds->auto_sharpen_sigma = pi.auto_sharpen_sigma;
+
     // Filter state
     es.ds->filter_interactive = pi.has_rgb;
     es.ds->current_filter = es.ds->dp.user.filter_name;

@@ -227,6 +227,65 @@ static void test_halo_suppression()
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
+// Exact reference: full (2r+1)^2 window, exp() per tap, mirrored borders.
+static std::vector<float> bilateral_reference(const std::vector<float>& src,
+                                              const std::vector<float>& guide,
+                                              int w, int h, float sd, float sr)
+{
+    auto mirror = [](int p, int n) {
+        if (p < 0) p = -p;
+        if (p >= n) p = 2 * (n - 1) - p;
+        return std::clamp(p, 0, n - 1);
+    };
+    const int r = std::max(1, static_cast<int>(std::ceil(3.0f * sd)));
+    std::vector<float> out(w * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            double ws = 0, vs = 0;
+            const float g0 = guide[y * w + x];
+            for (int dy = -r; dy <= r; ++dy)
+                for (int dx = -r; dx <= r; ++dx) {
+                    int i = mirror(y + dy, h) * w + mirror(x + dx, w);
+                    double gd = guide[i] - g0;
+                    double wt = std::exp(-(dx * dx + dy * dy) / (2.0 * sd * sd))
+                              * std::exp(-gd * gd / (2.0 * sr * sr));
+                    ws += wt;
+                    vs += wt * src[i];
+                }
+            out[y * w + x] = static_cast<float>(vs / ws);
+        }
+    return out;
+}
+
+// The fast version (range LUT, negligible taps skipped) matches the exact
+// filter closely, at the radii and range used by capture sharpen.
+static void test_matches_exact_reference()
+{
+    const int w = 48, h = 40;
+    std::vector<float> guide(w * h), src(w * h);
+    unsigned seed = 7;
+    auto rnd = [&]() { seed = seed * 1664525u + 1013904223u;
+                       return (seed >> 8) * (1.0f / 16777216.0f); };
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            // Texture, an edge and noise in the guide; ratios near 1
+            guide[y * w + x] = (x < w / 2 ? 0.2f : 0.7f)
+                             + 0.05f * std::sin(x * 0.9f + y * 0.4f) + 0.02f * rnd();
+            src[y * w + x] = 1.0f + 0.2f * (rnd() - 0.5f);
+        }
+    for (float sd : {0.45f, 0.52f, 0.75f, 1.5f})
+        for (float sr : {0.01f, 0.02f, 0.1f}) {
+            std::vector<float> dst(w * h);
+            raw_mono::bilateral_blur(src.data(), dst.data(), guide.data(),
+                                     w, h, sd, sr);
+            auto ref = bilateral_reference(src, guide, w, h, sd, sr);
+            float maxd = 0.0f;
+            for (int i = 0; i < w * h; ++i)
+                maxd = std::max(maxd, std::abs(dst[i] - ref[i]));
+            ASSERT(maxd < 1e-3f);
+        }
+}
+
 int main()
 {
     std::printf("test_bilateral_blur:\n");
@@ -236,6 +295,7 @@ int main()
     RUN_TEST(test_edge_preservation);
     RUN_TEST(test_uniform_guide_equals_gaussian);
     RUN_TEST(test_halo_suppression);
+    RUN_TEST(test_matches_exact_reference);
 
     std::printf("\n%d / %d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

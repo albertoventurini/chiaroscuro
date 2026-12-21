@@ -40,7 +40,7 @@ RAW (LibRaw) or TIFF
   ├─ desaturate           Rec.709 luminance
   ├─ denoise              wavelet (default) | NLM | BM3D (CPU or GPU)
   ├─ colour filter        per-pixel gain map from chroma-denoised RGB, strength exponent
-  ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, noise mask
+  ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, detail mask (shared with pixel sharpen)
   ├─ pixel sharpen        noise-adaptive, overshoot-limited
   ├─ geometry             rotation + perspective, one homography, Lanczos-3
   │

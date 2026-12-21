@@ -197,6 +197,7 @@ struct DrawState {
 
     // Lens correction status (from pipeline)
     bool lens_correction_available = false;
+    float auto_sharpen_sigma = 0.0f;  // capture-sharpen PSF sigma measured at load (0 = none)
     std::string lens_profile_info;
 
     // Path of the file being edited (owned copy)

@@ -1,5 +1,151 @@
 # Development Log
 
+## 2026-12-21 — Bilateral blur: range-weight table, negligible taps skipped
+
+Capture sharpen's bilateral adjoint called `exp()` for every tap of its
+window (5×5 at σ ≈ 0.5) at every pixel, 5 times per run: 1.05 s of the
+1.62 s capture sharpen took on the 16 MP sample (Release). Now:
+- the range weight exp(−t) comes from a 1024-entry table on [0, 16),
+  linearly interpolated (error ≤ 3e-5; 0 beyond, where exp(−t) < 1.2e-7);
+- spatial taps under 1e-3 of the centre weight are skipped. At σ ≈ 0.5
+  that leaves the 3×3 core: the 16 outer taps weigh 3e-4 to 1e-7 of the
+  centre, together under 0.1 % of the kernel.
+
+Capture sharpen: 1.62 s → 0.87 s (sample ORF, auto σ 0.52, two runs);
+what remains is mostly the detail mask (~0.3 s). Against the old filter
+the DNG differs by at most 2 levels in 65535 (2.5 % of pixels by 1 level,
+PSNR 112 dB). A new test checks the filter against an exact
+full-window reference (max difference < 1e-3 for σ_d 0.45–1.5, σ_r
+0.01–0.1). Golden changes, intended: the same six capture-sharpen cases
+as above. Defaults unchanged (capture sharpen off).
+
+## 2026-12-21 — Release build by default; per-step timings
+
+`cmake -B build` left `CMAKE_BUILD_TYPE` empty, and CMake then passes no
+`-O` flag: local builds of the app, preview and exports were unoptimised
+(CI passes Release). `CMakeLists.txt` now defaults to Release when no
+build type is given. Test targets keep asserts on (`-UNDEBUG`, as before).
+Outputs are bit-identical between the two builds: all 79 golden cases
+pass on the Release build against hashes recorded with -O0 (slowest case,
+`raw_dng_sc_upstream`, 246 s → 72 s). The golden suite now deletes each
+output once hashed; on a tmpfs `/tmp` the outputs held ~2 GB of RAM
+until the end of the run.
+
+Export wall time on the sample ORF (16 MP, 14 cores, one export at a
+time, two runs each):
+
+| | -O0 | Release |
+|---|---|---|
+| default | 2.5–3.1 s | 1.6–1.7 s |
+| `--capture-sharpen auto` | 6.1–9.1 s | 3.7–4.2 s |
+
+`-v` now prints the time of every step after loading
+(`update_upstream()`'s steps, geometry, and the output write), not only
+denoise; the preview prints the same. Release build, sample ORF:
+load 0.9 s (RAW 0.4, demosaic 0.2), capture sharpen 1.63 s, pixel
+sharpen 0.32 s, DNG write 0.08 s. Inside capture sharpen (temporary
+instrumentation, removed): bilateral adjoint 1.05 s over 5 iterations
+(64 %), detail mask 0.26–0.31 s, Gaussian blurs 0.08 s, ratio and update
+loops ~0.1 s, the rest buffer copies. The bilateral blur evaluates
+`exp()` for all 25 taps of its 5×5 window per pixel; pixel sharpen then
+computes a second detail mask on the sharpened image.
+
+## 2026-12-21 — Capture sharpen uses pixel sharpen's detail mask
+
+Capture sharpen's Richardson–Lucy update is now scaled per pixel by
+`detail_mask()` (now public in `pixel_sharpen.h`), computed once on its
+input: 0 where pixel-scale energy in the variance-stabilised image is no
+more than the image's own noise, 1 at 3× it. It replaces the darktable
+mask (21-pixel coefficient of variation, sigmoid with an ISO and bit-depth
+threshold), which let almost nothing through and was off by default, so
+capture sharpen either did little or sharpened noise (see the entry
+below). The mask is always on: removed `UserParams::sharpen_mask`, its
+sidecar key (old sidecars' key is ignored), `--no-sharpen-mask`, the UI
+checkbox, and the unused `capture_sharpen_rgb()`. The unit tests for the
+old mask's ISO threshold are replaced by one that checks noise in a flat
+area is left alone while blurred bars keep most of their sharpening.
+
+Golden changes, all intended: the six cases with capture sharpen
+(`raw_dng_capture_sharpen`, `raw_dng_capture_sharpen_auto`,
+`tif_dng_capture_sharpen`: no mask before, detail mask now;
+`raw_dng_sc_upstream`, `tif_dng_sc_upstream`, `tif_jpg_sc_upstream`: old
+mask before). No other case changed.
+
+Default check on nine more E-M10 frames (PC160670–682, all ISO 200,
+12–32 mm, scenes: branches, grass, gravel, snow, buildings), same metrics
+as below, capture sharpen auto + detail mask with pixel sharpen 0.15
+against the current default:
+
+| frame | auto σ | mask mean | amp 0.3–0.4 / 0.4–0.5 | flat-block noise | edge overshoot >10 % |
+|---|---|---|---|---|---|
+| 670 | 0.50 | 0.65 | 1.25 / 1.40 | +0.2 % | 0.9 % |
+| 671 | 0.53 | 0.43 | 1.34 / 1.50 | +6.5 % | 0.9 % |
+| 672 | 0.55 | 0.60 | 1.45 / 1.71 | +14 % | 1.5 % |
+| 673 | 0.54 | 0.37 | 1.37 / 1.54 | +4.6 % | 0.4 % |
+| 674 | 0.67 | 0.50 | 1.51 / 1.41 | +4.9 % | 3.3 % |
+| 675 | 0.55 | 0.49 | 1.40 / 1.59 | +17 % | 0.8 % |
+| 676 | 0.56 | 0.50 | 1.46 / 1.68 | +6.1 % | 1.0 % |
+| 680 | 0.74 | 0.28 | 1.56 / 1.37 | +4.9 % | 3.6 % |
+| 682 | 0.63 | 0.24 | 1.15 / 1.15 | +4.0 % | 4.3 % |
+
+With pixel sharpen 0.3 on top the numbers roughly double the overshoot
+(1.5–6.5 %) and add 3–4 points of gain. The "flat-block" metric is not
+clean here: in busy frames the flattest 10 % of blocks are gravel, snow
+or foliage. For each frame, the 200 px tile with the largest high-pass
+increase in low-gradient areas, and the one with the most overshoot,
+were inspected at 2×: the increases are texture made crisper (gravel,
+snow crust, twigs), smooth areas (sky) are unchanged, and no tile shows
+halos. Frames with a larger auto σ (674, 680, 682) gain most at
+0.2–0.4 cyc/px and show the most overshoot; in 680 the dark foliage turns
+slightly gritty. With pixel sharpen 0.3 grass looks crunchy; at 0.15 it
+does not.
+
+Not covered: high ISO (all frames are ISO 200), other cameras and
+lenses. Cost: see the profiling entry above (those runs overlapped
+other jobs, which inflated the times measured then).
+
+## 2026-12-21 — Capture sharpen: full UI; evaluated as a default
+
+UI: the "Sharpen" checkbox in Processing is now "Capture Sharpen" with
+every setting the CLI has: Auto radius (showing the measured σ), Radius
+(0.2–1.5 px, disabled under auto), Iterations, Damping, Edge range (the
+bilateral halo control) and Noise mask, with tooltips. The auto radius
+is now measured on every load (it was measured only when auto was on at
+load, so switching to auto in the preview silently used 0.5 px). Undo
+history now compares `sharpen_auto`, `sharpen_damping` and
+`sharpen_range_sigma`. Exports are unchanged.
+
+Should it be on by default? Sample ORF, linear DNG, brightness-matched,
+against the current default (capture sharpen off, pixel sharpen 0.3).
+Amplitude by frequency band (0.1–0.2 / 0.2–0.3 / 0.3–0.4 / 0.4–0.5
+cyc/px) in the centre third; flat noise = 3×3 high-pass σ in the flattest
+10 % of 32 px blocks; ringing = share of strong-edge pixels more than 10 %
+of the local range beyond the default's 5×5 min/max. Auto σ = 0.518.
+
+| variant | centre amplitude | flat noise | ringing |
+|---|---|---|---|
+| default (pixel sharpen 0.3) | 1 / 1 / 1 / 1 | 2.36 % | — |
+| capture, mask off, ps 0.3 | 1.10 / 1.30 / 1.58 / 1.77 | 3.70 % | 0.46 % |
+| capture, mask on, ps 0.3 | 1.01 / 1.03 / 1.03 / 1.04 | 2.36 % | 0.32 % |
+| capture, mask off, ps 0 | 0.99 / 1.02 / 1.10 / 1.16 | 3.65 % | 0.01 % |
+| capture + detail mask, ps 0.3 † | 1.11 / 1.30 / 1.58 / 1.77 | 2.42 % | 0.46 % |
+| capture + detail mask, ps 0.15 † | 1.04 / 1.14 / 1.30 / 1.43 | 2.39 % | 0.09 % |
+
+† experiment, not committed: the RL update gated by pixel sharpen's
+noise-adaptive detail mask instead of capture sharpen's own.
+
+- As implemented, capture sharpen should not be on by default. Without its
+  mask it raises flat-area noise by 57 % (visibly grainy road); with it,
+  it does almost nothing (darktable's sigmoid mask, mean 0.04 at ISO 200).
+- Pixel sharpen's detail mask (VST + flat-block σ, DEVLOG 2026-12-20)
+  fixes this: the same detail gain as the unmasked version with +2.5 %
+  flat noise. Visually (2× crops of the sign, branches, grille, road):
+  twigs and lettering clearly crisper, no visible halos, road as clean as
+  the default; with pixel sharpen 0.3 on top, shadows turn slightly
+  gritty, at 0.15 they do not.
+- Candidate default: capture sharpen on, auto radius, detail mask,
+  pixel sharpen 0.15. Not adopted yet.
+
 ## 2026-12-21 — Pixel sharpen: maximum 0.4 → 0.5
 
 Tested amounts above the old cap (sample ORF / PC160674). "Limited" is the

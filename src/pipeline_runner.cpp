@@ -315,12 +315,20 @@ void render_mono(ProcessedImage& pi)
     // The same steps the preview runs (src/upstream.cpp), from scratch and
     // on the CPU.
     UpstreamState st;
-    update_upstream(st, pi, u, /*interacting=*/false);
+    UpstreamHooks hooks;
+    hooks.log_timing = pi.opts.verbose;
+    update_upstream(st, pi, u, /*interacting=*/false, hooks);
     pi.mono = std::move(st.scene);
 
     // Geometry after the sensor-space steps, as in the preview.
-    if (!u.geometry.is_identity())
+    if (!u.geometry.is_identity()) {
+        auto t0 = std::chrono::steady_clock::now();
         raw_mono::apply_geometry(pi.mono, u.geometry);
+        if (pi.opts.verbose)
+            std::printf("  [timing] %-22s %7.1f ms\n", "Geometry",
+                        std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - t0).count());
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -339,6 +347,7 @@ void export_image(ProcessedImage& pi,
 {
     render_mono(pi);
 
+    const auto t_write = std::chrono::steady_clock::now();
     if (jpeg) {
         write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path,
                               src_path, jpeg_quality, pi.orientation(), scale);
@@ -354,6 +363,10 @@ void export_image(ProcessedImage& pi,
         raw_mono::write_dng(out_path, pi.mono, img, clip, output_bits, be);
         raw_mono::copy_exif(src_path, out_path);
     }
+    if (pi.opts.verbose)
+        std::printf("  [timing] %-22s %7.1f ms\n", jpeg ? "Display + JPEG write" : "DNG write",
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t_write).count());
 }
 
 // Helper: rebuild MaskList from a sidecar snapshot.
@@ -622,12 +635,11 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
     }
 
-    // Auto capture-sharpen radius, measured on the Bayer data
-    if (user.sharpen_enabled && user.sharpen_auto) {
-        out.auto_sharpen_sigma = raw_mono::estimate_psf_sigma(buf);
-        if (opts.verbose)
-            std::printf("  Auto-radius: sigma=%.3f\n", out.auto_sharpen_sigma);
-    }
+    // Auto capture-sharpen radius, measured on the Bayer data. Always
+    // measured (it is cheap) so the preview can switch to auto later.
+    out.auto_sharpen_sigma = raw_mono::estimate_psf_sigma(buf);
+    if (opts.verbose && user.sharpen_enabled && user.sharpen_auto)
+        std::printf("  Auto-radius: sigma=%.3f\n", out.auto_sharpen_sigma);
 
     if (!opts.quiet) {
         auto t_preproc1 = std::chrono::steady_clock::now();

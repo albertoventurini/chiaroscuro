@@ -51,7 +51,6 @@ struct UserParams {
     bool  sharpen_enabled     = false;  // master toggle for sharpening
     float sharpen_sigma       = 1.0f;   // range 0.0–3.0 (applied when enabled)
     int   sharpen_iterations  = 5;      // range 1–20
-    bool  sharpen_mask        = false;  // noise-aware blend mask
     bool  sharpen_auto        = false;  // estimate sigma from the raw data
     float sharpen_damping     = 0.0f;   // 0 = full deconvolution, 1 = none
     float sharpen_range_sigma = 0.02f;  // bilateral adjoint; 0 = Gaussian

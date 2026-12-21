@@ -85,7 +85,6 @@ static UserParams all_non_default_params() {
     up.sharpen_enabled = true;
     up.sharpen_sigma = 1.3f;
     up.sharpen_iterations = 9;
-    up.sharpen_mask = true;
     up.sharpen_auto = true;
     up.sharpen_damping = 0.15f;
     up.sharpen_range_sigma = 0.07f;
