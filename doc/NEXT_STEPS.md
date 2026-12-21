@@ -210,14 +210,65 @@ the resampled channels dominate, so the benefit shrinks there.
 - Pixel sharpen before a warp exposed ringing (2026-12-20); moving more
   resampling late increases the case for geometry → pixel sharpen.
 
-### Experiment before deciding
+### Experiments (2026-12-21)
 
-On the sample ORF (the E-M10 kit zoom relies on software distortion
-correction):
+Harness: `scripts/lens_order/` (real pipeline steps, lensfun). Sample:
+E-M10 with Lumix 14-140 at 14 mm, ISO 200; distortion moves corners by up
+to 152 px, TCA up to 0.97 px (B). Orders compared:
 
-1. σ map: finest-band noise σ per block across the frame, before and
-   after the current early warp, to measure the non-stationarity.
-2. Synthetic: clean high-quality image, mosaic + known noise, run both
-   orders, PSNR/SSIM against the clean warped reference.
-3. Real: early vs late distortion, visual check at 100 % in corners and
-   flat sky; edge contrast as in the 2026-12-20 entry.
+- **A**: current order, a correct single-pass full map (production then
+  corrected twice, BUGS.md Bug 5, since fixed);
+- **Ac**: A with the geometry warp's anti-ringing clamp;
+- **B**: TCA early (R, B only, G untouched), distortion warped after pixel
+  sharpen;
+- **B2**: as B, with pixel sharpen after the distortion warp.
+
+TCA-then-distortion composes exactly with the full map (0.0005 px).
+
+**1. σ map.** White noise through the early warp: block σ 0.77–1.0
+(median 0.89), finest-detail σ 0.67–0.93. Flat grey with noise through
+RCD, finest-detail σ relative to unwarped: full warp 0.62–1.09 (centre
+0.93, corners 0.78); TCA-only 0.89–1.0 (corners 0.92). The global MAD σ
+barely moves (21.81 → 21.76), so the estimators cannot see the 20 %
+centre/corner difference.
+
+**2. Synthetic.** The sample demosaiced and downsampled 2× (2320×1736) is
+the clean scene; mosaic + Poisson–Gaussian noise; reference = clean scene,
+one Lanczos-3 full warp, desaturated. PSNR (dB) all / centre / corners,
+denoise + capture auto + pixel 0.15:
+
+| noise | A | Ac | B | B2 |
+|---|---|---|---|---|
+| none | 43.56 / 51.10 / 43.58 | 43.77 / 51.19 / 43.76 | 43.71 / 51.79 / 43.38 | 43.71 / 51.69 / 43.48 |
+| ISO 200-like | 43.52 / 50.51 / 43.52 | 43.71 / 50.59 / 43.69 | 43.66 / 51.19 / 43.32 | 43.66 / 51.10 / 43.43 |
+| ISO 1600-like | 42.85 / 48.38 / 42.66 | 43.03 / 48.44 / 42.82 | 43.03 / 49.04 / 42.53 | 43.04 / 48.98 / 42.63 |
+
+SSIM, all frame: 0.9117 (A) → 0.9188 (B) at ISO 1600, 0.9416 → 0.9462 at
+ISO 200; corners equal or slightly better. Residual noise in flat blocks
+13–16 % lower with B. Adaptive denoise: +0.15 dB all, +0.6–0.8 dB centre,
+−0.2 dB corners; its noise-model fit changes with the order
+(a = 0.89 → 0.53 at ISO 1600). Default settings (no denoise, pixel
+0.3): B ≈ Ac, within 0.05 dB.
+
+**3. Real sample**, denoise + capture + pixel 0.15: flat-block σ centre
+3.89 → 3.37, corners 2.39 → 2.01 (B vs A); edge contrast all 0.340 →
+0.338 (centre −2.8 %, corners +0.8 %); B vs A 58 dB. Part of the cleaner
+result is the denoiser seeing the true σ. At 200 % the differences are
+small: B slightly smoother in flat road and bark, no change in corner
+branches against the sky.
+
+### Conclusions
+
+- **Bug 5 fixed (2026-12-21).** Every lens-corrected image was
+  over-corrected about 2×, which cost far more than any ordering effect.
+- **Add the anti-ringing clamp to the early warp:** +0.2 dB everywhere,
+  trivial.
+- **Late distortion is a modest, real gain** when denoise is on: +0.6–0.8
+  dB and +0.006–0.009 SSIM in the centre, less residual noise, a
+  noise-model fit that is not biased by the warp. It costs 0.1–0.3 dB
+  PSNR in the corners, with SSIM equal there. Without denoise it changes
+  nothing measurable.
+- **B vs B2 is a wash** (B2 +0.1 dB corners, −0.1 dB centre); keep pixel
+  sharpen before the warp unless the single-warp work changes that.
+- Independently, the one-warp benefit (no double resampling with
+  rotation) still holds and was not measured here.

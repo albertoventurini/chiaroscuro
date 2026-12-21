@@ -1,5 +1,58 @@
 # Development Log
 
+## 2026-12-21 — Lens correction applied once, per pixel, with its auto scale
+
+Fixes BUGS.md 5 and 6, found by the lens-order experiments below.
+`apply_lens_correction()` initialised one lensfun modifier twice (first to
+read the auto scale), and lensfun 0.3 appends callbacks on each
+`Initialize()`, so distortion and TCA were applied twice: on the E-M10
+sample the top-left pixel sampled (226, 169) instead of (127, 95), and the
+B−G shift was 1.81 px instead of 0.95. Now:
+- the auto scale comes from a separate modifier; the mapping modifier is
+  initialised once;
+- `LF_MODIFY_SCALE` is passed, so the auto scale (1.002 here) takes
+  effect; before, the middle of the top edge sampled y = −0.21;
+- one lensfun call per pixel: whole-row calls step x in float and drifted
+  up to 0.35 px along a row (mirror asymmetry 0.31 px before, < 0.05 now).
+
+Cost unchanged within noise (~1–1.8 s per 16 MP on this machine,
+throttling). New `test_lens_correction` reads the source position of every
+output pixel from a corrected ramp image and checks it against one
+lensfun pass; each of its three tests fails on the old code. Golden
+change, intended: `raw_dng_lens` only.
+
+## 2026-12-21 — Lens distortion placement: experiments; lens correction applied twice
+
+Measured whether distortion correction should move from the early RGB
+warp into the final geometry warp (`doc/NEXT_STEPS.md`, "Lens distortion
+placement"). Harness: `scripts/lens_order/`, which runs the real steps
+(RCD, `update_upstream()`) with lensfun maps on the E-M10 sample (Lumix
+14-140 at 14 mm; corners move up to 152 px, B TCA up to 0.97 px).
+
+Found on the way (BUGS.md 5 and 6):
+- `apply_lens_correction()` calls `Initialize()` twice on one modifier and
+  lensfun appends the callbacks, so distortion and TCA are applied twice:
+  positions off by up to 129 px on the sample. A twice-initialised map
+  reproduces production to 0.003 DN.
+- lensfun's row calls drift up to 0.35 px along a row; the auto scale has
+  no effect without `LF_MODIFY_SCALE`.
+The experiments use a correct per-pixel single-pass map for both orders.
+
+Results (details and tables in `doc/NEXT_STEPS.md`):
+- The early warp makes finest-scale noise non-stationary: 0.62–1.09 of
+  the unwarped σ per block after RCD (centre 0.93, corners 0.78), while
+  the global σ estimate barely moves. A TCA-only warp: 0.89–1.0.
+- Synthetic (clean scene + mosaic + noise, against the clean warped
+  reference), with denoise + capture + pixel 0.15: late distortion gains
+  +0.6–0.8 dB and +0.006–0.009 SSIM in the centre, loses 0.1–0.3 dB in the
+  corners (SSIM equal), +0.15 dB overall; residual flat-area noise 13–16 %
+  lower. No measurable difference without denoise.
+- The anti-ringing clamp on the early warp alone: +0.2 dB everywhere.
+- Real sample: flat-area σ −13 % centre, −16 % corners with late
+  distortion; overall edge contrast −0.5 %; visually close at 200 %.
+
+No change to the pipeline order yet.
+
 ## 2026-12-21 — Bilateral blur: range-weight table, negligible taps skipped
 
 Capture sharpen's bilateral adjoint called `exp()` for every tap of its

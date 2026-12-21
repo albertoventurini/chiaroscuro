@@ -74,3 +74,42 @@ values. Some cameras may not record as-shot WB.
 **Mitigation:** `normalise_channels()` validates its input and returns `false`
 if all multipliers are zero or negative, leaving the buffer unchanged. The caller
 can then fall back to `pre_mul[]` or skip normalisation.
+
+
+## Bug 5: Lens correction applied twice
+
+**Status:** Fixed (2026-12-21)
+**Severity:** High (every lens-corrected image)
+**Location:** `src/lens_correction.cpp` — `apply_lens_correction()`
+
+The function initialises one `lfModifier` with scale 0 to get the auto
+scale, then calls `Initialize()` again on the same object with that scale.
+lensfun 0.3 appends the correction callbacks on each `Initialize()`, so
+distortion and TCA run twice. Whenever the auto scale is not exactly 1,
+which is almost always, the image is corrected twice. On the E-M10 sample
+(Lumix 14-140 at 14 mm) the top-left output pixel samples from (226, 169)
+instead of (123, 92), and the B−G TCA shift is 1.81 px instead of 0.95.
+Positions are wrong by up to 129 px. A warp built from a map initialised
+twice reproduces production to 0.003 DN.
+
+**Fix:** the auto scale comes from a separate modifier, and the one that
+maps pixels is initialised once. `test_lens_correction` checks the
+mapping.
+
+
+## Bug 6: lensfun coordinates drift along a row; auto scale ignored
+
+**Status:** Fixed (2026-12-21)
+**Severity:** Low
+**Location:** `src/lens_correction.cpp`
+
+- `Apply*Distortion(0, y, W, 1, …)` advances x in float inside lensfun
+  0.3.4, so coordinates drift along the row: up to 0.35 px over 4640 px on
+  the sample, including on G. One call per pixel is exact.
+- `Initialize()` applies the scale only when `LF_MODIFY_SCALE` is in the
+  flags. Without it the 1.002 auto scale does nothing, and the middle of
+  the top edge samples y = −0.21 (border clamp).
+
+**Fix:** one lensfun call per pixel, and `LF_MODIFY_SCALE` whenever the
+scale is not 1. A late distortion warp may evaluate the calibration models
+itself instead (see `doc/NEXT_STEPS.md`).

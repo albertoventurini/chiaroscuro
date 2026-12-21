@@ -77,15 +77,21 @@ struct LensMatch {
     }
 };
 
-// Initialise `modifier` for distortion + TCA; returns true if either is available.
+// Initialise `modifier` for distortion + TCA; returns true if either is
+// available.  lensfun 0.3 appends callbacks on every Initialize(), so each
+// modifier must be initialised exactly once (a second call applies the
+// corrections twice).  The scale only takes effect with LF_MODIFY_SCALE.
 bool init_modifier(lfModifier& modifier, const lfLens* lens,
                    float focal_length, float aperture, float scale)
 {
+    int flags = kLensFlags;
+    if (scale != 1.0f)
+        flags |= LF_MODIFY_SCALE;
     int enabled = modifier.Initialize(
         lens, LF_PF_F32, focal_length, aperture,
         1000.0f,  // distance: far (doesn't affect distortion/TCA)
-        scale,    // 0 = use GetAutoScale
-        LF_RECTILINEAR, kLensFlags, false);
+        scale,    // 1 = none, 0 = automatic
+        LF_RECTILINEAR, flags, false);
     return (enabled & kLensFlags) != 0;
 }
 
@@ -103,7 +109,7 @@ LensCorrectionResult find_lens_profile(
 
     // Image size does not affect which corrections are available.
     lfModifier modifier(match.lens, match.camera->CropFactor, 3000, 2000);
-    result.profile_found = init_modifier(modifier, match.lens, focal_length, aperture, 0.0f);
+    result.profile_found = init_modifier(modifier, match.lens, focal_length, aperture, 1.0f);
     return result;
 }
 
@@ -122,20 +128,22 @@ LensCorrectionResult apply_lens_correction(
     const int W = rgb.width;
     const int H = rgb.height;
 
-    // Create modifier for distortion + TCA
-    lfModifier modifier(lens, match.camera->CropFactor, W, H);
-    if (!init_modifier(modifier, lens, focal_length, aperture, 0.0f)) {
-        // No corrections available for this lens/focal/aperture
-        return result;
+    // Auto scale (no black borders), from a modifier used only for that
+    float scale = 1.0f;
+    {
+        lfModifier probe(lens, match.camera->CropFactor, W, H);
+        if (!init_modifier(probe, lens, focal_length, aperture, 1.0f)) {
+            // No corrections available for this lens/focal/aperture
+            return result;
+        }
+        float s = probe.GetAutoScale(false);
+        if (s > 0.0f)
+            scale = s;
     }
     result.profile_found = true;
 
-    // Get auto-scale to avoid black borders
-    float scale = modifier.GetAutoScale(false);
-    if (scale > 0.0f && scale != 1.0f) {
-        // Re-initialize with the auto-scale factor
-        init_modifier(modifier, lens, focal_length, aperture, scale);
-    }
+    lfModifier modifier(lens, match.camera->CropFactor, W, H);
+    init_modifier(modifier, lens, focal_length, aperture, scale);
 
     // Source data (copy for reading while writing output)
     std::vector<float> src(rgb.data.begin(), rgb.data.end());
@@ -145,8 +153,14 @@ LensCorrectionResult apply_lens_correction(
 
     #pragma omp parallel for schedule(dynamic, 16) firstprivate(coords)
     for (int y = 0; y < H; ++y) {
-        modifier.ApplySubpixelGeometryDistortion(
-            0.0f, static_cast<float>(y), W, 1, coords.data());
+        // One pixel per call: over a whole row, lensfun 0.3 steps x in
+        // float and drifts by up to ~0.35 px across a 16 MP frame.
+        for (int x = 0; x < W; ++x) {
+            alignas(16) float c[6];   // lensfun asks for 16-byte alignment
+            modifier.ApplySubpixelGeometryDistortion(
+                static_cast<float>(x), static_cast<float>(y), 1, 1, c);
+            std::copy(c, c + 6, coords.data() + x * 6);
+        }
 
         for (int x = 0; x < W; ++x) {
             const float* c = coords.data() + x * 6;

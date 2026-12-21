@@ -1332,6 +1332,23 @@ endif()
 
 add_test(NAME geometry COMMAND test_geometry)
 
+add_executable(test_lens_correction
+    test/test_lens_correction.cpp
+    src/lens_correction.cpp
+)
+target_include_directories(test_lens_correction PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_lens_correction PRIVATE OpenMP::OpenMP_CXX)
+endif()
+if(LENSFUN_FOUND)
+    target_compile_definitions(test_lens_correction PRIVATE HAS_LENSFUN=1)
+    target_link_libraries(test_lens_correction PRIVATE PkgConfig::LENSFUN)
+endif()
+add_test(NAME lens_correction COMMAND test_lens_correction)
+
 # --- Measurement tool: ground-truth demosaic evaluation ---
 # Used by scripts/demosaic_ground_truth.py.  Not installed.
 add_executable(demosaic_eval
