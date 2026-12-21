@@ -146,7 +146,7 @@ static void print_help(const char* prog)
 "\n"
 "SHARPENING:\n"
 "  --pixel-sharpen <amount>     Noise-adaptive 3x3 pixel-scale sharpen after\n"
-"                               demosaic, 0.0-0.4 (default: 0.3; 0 = off).\n"
+"                               demosaic, 0.0-0.5 (default: 0.3; 0 = off).\n"
 "                               Skips areas where there is only noise.\n"
 "  --capture-sharpen <sigma|auto> RL deconvolution PSF sigma (default: off)\n"
 "                               Typical values: 0.5-1.5. 'auto' estimates\n"
@@ -293,7 +293,7 @@ const FloatEdit float_edits[] = {
     {"--clarity-radius",    1.0f, 500.0f, "1-500",      [](U& u, float v) { u.clarity_radius = v; }},
     {"--structure",        -1.0f, 1.0f, "-1.0 to +1.0", [](U& u, float v) { u.structure.global = v; }},
     {"--structure-radius",  1.0f, 100.0f, "1-100",      [](U& u, float v) { u.structure.radius = v; }},
-    {"--pixel-sharpen",     0.0f, 0.4f, "0.0 to 0.4",   [](U& u, float v) {
+    {"--pixel-sharpen",     0.0f, 0.5f, "0.0 to 0.5",   [](U& u, float v) {
         u.pixel_sharpen_enabled = (v > 0.0f);
         if (v > 0.0f) u.pixel_sharpen_amount = v;
     }},

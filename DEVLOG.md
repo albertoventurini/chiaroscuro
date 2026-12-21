@@ -1,5 +1,25 @@
 # Development Log
 
+## 2026-12-21 — Pixel sharpen: maximum 0.4 → 0.5
+
+Tested amounts above the old cap (sample ORF / PC160674). "Limited" is the
+share of sharpened pixels pushed more than 15 % past their 3×3 extreme.
+
+| amount | gain at 0.50 cyc/px | flat noise | limited |
+|---|---|---|---|
+| 0.4 | 1.89× / 1.68× | +0.7 % / +2.6 % | 3 % / 0.7 % |
+| 0.5 | 2.24× / 1.99× | +0.8 % / +4 % | 8 % / 3 % |
+| 0.6 | 2.64× / 2.42× | +1 % / +6.5 % | 16 % / 7 % |
+| 0.8 | 3.50× / 3.95× | +4.5 % / +22 % | 42 % / 30 % |
+
+At 0.5 twigs are crisper and flat areas stay clean. At 0.6 grass turns
+gritty; at 0.8 the limiter dominates and fine texture becomes near-binary
+specks, with light rims and noise beside letter edges. Two limits: the mask
+judges areas, not pixels, so noise inside texture is boosted with the
+detail; and at these gains the finest scale holds little real signal
+beyond noise, aliasing and demosaic artefacts. Maximum set to 0.5,
+default stays 0.3.
+
 ## 2026-12-20 — Preview and export share the upstream steps; geometry last
 
 Step 3 of one pipeline for CLI, sidecar and preview. Dehaze, adaptive

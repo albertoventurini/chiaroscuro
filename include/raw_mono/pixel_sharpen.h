@@ -11,7 +11,9 @@ namespace raw_mono {
 // noise is essentially unchanged at any amount; 0.3 boosts the finest detail
 // by ~1.45-1.6x, crisp without making grass and foliage gritty.
 inline constexpr float PIXEL_SHARPEN_DEFAULT = 0.3f;
-inline constexpr float PIXEL_SHARPEN_MAX     = 0.4f;
+// Above ~0.5 the overshoot limit dominates and fine texture turns to
+// near-binary specks (DEVLOG 2026-12-21).
+inline constexpr float PIXEL_SHARPEN_MAX     = 0.5f;
 
 // Pixel-scale sharpening of linear mono data with a 3x3 kernel:
 //   out = (x - k * mean8(x)) / (1 - k)
