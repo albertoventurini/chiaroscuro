@@ -1,5 +1,26 @@
 # Development Log
 
+## 2026-12-21 — RCD for mono: luminance analysis and green refinement (study)
+
+Prototype only; write-up in `doc/RCD_MONO_STUDY.md`.
+
+- Mono detail is Rec.709 Y (colour filters are a smooth gain map on top).
+  Its error sits almost entirely in RCD's green at R/B sites: 20–40× the
+  G-site error per pixel.
+- RCD's Step 3 is a half-strength, blurred Laplacian correction, cardinal
+  only. On grey sinusoids it is exact for H/V detail. Diagonal detail
+  drops to 0.51 amplitude at 0.30 c/px per axis and 0.10 at 0.40, though
+  the CFA carries it in full for a neutral subject.
+- Post-step G' = G + α·(C − smooth(C)) at R/B sites, α = 0.25: Y709
+  +0.43 / +0.51 dB clean (tuning / held-out), +0.3 dB moderate noise,
+  +0.15 dB high, no image negative. α = 0.5 or an adaptive α gives up to
+  +0.85 dB but has edge worst cases down to −0.8 dB. Full re-anchoring
+  (α = 1) swings ±3 dB per image.
+- Full-resolution check on 5 real RAWs: not visible at normal viewing, and
+  it adds a faint CFA-grid noise pattern in smooth bright areas plus dots
+  in partly clipped highlights. The benchmark hid both: it scores PSNR
+  after NL-means and excludes clipped pixels. Not adopted.
+
 ## 2026-12-21 — Lens correction applied once, per pixel, with its auto scale
 
 Fixes BUGS.md 5 and 6, found by the lens-order experiments below.
