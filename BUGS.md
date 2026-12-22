@@ -198,15 +198,13 @@ the difference over the whole of the small test image (DEVLOG 2026-12-22).
 **Fix:** the shader mirrors like the CPU. The test now measures 131.7 dB.
 
 
-## Bug 11: Three slow tests fail on the sample RAW
+## Bug 11: Two slow tests fail on the sample RAW
 
 **Status:** Open (found 2026-12-22)
 **Severity:** Low until investigated: either the tests are out of date or
 quality regressed unnoticed
 **Location:** `test/`; CI skips slow tests
 
-- `pipeline`: `test_colour_filter_real_file_red`, white level is not 0.85 ×
-  the original
 - `native_demosaic`: `test_native_vs_direct_gradient`, native gradient is
   below 40 % of the direct one
 - `ahd_demosaic`: `ahd_energy < amaze_energy * 1.5`

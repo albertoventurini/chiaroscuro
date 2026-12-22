@@ -26,6 +26,8 @@
   | E-M10 sample | off | 93.2 dB (max 0.5 % of white) | 126.9 dB (0.02 %) |
   | | on | 79.8 dB (max 1.0 %) | 126.0 dB (0.01 %) |
 
+- `test_colour_filter_real_file_red` (slow, so not in CI) still expected the
+  red filter's old largest weight, 0.85. It now takes it from `filter_red`.
 
 ## 2026-12-22 — Structure and Clarity no longer boost noise
 

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <stdexcept>
 
 #include "raw_mono/raw_image.h"
@@ -1080,8 +1081,10 @@ static void test_colour_filter_real_file_red()
     for (float v : buf.data)
         ASSERT(v >= 0.0f);
 
-    // White level should be scaled by max red weight (0.85).
-    ASSERT(std::fabs(buf.white_level - pre_wl * 0.85f) < 0.01f);
+    // White level should be scaled by the filter's largest weight.
+    const auto& w = raw_mono::filter_red.weights;
+    const float max_w = *std::max_element(std::begin(w), std::end(w));
+    ASSERT(std::fabs(buf.white_level - pre_wl * max_w) < 0.01f);
 }
 
 static void test_bayer_to_mono_real_file()
