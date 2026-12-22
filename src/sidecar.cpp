@@ -361,6 +361,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"filter_weights",  {up.filter_weights[0], up.filter_weights[1], up.filter_weights[2]}},
         {"channel_brightness", {up.channel_brightness[0], up.channel_brightness[1], up.channel_brightness[2]}},
         {"gain_ceiling",       up.gain_ceiling},
+        {"hue_mix",            std::vector<float>(up.hue_mix.ev, up.hue_mix.ev + raw_mono::kHueBands)},
         {"denoise_enabled",    up.denoise_enabled},
         {"denoise_strength",   up.denoise_strength},
         {"denoise_mode",       denoise_mode_str(up.denoise_mode)},
@@ -458,6 +459,12 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
         }
     }
     if (j.contains("gain_ceiling")) up.gain_ceiling = j["gain_ceiling"].get<float>();
+    // Hue mixer: 8 EVs in band order (red … magenta); absent = all zero.
+    if (j.contains("hue_mix") && j["hue_mix"].is_array()) {
+        const auto& a = j["hue_mix"];
+        for (int b = 0; b < raw_mono::kHueBands && b < static_cast<int>(a.size()); ++b)
+            up.hue_mix.ev[b] = a[b].get<float>();
+    }
     if (j.contains("denoise_enabled"))    up.denoise_enabled    = j["denoise_enabled"].get<bool>();
     if (j.contains("denoise_strength"))   up.denoise_strength   = j["denoise_strength"].get<float>();
     if (j.contains("denoise_mode"))       up.denoise_mode       = parse_denoise_mode(j["denoise_mode"].get<std::string>());

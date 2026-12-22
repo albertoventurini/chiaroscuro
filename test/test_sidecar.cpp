@@ -75,6 +75,8 @@ static UserParams all_non_default_params() {
     up.channel_brightness[0] = 0.3f; up.channel_brightness[1] = -0.1f;
     up.channel_brightness[2] = 0.2f;
     up.gain_ceiling = 1.8f;
+    for (int b = 0; b < raw_mono::kHueBands; ++b)
+        up.hue_mix.ev[b] = 0.25f * b - 1.0f;
     up.denoise_enabled = true;
     up.denoise_strength = 1.4f;
     up.denoise_mode = DenoiseMode::nlm;

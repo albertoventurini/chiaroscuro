@@ -371,3 +371,12 @@ Integration choices (decided 2026-12-22):
 - **Drag preview**: single-pass fit while a mixer slider is dragged
   (`BlendFitParams::robust = false`, about 30 ms at 16 MP); the robust fit
   runs on release (`interacting` / `pending` in `src/upstream.cpp`).
+
+### Pipeline integration done (2026-12-22)
+
+Step 3 of the plan: `UserParams::hue_mix`, sidecar `hue_mix` (array of 8),
+edit history, CLI `--hue-mix`, upstream steps "Hue field" (keyed on
+`rgb_gen`, first computation on release) and "Hue mixer gain" (keyed on the
+field and the EVs; single-pass fit while interacting, robust on release,
+`UpstreamState::mix_robust`). Goldens `raw_dng_hue_mix`,
+`raw_dng_sc_hue_mix`; existing hashes unchanged. Next: the UI.

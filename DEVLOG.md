@@ -1,5 +1,22 @@
 # Development Log
 
+## 2026-12-22 — Hue mixer in the pipeline (no UI yet)
+
+- **Hue mixer:** eight hue bands (red … magenta, Oklab hue), each ±2 EV,
+  set with `--hue-mix blue=-2,green=1` or the sidecar key `hue_mix`. Runs
+  upstream after the colour filter, so the preview, JPEG and DNG share it;
+  the ceiling caps the filter × mixer product.
+- **Edges:** the robust blend fit (commit 806a06a) is applied to the mixer
+  gain only; the colour filter's gain is unchanged. Sky/leaf edge worst
+  error 61 % → 2 %. Two local colour-unmixing prototypes were tried and
+  dropped: accurate on synthetic edges, worse on real photos (a thin dark
+  twig's colour is never seen clean).
+- **Speed (16 MP):** hue field 277 ms once per image (on release); mixer
+  gain 274 ms on release, single-pass fit (~30 ms) while dragging.
+- **Tests:** `test_upstream` covers mixer edits (preview equals export) and
+  the drag/release split; `test_sidecar` round-trips `hue_mix`; two golden
+  cases added. The 80 existing golden hashes are unchanged.
+
 ## 2026-12-22 — Automatic lateral CA correction (port), lens-match fix
 
 - **Auto CA correction:** RawTherapee 5.11 `CA_correct_RT` ported to

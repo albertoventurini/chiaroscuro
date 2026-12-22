@@ -132,6 +132,8 @@ void UpstreamState::invalidate()
     denoise_key.clear();
     chroma_key.clear();
     gain_key.clear();
+    field_key.clear();
+    mix_key.clear();
     filter_key.clear();
     sharpen_key.clear();
     adaptive_denoise_weight.clear();
@@ -286,10 +288,61 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
         r.gain_changed = true;
     }
 
+    // ── Hue field → hue mixer gain (RGB sources, non-zero mixer) ──
+    // The field (hue and colour weight per pixel, plus the blend-fit guide)
+    // depends only on base_rgb; it is computed on release the first time.
+    // The gain is recomputed when an EV changes: with the single-pass blend
+    // fit while dragging, the robust fit on release.
+    if (pi.has_rgb && !u.hue_mix.is_zero()) {
+        const Key fk = {st.rgb_gen};
+        if (fk != st.field_key) {
+            if (interacting) {
+                r.pending = true;
+            } else {
+                busy(true);
+                StepTimer t{"Hue field", h.log_timing};
+                st.hue_field = raw_mono::compute_hue_field(pi.base_rgb, pi.rgb_to_srgb);
+                st.hue_guide = raw_mono::blend_fit_guide(
+                    pi.filter_neutral.data.data(), pi.filter_neutral.width,
+                    pi.filter_neutral.height);
+                st.field_key = fk;
+                st.field_gen += 1;
+                busy(false);
+            }
+        }
+        if (st.field_key == fk) {
+            Key mk = {st.field_gen};
+            mk.insert(mk.end(), u.hue_mix.ev, u.hue_mix.ev + raw_mono::kHueBands);
+            const bool redo = mk != st.mix_key || (!interacting && !st.mix_robust);
+            if (redo) {
+                raw_mono::BlendFitParams bp;
+                bp.robust = !interacting;
+                StepTimer t{bp.robust ? "Hue mixer gain" : "Hue mixer gain (fast)",
+                            h.log_timing};
+                if (bp.robust) busy(true);
+                st.mix = raw_mono::compute_hue_mix_gain(st.hue_field, u.hue_mix);
+                raw_mono::blend_fit_gain(st.hue_guide, st.mix, bp);
+                if (bp.robust) busy(false);
+                st.mix_robust = bp.robust;
+                st.mix_key = std::move(mk);
+                st.mix_gen += 1;
+                r.gain_changed = true;
+            }
+            if (!st.mix_robust) r.pending = true;
+        }
+    } else if (st.mix_key != Key{-1.0}) {
+        st.mix.clear();
+        st.mix_key = {-1.0};
+        st.mix_gen += 1;
+        r.gain_changed = true;
+    }
+
     // ── Apply the gain, then capture sharpen and pixel sharpen ──
-    const bool use_gain = !st.gain.empty() && u.filter_strength != 0.0f;
-    Key fk = {st.denoise_gen, st.gain_gen,
-              use_gain ? u.filter_strength : 0.0f,
+    static const std::vector<float> no_gain;
+    const bool use_filter = !st.gain.empty() && u.filter_strength != 0.0f;
+    const bool use_gain = use_filter || !st.mix.empty();
+    Key fk = {st.denoise_gen, st.gain_gen, st.mix_gen,
+              use_filter ? u.filter_strength : 0.0f,
               use_gain ? u.gain_ceiling : 0.0f};
     Key sk = sharpen_key(u, pi);
     const bool filter_redo = (fk != st.filter_key);
@@ -306,8 +359,9 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
         st.denoised.data.empty() ? pi.filter_neutral : st.denoised;
     if (use_gain) {
         StepTimer t{"Apply gain", h.log_timing};
-        raw_mono::apply_gain_map(st.scene, neutral, st.gain,
-                                 u.filter_strength, u.gain_ceiling);
+        raw_mono::apply_gain_map(st.scene, neutral,
+                                 use_filter ? st.gain : no_gain,
+                                 u.filter_strength, u.gain_ceiling, st.mix);
     } else {
         st.scene = neutral;
     }

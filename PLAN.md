@@ -42,6 +42,7 @@ RAW (LibRaw) or TIFF
   ├─ desaturate           Rec.709 luminance
   ├─ denoise              wavelet (default) | NLM | BM3D (CPU or GPU)
   ├─ colour filter        per-pixel gain map from chroma-denoised RGB, strength exponent
+  ├─ hue mixer            per-band EV by Oklab hue, robust blend fit at edges; ceiling on filter × mixer
   ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, detail mask (shared with pixel sharpen)
   ├─ pixel sharpen        noise-adaptive, overshoot-limited
   ├─ geometry             rotation + perspective, one homography, Lanczos-3
@@ -88,6 +89,14 @@ result after any edit is bit-identical to a fresh export render.
   filter then decides grey tones from clean RGB. The strength exponent and
   the chroma-denoised gain source trade noise against halos (DEVLOG
   2026-03-13).
+- **Hue mixer next to the filter, with a blend fit.** Eight Oklab hue
+  bands, each ±2 EV, multiplied with the filter gain before the ceiling.
+  A per-pixel hue gain gets blended edge pixels wrong (bright rims); the
+  robust blend fit fits the line an optical filter would give within each
+  window and refits with residual weights, so edges and texture keep the
+  filtered look without halos around isolated edges (dense twig masses keep
+  a glow). Single-pass fit while dragging, robust on release
+  (`doc/TASK_HUE_MIXER.md`).
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.

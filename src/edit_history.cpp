@@ -136,6 +136,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.channel_brightness[1] == b.channel_brightness[1]
         && a.channel_brightness[2] == b.channel_brightness[2]
         && a.gain_ceiling == b.gain_ceiling
+        && a.hue_mix == b.hue_mix
         && a.denoise_enabled == b.denoise_enabled
         && a.denoise_strength == b.denoise_strength
         && a.sharpen_enabled == b.sharpen_enabled

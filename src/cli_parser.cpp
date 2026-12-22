@@ -1,7 +1,11 @@
 #include "cli_parser.h"
 #include "raw_mono/presets.h"
 
+#include "raw_mono/hue_mixer.h"
+
+#include <algorithm>
 #include <cstdio>
+#include <string>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -113,6 +117,9 @@ static void print_help(const char* prog)
 "                               (neutral|yellow|orange|red|green|blue|ir)\n"
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --brightness <R,G,B>         Per-channel brightness EV offsets (comma-separated)\n"
+"  --hue-mix <band=ev,...>      Hue mixer: brighten (+) or darken (-) colours by\n"
+"                               hue, in EV (-2..2); bands: red, orange, yellow,\n"
+"                               green, aqua, blue, purple, magenta; omitted = 0\n"
 "  --fusion <mode>              Demosaicer: rcd (default) | amaze-native |\n"
 "                               ahd-native | bilinear | libraw | jddcnn |\n"
 "                               native (legacy)\n"
@@ -565,6 +572,36 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 u.channel_brightness[1] = b1;
                 u.channel_brightness[2] = b2;
             });
+            continue;
+        }
+        if (arg == "--hue-mix") {
+            const char* val = next_arg(argc, argv, i, "--hue-mix");
+            if (!val) return false;
+            raw_mono::HueMixParams mix;
+            std::string_view rest(val);
+            while (!rest.empty()) {
+                const size_t comma = rest.find(',');
+                const std::string_view item = rest.substr(0, comma);
+                rest = comma == std::string_view::npos ? std::string_view{}
+                                                       : rest.substr(comma + 1);
+                const size_t eq = item.find('=');
+                const int band = eq == std::string_view::npos
+                    ? -1 : raw_mono::find_hue_band(item.substr(0, eq));
+                char* end = nullptr;
+                const std::string num(eq == std::string_view::npos ? "" : item.substr(eq + 1));
+                const float ev = num.empty() ? 0.0f : std::strtof(num.c_str(), &end);
+                if (band < 0 || num.empty() || *end != '\0') {
+                    std::fprintf(stderr, "Error: --hue-mix expects band=ev pairs,"
+                                 " e.g. blue=-1,green=0.5; bands: red, orange,"
+                                 " yellow, green, aqua, blue, purple, magenta"
+                                 " (got '%.*s').\n",
+                                 static_cast<int>(item.size()), item.data());
+                    return false;
+                }
+                mix.ev[band] = std::clamp(ev, -raw_mono::kHueMixMaxEv,
+                                          raw_mono::kHueMixMaxEv);
+            }
+            opts.edit([mix](U& u) { u.hue_mix = mix; });
             continue;
         }
         if (arg == "--fusion") {
