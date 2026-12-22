@@ -243,6 +243,7 @@ def build_cases():
     add("raw_dng_perspective", "raw", "dng",
         ["--perspective-v", "20", "--perspective-h", "-10"])
     add("raw_dng_lens", "raw", "dng", ["--lens-correction"])
+    add("raw_dng_no_ca", "raw", "dng", ["--no-ca-correction"])
     add("raw_dng_clip_scale", "raw", "dng", ["--clip", "scale"])
     add("raw_dng_bits8", "raw", "dng", ["--output-bits", "8"])
     add("raw_dng_baseline_exposure", "raw", "dng", ["-E", "1.0"])

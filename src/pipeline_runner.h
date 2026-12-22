@@ -27,6 +27,9 @@ struct ProcessedImage {
     raw_mono::RawImageMetadata metadata;
     float baseline_exposure = 0.0f;
     bool has_rgb = false;
+    // rgb (white-balanced) → linear sRGB, for the hue mixer.  Identity for
+    // TIFF (assumed Rec.709) and LibRaw output (already sRGB).
+    float rgb_to_srgb[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
     // Measured at load for render_mono()
     float auto_sharpen_sigma = 0.0f;        // PSF sigma from the Bayer data

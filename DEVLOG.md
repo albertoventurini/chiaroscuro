@@ -1,5 +1,27 @@
 # Development Log
 
+## 2026-12-22 — Automatic lateral CA correction (port), lens-match fix
+
+- **Auto CA correction:** RawTherapee 5.11 `CA_correct_RT` ported to
+  `src/ca_correct.cpp`, generated from upstream by
+  `scripts/ca_port/make_port.py`, bit-identical to upstream's scalar path
+  (`test_ca_correct`). It runs on white-balanced Bayer data before demosaic,
+  in 171 ms on 16 MP. **On by default**; `--no-ca-correction` / sidecar
+  `ca_correction` turn it off. Measured on 11 real photos from four lenses, it
+  removes 75–95 % of the R/B misalignment (14-140: 0.28 → 0.05 px), where
+  the lensfun TCA profiles range from a large help to harmful. Two variants
+  (radial fit, exact resampling) were measured against pre-registered
+  thresholds and did not beat it (exact resampling draws dark outlines in
+  red-filter mono); they were removed. Every RAW export's golden hash
+  changes; `raw_dng_no_ca` keeps the old default's output. Details:
+  `doc/TASK_AUTO_CA.md`.
+- **Lens matching (Bug 8):** a RAW with no lens name used to get the first
+  lens lensfun listed for the mount; a manual-lens E-M10 photo got a Meike
+  25 mm's profile, and its R/B misalignment rose from 0.05 to 0.56 px. Now a
+  match without a lens name needs a single candidate (compacts), and focal
+  length 0 gets no profile.
+- `apply_lens_correction` gained `tca_only` (for the CA measurement).
+
 ## 2026-12-21 — Anti-ringing clamp on the lens correction warp
 
 The lens warp's Lanczos-3 now limits each result to the range of the four

@@ -185,6 +185,10 @@ static void print_help(const char* prog)
 "  --lens-correction            Enable LensFun profiled lens correction\n"
 "                               (distortion + TCA; default: off)\n"
 "  --no-lens-correction         Disable lens correction\n"
+"  --ca-correction              Automatic lateral chromatic aberration\n"
+"                               correction, measured from the image\n"
+"                               (before demosaic; default: on)\n"
+"  --no-ca-correction           Disable automatic CA correction\n"
 "\n"
 "GEOMETRY:\n"
 "  --rotate <degrees>           Rotation angle, range -45 to +45\n"
@@ -441,6 +445,16 @@ bool parse_args(int argc, char* argv[], Options& opts)
         if (arg == "--lens-correction") {
             opts.lens_correction = true;
             opts.cli_set.insert("lens_correction");
+            continue;
+        }
+        if (arg == "--no-ca-correction") {
+            opts.ca_correction = false;
+            opts.cli_set.insert("ca_correction");
+            continue;
+        }
+        if (arg == "--ca-correction") {
+            opts.ca_correction = true;
+            opts.cli_set.insert("ca_correction");
             continue;
         }
 

@@ -26,6 +26,8 @@ RAW (LibRaw) or TIFF
   ├─ subtract black       per channel
   ├─ normalise channels   white balance: camera | daylight | none | custom; min(mul) = 1
   ├─ equalise noise       attenuate WB-amplified channel noise (darktable profiles)
+  ├─ lateral CA           realign R/B to G, measured from the image; port of
+  │                       RawTherapee 5.11 CA_correct_RT, bit-identical (on by default)
   │
   │  Demosaic → linear RGB
   ├─ RCD (default)        port of RawTherapee 5.11, bit-identical to upstream
@@ -98,7 +100,15 @@ result after any edit is bit-identical to a fresh export render.
   run before the rotation/perspective warp, where the noise model, the
   noise estimate and the PSF are defined per sensor pixel; resampling first
   would correlate the noise and widen the PSF.
-- **GPL-3.0-or-later**, because the RCD port is RawTherapee code.
+- **Automatic lateral CA correction before demosaic, not the lensfun TCA
+  profile.** Measured on 11 photos from four lenses, it removes 75–95 % of
+  the R/B misalignment on every one; the profiles range from a large help to
+  harmful, depending on how well the lens copy matches. Never both: the
+  profile re-adds what the auto step removed. RawTherapee's version is kept
+  as is (its corrections only move colour towards G); exact resampling
+  aligned 0.01–0.02 px better but drew dark outlines in red-filter mono
+  (doc/TASK_AUTO_CA.md).
+- **GPL-3.0-or-later**, because the RCD and CA ports are RawTherapee code.
 
 ## Roadmap
 

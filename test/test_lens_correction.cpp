@@ -146,6 +146,23 @@ void test_no_ringing()
 
 } // namespace
 
+// BUGS.md Bug 8: with no lens name, only a fixed-lens camera identifies
+// its lens; an interchangeable-lens body must get no profile, and neither
+// may a photo with no focal length.
+static void test_unknown_lens_has_no_profile()
+{
+    using raw_mono::find_lens_profile;
+    assert(!find_lens_profile("OLYMPUS IMAGING CORP.", "E-M10", "", "", 25.0f, 4.0f).profile_found);
+    assert(!find_lens_profile("OLYMPUS IMAGING CORP.", "E-M10", "", "", 0.0f, 0.0f).profile_found);
+    assert(find_lens_profile("OLYMPUS IMAGING CORP.", "E-M10", "",
+                             "LUMIX G VARIO 14-140/F3.5-5.6", 14.0f, 8.0f).profile_found);
+    assert(!find_lens_profile("OLYMPUS IMAGING CORP.", "E-M10", "",
+                              "LUMIX G VARIO 14-140/F3.5-5.6", 0.0f, 0.0f).profile_found);
+    // Compacts carry no lens name but have exactly one lens.
+    assert(find_lens_profile("Canon", "Canon PowerShot G16", "", "", 8.9f, 6.3f).profile_found);
+    assert(find_lens_profile("FUJIFILM", "XF10", "", "", 18.5f, 9.0f).profile_found);
+}
+
 int main()
 {
     std::printf("test_lens_correction\n");
@@ -154,6 +171,7 @@ int main()
         std::printf("  skipped: no lensfun profile (or built without lensfun)\n");
         return 0;
     }
+    RUN_TEST(test_unknown_lens_has_no_profile);
     RUN_TEST(test_single_pass_with_auto_scale);
     RUN_TEST(test_tca_once);
     RUN_TEST(test_no_drift_along_rows);

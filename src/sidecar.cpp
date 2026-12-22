@@ -748,6 +748,9 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         apply("lens_correction", [&](const json& v) {
             opts.lens_correction = v.get<bool>();
         });
+        apply("ca_correction", [&](const json& v) {
+            opts.ca_correction = v.get<bool>();
+        });
         apply("clip", [&](const json& v) {
             opts.clip = parse_clip_mode(v.get<std::string>());
         });
@@ -843,6 +846,7 @@ void save_sidecar(const char* input_path,
         p["noise_sigma"]         = opts.noise_sigma;
         p["noise_eq"]            = opts.noise_eq;
         p["lens_correction"]     = opts.lens_correction;
+        p["ca_correction"]       = opts.ca_correction;
         p["clip"]                = clip_mode_str(opts.clip);
         p["output_bits"]         = opts.output_bits;
         p["baseline_exposure"]   = opts.baseline_exposure;

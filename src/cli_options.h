@@ -91,6 +91,7 @@ struct Options {
 
     // Lens correction
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
+    bool  ca_correction       = true;    // auto lateral CA correction on Bayer data (doc/TASK_AUTO_CA.md)
 
     // Actions
     bool  info_only           = false;

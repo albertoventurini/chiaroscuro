@@ -57,6 +57,13 @@ struct LensMatch {
         lenses = db.FindLenses(camera, lm, ln);
         if (!lenses || !lenses[0])
             return false;
+        // With no lens name, lensfun returns every lens for the mount.  That
+        // identifies the lens only for fixed-lens cameras (compacts list
+        // their one lens under the camera's own mount); for an
+        // interchangeable mount it would pick an arbitrary lens (BUGS.md
+        // Bug 8: a manual lens got a Meike 25 mm's profile).
+        if (!ln && lenses[1])
+            return false;
         lens = lenses[0];
         result.lens_name = std::string(lens->Maker) + " " + lens->Model;
         return true;
@@ -68,9 +75,10 @@ struct LensMatch {
 // modifier must be initialised exactly once (a second call applies the
 // corrections twice).  The scale only takes effect with LF_MODIFY_SCALE.
 bool init_modifier(lfModifier& modifier, const lfLens* lens,
-                   float focal_length, float aperture, float scale)
+                   float focal_length, float aperture, float scale,
+                   int wanted = kLensFlags)
 {
-    int flags = kLensFlags;
+    int flags = wanted;
     if (scale != 1.0f)
         flags |= LF_MODIFY_SCALE;
     int enabled = modifier.Initialize(
@@ -78,7 +86,7 @@ bool init_modifier(lfModifier& modifier, const lfLens* lens,
         1000.0f,  // distance: far (doesn't affect distortion/TCA)
         scale,    // 1 = none, 0 = automatic
         LF_RECTILINEAR, flags, false);
-    return (enabled & kLensFlags) != 0;
+    return (enabled & wanted) != 0;
 }
 
 } // anonymous namespace
@@ -90,6 +98,9 @@ LensCorrectionResult find_lens_profile(
 {
     LensCorrectionResult result;
     LensMatch match;
+    // No focal length (manual lens): no profile can apply.
+    if (!(focal_length > 0.0f))
+        return result;
     if (!match.find(cam_make, cam_model, lens_make, lens_model, result))
         return result;
 
@@ -103,14 +114,17 @@ LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& rgb,
     const std::string& cam_make, const std::string& cam_model,
     const std::string& lens_make, const std::string& lens_model,
-    float focal_length, float aperture)
+    float focal_length, float aperture, bool tca_only)
 {
     LensCorrectionResult result;
     LensMatch match;
+    if (!(focal_length > 0.0f))
+        return result;
     if (!match.find(cam_make, cam_model, lens_make, lens_model, result))
         return result;
 
     const lfLens* lens = match.lens;
+    const int wanted = tca_only ? LF_MODIFY_TCA : kLensFlags;
     const int W = rgb.width;
     const int H = rgb.height;
 
@@ -118,18 +132,18 @@ LensCorrectionResult apply_lens_correction(
     float scale = 1.0f;
     {
         lfModifier probe(lens, match.camera->CropFactor, W, H);
-        if (!init_modifier(probe, lens, focal_length, aperture, 1.0f)) {
+        if (!init_modifier(probe, lens, focal_length, aperture, 1.0f, wanted)) {
             // No corrections available for this lens/focal/aperture
             return result;
         }
-        float s = probe.GetAutoScale(false);
+        float s = tca_only ? 1.0f : probe.GetAutoScale(false);
         if (s > 0.0f)
             scale = s;
     }
     result.profile_found = true;
 
     lfModifier modifier(lens, match.camera->CropFactor, W, H);
-    init_modifier(modifier, lens, focal_length, aperture, scale);
+    init_modifier(modifier, lens, focal_length, aperture, scale, wanted);
 
     // Source data (copy for reading while writing output)
     std::vector<float> src(rgb.data.begin(), rgb.data.end());
@@ -221,7 +235,7 @@ LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& /*rgb*/,
     const std::string& /*cam_make*/, const std::string& /*cam_model*/,
     const std::string& /*lens_make*/, const std::string& /*lens_model*/,
-    float /*focal_length*/, float /*aperture*/)
+    float /*focal_length*/, float /*aperture*/, bool /*tca_only*/)
 {
     return LensCorrectionResult{};
 }

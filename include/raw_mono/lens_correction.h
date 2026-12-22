@@ -24,12 +24,14 @@ LensCorrectionResult find_lens_profile(
 
 // Apply profiled lens correction (distortion + TCA) to a demosaiced RGB image.
 // Modifies `rgb` in-place. Returns info about the matched profile.
+// tca_only: correct only TCA, with no scaling (used to measure TCA
+// correction on its own, doc/TASK_AUTO_CA.md).
 // No-op when compiled without HAS_LENSFUN.
 LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& rgb,
     const std::string& cam_make, const std::string& cam_model,
     const std::string& lens_make, const std::string& lens_model,
-    float focal_length, float aperture);
+    float focal_length, float aperture, bool tca_only = false);
 
 } // namespace raw_mono
 

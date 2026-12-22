@@ -113,3 +113,47 @@ mapping.
 **Fix:** one lensfun call per pixel, and `LF_MODIFY_SCALE` whenever the
 scale is not 1. A late distortion warp may evaluate the calibration models
 itself instead (see `doc/NEXT_STEPS.md`).
+
+
+## Bug 7: AHD's camera → sRGB matrix balances rows, not columns
+
+**Status:** Open (found 2026-12-21, while building the hue mixer)
+**Severity:** Low (only ahd-native, and only its homogeneity map)
+**Location:** `src/ahd_demosaic.cpp`, `build_lab_state()`
+
+`build_lab_state()` inverts the ColorMatrix, multiplies by XYZ → sRGB, then
+normalises each *row* of the result to sum 1, and says this matches
+LibRaw's `cam_xyz_coeff()`. It does not. LibRaw builds sRGB → camera
+(`cam_xyz · xyz_rgb`), normalises *its* rows (that is the white balance,
+a scale per camera channel), then inverts. Row-normalising the inverse
+instead is not a white balance. For the E-M10 it gives a G row of about
+(−2.16, 5.83, −2.67) where the correct matrix has (−0.29, 1.82, −0.53), so
+small differences between channels turn into large Lab chroma.
+
+AHD only uses Lab to choose between the horizontal and vertical
+interpolations, so the effect is limited to which direction it picks.
+The correct derivation is `camera_to_srgb_matrix()` in
+`src/colour_matrix.h` (used by the hue mixer). Switching AHD to it changes
+ahd-native output, so it needs a check against the RCD ground truth first.
+
+## Bug 8: Lens correction applies a random profile when the lens is unknown
+
+**Status:** Fixed 2026-12-22 (found the same day, while measuring CA correction on more photos)
+**Severity:** High when it triggers (`--lens-correction` / the GUI toggle on
+a photo taken with a manual or adapted lens)
+**Location:** `src/lens_correction.cpp`, `LensMatch::find()`
+
+When the RAW carries no lens name, `find()` calls
+`lfDatabase::FindLenses(camera, nullptr, nullptr)`, which returns every lens
+that fits the camera's mount, and takes the first. A manual-lens E-M10 photo
+(`~/Pictures/P5250641.ORF`, focal length 0) then gets some Micro Four Thirds
+lens's distortion and TCA: its R/B misalignment went from 0.05 px to 0.56 px.
+Compact cameras such as the Canon G16 also have no lens name but are
+legitimate: lensfun lists their fixed lens under the camera's own mount, so
+the fix must tell the cases apart.
+
+**Fix:** with no lens name, a match is accepted only when lensfun returns a
+single lens (the G16 and XF10 each return one; the E-M10 returns 142, and
+the first was a Meike 25 mm). A focal length of 0 never gets a profile.
+`test_lens_correction` (`test_unknown_lens_has_no_profile`) covers the
+E-M10 without a lens or focal length, the 14-140 by name, and both compacts.

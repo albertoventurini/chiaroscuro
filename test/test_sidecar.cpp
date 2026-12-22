@@ -253,6 +253,7 @@ static void test_pipeline_section_round_trip() {
     opts.noise_sigma = 4.0f;
     opts.noise_eq = 0.8f;
     opts.lens_correction = true;
+    opts.ca_correction = false;   // non-default, so the round trip shows
     opts.clip = ClipMode::scale;
     opts.output_bits = 8;
     opts.baseline_exposure = 0.5f;
