@@ -222,8 +222,11 @@ def build_cases():
     add("raw_dng_norm_green", "raw", "dng",
         ["--wb-multipliers", "0.8,1.0,1.5,1.0", "--normalise-method", "green"],
         base="raw_dng_wb_mul_low_red")
-    # No --noise-profile cases: they depend on a darktable noiseprofiles.json
-    # being installed, so the output would differ between machines.
+    # Noise profile: the bundled darktable database (third_party/darktable),
+    # pinned by run_case clearing $DARKTABLE_NOISEPROFILES.
+    add("raw_dng_noise_profile", "raw", "dng", ["--noise-profile"])
+    add("raw_dng_noise_eq_full", "raw", "dng",
+        ["--noise-profile", "--noise-eq", "1"], base="raw_dng_noise_profile")
     add("raw_dng_denoise", "raw", "dng", ["--denoise"])
     # Strength 1 and 2 give identical output on the sample (BayesShrink
     # already zeroes every detail band at 1), so test a lower strength.
@@ -251,6 +254,13 @@ def build_cases():
             ["--fusion", mode])
     add("raw_dng_native_filter_red", "raw", "dng",
         ["--fusion", "native", "--filter", "red"], base="raw_dng_fusion_native")
+    # Only legacy native fusion passes the profile on to denoise (its noise
+    # estimate). --noise-sigma has no case: nothing reachable reads it.
+    add("raw_dng_native_denoise", "raw", "dng",
+        ["--fusion", "native", "--denoise"], base="raw_dng_fusion_native")
+    add("raw_dng_native_denoise_noise_profile", "raw", "dng",
+        ["--fusion", "native", "--denoise", "--noise-profile", "--noise-eq", "0"],
+        base="raw_dng_native_denoise")
 
     # RAW → JPEG: display options
     add("raw_jpg_default", "raw", "jpg")
@@ -340,8 +350,11 @@ def run_case(name, case, binary, inputs, workdir):
     cmd.insert(1, link)
     cmd += args
     t0 = time.monotonic()
+    # The bundled noise profile database, not whatever the environment names.
+    env = {k: v for k, v in os.environ.items()
+           if k != "DARKTABLE_NOISEPROFILES"}
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True)
+                          text=True, env=env)
     elapsed = time.monotonic() - t0
     if proc.returncode != 0 or not os.path.exists(out_path):
         return name, None, elapsed, f"exit {proc.returncode}: {proc.stderr.strip()[-400:]}"

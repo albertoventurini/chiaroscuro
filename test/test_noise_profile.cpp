@@ -263,18 +263,48 @@ static void test_empty_json()
 }
 
 // =========================================================================
-// Integration test — real noiseprofiles.json
+// Integration test — bundled noiseprofiles.json
 // =========================================================================
+
+static void test_bundled_database_found()
+{
+    // With no override, discovery must land on the bundled copy, installed
+    // or in the source tree, never on a system darktable.
+    unsetenv("DARKTABLE_NOISEPROFILES");
+    std::string path = raw_mono::find_noiseprofiles_path();
+    ASSERT(path == CHIAROSCURO_NOISEPROFILES_INSTALLED ||
+           path == CHIAROSCURO_NOISEPROFILES_SOURCE);
+
+    // It parses, and the lookup reports the file it read.
+    auto r = raw_mono::match_noise_profile("OLYMPUS CORPORATION", "E-M10", 200.0f);
+    ASSERT(r.found);
+    ASSERT(r.path == path);
+}
+
+static void test_env_override_wins()
+{
+    std::string tmp = "/tmp/test_noise_profile_env.json";
+    {
+        std::ofstream f(tmp);
+        f << R"({"version":0,"noiseprofiles":[{"maker":"Testmaker","models":[
+              {"model":"T1","profiles":[{"iso":100,"a":[1e-6,1e-6,1e-6],
+               "b":[1e-7,1e-7,1e-7]}]}]}]})";
+    }
+    setenv("DARKTABLE_NOISEPROFILES", tmp.c_str(), 1);
+    std::string path = raw_mono::find_noiseprofiles_path();
+    auto r = raw_mono::match_noise_profile("Testmaker", "T1", 100.0f);
+    unsetenv("DARKTABLE_NOISEPROFILES");
+    std::remove(tmp.c_str());
+    ASSERT(path == tmp);
+    ASSERT(r.found);
+}
 
 static void test_real_olympus_em10()
 {
-    // Try system path
+    // Bundled database, found by default
     auto r = raw_mono::match_noise_profile("Olympus", "E-M10", 200.0f);
 
-    if (!r.found) {
-        std::printf("(skipped: darktable noiseprofiles.json not found) ");
-        return;
-    }
+    ASSERT(r.found);
 
     ASSERT(r.model == "E-M10");
     // Known values from the real file for ISO 200:
@@ -289,10 +319,7 @@ static void test_real_olympus_em10_interpolated()
     // ISO 300: between 200 and 250 in the real data
     auto r = raw_mono::match_noise_profile("Olympus", "E-M10", 300.0f);
 
-    if (!r.found) {
-        std::printf("(skipped: darktable noiseprofiles.json not found) ");
-        return;
-    }
+    ASSERT(r.found);
 
     ASSERT(r.found);
     // Coefficients should be between ISO 250 (a[0]=6.57e-6) and ISO 320 (a[0]=8.23e-6)
@@ -323,7 +350,9 @@ int main()
     RUN_TEST(test_invalid_json);
     RUN_TEST(test_empty_json);
 
-    std::printf("\nIntegration tests — real noiseprofiles.json:\n");
+    std::printf("\nIntegration tests — bundled noiseprofiles.json:\n");
+    RUN_TEST(test_bundled_database_found);
+    RUN_TEST(test_env_override_wins);
     RUN_TEST(test_real_olympus_em10);
     RUN_TEST(test_real_olympus_em10_interpolated);
 

@@ -570,6 +570,9 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
                 std::printf("  Noise EQ:   strength=%.1f, atten R=%.3f G=%.3f B=%.3f G2=%.3f\n",
                             opts.noise_eq, atten[0], atten[1], atten[2], atten[3]);
+                std::printf("              %s %s, ISO %.0f, database: %s\n",
+                            np.maker.c_str(), np.model.c_str(), img.iso,
+                            np.path.c_str());
             }
         } else if (opts.verbose) {
             std::printf("  Noise EQ:   no profile found, skipping\n");
@@ -621,6 +624,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                             " b=[%.2e, %.2e, %.2e]\n",
                             np.coeffs.a[0], np.coeffs.a[1], np.coeffs.a[2],
                             np.coeffs.b[0], np.coeffs.b[1], np.coeffs.b[2]);
+                std::printf("              database: %s\n", np.path.c_str());
                 std::printf("              sigma_factor=%.1f"
                             " eff_gain=[%.2f, %.2f, %.2f, %.2f]\n",
                             opts.noise_sigma,

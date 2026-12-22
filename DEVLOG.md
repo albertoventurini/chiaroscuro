@@ -1,5 +1,41 @@
 # Development Log
 
+## 2026-12-22 — Bundled darktable noise profile database
+
+`--noise-profile` (channel noise equalisation, noise-aware denoise) now
+reads darktable's `noiseprofiles.json` from a copy shipped with Chiaroscuro:
+`third_party/darktable/noiseprofiles.json`, unmodified from tag
+`release-5.8.0` (GPL-3.0-or-later, provenance and sha256 in the README
+there), installed to `<prefix>/share/chiaroscuro/`.
+
+Before, the lookup tried `$DARKTABLE_NOISEPROFILES`, `/usr/share/darktable`,
+`/usr/local/share/darktable` and `~/.config/darktable`. On a machine with
+darktable only as a flatpak none of these exist, and the noise-aware
+steps were silently skipped (only `--verbose` said so). Now the order is
+`$DARKTABLE_NOISEPROFILES`, the installed copy, the source tree copy; system
+darktable paths are no longer consulted, so the coefficients are pinned to
+one darktable release instead of whatever is installed.
+
+`find_noiseprofiles_path()` is public, `NoiseProfileResult` reports the file
+it read, and `--verbose` prints it. `test_noise_profile`: the Olympus E-M10
+integration cases no longer skip when no database is found; new cases check
+that discovery lands on the bundled copy and that the env override wins.
+
+The GUI writes new sidecars with `noise_profile` on, so GUI edits were
+affected too. Effect on the sample, JPEG, `--noise-profile` (noise EQ 0.5)
+with the database found vs not found as before: 43.7 dB, 4.6 % of
+pixels change by 4 levels or more (max 39), mean level 105.0 vs 104.8;
+attenuation R 0.46, B 0.29. Export time unchanged (~1.8 s).
+
+`golden_exports` gains noise-profile cases now that the database is pinned
+(the runner clears `$DARKTABLE_NOISEPROFILES`): `raw_dng_noise_profile`,
+`raw_dng_noise_eq_full`, `raw_dng_native_denoise` and
+`raw_dng_native_denoise_noise_profile`. Only new hashes; existing ones are
+unchanged. Found while adding them: the profile reaches denoise only in
+legacy `--fusion native` (the lookup feeding `DenoiseParams` is gated on
+that mode), and `--noise-sigma` has no effect anywhere, since its only
+reader, `libraw_hybrid_wavelet`, is never called.
+
 ## 2026-12-21 — Anti-ringing clamp on the lens correction warp
 
 The lens warp's Lanczos-3 now limits each result to the range of the four

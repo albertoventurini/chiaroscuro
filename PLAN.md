@@ -99,6 +99,12 @@ result after any edit is bit-identical to a fresh export render.
   noise estimate and the PSF are defined per sensor pixel; resampling first
   would correlate the noise and widen the PSF.
 - **GPL-3.0-or-later**, because the RCD port is RawTherapee code.
+- **Bundled noise profiles.** `--noise-profile` reads darktable's
+  `noiseprofiles.json`, vendored unmodified in `third_party/darktable/`
+  (pinned to darktable 5.8.0) and installed to `share/chiaroscuro/`.
+  Lookup: `$DARKTABLE_NOISEPROFILES`, then the installed copy, then the
+  source tree copy. A system darktable is not consulted, so results don't
+  depend on which darktable (if any) is installed.
 
 ## Roadmap
 

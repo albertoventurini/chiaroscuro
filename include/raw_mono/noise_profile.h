@@ -23,7 +23,19 @@ struct NoiseProfileResult {
     std::string model;    // matched model string from the database
     float iso_lo = 0.0f;  // bracketing ISO (lower)
     float iso_hi = 0.0f;  // bracketing ISO (upper)
+    std::string path;     // database file that was read
 };
+
+// Locate noiseprofiles.json:
+//   1. $DARKTABLE_NOISEPROFILES, if set and readable
+//   2. the bundled copy, installed: <prefix>/share/chiaroscuro/noiseprofiles.json
+//   3. the bundled copy in the source tree:
+//      third_party/darktable/noiseprofiles.json (development builds)
+// The bundled database is darktable's, pinned to one release (see
+// third_party/darktable/README.md).  A system darktable is deliberately not
+// consulted, so results don't change with whatever darktable is installed.
+// Returns an empty string if none is readable.
+std::string find_noiseprofiles_path();
 
 // Look up a noise profile for the given camera and ISO.
 //
@@ -34,12 +46,7 @@ struct NoiseProfileResult {
 //   - ISO: linearly interpolate (a, b) between the two nearest profiles;
 //     clamp at the range boundaries.
 //
-// Path discovery (json_path == nullptr):
-//   1. $DARKTABLE_NOISEPROFILES env var
-//   2. /usr/share/darktable/noiseprofiles.json
-//   3. /usr/local/share/darktable/noiseprofiles.json
-//   4. $HOME/.config/darktable/noiseprofiles.json
-//
+// json_path == nullptr: use find_noiseprofiles_path().
 // If json_path is non-null, only that path is tried.
 NoiseProfileResult match_noise_profile(
     const std::string& maker, const std::string& model,

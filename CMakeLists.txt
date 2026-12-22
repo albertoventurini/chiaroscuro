@@ -24,6 +24,17 @@ find_package(OpenMP)
 pkg_check_modules(LENSFUN IMPORTED_TARGET lensfun)
 pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
 
+# --- Bundled data ---
+# darktable's noise profile database (third_party/darktable/README.md).
+# noise_profile.cpp looks for the installed copy, then the source tree copy,
+# so development builds work without installing.  Source file properties
+# apply to every target in this directory that compiles the file.
+set(NOISEPROFILES_INSTALL_DIR share/chiaroscuro)
+set_source_files_properties(src/noise_profile.cpp test/test_noise_profile.cpp
+    PROPERTIES COMPILE_DEFINITIONS
+    "CHIAROSCURO_NOISEPROFILES_INSTALLED=\"${CMAKE_INSTALL_PREFIX}/${NOISEPROFILES_INSTALL_DIR}/noiseprofiles.json\";CHIAROSCURO_NOISEPROFILES_SOURCE=\"${CMAKE_SOURCE_DIR}/third_party/darktable/noiseprofiles.json\""
+)
+
 # --- Executable ---
 add_executable(raw-mono
     src/main.cpp
@@ -1409,6 +1420,7 @@ install(FILES branding/icon_256x256.png DESTINATION share/icons/hicolor/256x256/
 install(FILES branding/icon_512x512.png DESTINATION share/icons/hicolor/512x512/apps RENAME chiaroscuro.png)
 install(FILES third_party/imgui/misc/fonts/Roboto-Medium.ttf DESTINATION share/chiaroscuro/fonts)
 install(FILES third_party/fonts/fa-solid-900.ttf DESTINATION share/chiaroscuro/fonts)
+install(FILES third_party/darktable/noiseprofiles.json DESTINATION ${NOISEPROFILES_INSTALL_DIR})
 
 
 add_executable(test_pixel_sharpen

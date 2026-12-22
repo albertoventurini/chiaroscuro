@@ -43,32 +43,26 @@ static bool model_matches(const std::string& db_model,
 
 // ── Path discovery ───────────────────────────────────────────────────────
 
-static std::string find_noiseprofiles_path()
+static bool readable(const char* path)
 {
-    // 1. Environment variable
+    std::ifstream f(path);
+    return f.good();
+}
+
+std::string find_noiseprofiles_path()
+{
+    // 1. Explicit override, e.g. to try a newer darktable database.
     const char* env = std::getenv("DARKTABLE_NOISEPROFILES");
-    if (env && env[0] != '\0') {
-        std::ifstream f(env);
-        if (f.good()) return env;
-    }
+    if (env && env[0] != '\0' && readable(env)) return env;
 
-    // 2-3. System paths
-    static const char* sys_paths[] = {
-        "/usr/share/darktable/noiseprofiles.json",
-        "/usr/local/share/darktable/noiseprofiles.json",
+    // 2-3. The copy bundled with Chiaroscuro: installed, then source tree
+    // (development builds).  Paths are compile definitions set by CMake.
+    static const char* bundled[] = {
+        CHIAROSCURO_NOISEPROFILES_INSTALLED,
+        CHIAROSCURO_NOISEPROFILES_SOURCE,
     };
-    for (const char* p : sys_paths) {
-        std::ifstream f(p);
-        if (f.good()) return p;
-    }
-
-    // 4. User config
-    const char* home = std::getenv("HOME");
-    if (home && home[0] != '\0') {
-        std::string p = std::string(home) + "/.config/darktable/noiseprofiles.json";
-        std::ifstream f(p);
-        if (f.good()) return p;
-    }
+    for (const char* p : bundled)
+        if (readable(p)) return p;
 
     return {};
 }
@@ -97,6 +91,7 @@ NoiseProfileResult match_noise_profile(
     }
     if (path.empty())
         return result;
+    result.path = path;
 
     // Parse JSON
     nlohmann::json root;

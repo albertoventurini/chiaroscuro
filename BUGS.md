@@ -113,3 +113,29 @@ mapping.
 **Fix:** one lensfun call per pixel, and `LF_MODIFY_SCALE` whenever the
 scale is not 1. A late distortion warp may evaluate the calibration models
 itself instead (see `doc/NEXT_STEPS.md`).
+
+
+## Bug 7: Noise-aware denoise only in legacy native fusion
+
+**Status:** Open
+**Severity:** Medium (the noise profile is half-used in the default pipeline)
+**Location:** `src/pipeline_runner.cpp` ("Noise profile lookup", gated on
+`FusionMode::native`), `src/upstream.cpp` (`denoise_params`)
+
+`--noise-profile` drives channel noise equalisation in every mode, but the
+lookup that fills `noise_aware`, which `denoise_params()` passes to the
+denoisers as their noise estimate, only runs for `--fusion native`. With the
+default RCD, denoise falls back to a MAD estimate even when a profile is found.
+Golden cases `raw_dng_native_denoise*` cover the native path.
+
+
+## Bug 8: `--noise-sigma` has no effect
+
+**Status:** Open
+**Severity:** Low
+**Location:** `src/cli_parser.cpp`, `src/wavelet_utils.cpp`
+
+`--noise-sigma` sets `NoiseAwareParams::sigma_factor`, whose only reader is
+the wavelet path of `libraw_hybrid_wavelet()`, and nothing calls that. The
+option, its sidecar field and the hybrid code are dead; remove them, or wire
+the factor into denoise if it is still wanted.
