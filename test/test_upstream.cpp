@@ -185,6 +185,12 @@ std::vector<Edit> all_edits()
         {"filter_strength 0",    [](UserParams& u) { u.filter_strength = 0.0f; }},
         {"gain_ceiling",         [](UserParams& u) { u.filter_weights[0] = 1.4f;
                                                      u.gain_ceiling = 1.1f; }},
+        {"hue_mix",              [](UserParams& u) { u.hue_mix.ev[5] = -1.5f;
+                                                     u.hue_mix.ev[3] = 1.0f; }},
+        {"hue_mix + ceiling",    [](UserParams& u) { u.hue_mix.ev[0] = 2.0f;
+                                                     u.gain_ceiling = 1.2f; }},
+        {"hue_mix, no filter",   [](UserParams& u) { u.hue_mix.ev[1] = -1.0f;
+                                                     u.filter_strength = 0.0f; }},
         {"sharpen_enabled",      [](UserParams& u) { u.sharpen_enabled = false; }},
         {"sharpen_sigma",        [](UserParams& u) { u.sharpen_sigma = 1.2f; }},
         {"sharpen_iterations",   [](UserParams& u) { u.sharpen_iterations = 12; }},
@@ -312,6 +318,47 @@ static void test_drag_then_release()
     // Nothing changed: nothing reruns.
     r = update_upstream(st, pi, u, false, dbg);
     assert(!r.pending && !r.scene_changed && !r.gain_changed);
+}
+
+// The hue mixer: the first field waits for release; after that the gain
+// follows the slider while dragging.
+static void test_hue_mix_drag_then_release()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u = busy_edit();
+    ProcessedImage pi = src;
+    UpstreamState st;
+    update_upstream(st, pi, u, false);
+    const raw_mono::MonoImage before = st.scene;
+
+    u.hue_mix.ev[5] = -1.0f;
+    UpstreamResult r = update_upstream(st, pi, u, true);
+    assert(r.pending && !r.scene_changed && st.mix.empty());
+    assert(same(st.scene, before));
+    r = update_upstream(st, pi, u, false);
+    assert(!r.pending && r.scene_changed && !st.mix.empty());
+    assert(same(st.scene, fresh(src, u)));
+
+    u.hue_mix.ev[5] = -2.0f;
+    r = update_upstream(st, pi, u, true);
+    assert(r.scene_changed && r.gain_changed);
+    const double drag_gen = st.mix_gen;
+    r = update_upstream(st, pi, u, false);
+    assert(!r.pending && st.mix_gen == drag_gen);   // already final
+    assert(same(st.scene, fresh(src, u)));
+
+    // Dragging another slider does not touch the mixer gain.
+    const double gen = st.mix_gen;
+    u.filter_strength = 0.5f;
+    r = update_upstream(st, pi, u, true);
+    assert(st.mix_gen == gen);
+
+    // Back to zero: the mixer is dropped.
+    u.filter_strength = busy_edit().filter_strength;
+    u.hue_mix = {};
+    update_upstream(st, pi, u, false);
+    assert(st.mix.empty());
+    assert(same(st.scene, fresh(src, u)));
 }
 
 // The preview starts from load_and_process()'s base_rgb, which already has
@@ -487,6 +534,7 @@ int main(int argc, char** argv)
     } else {
         RUN_TEST(test_each_edit_matches_fresh_render);
         RUN_TEST(test_edit_sequence_matches_fresh_render);
+        RUN_TEST(test_hue_mix_drag_then_release);
         RUN_TEST(test_mark_rgb_current);
         RUN_TEST(test_grayscale_source);
         RUN_TEST(test_render_mono_is_upstream_then_geometry);

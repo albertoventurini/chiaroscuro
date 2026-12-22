@@ -69,6 +69,8 @@ add_executable(raw-mono
     src/demosaic_common.cpp
     src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/ca_correct.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
@@ -283,6 +285,9 @@ set_tests_properties(metadata PROPERTIES LABELS "slow")
 add_executable(test_tone_curve
     test/test_tone_curve.cpp
     src/gaussian_blur.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/tone_curve.cpp
     src/display_effects.cpp
     src/jpeg_writer.cpp
@@ -467,6 +472,24 @@ endif()
 
 add_test(NAME guided_filter COMMAND test_guided_filter)
 
+add_executable(test_hue_mixer
+    test/test_hue_mixer.cpp
+    src/hue_mixer.cpp
+    src/colour_filter.cpp
+    src/gaussian_blur.cpp
+)
+
+target_include_directories(test_hue_mixer PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_hue_mixer PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME hue_mixer COMMAND test_hue_mixer)
+
 add_executable(test_bilateral_blur
     test/test_bilateral_blur.cpp
     src/bilateral_blur.cpp
@@ -534,6 +557,9 @@ add_executable(test_amaze_demosaic
     src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/gaussian_blur.cpp
+    src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp
@@ -591,6 +617,9 @@ add_executable(test_rcd_demosaic
     src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/gaussian_blur.cpp
+    src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp
@@ -631,12 +660,50 @@ endif()
 
 add_test(NAME rcd_demosaic COMMAND test_rcd_demosaic)
 
+add_executable(test_ca_correct
+    test/test_ca_correct.cpp
+    src/ca_correct.cpp
+    third_party/rawtherapee/rtengine/ca_reference.cc
+    src/raw_import.cpp
+    src/pipeline.cpp
+)
+
+target_include_directories(test_ca_correct PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/third_party/rawtherapee/rtengine
+)
+
+target_link_libraries(test_ca_correct PRIVATE PkgConfig::LIBRAW)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_ca_correct PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+# The reference must take RawTherapee's scalar path, which is what the
+# port reproduces bit for bit.
+set_source_files_properties(third_party/rawtherapee/rtengine/ca_reference.cc
+    PROPERTIES COMPILE_OPTIONS "-mno-sse3;-mno-ssse3;-mno-sse4.1;-mno-sse4.2;-mno-avx;-mno-avx2;-mno-fma;-ffp-contract=off")
+set_source_files_properties(src/ca_correct.cpp
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+
+if(TEST_RAW_FILE)
+    target_compile_definitions(test_ca_correct PRIVATE
+        TEST_RAW_FILE="${TEST_RAW_FILE}"
+    )
+endif()
+
+add_test(NAME ca_correct COMMAND test_ca_correct)
+
 add_executable(test_ahd_demosaic
     test/test_ahd_demosaic.cpp
     src/ahd_demosaic.cpp
     src/amaze_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/gaussian_blur.cpp
+    src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp
@@ -700,6 +767,9 @@ add_executable(test_mask_composite
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -737,6 +807,8 @@ add_executable(test_filter_ui
     src/mask.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/ca_correct.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/pipeline.cpp
@@ -748,6 +820,8 @@ add_executable(test_filter_ui
     src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -789,6 +863,8 @@ add_executable(test_crop
     src/sidecar.cpp
     src/mask.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -804,6 +880,8 @@ add_executable(test_crop
     src/auto_exposure.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/ca_correct.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/pipeline.cpp
@@ -842,6 +920,8 @@ add_executable(test_sidecar
     src/sidecar.cpp
     src/mask.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -857,6 +937,8 @@ add_executable(test_sidecar
     src/auto_exposure.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/ca_correct.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/pipeline.cpp
@@ -920,6 +1002,9 @@ if(SDL3_FOUND)
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
         src/display_processing.cpp
+        src/pixel_sharpen.cpp
+        src/noise_estimate.cpp
+        src/wavelet_utils.cpp
         src/grain.cpp
     src/coating.cpp
     
@@ -956,6 +1041,9 @@ if(SDL3_FOUND)
         test/test_crop_viewport.cpp
         src/preview_gpu.cpp
         src/display_processing.cpp
+        src/pixel_sharpen.cpp
+        src/noise_estimate.cpp
+        src/wavelet_utils.cpp
         src/grain.cpp
     src/coating.cpp
     
@@ -1021,6 +1109,9 @@ add_executable(test_tiff_import
     src/tiff_import.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/gaussian_blur.cpp
+    src/ca_correct.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
     src/guided_filter.cpp
@@ -1090,6 +1181,8 @@ add_executable(test_export
     src/demosaic_common.cpp
     src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/ca_correct.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
@@ -1185,6 +1278,8 @@ add_executable(test_upstream
     src/demosaic_common.cpp
     src/denoise_wavelet_gpu.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/ca_correct.cpp
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
@@ -1313,6 +1408,9 @@ add_executable(test_geometry
     test/test_geometry.cpp
     src/geometry.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -1376,6 +1474,9 @@ add_executable(demosaic_eval
     src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
+    src/hue_mixer.cpp
+    src/gaussian_blur.cpp
+    src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
     src/wavelet_utils.cpp

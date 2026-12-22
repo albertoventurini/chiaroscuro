@@ -30,7 +30,13 @@ struct ProcessingBuffer {
     float white_level = 0.0f;
 
     // CFA colour index at (row, col) within the active area.
-    int cfa_color(int row, int col) const;
+    int cfa_color(int row, int col) const
+    {
+        int r = row + top_margin;
+        int c = col + left_margin;
+        return static_cast<int>(
+            (filters >> (((r << 1 & 14) | (c & 1)) << 1)) & 3);
+    }
 };
 
 // ── Stage 3: Black level subtraction ────────────────────────────────────

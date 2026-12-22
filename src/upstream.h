@@ -4,7 +4,8 @@
 // the same steps, in the same order, with the same parameters:
 //
 //   dehaze → adaptive denoise → desaturate → denoise → chroma denoise →
-//   filter gain → capture sharpen → pixel sharpen
+//   filter gain → hue field → hue mixer gain → apply gain →
+//   capture sharpen → pixel sharpen
 //
 // Geometry comes after these, in the caller: render_mono() warps on the
 // CPU, the preview on the GPU.  Running denoise and capture sharpen before
@@ -19,6 +20,7 @@
 
 #include "pipeline_runner.h"
 #include "raw_mono/denoise_wavelet.h"
+#include "raw_mono/hue_mixer.h"
 
 #include <functional>
 #include <vector>
@@ -37,6 +39,7 @@ struct UpstreamHooks {
     std::function<void(bool)> busy;
 
     bool debug_masks = false;   // keep the denoise and sharpen masks
+    bool need_hue_field = false;  // keep the hue field even with the mixer at zero
     bool log_timing  = false;   // print each step's time
 };
 
@@ -46,6 +49,8 @@ struct UpstreamState {
     // Intermediates, kept for incremental updates and the debug views
     raw_mono::MonoImage denoised;     // empty when denoise is off
     std::vector<float> gain;          // strength-1 gain map; empty = neutral
+    std::vector<float> mix;           // hue mixer gain; empty = off
+    raw_mono::HueField hue_field;     // hue and colour strength of base_rgb
     std::vector<float> adaptive_denoise_weight;
     std::vector<float> pixel_sharpen_mask;
 
@@ -58,8 +63,9 @@ struct UpstreamState {
 
     // Inputs each step last ran with; empty = never ran.
     std::vector<double> rgb_key, denoise_key, chroma_key, gain_key,
-                        filter_key, sharpen_key;
-    double rgb_gen = 0, denoise_gen = 0, chroma_gen = 0, gain_gen = 0;
+                        field_key, mix_key, filter_key, sharpen_key;
+    double rgb_gen = 0, denoise_gen = 0, chroma_gen = 0, gain_gen = 0,
+           field_gen = 0, mix_gen = 0;
 };
 
 struct UpstreamResult {

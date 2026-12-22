@@ -113,6 +113,14 @@ DisplayParams compute_display_params(const MonoImage& scene, const Options& opts
     return dp;
 }
 
+bool uses_detail_noise(const UserParams& u)
+{
+    const StructureParams& s = u.structure;
+    const bool structure = s.global > 0.0f || s.shadows > 0.0f || s.darks > 0.0f
+                        || s.lights > 0.0f || s.highlights > 0.0f;
+    return structure || (u.clarity_enabled && u.clarity > 0.0f);
+}
+
 // ── Module definitions ──────────────────────────────────────────────────
 
 const Module display_chain_modules[] = {
@@ -125,7 +133,7 @@ const Module display_chain_modules[] = {
         [](const DisplayParams& dp) -> uint64_t {
             return hash_combine(hash_float(dp.base_gain), hash_float(dp.user.ev));
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             float total = dp.base_gain * std::pow(2.0f, dp.user.ev);
             apply_exposure(w, total);
         },
@@ -151,7 +159,7 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, hash_float(dp.user.deepen_blacks));
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             apply_tone_curve(w, dp.user.base_curve, dp.user.parametric,
                              dp.user.contrast, dp.black_point, dp.white_point,
                              dp.user.soft_contrast, dp.user.tonal_shift,
@@ -171,7 +179,7 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, static_cast<uint64_t>(dp.llf_mode));
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             if (!dp.user.fine_details.is_zero()) {
                 if (!dp.user.local_contrast.is_zero() && dp.llf_mode == 2)
                     apply_fine_details_and_local_contrast(
@@ -195,7 +203,7 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, static_cast<uint64_t>(dp.llf_mode));
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             if (!dp.user.local_contrast.is_zero()) {
                 if (!dp.user.fine_details.is_zero() && dp.llf_mode == 2)
                     return;  // already handled by fused path in Fine Details
@@ -215,7 +223,7 @@ const Module display_chain_modules[] = {
                 h = hash_combine(h, hash_float(dp.user.wavelet_cbdl[i]));
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             if (!dp.user.wavelet_cbdl.is_zero())
                 apply_wavelet_cbdl(w, dp.user.wavelet_cbdl);
         },
@@ -233,9 +241,9 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, hash_float(dp.user.structure.radius));
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>* detail) {
             if (!dp.user.structure.is_zero())
-                apply_structure(w, dp.user.structure);
+                apply_structure(w, dp.user.structure, detail);
         },
     },
     // 6: Clarity
@@ -248,9 +256,9 @@ const Module display_chain_modules[] = {
             return hash_combine(hash_float(dp.user.clarity),
                                 hash_float(dp.user.clarity_radius));
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>* detail) {
             if (dp.user.clarity_enabled && dp.user.clarity != 0.0f)
-                apply_clarity(w, dp.user.clarity, dp.user.clarity_radius);
+                apply_clarity(w, dp.user.clarity, dp.user.clarity_radius, detail);
         },
     },
     // 7: sRGB Gamma
@@ -258,7 +266,7 @@ const Module display_chain_modules[] = {
         "sRGB Gamma", false, false,
         [](const DisplayParams&) -> bool { return true; },
         [](const DisplayParams&) -> uint64_t { return 0; },
-        [](MonoImage& w, const DisplayParams&) {
+        [](MonoImage& w, const DisplayParams&, const std::vector<float>*) {
             apply_srgb_gamma(w);
         },
     },
@@ -275,7 +283,7 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, dp.image_seed);
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             if (dp.user.coating.is_active())
                 apply_coating(w, dp.user.coating, dp.image_seed);
         },
@@ -296,7 +304,7 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, dp.image_seed);
             return h;
         },
-        [](MonoImage& w, const DisplayParams& dp) {
+        [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             if (dp.user.grain.is_active())
                 apply_grain(w, dp.user.grain, dp.image_seed,
                             grain_output_width(dp, w.width));
@@ -309,11 +317,12 @@ const size_t num_display_modules = std::size(display_chain_modules);
 // ── Display chain ───────────────────────────────────────────────────────
 
 static void apply_module_timed(const Module& mod, MonoImage& working,
-                               const DisplayParams& dp)
+                               const DisplayParams& dp,
+                               const std::vector<float>* detail)
 {
     using clock = std::chrono::steady_clock;
     auto t0 = clock::now();
-    mod.apply(working, dp);
+    mod.apply(working, dp, detail);
     auto t1 = clock::now();
     double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     std::printf("  [timing] %-16.*s %7.1f ms\n",
@@ -323,10 +332,16 @@ static void apply_module_timed(const Module& mod, MonoImage& working,
 void apply_display_chain(MonoImage& working, const DisplayParams& dp,
                          PipelineCache* cache)
 {
+    // Taken from the scene, before exposure and tone curve: the noise model
+    // holds for linear data only.
+    std::vector<float> detail;
+    if (uses_detail_noise(dp.user))
+        detail = detail_mask(working, dp.detail_noise);
+
     if (!cache) {
         std::printf("  ── display chain (%dx%d) ──\n", working.width, working.height);
         for (size_t i = 0; i < num_display_modules; ++i)
-            apply_module_timed(display_chain_modules[i], working, dp);
+            apply_module_timed(display_chain_modules[i], working, dp, &detail);
         std::printf("  ──────────────────────────\n");
         return;
     }
@@ -368,7 +383,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
                     static_cast<int>(display_chain_modules[i].name.size()),
                     display_chain_modules[i].name.data());
     for (size_t i = resume_from; i < num_display_modules; ++i) {
-        apply_module_timed(display_chain_modules[i], working, dp);
+        apply_module_timed(display_chain_modules[i], working, dp, &detail);
 
         if (display_chain_modules[i].cache_after) {
             cache->slots[i].snapshot = working;

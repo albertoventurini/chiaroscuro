@@ -8,7 +8,7 @@ that are accepted move into the `PLAN.md` roadmap.
 
 1. Pipeline-order fixes (lens distortion placement, lens vignetting) and
    highlight recovery — upstream image quality first.
-2. Hue-band tone mixer, then brush masks.
+2. Brush masks (the hue mixer is done).
 3. Glow / halation.
 4. ONNX infrastructure with AI masks, then depth-of-field enhancement on
    top of a depth model.
@@ -72,13 +72,11 @@ model must then allow for the gain: corners get noisier after correction.
 
 ## Creative controls
 
-### Hue-band tone mixer
+### Per-mask hue mixer
 
-The colour filter is one global RGB gain. A mixer with ~8 hue bands
-(computed from the chroma-denoised RGB, like the gain map, to avoid
-halos) lets the photographer say "brighten reds, darken blues"
-directly. A per-mask variant ("lift only the red jacket") covers much of
-what AI masks offer at a fraction of the cost.
+The global hue mixer is done (`doc/TASK_HUE_MIXER.md`). A per-mask variant
+("lift only the red jacket") covers much of what AI masks offer at a
+fraction of the cost.
 
 ### Brush masks (dodge and burn)
 

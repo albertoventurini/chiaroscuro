@@ -1,5 +1,6 @@
 #include "preview_gpu.h"
 #include "gpu_pyramid.h"
+#include "raw_mono/display_effects.h"
 #include "raw_mono/local_laplacian.h"
 #include "raw_mono/presets.h"
 
@@ -386,7 +387,7 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             dc_info.entrypoint = "main";
             dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
         }
-        dc_info.num_samplers = 7;
+        dc_info.num_samplers = 8;
         dc_info.num_readwrite_storage_textures = 1;
         dc_info.num_uniform_buffers = 1;
         dc_info.threadcount_x = 16;
@@ -466,6 +467,11 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
                                  name, SDL_GetError());
             return p;
         };
+
+        gpu.usm_base_pipeline = make_pipeline_16x16(
+            usm_base_comp_spv, usm_base_comp_spv_len,
+            usm_base_comp_msl, sizeof(usm_base_comp_msl),
+            3, 1, "usm_base");
 
         gpu.fourier_sincos_pipeline = make_pipeline_16x16(
             fourier_sincos_comp_spv, fourier_sincos_comp_spv_len,
@@ -593,6 +599,9 @@ void release_image_textures(PreviewGPU& gpu) {
     gpu.coating_map_hash = 0;
 
     // Clarity/structure compute textures
+    if (gpu.usm_base) { SDL_ReleaseGPUTexture(gpu.device, gpu.usm_base); gpu.usm_base = nullptr; }
+    if (gpu.usm_smooth) { SDL_ReleaseGPUTexture(gpu.device, gpu.usm_smooth); gpu.usm_smooth = nullptr; }
+    gpu.usm_base_ready = false;
     if (gpu.structure_blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b); gpu.structure_blur_b = nullptr; }
     if (gpu.structure_blur_a) { SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_a); gpu.structure_blur_a = nullptr; }
     if (gpu.blur_b) { SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b); gpu.blur_b = nullptr; }
@@ -1120,6 +1129,61 @@ void dispatch_tone_pass(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd, float gain) 
     SDL_EndGPUComputePass(cp);
 }
 
+void dispatch_usm_base(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                       const DetailNoise& noise) {
+    gpu.usm_base_ready = false;
+    if (!noise.valid() || !gpu.usm_base_pipeline) return;
+    ensure_clarity_textures(gpu);
+
+    int w = gpu.full_w, h = gpu.full_h;
+    if (!gpu.usm_base) {
+        SDL_GPUTextureCreateInfo info = {};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        info.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+                   | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ
+                   | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = w;
+        info.height = h;
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        gpu.usm_base = SDL_CreateGPUTexture(gpu.device, &info);
+        gpu.usm_smooth = SDL_CreateGPUTexture(gpu.device, &info);
+    }
+    if (!gpu.toned_texture || !gpu.blur_a || !gpu.usm_base || !gpu.usm_smooth) {
+        std::fprintf(stderr, "Preview: usm_base texture creation failed: %s\n",
+                     SDL_GetError());
+        return;
+    }
+
+    dispatch_blur_passes(gpu, cmd, DETAIL_BASE_SIGMA, gpu.toned_texture,
+                         gpu.blur_a, gpu.usm_smooth);
+
+    SDL_GPUStorageTextureReadWriteBinding rw = {};
+    rw.texture = gpu.usm_base;
+    rw.cycle = true;
+    SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+    SDL_BindGPUComputePipeline(cp, gpu.usm_base_pipeline);
+
+    SDL_GPUTextureSamplerBinding samplers[3] = {};
+    samplers[0].texture = gpu.warped_texture ? gpu.warped_texture : gpu.texture;
+    samplers[1].texture = gpu.toned_texture;
+    samplers[2].texture = gpu.usm_smooth;
+    for (auto& s : samplers) s.sampler = gpu.sampler;
+    SDL_BindGPUComputeSamplers(cp, 0, samplers, 3);
+
+    UsmBaseParams up = {};
+    up.width = w;
+    up.height = h;
+    up.noise_a = noise.a;
+    up.noise_b = noise.b;
+    up.noise_sigma = noise.sigma;
+    SDL_PushGPUComputeUniformData(cmd, 0, &up, sizeof(up));
+    SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+    SDL_EndGPUComputePass(cp);
+    gpu.usm_base_ready = true;
+}
+
 void ensure_coating_texture(PreviewGPU& gpu) {
     if (gpu.coating_texture) return;
 
@@ -1209,7 +1273,7 @@ void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
 
     SDL_GPUTexture* scene_src = gpu.warped_texture ? gpu.warped_texture : gpu.texture;
 
-    SDL_GPUTextureSamplerBinding samplers[7] = {};
+    SDL_GPUTextureSamplerBinding samplers[8] = {};
     samplers[0].texture = scene_src;
     samplers[0].sampler = gpu.sampler;
     samplers[1].texture = gpu.lut_texture;
@@ -1224,7 +1288,9 @@ void dispatch_display_chain(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
     samplers[5].sampler = gpu.alpha_sampler;
     samplers[6].texture = gpu.coating_texture ? gpu.coating_texture : scene_src;
     samplers[6].sampler = gpu.sampler;
-    SDL_BindGPUComputeSamplers(cp, 0, samplers, 7);
+    samplers[7].texture = gpu.usm_base_ready ? gpu.usm_base : samplers[2].texture;
+    samplers[7].sampler = gpu.sampler;
+    SDL_BindGPUComputeSamplers(cp, 0, samplers, 8);
 
     SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
 
@@ -1734,6 +1800,9 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (gpu.wavelet_a) SDL_ReleaseGPUTexture(gpu.device, gpu.wavelet_a);
     if (gpu.wavelet_detail_accum_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.wavelet_detail_accum_pipeline);
     if (gpu.atrous_b3_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.atrous_b3_pipeline);
+    if (gpu.usm_base) SDL_ReleaseGPUTexture(gpu.device, gpu.usm_base);
+    if (gpu.usm_smooth) SDL_ReleaseGPUTexture(gpu.device, gpu.usm_smooth);
+    if (gpu.usm_base_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.usm_base_pipeline);
     if (gpu.structure_blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_b);
     if (gpu.structure_blur_a) SDL_ReleaseGPUTexture(gpu.device, gpu.structure_blur_a);
     if (gpu.blur_b) SDL_ReleaseGPUTexture(gpu.device, gpu.blur_b);

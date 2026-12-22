@@ -27,6 +27,9 @@ struct ProcessedImage {
     raw_mono::RawImageMetadata metadata;
     float baseline_exposure = 0.0f;
     bool has_rgb = false;
+    // rgb (white-balanced) → linear sRGB, for the hue mixer.  Identity for
+    // TIFF (assumed Rec.709) and LibRaw output (already sRGB).
+    float rgb_to_srgb[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
     // Measured at load for render_mono()
     float auto_sharpen_sigma = 0.0f;        // PSF sigma from the Bayer data
@@ -52,8 +55,9 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
 // Build pi.mono from the corrected source and pi.display_params.user alone:
 // the upstream steps of update_upstream() (src/upstream.h), then geometry.
 // Also refreshes base_rgb, filter_neutral and rgb.  Every export goes
-// through this.
-void render_mono(ProcessedImage& pi);
+// through this.  measure_noise also fills display_params.detail_noise, for
+// a display chain that needs it (uses_detail_noise()).
+void render_mono(ProcessedImage& pi, bool measure_noise = false);
 
 // Headless export: load_and_process() + write output file.
 int run_headless_export(Options opts);

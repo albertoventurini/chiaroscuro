@@ -1,10 +1,12 @@
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
 #include "raw_mono/tone_curve.h"
 #include "raw_mono/display_effects.h"
+#include "raw_mono/pixel_sharpen.h"
 #include "raw_mono/jpeg_writer.h"
 #include "raw_mono/gaussian_blur.h"
 #include "raw_mono/presets.h"
@@ -423,6 +425,70 @@ static void test_clarity_output_clamped()
 // Structure tests
 // =========================================================================
 
+// Noisy grey on the left, noisy strong texture on the right.
+static raw_mono::MonoImage make_noisy_half_texture(int w, int h)
+{
+    auto img = make_flat(w, h, 0.4f, 1.0f);
+    std::mt19937 rng(7);
+    std::normal_distribution<float> noise(0.0f, 0.01f);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float v = 0.4f + noise(rng);
+            if (x >= w / 2)
+                v += 0.12f * std::sin(x * 1.1f) * std::sin(y * 0.9f);
+            img.data[y * w + x] = v;
+        }
+    return img;
+}
+
+// σ over columns [x0, x1), away from the top and bottom edges.
+static float spread(const raw_mono::MonoImage& img, int x0, int x1)
+{
+    double s = 0.0, s2 = 0.0;
+    int n = 0;
+    for (int y = 16; y < img.height - 16; ++y)
+        for (int x = x0; x < x1; ++x) {
+            double v = img.data[y * img.width + x];
+            s += v; s2 += v * v; ++n;
+        }
+    return static_cast<float>(std::sqrt(s2 / n - (s / n) * (s / n)));
+}
+
+// Structure and Clarity boost texture as before but leave noise alone.
+static void test_usm_leaves_noise_alone()
+{
+    const int w = 512, h = 256;
+    const auto scene = make_noisy_half_texture(w, h);
+    const auto noise = raw_mono::estimate_detail_noise(scene);
+    ASSERT(noise.valid());
+    const auto mask = raw_mono::detail_mask(scene, noise);
+    ASSERT(mask.size() == scene.data.size());
+
+    raw_mono::StructureParams sp;
+    sp.global = 0.5f;
+    for (int clarity = 0; clarity < 2; ++clarity) {
+        auto run = [&](float sign, const std::vector<float>* m) {
+            auto img = scene;
+            raw_mono::StructureParams p = sp;
+            p.global *= sign;
+            if (clarity) raw_mono::apply_clarity(img, 0.5f * sign, 30.0f, m);
+            else raw_mono::apply_structure(img, p, m);
+            return img;
+        };
+        const auto plain = run(1.0f, nullptr), masked = run(1.0f, &mask);
+        const float flat0 = spread(scene, 32, 200), tex0 = spread(scene, 300, 480);
+        ASSERT(spread(plain, 32, 200) / flat0 > 1.4f);
+        ASSERT(spread(masked, 32, 200) / flat0 < 1.12f);
+        const float g_plain = spread(plain, 300, 480) / tex0;
+        const float g_masked = spread(masked, 300, 480) / tex0;
+        ASSERT(g_plain > 1.2f);
+        ASSERT(std::fabs(g_masked - g_plain) < 0.01f * g_plain);
+
+        // Smoothing ignores the mask: it should smooth noise too.
+        ASSERT(run(-1.0f, &mask).data == run(-1.0f, nullptr).data);
+    }
+}
+
 static void test_structure_zero_is_identity()
 {
     auto img = make_ramp(64, 64, 1.0f);
@@ -616,6 +682,7 @@ int main()
     RUN_TEST(test_clarity_output_clamped);
 
     std::printf("\n  Structure:\n");
+    RUN_TEST(test_usm_leaves_noise_alone);
     RUN_TEST(test_structure_zero_is_identity);
     RUN_TEST(test_structure_global_positive_enhances_detail);
     RUN_TEST(test_structure_global_negative_softens);

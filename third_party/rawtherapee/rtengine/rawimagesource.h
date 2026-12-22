@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Test-only shim (NOT RawTherapee code).  Provides the minimal subset of
-// RawTherapee's RawImageSource, array2D, Glib::ustring and progress
-// listener that the unmodified upstream rcd_demosaic.cc and
-// border_interpolate.cc need to compile, so test/test_rcd_demosaic.cpp can
-// run them side by side with Chiaroscuro's port.
+// RawTherapee's RawImageSource, array2D, Glib::ustring, settings and
+// progress listener that the unmodified upstream rcd_demosaic.cc,
+// border_interpolate.cc and CA_correct_RT.cc need to compile, so
+// test/test_rcd_demosaic.cpp and test/test_ca_correct.cpp can run them
+// side by side with Chiaroscuro's ports.
 #pragma once
 
 #include <cstddef>
@@ -35,7 +36,14 @@ template <typename T>
 class array2D {
 public:
     array2D() = default;
-    array2D(int w, int h) : w_(w), h_(h), d_(static_cast<size_t>(w) * h) {}
+    array2D(int w, int h, unsigned = 0)
+        : w_(w), h_(h), d_(static_cast<size_t>(w) * h), rows_(h)
+    {
+        for (int i = 0; i < h; ++i) rows_[i] = d_.data() + static_cast<size_t>(i) * w;
+    }
+    array2D(const array2D&) = delete;
+    array2D& operator=(const array2D&) = delete;
+    operator T**() { return rows_.data(); }
     T* operator[](int row) { return d_.data() + static_cast<size_t>(row) * w_; }
     const T* operator[](int row) const { return d_.data() + static_cast<size_t>(row) * w_; }
     T* data() { return d_.data(); }
@@ -43,7 +51,13 @@ public:
 private:
     int w_ = 0, h_ = 0;
     std::vector<T> d_;
+    std::vector<T*> rows_;
 };
+
+struct Settings {
+    bool verbose = false;
+};
+extern const Settings* settings;
 
 class ProgressListener {
 public:
@@ -70,6 +84,13 @@ public:
                             const array2D<float>& rawData,
                             array2D<float>& red, array2D<float>& green,
                             array2D<float>& blue);
+
+    float* CA_correct_RT(bool autoCA, size_t autoIterations, double cared,
+                         double cablue, bool avoidColourshift, int border_crop,
+                         array2D<float>& rawData, double* fitParamsTransfer,
+                         bool fitParamsIn, bool fitParamsOut, float* buffer,
+                         bool freeBuffer, size_t chunkSize = 2,
+                         bool measure = false);
 
     // Only reached for 4-colour CFAs, which the test never uses.
     void igv_interpolate(int, int) { std::abort(); }

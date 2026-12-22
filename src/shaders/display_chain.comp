@@ -15,6 +15,7 @@ layout(set = 0, binding = 3) uniform sampler2D blurred_tex;
 layout(set = 0, binding = 4) uniform sampler2D structure_blurred_tex;
 layout(set = 0, binding = 5) uniform sampler2DArray alpha_array;
 layout(set = 0, binding = 6) uniform sampler2D coating_tex;
+layout(set = 0, binding = 7) uniform sampler2D usm_base_tex;  // usm_base.comp, or toned_tex
 
 // set 1: read-write storage texture
 layout(set = 1, binding = 0, r32f) writeonly uniform image2D final_img;
@@ -205,10 +206,13 @@ void main() {
     // toned_tex is always populated by the tone pass (gain + LUT).
     float toned = texture(toned_tex, uv).r;
 
+    // Positive amounts boost usm_base (noise left out), negative ones the
+    // image itself, so that smoothing also smooths noise.
+    float base = texture(usm_base_tex, uv).r;
+
     // Structure USM (per-zone weighted)
     if (structure_enabled > 0.5) {
         float sblur = texture(structure_blurred_tex, uv).r;
-        float detail = soft_clip_detail(toned - sblur);
         float strength = structure_global;
         vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
         float hw = 0.25;
@@ -218,13 +222,16 @@ void main() {
                 strength += structure_zones[z] * 0.5 * (1.0 + cos(3.14159265 * dist));
         }
         strength = clamp(strength, -1.0, 1.0);
-        toned = clamp(toned + strength * detail, 0.0, 1.0);
+        float detail = soft_clip_detail((strength > 0.0 ? base : toned) - sblur);
+        float out_v = clamp(toned + strength * detail, 0.0, 1.0);
+        base += out_v - toned;  // Clarity boosts Structure's result
+        toned = out_v;
     }
 
     // Clarity USM
     if (clarity_amount != 0.0) {
         float cblur = texture(blurred_tex, uv).r;
-        float cdetail = soft_clip_detail(toned - cblur);
+        float cdetail = soft_clip_detail((clarity_amount > 0.0 ? base : toned) - cblur);
         toned = clamp(toned + clarity_amount * cdetail, 0.0, 1.0);
     }
 

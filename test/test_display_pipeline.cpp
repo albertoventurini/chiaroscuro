@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -495,6 +496,7 @@ struct GPUHarness {
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
     SDL_GPUComputePipeline* tone_pipeline = nullptr;
     SDL_GPUComputePipeline* blur_pipeline = nullptr;
+    SDL_GPUComputePipeline* usm_base_pipeline = nullptr;
     SDL_GPUComputePipeline* display_chain_pipeline = nullptr;
 
     SDL_GPUTexture* scene_tex = nullptr;
@@ -503,6 +505,8 @@ struct GPUHarness {
     SDL_GPUTexture* toned_tex = nullptr;
     SDL_GPUTexture* blur_a = nullptr;
     SDL_GPUTexture* blur_b = nullptr;
+    SDL_GPUTexture* usm_smooth = nullptr;
+    SDL_GPUTexture* usm_base = nullptr;
     SDL_GPUTexture* struct_blur_a = nullptr;
     SDL_GPUTexture* struct_blur_b = nullptr;
     SDL_GPUTexture* final_tex = nullptr;
@@ -660,15 +664,21 @@ static bool init_gpu_harness(int w, int h)
         blur_info.threadcount_z = 1;
         gpu.blur_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &blur_info);
 
+        SDL_GPUComputePipelineCreateInfo ub_info = tone_info;
+        ub_info.code = usm_base_comp_spv;
+        ub_info.code_size = usm_base_comp_spv_len;
+        ub_info.num_samplers = 3;
+        gpu.usm_base_pipeline = SDL_CreateGPUComputePipeline(gpu.device, &ub_info);
+
         SDL_GPUComputePipelineCreateInfo dc_info = {};
         dc_info.code = display_chain_comp_spv;
         dc_info.code_size = display_chain_comp_spv_len;
         dc_info.entrypoint = "main";
         dc_info.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        // Must match display_chain.comp's set 0 (7 samplers, incl. coating)
+        // Must match display_chain.comp's set 0 (8 samplers)
         // and preview_gpu.cpp — a mismatch is undefined behaviour in Vulkan
         // (lavapipe crashes compiling the pipeline).
-        dc_info.num_samplers = 7;
+        dc_info.num_samplers = 8;
         dc_info.num_readwrite_storage_textures = 1;
         dc_info.num_uniform_buffers = 1;
         dc_info.threadcount_x = 16;
@@ -688,6 +698,8 @@ static bool init_gpu_harness(int w, int h)
     gpu.toned_tex = create_tex_r32f(w, h, compute_usage);
     gpu.blur_a = create_tex_r32f(w, h, compute_usage);
     gpu.blur_b = create_tex_r32f(w, h, compute_usage);
+    gpu.usm_smooth = create_tex_r32f(w, h, compute_usage);
+    gpu.usm_base = create_tex_r32f(w, h, compute_usage);
     gpu.struct_blur_a = create_tex_r32f(w, h, compute_usage);
     gpu.struct_blur_b = create_tex_r32f(w, h, compute_usage);
     gpu.final_tex = create_tex_r32f(w, h, compute_usage);
@@ -809,6 +821,8 @@ static void cleanup_gpu_harness()
     rel_tex(gpu.toned_tex);
     rel_tex(gpu.blur_a);
     rel_tex(gpu.blur_b);
+    rel_tex(gpu.usm_smooth);
+    rel_tex(gpu.usm_base);
     rel_tex(gpu.struct_blur_a);
     rel_tex(gpu.struct_blur_b);
     rel_tex(gpu.final_tex);
@@ -823,6 +837,7 @@ static void cleanup_gpu_harness()
     if (gpu.pipeline) { SDL_ReleaseGPUGraphicsPipeline(gpu.device, gpu.pipeline); gpu.pipeline = nullptr; }
     if (gpu.tone_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.tone_pipeline); gpu.tone_pipeline = nullptr; }
     if (gpu.blur_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.blur_pipeline); gpu.blur_pipeline = nullptr; }
+    if (gpu.usm_base_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.usm_base_pipeline); gpu.usm_base_pipeline = nullptr; }
     if (gpu.display_chain_pipeline) { SDL_ReleaseGPUComputePipeline(gpu.device, gpu.display_chain_pipeline); gpu.display_chain_pipeline = nullptr; }
 
     SDL_DestroyGPUDevice(gpu.device);
@@ -1014,6 +1029,31 @@ static std::vector<uint8_t> render_gpu(
         }
     }
 
+    // Noise-free base for the USMs, as dispatch_usm_base() does
+    const bool use_base = dp.detail_noise.valid() && gpu.usm_base_pipeline;
+    if (use_base) {
+        dispatch_blur(cmd, DETAIL_BASE_SIGMA, gpu.toned_tex,
+                      gpu.blur_a, gpu.usm_smooth, w, h);
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = gpu.usm_base;
+        rw.cycle = true;
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.usm_base_pipeline);
+        SDL_GPUTextureSamplerBinding samps[3] = {
+            {gpu.scene_tex, gpu.sampler}, {gpu.toned_tex, gpu.sampler},
+            {gpu.usm_smooth, gpu.sampler}};
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 3);
+        UsmBaseParams up = {};
+        up.width = w;
+        up.height = h;
+        up.noise_a = dp.detail_noise.a;
+        up.noise_b = dp.detail_noise.b;
+        up.noise_sigma = dp.detail_noise.sigma;
+        SDL_PushGPUComputeUniformData(cmd, 0, &up, sizeof(up));
+        SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
+
     // Clarity blur
     if (rp.clarity_amount != 0.0f && gpu.blur_pipeline)
         dispatch_blur(cmd, rp.clarity_sigma, gpu.toned_tex,
@@ -1033,7 +1073,7 @@ static std::vector<uint8_t> render_gpu(
         SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
         SDL_BindGPUComputePipeline(cp, gpu.display_chain_pipeline);
 
-        SDL_GPUTextureSamplerBinding samps[7] = {};
+        SDL_GPUTextureSamplerBinding samps[8] = {};
         samps[0] = {gpu.scene_tex, gpu.sampler};
         samps[1] = {gpu.lut_tex, gpu.sampler};
         samps[2] = {gpu.toned_tex, gpu.sampler};
@@ -1043,7 +1083,8 @@ static std::vector<uint8_t> render_gpu(
         // Coating is disabled (dcp zero-initialised); bind the scene as a
         // placeholder, as preview_gpu.cpp does when it is off.
         samps[6] = {gpu.scene_tex, gpu.sampler};
-        SDL_BindGPUComputeSamplers(cp, 0, samps, 7);
+        samps[7] = {use_base ? gpu.usm_base : gpu.toned_tex, gpu.sampler};
+        SDL_BindGPUComputeSamplers(cp, 0, samps, 8);
 
         DisplayChainCompParams dcp = {};
         dcp.gain = rp.gain;
@@ -1382,6 +1423,63 @@ static void test_gpu_structure_global()
     assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 5, 0.05f);
 }
 
+// Noise (left) and texture (right) with the noise known: usm_base.comp must
+// match detail_mask() + usm_base() on the CPU.
+static void check_gpu_noise_aware(float structure, float clarity)
+{
+    MonoImage scene = make_flat(gpu.width, gpu.height, 0.4f);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> noise(0.0f, 0.06f);
+    for (int y = 0; y < scene.height; ++y)
+        for (int x = 0; x < scene.width; ++x) {
+            float& v = scene.data[y * scene.width + x];
+            v += noise(rng);
+            if (x >= scene.width / 2)
+                v += 0.2f * std::sin(x * 1.1f) * std::sin(y * 0.9f);
+        }
+
+    DisplayParams dp;
+    dp.base_gain = 1.0f;
+    dp.user.base_curve = preset_flat.curve;
+    dp.black_point = 0.0f;
+    dp.white_point = 1.0f;
+    dp.user.structure.global = structure;
+    dp.user.structure.radius = 10.0f;
+    dp.user.clarity_enabled = clarity != 0.0f;
+    dp.user.clarity = clarity;
+    dp.user.clarity_radius = 20.0f;
+
+    MonoImage unaware = scene;
+    apply_display_chain(unaware, dp);
+
+    dp.detail_noise.a = 0.06f * 0.06f / 0.4f;
+    dp.detail_noise.sigma = std::sqrt(1.125f);  // 3x3 high-pass of unit noise
+    MonoImage cpu = scene;
+    apply_display_chain(cpu, dp);
+
+    // The mask must change far more pixels than the comparison below lets
+    // pass (same 2-level threshold), or that comparison proves nothing.
+    int changed = 0;
+    for (size_t i = 0; i < cpu.data.size(); ++i)
+        changed += std::fabs(cpu.data[i] - unaware.data[i]) > 2.0f / 255.0f;
+    ASSERT_MSG(changed > static_cast<int>(cpu.data.size() / 8),
+                "noise mask changed only " + std::to_string(changed) + " pixels on the CPU");
+
+    GPURenderParams rp;
+    rp.gain = 1.0f;
+    rp.structure_enabled = structure != 0.0f;
+    rp.structure_global = structure;
+    rp.structure_sigma = 10.0f;
+    rp.clarity_amount = clarity;
+    rp.clarity_sigma = 20.0f;
+    auto gpu_out = render_gpu(scene.data.data(), dp, rp);
+    assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 2, 0.02f);
+}
+
+static void test_gpu_structure_noise_aware() { check_gpu_noise_aware(0.5f, 0.0f); }
+static void test_gpu_clarity_noise_aware()   { check_gpu_noise_aware(0.0f, 0.5f); }
+static void test_gpu_both_noise_aware()      { check_gpu_noise_aware(0.4f, 0.4f); }
+
 static void test_gpu_single_mask()
 {
     MonoImage scene = make_flat(gpu.width, gpu.height, 0.5f);
@@ -1641,6 +1739,9 @@ int main()
         RUN_TEST(test_gpu_contrast);
         RUN_TEST(test_gpu_clarity_step_edge);
         RUN_TEST(test_gpu_structure_global);
+        RUN_TEST(test_gpu_structure_noise_aware);
+        RUN_TEST(test_gpu_clarity_noise_aware);
+        RUN_TEST(test_gpu_both_noise_aware);
         RUN_TEST(test_gpu_single_mask);
         RUN_TEST(test_gpu_two_masks_additive);
         RUN_TEST(test_gpu_grain_approx_branch);

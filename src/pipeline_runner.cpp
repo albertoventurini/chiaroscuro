@@ -18,12 +18,14 @@
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
 #include "bilinear_demosaic.h"
+#include "colour_matrix.h"
 #include "denoise_wavelet_gpu.h"
 #include "jddcnn.h"
 #include "jddcnn_weights.h"
 
 #include "raw_mono/noise_profile.h"
 #include "raw_mono/denoise.h"
+#include "raw_mono/ca_correct.h"
 #include "raw_mono/lens_correction.h"
 #include "raw_mono/geometry.h"
 #include "raw_mono/capture_sharpen.h"
@@ -308,7 +310,7 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
 // mono image, from UserParams alone.
 // ─────────────────────────────────────────────────────────────────────────────
 
-void render_mono(ProcessedImage& pi)
+void render_mono(ProcessedImage& pi, bool measure_noise)
 {
     const raw_mono::UserParams& u = pi.display_params.user;
 
@@ -319,6 +321,8 @@ void render_mono(ProcessedImage& pi)
     hooks.log_timing = pi.opts.verbose;
     update_upstream(st, pi, u, /*interacting=*/false, hooks);
     pi.mono = std::move(st.scene);
+    if (measure_noise)
+        pi.display_params.detail_noise = raw_mono::estimate_detail_noise(pi.mono);
 
     // Geometry after the sensor-space steps, as in the preview.
     if (!u.geometry.is_identity()) {
@@ -345,7 +349,7 @@ void export_image(ProcessedImage& pi,
                   raw_mono::ClipMode clip,
                   int output_bits)
 {
-    render_mono(pi);
+    render_mono(pi, jpeg && raw_mono::uses_detail_noise(pi.display_params.user, masks));
 
     const auto t_write = std::chrono::steady_clock::now();
     if (jpeg) {
@@ -638,6 +642,32 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         std::printf("  Noise:      disabled (use --noise-profile to enable)\n");
     }
 
+    // Automatic lateral CA correction: realign R and B to G on the
+    // white-balanced Bayer data, before demosaic and the PSF estimate.
+    if (opts.ca_correction) {
+        auto t0 = std::chrono::steady_clock::now();
+        raw_mono::CaFit fit;
+        const bool ok = raw_mono::correct_lateral_ca(buf, {}, &fit);
+        if (opts.verbose) {
+            const long long ms = static_cast<long long>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0).count());
+            if (ok) {
+                // Shift at the frame corners (outermost real blocks).
+                double r[2], b[2];
+                const double vb = fit.vblsz - 2, hb = fit.hblsz - 2;
+                raw_mono::ca_fit_shift(fit, 0, vb, hb, r);
+                raw_mono::ca_fit_shift(fit, 1, vb, hb, b);
+                std::printf("  CA:         corrected (%lld ms); last pass at"
+                            " bottom-right R %+.2f,%+.2f B %+.2f,%+.2f px\n",
+                            ms, r[1], r[0], b[1], b[0]);
+            } else {
+                std::printf("  CA:         not corrected (too little"
+                            " structure to measure)\n");
+            }
+        }
+    }
+
     // Auto capture-sharpen radius, measured on the Bayer data. Always
     // measured (it is cheap) so the preview can switch to auto later.
     out.auto_sharpen_sigma = raw_mono::estimate_psf_sigma(buf);
@@ -765,6 +795,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     auto t_post0 = std::chrono::steady_clock::now();
 
     out.has_rgb = result.has_rgb();
+    if (out.has_rgb && opts.fusion != Options::FusionMode::libraw)
+        raw_mono::camera_to_srgb_matrix(img.cam_xyz, out.rgb_to_srgb);
 
     // Cache uncorrected RGB for interactive toggle
     auto t_copy0 = std::chrono::steady_clock::now();

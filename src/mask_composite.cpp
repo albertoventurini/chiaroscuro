@@ -10,6 +10,16 @@
 
 namespace raw_mono {
 
+bool uses_detail_noise(const UserParams& u, const MaskList& masks)
+{
+    if (uses_detail_noise(u)) return true;
+    for (const auto& m : masks.masks)
+        if (m.enabled && (m.adjustments.clarity != 0.0f
+                          || !m.adjustments.structure.is_zero()))
+            return true;
+    return false;
+}
+
 void apply_display_chain_masked(const MonoImage& scene,
                                 MonoImage& output,
                                 const DisplayParams& dp,

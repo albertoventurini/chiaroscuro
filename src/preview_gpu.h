@@ -95,6 +95,10 @@ struct PreviewGPU {
     SDL_GPUTexture* toned_texture = nullptr;     // R32F, full-res (pre-gamma toned)
     SDL_GPUTexture* blur_a = nullptr;            // R32F, full-res (ping-pong A for clarity)
     SDL_GPUTexture* blur_b = nullptr;            // R32F, full-res (ping-pong B for clarity)
+    SDL_GPUComputePipeline* usm_base_pipeline = nullptr;
+    SDL_GPUTexture* usm_smooth = nullptr;        // R32F, full-res (toned, lightly blurred)
+    SDL_GPUTexture* usm_base = nullptr;          // R32F, full-res (what the USMs boost)
+    bool usm_base_ready = false;                 // usm_base matches the current image
     SDL_GPUTexture* structure_blur_a = nullptr;  // R32F, full-res (ping-pong A for structure)
     SDL_GPUTexture* structure_blur_b = nullptr;  // R32F, full-res (ping-pong B for structure)
 
@@ -144,6 +148,7 @@ struct PreviewGPU {
 // Compute shader uniform structs (std140 layout).
 struct ToneComputeParams { float gain; int width, height; float _pad; };
 struct BlurComputeParams { int box_radius, direction, width, height; };
+struct UsmBaseParams { int width, height; float noise_a, noise_b, noise_sigma; float _pad[3]; };
 struct AtrousB3Params { int spacing, direction, width, height; };
 struct WaveletAccumParams { int width, height; float gain_minus_one; float knee; };
 
@@ -289,6 +294,11 @@ void dispatch_blur_passes(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
 
 // Ensure wavelet CbDL textures are allocated (lazy — only on first use).
 void ensure_wavelet_textures(PreviewGPU& gpu);
+
+// Compute usm_base from the scene and toned_texture (see usm_base.comp).
+// Uses blur_a as scratch, so run it before the clarity blur.
+void dispatch_usm_base(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
+                       const DetailNoise& noise);
 
 // Dispatch GPU wavelet CbDL: modifies toned_texture in place.
 // 5-level à-trous decomposition with per-level detail accumulation.

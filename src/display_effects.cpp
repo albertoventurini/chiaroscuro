@@ -88,22 +88,42 @@ static inline float soft_clip_detail(float d)
     return d / (1.0f + std::abs(d) / USM_KNEE);
 }
 
+// ── Noise-free base for the USM ─────────────────────────────────────────
+// The image with its pixel scale (below about DETAIL_BASE_SIGMA) removed
+// where the detail mask finds only noise.  Structure and Clarity take their
+// boost from this instead of from the image, so noise is not amplified.
+// Empty when there is no mask.  Twin: usm_base.comp.
+static std::vector<float> usm_base(const MonoImage& img,
+                                   const std::vector<float>* detail)
+{
+    if (!detail || detail->size() != img.data.size()) return {};
+    std::vector<float> base(img.data.size());
+    gaussian_blur(img.data.data(), base.data(), img.width, img.height,
+                  DETAIL_BASE_SIGMA);
+    const size_t n = base.size();
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i)
+        base[i] += (*detail)[i] * (img.data[i] - base[i]);
+    return base;
+}
+
 // ── Structure (mid-frequency micro-contrast) ────────────────────────────
 
-void apply_structure(MonoImage& img, const StructureParams& params)
+void apply_structure(MonoImage& img, const StructureParams& params,
+                     const std::vector<float>* detail_mask)
 {
     if (params.is_zero()) return;
 
     int n = img.width * img.height;
     std::vector<float> blurred(n);
     gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, params.radius);
+    const std::vector<float> base = usm_base(img, detail_mask);
 
     constexpr float pi = 3.14159265f;
 
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < n; ++i) {
         float v = img.data[i];
-        float detail = soft_clip_detail(v - blurred[i]);
         float strength = params.global;
         for (int z = 0; z < 4; ++z) {
             float dist = std::abs(v - structure_zone_centres[z]) / structure_zone_half_width;
@@ -113,13 +133,16 @@ void apply_structure(MonoImage& img, const StructureParams& params)
         // Clamp combined strength to [-1, +1] to prevent halo artifacts
         // from excessive USM when global + zone contributions stack up.
         strength = std::clamp(strength, -1.0f, 1.0f);
-        img.data[i] = std::clamp(v + strength * detail, 0.0f, 1.0f);
+        const float src = (strength > 0.0f && !base.empty()) ? base[i] : v;
+        img.data[i] = std::clamp(v + strength * soft_clip_detail(src - blurred[i]),
+                                 0.0f, 1.0f);
     }
 }
 
 // ── Local contrast / clarity ────────────────────────────────────────────
 
-void apply_clarity(MonoImage& img, float amount, float radius)
+void apply_clarity(MonoImage& img, float amount, float radius,
+                   const std::vector<float>* detail_mask)
 {
     if (amount == 0.0f)
         return;
@@ -127,9 +150,13 @@ void apply_clarity(MonoImage& img, float amount, float radius)
     int n = img.width * img.height;
     std::vector<float> blurred(n);
     gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, radius);
+    std::vector<float> base;
+    if (amount > 0.0f) base = usm_base(img, detail_mask);
+    const std::vector<float>& src = base.empty() ? img.data : base;
 
+    #pragma omp parallel for schedule(static)
     for (int i = 0; i < n; ++i) {
-        float detail = soft_clip_detail(img.data[i] - blurred[i]);
+        float detail = soft_clip_detail(src[i] - blurred[i]);
         img.data[i] = std::clamp(img.data[i] + amount * detail, 0.0f, 1.0f);
     }
 }

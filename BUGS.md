@@ -115,30 +115,49 @@ scale is not 1. A late distortion warp may evaluate the calibration models
 itself instead (see `doc/NEXT_STEPS.md`).
 
 
-## Bug 7: Noise-aware denoise only in legacy native fusion
+## Bug 7: AHD's camera → sRGB matrix balances rows, not columns
 
-**Status:** Open
-**Severity:** Medium (the noise profile is half-used in the default pipeline)
-**Location:** `src/pipeline_runner.cpp` ("Noise profile lookup", gated on
-`FusionMode::native`), `src/upstream.cpp` (`denoise_params`)
+**Status:** Open (found 2026-12-21, while building the hue mixer)
+**Severity:** Low (only ahd-native, and only its homogeneity map)
+**Location:** `src/ahd_demosaic.cpp`, `build_lab_state()`
 
-`--noise-profile` drives channel noise equalisation in every mode, but the
-lookup that fills `noise_aware`, which `denoise_params()` passes to the
-denoisers as their noise estimate, only runs for `--fusion native`. With the
-default RCD, denoise falls back to a MAD estimate even when a profile is found.
-Golden cases `raw_dng_native_denoise*` cover the native path.
+`build_lab_state()` inverts the ColorMatrix, multiplies by XYZ → sRGB, then
+normalises each *row* of the result to sum 1, and says this matches
+LibRaw's `cam_xyz_coeff()`. It does not. LibRaw builds sRGB → camera
+(`cam_xyz · xyz_rgb`), normalises *its* rows (that is the white balance,
+a scale per camera channel), then inverts. Row-normalising the inverse
+instead is not a white balance. For the E-M10 it gives a G row of about
+(−2.16, 5.83, −2.67) where the correct matrix has (−0.29, 1.82, −0.53), so
+small differences between channels turn into large Lab chroma.
+
+AHD only uses Lab to choose between the horizontal and vertical
+interpolations, so the effect is limited to which direction it picks.
+The correct derivation is `camera_to_srgb_matrix()` in
+`src/colour_matrix.h` (used by the hue mixer). Switching AHD to it changes
+ahd-native output, so it needs a check against the RCD ground truth first.
 
 
-## Bug 8: `--noise-sigma` has no effect
+## Bug 8: Lens correction applies a random profile when the lens is unknown
 
-**Status:** Open
-**Severity:** Low
-**Location:** `src/cli_parser.cpp`, `src/wavelet_utils.cpp`
+**Status:** Fixed 2026-12-22 (found the same day, while measuring CA correction on more photos)
+**Severity:** High when it triggers (`--lens-correction` / the GUI toggle on
+a photo taken with a manual or adapted lens)
+**Location:** `src/lens_correction.cpp`, `LensMatch::find()`
 
-`--noise-sigma` sets `NoiseAwareParams::sigma_factor`, whose only reader is
-the wavelet path of `libraw_hybrid_wavelet()`, and nothing calls that. The
-option, its sidecar field and the hybrid code are dead; remove them, or wire
-the factor into denoise if it is still wanted.
+When the RAW carries no lens name, `find()` calls
+`lfDatabase::FindLenses(camera, nullptr, nullptr)`, which returns every lens
+that fits the camera's mount, and takes the first. A manual-lens E-M10 photo
+(`~/Pictures/P5250641.ORF`, focal length 0) then gets some Micro Four Thirds
+lens's distortion and TCA: its R/B misalignment went from 0.05 px to 0.56 px.
+Compact cameras such as the Canon G16 also have no lens name but are
+legitimate: lensfun lists their fixed lens under the camera's own mount, so
+the fix must tell the cases apart.
+
+**Fix:** with no lens name, a match is accepted only when lensfun returns a
+single lens (the G16 and XF10 each return one; the E-M10 returns 142, and
+the first was a Meike 25 mm). A focal length of 0 never gets a profile.
+`test_lens_correction` (`test_unknown_lens_has_no_profile`) covers the
+E-M10 without a lens or focal length, the 14-140 by name, and both compacts.
 
 
 ## Bug 9: Sony ARW tones scrambled: linearisation table applied twice
@@ -161,3 +180,59 @@ format that `load_raw()` accepts needs a curve applied after `unpack()`
 (DEVLOG 2026-12-22). `test_upstream` (`test_sony_ramp_stays_monotonic`) runs
 a synthetic ARW2 ramp from file to RGB; `test_raw_import` checks the decoded
 values of ARW2 and of a DNG with a LinearizationTable.
+
+
+## Bug 10: GPU chroma denoise does not match the CPU; `upstream_gpu` fails
+
+**Status:** Open (found 2026-12-22)
+**Severity:** Medium (the preview can differ from the export when a colour
+filter is used with chroma denoise)
+**Location:** `src/denoise_wavelet_gpu.cpp` (`chroma_denoise_rgb_gpu()`),
+`chroma_denoise_rgb()` in `src/demosaic_common.cpp`
+
+`test_upstream_gpu --gpu` aborts in `test_gpu_twins_match_cpu`: with denoise
+off the GPU and CPU results are 31.0 dB apart (the test requires 45 dB). With
+denoise on they are 51.0 dB apart. Commit 69625b9 gives the same numbers.
+Cause not investigated; CI does not run GPU tests.
+
+
+## Bug 11: Three slow tests fail on the sample RAW
+
+**Status:** Open (found 2026-12-22)
+**Severity:** Low until investigated: either the tests are out of date or
+quality regressed unnoticed
+**Location:** `test/`; CI skips slow tests
+
+- `pipeline`: `test_colour_filter_real_file_red`, white level is not 0.85 ×
+  the original
+- `native_demosaic`: `test_native_vs_direct_gradient`, native gradient is
+  below 40 % of the direct one
+- `ahd_demosaic`: `ahd_energy < amaze_energy * 1.5`
+
+Commit 69625b9 fails the same way.
+
+
+## Bug 12: Noise-aware denoise only in legacy native fusion
+
+**Status:** Open
+**Severity:** Medium (the noise profile is half-used in the default pipeline)
+**Location:** `src/pipeline_runner.cpp` ("Noise profile lookup", gated on
+`FusionMode::native`), `src/upstream.cpp` (`denoise_params`)
+
+`--noise-profile` drives channel noise equalisation in every mode, but the
+lookup that fills `noise_aware`, which `denoise_params()` passes to the
+denoisers as their noise estimate, only runs for `--fusion native`. With the
+default RCD, denoise falls back to a MAD estimate even when a profile is found.
+Golden cases `raw_dng_native_denoise*` cover the native path.
+
+
+## Bug 13: `--noise-sigma` has no effect
+
+**Status:** Open
+**Severity:** Low
+**Location:** `src/cli_parser.cpp`, `src/wavelet_utils.cpp`
+
+`--noise-sigma` sets `NoiseAwareParams::sigma_factor`, whose only reader is
+the wavelet path of `libraw_hybrid_wavelet()`, and nothing calls that. The
+option, its sidecar field and the hybrid code are dead; remove them, or wire
+the factor into denoise if it is still wanted.

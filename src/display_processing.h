@@ -3,6 +3,7 @@
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/geometry.h"
+#include "raw_mono/hue_mixer.h"
 #include "raw_mono/presets.h"
 #include "raw_mono/pixel_sharpen.h"
 
@@ -41,6 +42,7 @@ struct UserParams {
     float filter_weights[3] = {1.0f, 1.0f, 1.0f};  // R, G, B channel weights
     float channel_brightness[3] = {0.0f, 0.0f, 0.0f};  // per-channel EV offset
     float gain_ceiling = 0.0f;  // asymmetric soft ceiling on filter gain (>1 only); 0 = disabled
+    HueMixParams hue_mix;       // per-hue-band EV (red … magenta); all 0 = off
     bool  denoise_enabled     = false;  // master toggle for denoise
     float denoise_strength    = 1.0f;   // range 0.0–2.0 (applied when enabled)
     DenoiseMode denoise_mode  = DenoiseMode::wavelet;
@@ -73,6 +75,9 @@ struct DisplayParams {
     float black_point    = 0.0f;  // preset output black
     float white_point    = 1.0f;  // preset output white
     uint64_t image_seed  = 0;     // filename hash for deterministic grain
+    DetailNoise detail_noise;    // of the linear scene; keeps Structure and
+                                 // Clarity from boosting noise (not valid =
+                                 // every pixel counts as detail)
     int llf_mode         = 0;    // DEBUG: 0=FLLF, 1=naive, 2=Fourier
     UserParams user;
 };
@@ -86,6 +91,10 @@ UserParams resolve_user_params(const Options& opts, const UserParams* saved);
 // grain seed, and base gain (manual --exposure or auto-exposure on scene).
 DisplayParams compute_display_params(const MonoImage& scene, const Options& opts,
                                      const UserParams& user);
+
+// True if the edit boosts Structure or Clarity, the modules that need
+// DisplayParams::detail_noise.
+bool uses_detail_noise(const UserParams& u);
 
 // Apply full display chain to a working copy.
 // Total gain = base_gain * 2^user.ev.

@@ -1,0 +1,69 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// What Structure and Clarity take their boost from: the toned image, with
+// its pixel scale removed where the scene holds only noise at that scale.
+// GLSL twin of detail_mask() (src/pixel_sharpen.cpp) and usm_base()
+// (src/display_effects.cpp): same constants. Keep them in step
+// (test_display_pipeline checks CPU/GPU equivalence).
+
+layout(set = 0, binding = 0) uniform sampler2D scene_tex;    // linear scene
+layout(set = 0, binding = 1) uniform sampler2D toned_tex;
+layout(set = 0, binding = 2) uniform sampler2D smooth_tex;   // blurred toned
+
+layout(set = 1, binding = 0, r32f) writeonly uniform image2D base_img;
+
+layout(set = 2, binding = 0) uniform UsmBaseParams {
+    int width;
+    int height;
+    float noise_a;      // DetailNoise: variance = a*Y + b
+    float noise_b;
+    float noise_sigma;  // RMS of the 3x3 high-pass in flat blocks
+    float _pad0, _pad1, _pad2;
+};
+
+const float ENERGY_CAP = 16.0;
+const float MASK_LO = 1.4;
+const float MASK_HI = 3.0;
+
+int mirror(int i, int n) {
+    if (i < 0) return -i;
+    if (i >= n) return 2 * n - 2 - i;
+    return i;
+}
+
+float vst(float y) {
+    y = max(y, 0.0);
+    if (noise_a <= 0.0) return y / sqrt(noise_b);
+    return (2.0 / noise_a) * sqrt(noise_a * y + noise_b);
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= width || gid.y >= height) return;
+
+    // 7x7 neighbourhood: a 5x5 mean of 3x3 high-passes.
+    float f[49];
+    for (int y = 0; y < 7; ++y)
+        for (int x = 0; x < 7; ++x)
+            f[y * 7 + x] = vst(texelFetch(scene_tex,
+                ivec2(mirror(gid.x + x - 3, width),
+                      mirror(gid.y + y - 3, height)), 0).r);
+
+    float inv = 1.0 / (noise_sigma * noise_sigma);
+    float energy = 0.0;
+    for (int y = 1; y < 6; ++y) {
+        for (int x = 1; x < 6; ++x) {
+            int i = y * 7 + x;
+            float sum8 = f[i - 8] + f[i - 7] + f[i - 6] + f[i - 1] + f[i + 1]
+                       + f[i + 6] + f[i + 7] + f[i + 8];
+            float d = f[i] - 0.125 * sum8;
+            energy += min(d * d * inv, ENERGY_CAP);
+        }
+    }
+    float m = smoothstep(MASK_LO, MASK_HI, energy * (1.0 / 25.0));
+
+    float toned = texelFetch(toned_tex, gid, 0).r;
+    float smoothed = texelFetch(smooth_tex, gid, 0).r;
+    imageStore(base_img, gid, vec4(mix(smoothed, toned, m), 0.0, 0.0, 0.0));
+}

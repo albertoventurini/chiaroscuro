@@ -120,15 +120,16 @@ void apply_gain_strength(std::vector<float>& gain, float strength)
         gain[i] = std::pow(gain[i], strength);
 }
 
-float shaped_gain(float gain, float strength, float ceiling)
+float shaped_gain(float gain, float strength, float ceiling, float mix)
 {
     float g = (strength == 1.0f) ? gain : std::pow(gain, strength);
-    return soft_ceiling_above_one(g, ceiling);
+    return soft_ceiling_above_one(g * mix, ceiling);
 }
 
 void apply_gain_map(MonoImage& out, const MonoImage& in,
                     const std::vector<float>& gain,
-                    float strength, float ceiling)
+                    float strength, float ceiling,
+                    const std::vector<float>& mix)
 {
     const size_t N = in.data.size();
     const float wl = in.white_level;
@@ -138,10 +139,15 @@ void apply_gain_map(MonoImage& out, const MonoImage& in,
         out.white_level = wl;
         out.data.resize(N);
     }
+    const bool has_gain = gain.size() == N;
+    const bool has_mix = mix.size() == N;
     #pragma omp parallel for schedule(static)
-    for (size_t i = 0; i < N; ++i)
-        out.data[i] = std::clamp(in.data[i] * shaped_gain(gain[i], strength, ceiling),
+    for (size_t i = 0; i < N; ++i) {
+        float g = has_gain ? gain[i] : 1.0f;
+        float m = has_mix ? mix[i] : 1.0f;
+        out.data[i] = std::clamp(in.data[i] * shaped_gain(g, strength, ceiling, m),
                                  0.0f, wl);
+    }
 }
 
 void apply_direct_gain_map(MonoImage& mono, const DemosaicRgbImage& rgb,

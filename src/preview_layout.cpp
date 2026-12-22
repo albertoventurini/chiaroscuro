@@ -23,6 +23,7 @@ static constexpr float HISTORY_COLLAPSED_W = 32.0f;
 // Forward declarations for section drawing functions (in preview_widgets.cpp)
 void draw_histogram_curve_section(DrawState& s);
 void draw_filter_section(DrawState& s, bool& any_active);
+void draw_hue_mixer_section(DrawState& s, bool& any_active);
 void draw_preset_section(DrawState& s);
 void draw_basic_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
@@ -355,6 +356,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         bool was_interacting = s.interacting;
         s.interacting = false;
         bool any_active = false;
+        s.hue_overlay_band = -1;   // set again below while a band slider is hovered
 
         // Determine mask editing mode
         bool mask_mode = s.mask_mode && s.masks.selected >= 0
@@ -409,6 +411,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             if (StyledSection("Color Filters", false)) {
                 draw_filter_section(s, any_active);
             }
+            if (StyledSection("Hue Mixer", false)) {
+                draw_hue_mixer_section(s, any_active);
+            }
             if (StyledSection("Tone", false)) {
                 draw_tone_section(s, false, nullptr, "", any_active);
             }
@@ -435,7 +440,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
 
         // Interaction tracking: push history on release
         s.interacting |= any_active || s.curve_drag.dragging_point >= 0
-                      || s.gradient_dragging;
+                      || s.gradient_dragging || s.hue_pick_dragging;
 
         if (was_interacting && !s.interacting) {
             s.dirty = true;

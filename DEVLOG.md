@@ -1,5 +1,153 @@
 # Development Log
 
+## 2026-12-22 — Structure and Clarity no longer boost noise
+
+Both are unsharp masks and amplified whatever was there: at 0.5, noise in
+skies and walls rose by 43–48 %, more than the detail did (+24–38 %).
+
+- **Fix:** they now take their boost from a copy of the image whose pixel
+  scale (σ 2 px) is removed where `detail_mask()`, the mask pixel sharpen and
+  capture sharpen use, finds only noise. Larger scales are boosted as before.
+  Negative amounts are unchanged: smoothing should smooth noise too.
+- **Measured**, JPEG export at 0.5, fine-scale contrast against no effect:
+
+  | photo | | smooth areas | detail |
+  |---|---|---|---|
+  | E-M10 sample | Structure | 1.47 → 1.04 | 1.35 → 1.35 |
+  | | Clarity | 1.45 → 1.04 | 1.35 → 1.35 |
+  | PC160674 | Structure | 1.48 → 1.07 | 1.33 → 1.33 |
+  | | Clarity | 1.47 → 1.07 | 1.32 → 1.32 |
+  | IMGP4424 (Pentax K-r) | Structure | 1.47 → 1.09 | 1.38 → 1.37 |
+  | | Clarity | 1.48 → 1.14 | 1.37 → 1.36 |
+
+- **Cost:** real texture too faint to tell from noise at pixel scale (soft
+  grass, for example) gets less of the boost. Nothing above ISO 400 tested.
+- **How:** the mask needs linear data, so it is built from the scene at the
+  start of the display chain from three numbers (`DetailNoise`), measured
+  before geometry. GPU twin: `usm_base.comp`, within 2 levels of the CPU.
+  The preview skips the mask while dragging on a downsampled CPU viewport.
+- **Tried and dropped:** a guided filter instead of the Gaussian cuts edge
+  halos by about 60 %, but also a quarter to two thirds of the boost on real
+  detail; Local Contrast is already the halo-free tool. A second, coarser
+  mask scale helped few areas.
+- **Time:** a sample JPEG export with Structure takes about 0.2 s longer (~3.5 s).
+- `cfa_color()` is now inline, so display code links without LibRaw.
+- Golden changes, intended: the seven JPEG cases that boost Structure or
+  Clarity (`raw_jpg_clarity*`, `raw_jpg_structure*`, `raw_jpg_sc_display`,
+  `raw_jpg_sc_cli_override`, `tif_jpg_sc_display`). Record with the default
+  thread count: `tif_dng_denoise_bm3d` depends on it.
+
+## 2026-12-22 — Hue mixer: no colour overlay while dragging a band
+
+Hovering a band slider tints the area it acts on. The tint also stayed on
+during a drag and hid the result being judged. It is now off while the left
+mouse button is held and returns on release if the pointer is still on the
+slider.
+
+## 2026-12-22 — Adaptive denoise: colour no longer bleeds across edges
+
+With adaptive denoise on, a colour filter or the hue mixer drew a bright band
+up to ~35 px wide in the sky beside trunks and hills. The chroma part of the
+denoiser was a plain 7-scale wavelet (`edge_aware = false`) that also
+overestimated coarse-scale noise, so it smoothed real colour differences
+away. The detail mask did not help: it is meant to hug outlines, so its
+weight is high right beside them. Invisible without a colour-dependent step.
+
+- **Fix:** chroma goes through the same edge-avoiding blur as luminance
+  (`smooth_chroma`, cascade of `eaw_blur_fast`), range set by the noise.
+- **Measured** on PC160674 (blue −0.78): sky 9 px from the trunk was 43 %
+  brighter than far sky, now 6 % (6 % without denoise); at 25 px 12 → 6 %.
+  Sky noise unchanged (1.44 %). In PC160671 at blue −2, sunlit trunks that
+  the bleed had turned black are back.
+- **Time:** chroma 1.2 → 0.8 s at 16 MP. Setting `edge_aware = true` on the
+  generic wavelet gave nearly the same image but took 13 s.
+- New test `test_colour_stays_inside_edges`; the older tests had only grey
+  scenes. Edits that combine adaptive denoise with a filter or the mixer
+  render differently.
+- Golden change, intended: the three `*_sc_upstream` cases, the only ones with
+  adaptive denoise on.
+
+## 2026-12-22 — Hue mixer rebuilt: effect proportional to colour strength
+
+The first version gave any clearly coloured pixel the full slider value.
+That is a switch: blended sky/twig pixels fell off it and drew bright
+outlines, and the "robust blend fit" meant to hide them spread them into
+halos. On a bare tree against blue sky (blue −1.55 EV) the fit lightened
+22 % of the correctly darkened sky pixels in the canopy by more than
+¼ EV. darktable's color calibration (gray tab) has no such problem because
+its gain follows the pixel's channel shares smoothly.
+
+- **Gain:** 2^(s·Σ w_b·ev_b), with s = (max − min)/(R+G+B)/0.5 in linear
+  sRGB. No threshold, no levelling off, no edge fit; one table lookup per
+  pixel, also while dragging.
+- **Hue** is the hexagonal hue of linear sRGB, not Oklab: light blends in a
+  straight line there. **Bands** are widened (σ 20°) and overlap. With the
+  narrow Oklab bands, red berries against blue sky got bright rings, because
+  their edges blend through purple, where the blue band let go.
+- **Colour source:** 0.8 px Gaussian of the linear colour, about 30 % less
+  noise. 1.2 px let bright objects lighten the sky beside them.
+- **Range ±3 EV** (was ±2), because pale colours now move less.
+- **Orange and purple** moved to 20° and 260° (swatches (1, 0.61, 0) and
+  (0.61, 0, 1)), further from red and blue.
+- **Measured** on seven photos at equal sky darkness (−1.55 EV): worst rim
+  on a synthetic sky/twig blend 3–16 % (first version 8–45 %), sky/red berry
+  37–95 % (72–130 %). Sky noise 4–15 %, against 14–26 % for a linear RGB mix
+  and 5–26 % for the first version without its fit.
+- **Limits:** a light rim remains around red objects on darkened blue sky at
+  100 %+, and a soft one beside dark leaves on very pale sky at blue −3.
+  Mixer sidecars from earlier today render differently.
+- Removed: blend fit, `box_mean`, the `huexp` harness (in git history).
+  New harness: `scripts/hue_mixer/` (`dump.cpp`, `compare.py`).
+- "Adjust in Image" now moves the sampled point by the dragged EV; before,
+  a colour between two bands moved by as little as half of it.
+- Golden change, intended: `raw_dng_hue_mix`, `raw_dng_sc_hue_mix`.
+
+## 2026-12-22 — Hue mixer UI: sliders and targeted tool
+
+- "Hue Mixer" section below Color Filters: eight band sliders with
+  swatches, Reset, and the Highlight Ceiling, moved here because it caps
+  filter and mixer together. "Adjust in Image": drag up/down on the photo
+  to move the bands of the colour under the pointer (one undo step per
+  drag). Hovering a band slider tints the photo where that band acts.
+
+## 2026-12-22 — Hue mixer in the pipeline (no UI yet)
+
+- **Hue mixer:** eight hue bands (red … magenta, Oklab hue), each ±2 EV,
+  set with `--hue-mix blue=-2,green=1` or the sidecar key `hue_mix`. Runs
+  upstream after the colour filter, so the preview, JPEG and DNG share it;
+  the ceiling caps the filter × mixer product.
+- **Edges:** the robust blend fit (commit 806a06a) is applied to the mixer
+  gain only; the colour filter's gain is unchanged. Sky/leaf edge worst
+  error 61 % → 2 %. Two local colour-unmixing prototypes were tried and
+  dropped: accurate on synthetic edges, worse on real photos (a thin dark
+  twig's colour is never seen clean).
+- **Speed (16 MP):** hue field 277 ms once per image (on release); mixer
+  gain 274 ms on release, single-pass fit (~30 ms) while dragging.
+- **Tests:** `test_upstream` covers mixer edits (preview equals export) and
+  the drag/release split; `test_sidecar` round-trips `hue_mix`; two golden
+  cases added. The 80 existing golden hashes are unchanged.
+
+## 2026-12-22 — Automatic lateral CA correction (port), lens-match fix
+
+- **Auto CA correction:** RawTherapee 5.11 `CA_correct_RT` ported to
+  `src/ca_correct.cpp`, generated from upstream by
+  `scripts/ca_port/make_port.py`, bit-identical to upstream's scalar path
+  (`test_ca_correct`). It runs on white-balanced Bayer data before demosaic,
+  in 171 ms on 16 MP. **On by default**; `--no-ca-correction` / sidecar
+  `ca_correction` turn it off. Measured on 11 real photos from four lenses, it
+  removes 75–95 % of the R/B misalignment (14-140: 0.28 → 0.05 px), where
+  the lensfun TCA profiles range from a large help to harmful. Two variants
+  (radial fit, exact resampling) were measured against pre-registered
+  thresholds and did not beat it (exact resampling draws dark outlines in
+  red-filter mono); they were removed. Every RAW export's golden hash
+  changes; `raw_dng_no_ca` keeps the old default's output. Details:
+  `doc/TASK_AUTO_CA.md`.
+- **Lens matching (Bug 8):** a RAW with no lens name used to get the first
+  lens lensfun listed for the mount; a manual-lens E-M10 photo got a Meike
+  25 mm's profile, and its R/B misalignment rose from 0.05 to 0.56 px. Now a
+  match without a lens name needs a single candidate (compacts), and focal
+  length 0 gets no profile.
+- `apply_lens_correction` gained `tca_only` (for the CA measurement).
 ## 2026-12-22 — Sony ARW: tone curve no longer applied twice
 
 Sony ARW2 files showed bright hard-edged patches with dotted outlines

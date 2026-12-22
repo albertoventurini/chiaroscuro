@@ -212,6 +212,8 @@ def build_cases():
     add("raw_dng_filter_ir", "raw", "dng", ["--filter", "ir"])
     add("raw_dng_weights", "raw", "dng", ["--weights", "1.4,1.0,0.5"])
     add("raw_dng_brightness", "raw", "dng", ["--brightness", "0.5,0,-0.5"])
+    add("raw_dng_hue_mix", "raw", "dng",
+        ["--hue-mix", "blue=-2,aqua=-1,green=1,orange=0.5"])
     add("raw_dng_wb_daylight", "raw", "dng", ["--wb", "daylight"])
     add("raw_dng_wb_none", "raw", "dng", ["--wb", "none"])
     add("raw_dng_wb_mul", "raw", "dng", ["--wb-multipliers", "2.0,1.0,1.5,1.0"])
@@ -246,6 +248,7 @@ def build_cases():
     add("raw_dng_perspective", "raw", "dng",
         ["--perspective-v", "20", "--perspective-h", "-10"])
     add("raw_dng_lens", "raw", "dng", ["--lens-correction"])
+    add("raw_dng_no_ca", "raw", "dng", ["--no-ca-correction"])
     add("raw_dng_clip_scale", "raw", "dng", ["--clip", "scale"])
     add("raw_dng_bits8", "raw", "dng", ["--output-bits", "8"])
     add("raw_dng_baseline_exposure", "raw", "dng", ["-E", "1.0"])
@@ -302,6 +305,12 @@ def build_cases():
     add("raw_dng_sc_filter", "raw", "dng", sc=SC_FILTER)
     add("raw_dng_sc_cli_override", "raw", "dng", ["--filter", "red"],
         sc=SC_FILTER, base="raw_dng_sc_filter")
+    # Hue mixer combined with a filter and the ceiling, from the sidecar
+    add("raw_dng_sc_hue_mix", "raw", "dng", sc=sidecar({
+        "filter_name": "yellow", "filter_weights": [1.2, 1.0, 0.6],
+        "gain_ceiling": 1.3,
+        "hue_mix": [0.5, 0.0, 0.0, 1.0, 0.0, -1.5, 0.0, 0.0]}),
+        base="raw_dng_default")
 
     # TIFF input: small, so slow algorithms are affordable here
     add("tif_dng_default", "tif", "dng")

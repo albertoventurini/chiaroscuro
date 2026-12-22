@@ -25,6 +25,8 @@ RAW (LibRaw) or TIFF
   ├─ subtract black       per channel
   ├─ normalise channels   white balance: camera | daylight | none | custom; min(mul) = 1
   ├─ equalise noise       attenuate WB-amplified channel noise (darktable profiles)
+  ├─ lateral CA           realign R/B to G, measured from the image; port of
+  │                       RawTherapee 5.11 CA_correct_RT, bit-identical (on by default)
   │
   │  Demosaic → linear RGB
   ├─ RCD (default)        port of RawTherapee 5.11, bit-identical to upstream
@@ -33,12 +35,13 @@ RAW (LibRaw) or TIFF
   │  RGB domain
   ├─ lens correction      lensfun, optional
   ├─ dehaze
-  ├─ adaptive denoise     noise-relative, pixel-tight detail mask
+  ├─ adaptive denoise     noise-relative, pixel-tight detail mask; luma and chroma both edge-avoiding
   │
   │  RGB → mono
   ├─ desaturate           Rec.709 luminance
   ├─ denoise              wavelet (default) | NLM | BM3D (CPU or GPU)
   ├─ colour filter        per-pixel gain map from chroma-denoised RGB, strength exponent
+  ├─ hue mixer            per-band EV by hue × colour strength, in linear light; ceiling on filter × mixer
   ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, detail mask (shared with pixel sharpen)
   ├─ pixel sharpen        noise-adaptive, overshoot-limited
   ├─ geometry             rotation + perspective, one homography, Lanczos-3
@@ -50,7 +53,7 @@ RAW (LibRaw) or TIFF
   ├─ tone curve           preset curve + parametric + contrast controls
   ├─ fine details / local contrast   local Laplacian, per-zone
   ├─ wavelet CbDL
-  ├─ structure, clarity   zone-weighted USM
+  ├─ structure, clarity   USM (structure zone-weighted); pixel-scale noise left out by the detail mask
   ├─ sRGB gamma
   ├─ coating unevenness   alternative-process presets
   ├─ grain                particle model
@@ -85,6 +88,14 @@ result after any edit is bit-identical to a fresh export render.
   filter then decides grey tones from clean RGB. The strength exponent and
   the chroma-denoised gain source trade noise against halos (DEVLOG
   2026-03-13).
+- **Hue mixer next to the filter, proportional to colour strength.** Eight
+  hue bands, each ±3 EV, multiplied with the filter gain before the ceiling.
+  Hue and strength are read in linear light, the effect rises steadily from
+  grey, and the bands are wide and overlap. So an edge pixel (a blend of two
+  colours) lands close to the same blend of the two outputs, as under an
+  optical filter, without any edge treatment. The costs: a pale sky moves
+  less than a deep one for the same slider, and neighbouring bands (red and
+  orange, blue and purple) are not independent (`doc/TASK_HUE_MIXER.md`).
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.
@@ -97,7 +108,15 @@ result after any edit is bit-identical to a fresh export render.
   run before the rotation/perspective warp, where the noise model, the
   noise estimate and the PSF are defined per sensor pixel; resampling first
   would correlate the noise and widen the PSF.
-- **GPL-3.0-or-later**, because the RCD port is RawTherapee code.
+- **Automatic lateral CA correction before demosaic, not the lensfun TCA
+  profile.** Measured on 11 photos from four lenses, it removes 75–95 % of
+  the R/B misalignment on every one; the profiles range from a large help to
+  harmful, depending on how well the lens copy matches. Never both: the
+  profile re-adds what the auto step removed. RawTherapee's version is kept
+  as is (its corrections only move colour towards G); exact resampling
+  aligned 0.01–0.02 px better but drew dark outlines in red-filter mono
+  (doc/TASK_AUTO_CA.md).
+- **GPL-3.0-or-later**, because the RCD and CA ports are RawTherapee code.
 - **Bundled noise profiles.** `--noise-profile` reads darktable's
   `noiseprofiles.json`, vendored unmodified in `third_party/darktable/`
   (pinned to darktable 5.8.0) and installed to `share/chiaroscuro/`.

@@ -33,7 +33,9 @@ struct Module {
     bool cache_after;
     bool (*is_active)(const DisplayParams& dp);
     uint64_t (*param_hash)(const DisplayParams& dp);
-    void (*apply)(MonoImage& working, const DisplayParams& dp);
+    // detail: the scene's detail mask, or null (see DisplayParams::detail_noise)
+    void (*apply)(MonoImage& working, const DisplayParams& dp,
+                  const std::vector<float>* detail);
 };
 
 // Deduced from the array definition in display_processing.cpp; do not bake

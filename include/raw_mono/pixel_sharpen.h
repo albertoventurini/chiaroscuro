@@ -15,12 +15,25 @@ inline constexpr float PIXEL_SHARPEN_DEFAULT = 0.3f;
 // near-binary specks (DEVLOG 2026-12-21).
 inline constexpr float PIXEL_SHARPEN_MAX     = 0.5f;
 
+// The noise of a linear mono image, as the detail mask needs it: variance
+// a*Y + b, and the RMS of the pixel-scale high-pass in flat blocks of the
+// variance-stabilised image.
+struct DetailNoise {
+    float a = 0.0f, b = 0.0f, sigma = 0.0f;
+    bool valid() const { return sigma > 0.0f; }
+};
+
+// Measure it.  Not valid() when no estimate is possible (image under 64 px,
+// no usable flat blocks).
+DetailNoise estimate_detail_noise(const MonoImage& img);
+
 // Detail mask in [0,1] for linear mono data: 0 where the pixel-scale
 // high-pass energy (5x5 mean, in the variance-stabilised image) is no more
 // than the image's own noise, measured in flat blocks; 1 at 3x the noise
-// energy or more.  Shared by pixel sharpen and capture sharpen.  Empty when
-// no noise estimate is possible (image under 64 px, no usable flat blocks);
-// callers then sharpen uniformly.
+// energy or more.  Shared by pixel sharpen, capture sharpen, Structure and
+// Clarity.  Empty when the noise is not valid(); callers then treat every
+// pixel as detail.  usm_base.comp is the GPU twin of the two-argument form.
+std::vector<float> detail_mask(const MonoImage& img, const DetailNoise& noise);
 std::vector<float> detail_mask(const MonoImage& img);
 
 // Pixel-scale sharpening of linear mono data with a 3x3 kernel:

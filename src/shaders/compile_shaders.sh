@@ -28,6 +28,7 @@ SHADERS=(
     "box_blur_comp:box_blur.comp:comp"
     "geometry_warp_comp:geometry_warp.comp:comp"
     "display_chain_comp:display_chain.comp:comp"
+    "usm_base_comp:usm_base.comp:comp"
     "histogram_comp:histogram.comp:comp"
     "pyramid_downsample_comp:pyramid_downsample.comp:comp"
     "pyramid_upsample_comp:pyramid_upsample.comp:comp"
