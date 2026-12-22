@@ -289,10 +289,9 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     }
 
     // ── Hue field → hue mixer gain (RGB sources, non-zero mixer) ──
-    // The field (hue and colour weight per pixel, plus the blend-fit guide)
-    // depends only on base_rgb; it is computed on release the first time.
-    // The gain is recomputed when an EV changes: with the single-pass blend
-    // fit while dragging, the robust fit on release.
+    // The field (hue and colour strength per pixel) depends only on base_rgb;
+    // it is computed on release the first time.  The gain is a table lookup
+    // per pixel, so it follows the sliders while dragging.
     const bool mixer_on = pi.has_rgb && !u.hue_mix.is_zero();
     if (pi.has_rgb && (mixer_on || h.need_hue_field)) {
         const Key fk = {st.rgb_gen};
@@ -303,9 +302,6 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 busy(true);
                 StepTimer t{"Hue field", h.log_timing};
                 st.hue_field = raw_mono::compute_hue_field(pi.base_rgb, pi.rgb_to_srgb);
-                st.hue_guide = raw_mono::blend_fit_guide(
-                    pi.filter_neutral.data.data(), pi.filter_neutral.width,
-                    pi.filter_neutral.height);
                 st.field_key = fk;
                 st.field_gen += 1;
                 busy(false);
@@ -317,22 +313,13 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
         if (st.field_key == fk) {
             Key mk = {st.field_gen};
             mk.insert(mk.end(), u.hue_mix.ev, u.hue_mix.ev + raw_mono::kHueBands);
-            const bool redo = mk != st.mix_key || (!interacting && !st.mix_robust);
-            if (redo) {
-                raw_mono::BlendFitParams bp;
-                bp.robust = !interacting;
-                StepTimer t{bp.robust ? "Hue mixer gain" : "Hue mixer gain (fast)",
-                            h.log_timing};
-                if (bp.robust) busy(true);
+            if (mk != st.mix_key) {
+                StepTimer t{"Hue mixer gain", h.log_timing};
                 st.mix = raw_mono::compute_hue_mix_gain(st.hue_field, u.hue_mix);
-                raw_mono::blend_fit_gain(st.hue_guide, st.mix, bp);
-                if (bp.robust) busy(false);
-                st.mix_robust = bp.robust;
                 st.mix_key = std::move(mk);
                 st.mix_gen += 1;
                 r.gain_changed = true;
             }
-            if (!st.mix_robust) r.pending = true;
         }
     } else if (st.mix_key != Key{-1.0}) {
         st.mix.clear();

@@ -1,5 +1,40 @@
 # Development Log
 
+## 2026-12-22 — Hue mixer rebuilt: effect proportional to colour strength
+
+The first version gave any clearly coloured pixel the full slider value.
+That is a switch: blended sky/twig pixels fell off it and drew bright
+outlines, and the "robust blend fit" meant to hide them spread them into
+halos. On a bare tree against blue sky (blue −1.55 EV) the fit lightened
+22 % of the correctly darkened sky pixels in the canopy by more than
+¼ EV. darktable's color calibration (gray tab) has no such problem because
+its gain follows the pixel's channel shares smoothly.
+
+- **Gain:** 2^(s·Σ w_b·ev_b), with s = (max − min)/(R+G+B)/0.5 in linear
+  sRGB. No threshold, no levelling off, no edge fit; one table lookup per
+  pixel, also while dragging.
+- **Hue** is the hexagonal hue of linear sRGB, not Oklab: light blends in a
+  straight line there. **Bands** are widened (σ 20°) and overlap. With the
+  narrow Oklab bands, red berries against blue sky got bright rings, because
+  their edges blend through purple, where the blue band let go.
+- **Colour source:** 0.8 px Gaussian of the linear colour, about 30 % less
+  noise. 1.2 px let bright objects lighten the sky beside them.
+- **Range ±3 EV** (was ±2), because pale colours now move less.
+- **Orange and purple** moved to 20° and 260° (swatches (1, 0.61, 0) and
+  (0.61, 0, 1)), further from red and blue.
+- **Measured** on seven photos at equal sky darkness (−1.55 EV): worst rim
+  on a synthetic sky/twig blend 3–16 % (first version 8–45 %), sky/red berry
+  37–95 % (72–130 %). Sky noise 4–15 %, against 14–26 % for a linear RGB mix
+  and 5–26 % for the first version without its fit.
+- **Limits:** a light rim remains around red objects on darkened blue sky at
+  100 %+, and a soft one beside dark leaves on very pale sky at blue −3.
+  Mixer sidecars from earlier today render differently.
+- Removed: blend fit, `box_mean`, the `huexp` harness (in git history).
+  New harness: `scripts/hue_mixer/` (`dump.cpp`, `compare.py`).
+- "Adjust in Image" now moves the sampled point by the dragged EV; before,
+  a colour between two bands moved by as little as half of it.
+- Golden change, intended: `raw_dng_hue_mix`, `raw_dng_sc_hue_mix`.
+
 ## 2026-12-22 — Hue mixer UI: sliders and targeted tool
 
 - "Hue Mixer" section below Color Filters: eight band sliders with

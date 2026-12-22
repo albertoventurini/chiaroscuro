@@ -49,10 +49,8 @@ struct UpstreamState {
     // Intermediates, kept for incremental updates and the debug views
     raw_mono::MonoImage denoised;     // empty when denoise is off
     std::vector<float> gain;          // strength-1 gain map; empty = neutral
-    std::vector<float> mix;           // hue mixer gain, blend-fitted; empty = off
-    raw_mono::HueField hue_field;     // hue and colour weight of base_rgb
-    raw_mono::BlendFitGuide hue_guide;  // blend-fit guide (filter_neutral)
-    bool mix_robust = false;          // mix has the robust (release) fit
+    std::vector<float> mix;           // hue mixer gain; empty = off
+    raw_mono::HueField hue_field;     // hue and colour strength of base_rgb
     std::vector<float> adaptive_denoise_weight;
     std::vector<float> pixel_sharpen_mask;
 

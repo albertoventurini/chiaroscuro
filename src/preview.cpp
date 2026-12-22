@@ -220,6 +220,9 @@ static bool hue_pick_begin(DrawState& ds, const ViewState& view,
     float hue, s;
     raw_mono::hue_field_at(field, x, y, hue, s);
     raw_mono::hue_band_weights(hue, ds.hue_pick_w);
+    // The windows are wide; move only the bands the colour clearly is in.
+    for (float& w : ds.hue_pick_w)
+        if (w < 0.3f) w = 0.0f;
     ds.hue_pick_s = s;
     ds.hue_pick_nx = nx;
     ds.hue_pick_ny = ny;
@@ -232,11 +235,16 @@ static bool hue_pick_begin(DrawState& ds, const ViewState& view,
     return true;
 }
 
-// Drag: Δ EV = pixels up / 150, spread over the bands by the sampled
-// point's weights (they sum to 1, so the point's band value moves by Δ).
+// Drag: the sampled point moves by Δ EV = pixels up / 150, spread over the
+// bands by its weights w.  Its gain is s·Σ w_b·ev_b, so the bands move by
+// Δ·w_b / (s·Σ w²); s is floored so that a near-grey point does not throw
+// the sliders to their ends.
 static void hue_pick_drag(DrawState& ds, float screen_y)
 {
-    const float delta = (ds.hue_pick_start_y - screen_y) / 150.0f;
+    float w2 = 0.0f;
+    for (float w : ds.hue_pick_w) w2 += w * w;
+    const float delta = (ds.hue_pick_start_y - screen_y) / 150.0f
+                        / (std::max(ds.hue_pick_s, 0.25f) * std::max(w2, 0.5f));
     for (int b = 0; b < raw_mono::kHueBands; ++b)
         ds.dp.user.hue_mix.ev[b] = std::clamp(
             ds.hue_pick_start_ev[b] + delta * ds.hue_pick_w[b],

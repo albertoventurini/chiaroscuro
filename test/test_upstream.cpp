@@ -319,8 +319,8 @@ static void test_drag_then_release()
     assert(!r.pending && !r.scene_changed && !r.gain_changed);
 }
 
-// The hue mixer: the first field waits for release; while dragging the
-// gain uses the single-pass blend fit, on release the robust one.
+// The hue mixer: the first field waits for release; after that the gain
+// follows the slider while dragging.
 static void test_hue_mix_drag_then_release()
 {
     const ProcessedImage src = make_rgb_image();
@@ -335,23 +335,22 @@ static void test_hue_mix_drag_then_release()
     assert(r.pending && !r.scene_changed && st.mix.empty());
     assert(same(st.scene, before));
     r = update_upstream(st, pi, u, false);
-    assert(!r.pending && r.scene_changed && st.mix_robust);
+    assert(!r.pending && r.scene_changed && !st.mix.empty());
     assert(same(st.scene, fresh(src, u)));
 
     u.hue_mix.ev[5] = -2.0f;
     r = update_upstream(st, pi, u, true);
-    assert(r.pending && r.scene_changed && !st.mix_robust);
-    const raw_mono::MonoImage drag = st.scene;
+    assert(r.scene_changed && r.gain_changed);
+    const double drag_gen = st.mix_gen;
     r = update_upstream(st, pi, u, false);
-    assert(!r.pending && r.scene_changed && st.mix_robust);
+    assert(!r.pending && st.mix_gen == drag_gen);   // already final
     assert(same(st.scene, fresh(src, u)));
-    assert(!same(drag, st.scene));   // the fast fit is a different image
 
-    // Dragging another slider does not touch the robust mixer gain.
+    // Dragging another slider does not touch the mixer gain.
     const double gen = st.mix_gen;
     u.filter_strength = 0.5f;
     r = update_upstream(st, pi, u, true);
-    assert(st.mix_gen == gen && st.mix_robust);
+    assert(st.mix_gen == gen);
 
     // Back to zero: the mixer is dropped.
     u.filter_strength = busy_edit().filter_strength;

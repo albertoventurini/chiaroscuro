@@ -567,8 +567,9 @@ void draw_hue_mixer_section(DrawState& s, bool& any_active)
                       static_cast<int>(band.name.size()), band.name.data());
         if (StyledSlider(label, &u.hue_mix.ev[b], -kHueMixMaxEv, kHueMixMaxEv, 0.0f,
                          "%+.2f EV",
-                         "Brighten (+) or darken (-) everything of this colour, "
-                         "in stops. Near-grey areas are left alone.")) {
+                         "Brighten (+) or darken (-) this colour, in stops. "
+                         "Strong colours change most, pale ones less, greys "
+                         "not at all.")) {
             u.hue_mix.ev[b] = std::clamp(u.hue_mix.ev[b], -kHueMixMaxEv, kHueMixMaxEv);
             s.dirty = true;
             s.hist_dirty = true;

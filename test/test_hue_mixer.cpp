@@ -72,30 +72,32 @@ static DemosaicRgbImage solid(float r, float g, float b, int w = 16,
 
 // ── Band windows ─────────────────────────────────────────────────────────
 
-static void test_weights_sum_to_one()
+static void test_windows_cover_all_hues()
 {
     float w[kHueBands];
     for (float h = -360.0f; h <= 720.0f; h += 0.37f) {
         hue_band_weights(h, w);
-        float sum = 0.0f;
-        int nonzero = 0;
+        float top = 0.0f;
         for (float x : w) {
             ASSERT(x >= 0.0f && x <= 1.0f);
-            sum += x;
-            nonzero += (x > 0.0f);
+            top = std::max(top, x);
         }
-        ASSERT_NEAR(sum, 1.0f, 1e-5f);
-        ASSERT(nonzero <= 2);
+        ASSERT(top > 0.6f);   // no hue is out of reach
     }
 }
 
 static void test_band_centres_are_full()
 {
+    // At its own centre a band is nearly full and the strongest.  Blue does
+    // not reach red, yellow or green.
     float w[kHueBands];
     for (int b = 0; b < kHueBands; ++b) {
         hue_band_weights(hue_bands[b].centre_deg, w);
-        ASSERT_NEAR(w[b], 1.0f, 1e-5f);
+        ASSERT(w[b] > 0.9f);
+        for (int o = 0; o < kHueBands; ++o) ASSERT(w[o] <= w[b]);
     }
+    hue_band_weights(240.0f, w);
+    ASSERT(w[0] < 0.02f && w[2] < 0.02f && w[3] < 0.02f);
 }
 
 static void test_centres_increasing()
@@ -139,8 +141,8 @@ static void test_reference_colours_hit_their_band()
         auto f = compute_hue_field(img, nullptr);
         float hue, s;
         hue_field_at(f, 8, 8, hue, s);
-        ASSERT_NEAR(hue, hue_bands[b].centre_deg, 0.2f);
-        ASSERT_NEAR(s, 1.0f, 1e-4f);
+        ASSERT_NEAR(hue, hue_bands[b].centre_deg, 0.5f);
+        ASSERT(s >= 0.99f && s <= 2.001f);   // secondaries 1, primaries 2
     }
 }
 
@@ -163,16 +165,20 @@ static void test_zero_mix_is_empty()
     ASSERT(compute_hue_mix_gain(f, HueMixParams{}).empty());
 }
 
-static void test_centre_gain_is_exact()
+static void test_centre_gain_is_strength_scaled()
 {
-    // A saturated reference colour at a band centre gets 2^ev.
+    // A pixel at a band centre gets 2^(s·ev), with s its colour strength.
     for (int b = 0; b < kHueBands; ++b) {
         const float* c = hue_bands[b].swatch;
         auto f = compute_hue_field(solid(c[0], c[1], c[2]), nullptr);
+        float hue, s;
+        hue_field_at(f, 0, 0, hue, s);
         HueMixParams mix;
         mix.ev[b] = 1.5f;
         auto g = compute_hue_mix_gain(f, mix);
-        ASSERT_NEAR(g[0], std::exp2(1.5f), 0.01f);
+        float w[kHueBands];
+        hue_band_weights(hue, w);
+        ASSERT_NEAR(std::log2(g[0]), 1.5f * s * w[b], 0.01f);
     }
 }
 
@@ -188,33 +194,47 @@ static void test_exposure_invariant()
     ASSERT_NEAR(s1, s2, 1e-3f);
 }
 
-static void test_chroma_ramp_monotonic()
+static void test_strength_rises_steadily_from_grey()
 {
-    // Desaturating a colour towards grey lowers s monotonically to 0.
-    float prev = 2.0f;
-    for (float k = 1.0f; k >= 0.0f; k -= 0.05f) {
-        float r = 0.5f + 0.4f * k, g = 0.5f, b = 0.5f - 0.3f * k;
-        auto f = compute_hue_field(solid(r, g, b, 4, 4), nullptr);
+    // Fading a colour towards grey in linear light lowers s steadily to 0,
+    // with no threshold or jump: a jump is what draws outlines on edges.
+    const float sky[3] = {0.18f, 0.41f, 1.0f};
+    float prev = -1.0f;
+    for (int i = 0; i <= 100; ++i) {
+        const float k = i / 100.0f;
+        DemosaicRgbImage img;
+        img.width = img.height = 4;
+        img.white_level = 1.0f;
+        img.data.resize(48);
+        for (int j = 0; j < 48; ++j) img.data[j] = 0.4f * (1 - k) + sky[j % 3] * k;
         float h, s;
-        hue_field_at(f, 0, 0, h, s);
-        ASSERT(s <= prev + 1e-6f);
+        hue_field_at(compute_hue_field(img, nullptr), 0, 0, h, s);
+        if (i == 0) ASSERT_NEAR(s, 0.0f, 1e-4f);
+        else ASSERT(s > prev && s - prev < 0.05f);
         prev = s;
     }
-    ASSERT(prev == 0.0f);
 }
 
-static void test_grey_noise_is_ignored()
+static void test_grey_noise_is_not_amplified()
 {
-    // Mid grey with noise: the smoothed field stays (nearly) neutral.
+    // Noisy grey (5 % per channel) with neighbouring bands pulled in
+    // opposite directions: the mixer adds little noise of its own.
     const int w = 128, h = 128;
     auto img = solid(0.5f, 0.5f, 0.5f, w, h);
     std::mt19937 rng(1);
-    std::normal_distribution<float> n(0.0f, 0.01f * 65535.0f);
-    for (auto& v : img.data) v += n(rng);
-    auto f = compute_hue_field(img, nullptr);
-    double sum = 0;
-    for (auto s : f.weight) sum += s / 65535.0;
-    ASSERT(sum / f.weight.size() < 0.01);
+    std::normal_distribution<float> n(0.0f, 0.05f);
+    for (auto& v : img.data) v *= 1.0f + n(rng);
+    HueMixParams mix;
+    for (int b = 0; b < kHueBands; ++b) mix.ev[b] = (b % 2) ? 1.5f : -1.5f;
+    auto g = compute_hue_mix_gain(compute_hue_field(img, nullptr), mix);
+    double m = 0, v = 0;
+    for (float x : g) m += x;
+    m /= g.size();
+    for (float x : g) v += (x - m) * (x - m);
+    const double sd = std::sqrt(v / g.size());
+    std::printf("gain mean %.3f sd %.3f ", m, sd);
+    ASSERT_NEAR(static_cast<float>(m), 1.0f, 0.02f);
+    ASSERT(sd < 0.05);
 }
 
 static void test_band_weight_map()
@@ -222,9 +242,9 @@ static void test_band_weight_map()
     auto f = compute_hue_field(solid(1, 0, 0), nullptr);
     auto m = hue_band_weight_map(f, 0);
     ASSERT(m.size() == 256);
-    ASSERT_NEAR(m[0], 1.0f, 0.01f);
+    ASSERT(m[0] > 1.8f && m[0] <= 2.001f);
     auto o = hue_band_weight_map(f, 5);
-    ASSERT(o[0] == 0.0f);
+    ASSERT(o[0] < 0.02f);
 }
 
 // ── Camera matrix ────────────────────────────────────────────────────────
@@ -269,85 +289,55 @@ static void test_ceiling_on_combined_gain()
     ASSERT_NEAR(out.data[1], 0.125f, 1e-6f);
 }
 
-// ── Blend fit ────────────────────────────────────────────────────────────
+// ── Edges ────────────────────────────────────────────────────────────────
 
-// An area of one gain keeps exactly that gain, texture included (a plain
-// guided filter would flatten texture below ε towards the mean).
-static void test_blend_fit_keeps_texture()
-{
-    const int w = 96, h = 80;
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<float> u(0.2f, 0.8f);
-    std::vector<float> L(w * h);
-    for (auto& v : L) v = u(rng);
-    std::vector<float> g(w * h, 0.37f);
-    BlendFitGuide G = blend_fit_guide(L.data(), w, h);
-    blend_fit_gain(G, g);
-    for (float v : g) ASSERT_NEAR(v, 0.37f, 1e-3f);
-}
-
-// A blurred edge (8 px) between blue sky and a green leaf, graded by the
-// real mixer (sky darkened, green brightened).  The blended pixels get the
-// gain of their blended colour and end up off the optical result, the blend
-// of the two filtered colours; the fit brings them back.
-static void test_blend_fit_removes_rims()
+// Blurred edges between blue sky, darkened, and other colours.  The right
+// answer is an optical filter's: each blended pixel is the same blend of the
+// two filtered sides.  Checks that no blend is brighter than both sides (a
+// ring) or far above the right answer (a rim), and that the sky keeps its
+// own gain right up to the edge (no halo).
+static void test_no_rim_or_halo_at_edges()
 {
     HueMixParams m;
-    m.ev[find_hue_band("aqua")] = -1.0f;
     m.ev[find_hue_band("blue")] = -2.0f;
-    m.ev[find_hue_band("orange")] = 0.5f;
-    m.ev[find_hue_band("green")] = 1.0f;
-    const float sky[3] = {0.42f, 0.58f, 0.85f}, leaf[3] = {0.05f, 0.09f, 0.025f};
+    const float sky[3] = {0.18f, 0.41f, 1.0f};
+    struct { const char* name; float c[3]; float max_rim; } others[] = {
+        {"twig",  {0.13f, 0.12f, 0.10f}, 0.10f},
+        {"berry", {0.96f, 0.22f, 0.23f}, 0.70f},   // blends through purple
+        {"white", {0.60f, 0.60f, 0.60f}, 0.30f},   // 1 px edge: colour blur
+        {"leaf",  {0.80f, 0.60f, 0.08f}, 0.50f},
+    };
     auto lum = [](const float* p) { return 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]; };
     const int w = 128, h = 32;
-    DemosaicRgbImage im;
-    im.width = w; im.height = h; im.white_level = 1.0f;
-    im.data.resize(size_t(w) * h * 3);
-    std::vector<float> share(size_t(w) * h), L(size_t(w) * h);
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            const size_t i = size_t(y) * w + x;
-            share[i] = std::clamp((x - 54 + 0.5f) / 8.0f, 0.0f, 1.0f);
-            for (int k = 0; k < 3; ++k)
-                im.data[i * 3 + k] = share[i] * sky[k] + (1 - share[i]) * leaf[k];
-            L[i] = lum(&im.data[i * 3]);
+    for (const auto& o : others) {
+        float worst = 0.0f, ring = 0.0f;
+        for (float width : {1.0f, 2.0f, 4.0f, 20.0f}) {
+            DemosaicRgbImage im;
+            im.width = w; im.height = h; im.white_level = 1.0f;
+            im.data.resize(size_t(w) * h * 3);
+            std::vector<float> share(w);
+            for (int x = 0; x < w; ++x)
+                share[x] = std::clamp((x - 54 + 0.5f) / width, 0.0f, 1.0f);
+            for (size_t i = 0; i < im.data.size(); ++i) {
+                const float a = share[(i / 3) % w];
+                im.data[i] = a * sky[i % 3] + (1 - a) * o.c[i % 3];
+            }
+            const auto g = compute_hue_mix_gain(compute_hue_field(im, nullptr), m);
+            const float fs = lum(sky) * g[16 * w + 120], fo = lum(o.c) * g[16 * w + 4];
+            ASSERT(fs < 0.45f * lum(sky));
+            for (int x = 0; x < w; ++x) {
+                const size_t i = size_t(16) * w + x;
+                const float out = lum(&im.data[i * 3]) * g[i];
+                const float right = share[x] * fs + (1 - share[x]) * fo;
+                worst = std::max(worst, out / right - 1.0f);
+                ring = std::max(ring, out / std::max(fs, fo) - 1.0f);
+                if (x >= 54 + width + 4) ASSERT_NEAR(out / fs, 1.0f, 0.005f);
+            }
         }
-    HueFieldParams hp;
-    hp.radius = 0;
-    std::vector<float> g = compute_hue_mix_gain(compute_hue_field(im, nullptr, hp), m);
-    const float gs = g[16 * w + 120], gl = g[16 * w + 4];
-    auto worst = [&](const std::vector<float>& gg) {
-        float e = 0;
-        for (int x = 0; x < w; ++x) {
-            const size_t i = size_t(16) * w + x;
-            const float t = share[i] * lum(sky) * gs + (1 - share[i]) * lum(leaf) * gl;
-            e = std::max(e, std::fabs(L[i] * gg[i] - t) / t);
-        }
-        return e;
-    };
-    const float before = worst(g);
-    blend_fit_gain(blend_fit_guide(L.data(), w, h), g);
-    const float after = worst(g);
-    std::printf("    worst error %.0f%% -> %.0f%% ", 100 * before, 100 * after);
-    ASSERT(before > 0.4f);
-    ASSERT(after < 0.15f);
-    // Away from the edge the gains are untouched.
-    ASSERT_NEAR(g[16 * w + 10], gl, 1e-3f * gl);
-    ASSERT_NEAR(g[16 * w + 110], gs, 1e-3f * gs);
-}
-
-// Scaling the luminance (exposure) does not change the fitted gain.
-static void test_blend_fit_exposure_invariant()
-{
-    const int w = 64, h = 64;
-    std::mt19937 rng(3);
-    std::uniform_real_distribution<float> u(0.01f, 0.5f), gu(0.3f, 3.0f);
-    std::vector<float> L(w * h), L4(w * h), g(w * h);
-    for (size_t i = 0; i < L.size(); ++i) { L[i] = u(rng); L4[i] = 4 * L[i]; g[i] = gu(rng); }
-    std::vector<float> g4 = g;
-    blend_fit_gain(blend_fit_guide(L.data(), w, h), g);
-    blend_fit_gain(blend_fit_guide(L4.data(), w, h), g4);
-    for (size_t i = 0; i < g.size(); ++i) ASSERT_NEAR(g[i], g4[i], 1e-4f * g[i]);
+        std::printf("%s:+%.0f%%/ring %.0f%% ", o.name, 100 * worst, 100 * ring);
+        ASSERT(worst < o.max_rim);
+        ASSERT(ring < 0.07f);
+    }
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────
@@ -356,7 +346,7 @@ int main()
 {
     std::printf("test_hue_mixer:\n");
 
-    RUN_TEST(test_weights_sum_to_one);
+    RUN_TEST(test_windows_cover_all_hues);
     RUN_TEST(test_band_centres_are_full);
     RUN_TEST(test_centres_increasing);
     RUN_TEST(test_continuous_across_wrap);
@@ -364,16 +354,14 @@ int main()
     RUN_TEST(test_reference_colours_hit_their_band);
     RUN_TEST(test_neutral_is_untouched);
     RUN_TEST(test_zero_mix_is_empty);
-    RUN_TEST(test_centre_gain_is_exact);
+    RUN_TEST(test_centre_gain_is_strength_scaled);
     RUN_TEST(test_exposure_invariant);
-    RUN_TEST(test_chroma_ramp_monotonic);
-    RUN_TEST(test_grey_noise_is_ignored);
+    RUN_TEST(test_strength_rises_steadily_from_grey);
+    RUN_TEST(test_grey_noise_is_not_amplified);
     RUN_TEST(test_band_weight_map);
     RUN_TEST(test_camera_matrix);
     RUN_TEST(test_ceiling_on_combined_gain);
-    RUN_TEST(test_blend_fit_keeps_texture);
-    RUN_TEST(test_blend_fit_removes_rims);
-    RUN_TEST(test_blend_fit_exposure_invariant);
+    RUN_TEST(test_no_rim_or_halo_at_edges);
 
     std::printf("\n%d / %d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

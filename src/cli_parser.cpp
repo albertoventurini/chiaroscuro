@@ -118,7 +118,7 @@ static void print_help(const char* prog)
 "  --weights <R,G,B>            Custom channel weights (comma-separated)\n"
 "  --brightness <R,G,B>         Per-channel brightness EV offsets (comma-separated)\n"
 "  --hue-mix <band=ev,...>      Hue mixer: brighten (+) or darken (-) colours by\n"
-"                               hue, in EV (-2..2); bands: red, orange, yellow,\n"
+"                               hue, in EV (-3..3); bands: red, orange, yellow,\n"
 "                               green, aqua, blue, purple, magenta; omitted = 0\n"
 "  --fusion <mode>              Demosaicer: rcd (default) | amaze-native |\n"
 "                               ahd-native | bilinear | libraw | jddcnn |\n"

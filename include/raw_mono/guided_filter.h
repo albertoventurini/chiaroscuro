@@ -13,10 +13,6 @@ namespace raw_mono {
 void guided_filter(const float* guide, const float* input, float* output,
                    int w, int h, int radius, float epsilon);
 
-// Mean over a (2r+1)² window, edges mirrored.  tmp: w*h scratch; dst may
-// alias src.
-void box_mean(const float* src, float* dst, float* tmp, int w, int h, int radius);
-
 } // namespace raw_mono
 
 #endif // RAW_MONO_GUIDED_FILTER_H

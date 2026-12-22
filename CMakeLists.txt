@@ -462,7 +462,7 @@ add_executable(test_hue_mixer
     test/test_hue_mixer.cpp
     src/hue_mixer.cpp
     src/colour_filter.cpp
-    src/guided_filter.cpp
+    src/gaussian_blur.cpp
 )
 
 target_include_directories(test_hue_mixer PRIVATE
@@ -544,6 +544,7 @@ add_executable(test_amaze_demosaic
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
+    src/gaussian_blur.cpp
     src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
@@ -603,6 +604,7 @@ add_executable(test_rcd_demosaic
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
+    src/gaussian_blur.cpp
     src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
@@ -686,6 +688,7 @@ add_executable(test_ahd_demosaic
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
+    src/gaussian_blur.cpp
     src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp
@@ -1078,6 +1081,7 @@ add_executable(test_tiff_import
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
+    src/gaussian_blur.cpp
     src/ca_correct.cpp
     src/amaze_demosaic.cpp
     src/ahd_demosaic.cpp
@@ -1439,6 +1443,7 @@ add_executable(demosaic_eval
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
+    src/gaussian_blur.cpp
     src/ca_correct.cpp
     src/guided_filter.cpp
     src/libraw_desat.cpp

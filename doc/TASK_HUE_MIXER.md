@@ -1,9 +1,67 @@
 # Task: Hue mixer
 
-Status: plan confirmed 2026-12-21. The core and its unit tests are done.
-The hue-field constants wait for automatic CA correction
-(`doc/TASK_AUTO_CA.md`), because they must be tuned on what CA
-correction leaves behind.
+Status: done; rebuilt 2026-12-22 (next section). Everything after that
+section is the record of the first version. Where they differ, "Current
+design" holds.
+
+## Current design (2026-12-22)
+
+```
+mixer_gain = 2^( s · Σ_b w_b(h) · ev_b )
+s = (max − min) / (R + G + B) / 0.5
+```
+
+h (hexagonal hue) and s are read in linear sRGB after a 0.8 px Gaussian
+blur. Each w_b is a triangle between the neighbouring band centres, widened
+by a Gaussian (σ 20°) and scaled to peak at 1. No chroma threshold, no
+guided filter, no blend fit.
+
+**Why.** Under an optical filter, a blend of two colours comes out as the
+same blend of the two filtered colours. Only a linear RGB mix does that
+exactly; a hue mixer has to stay close to it:
+
+- *No levelling off.* The first version's ramp reached full effect at C/L
+  0.08, below an ordinary blue sky (0.10–0.25), so a blend kept or lost the
+  whole effect at once. No edge treatment repairs that where most pixels are
+  blends (bare twigs). A gentler ramp that still levelled off drew webs
+  around twigs.
+- *Linear light.* In Oklab the path between two blended colours bends.
+- *Wide bands.* Blue sky blends into red berries through purple. Oklab puts
+  purple only 30° from blue, so the blue band let go there and drew rings.
+
+Decision 13 had rejected proportionality because it "hid artifacts by
+weakening the effect"; at equal sky darkness that is not so. Decision 2
+(Oklab) is replaced, and the windows no longer sum to 1.
+
+**darktable.** Its color equalizer (per hue, guided filter) does warn about
+halos, but its color calibration, the usual way to make B&W, does not have
+the problem: gain 1 + 3·Σ k_c·c/(R+G+B), per pixel, no neighbourhood step.
+
+**Alternatives, at equal sky darkness** (−1.55 EV; `scripts/hue_mixer/`,
+seven photos). Sky noise in %; rims are the worst excess over the optical
+result on synthetic blends of each photo's sky with a twig and a red berry:
+
+| | 674 | 0643 | 3365 | 3266 | 671 | em10 | 680 | twig | berry |
+|---|---|---|---|---|---|---|---|---|---|
+| first version, no fit | 15.7 | 5.6 | 12.2 | 7.3 | 4.8 | 15.0 | 25.5 | 8–45 | 72–130 |
+| Oklab, levelling off, blur 1.2 | 11.5 | 5.5 | 10.1 | 3.5 | 4.9 | 9.3 | 18.0 | 2–18 | 72–130 |
+| shipped, no blur | 17.2 | 10.0 | 11.3 | 5.3 | 7.6 | 16.2 | 18.1 | 3–16 | 37–95 |
+| **shipped (blur 0.8)** | 15.2 | 7.6 | 10.2 | 4.2 | 6.5 | 14.6 | 14.9 | 3–16 | 37–95 |
+| linear RGB mix | 24.8 | 18.3 | 15.3 | 14.8 | 14.3 | 23.8 | 25.9 | 0 | 0 |
+
+The noise figure includes some texture, as the flattest patches are not
+perfectly flat. The rims leave out the blur; on a 1 px wide edge it adds up
+to 24 % beside a white object (`test_no_rim_or_halo_at_edges`). The linear
+mix clipped to black on three of the seven. The second row was built first
+and dropped after its exports showed the rings and webs at 100 %.
+
+**Scale.** Blue EV needed for −1.55 EV of sky: 1.2–1.9 for deep blue,
+2.5–4.1 for pale, so the palest skies cannot get there within ±3 EV
+(decision 8 was ±2).
+
+**Known limits.** A light rim around red objects on darkened blue sky at
+100 % and above; a soft one beside dark leaves on very pale sky at blue −3
+(E-M10 sample). Red/orange and blue/purple overlap strongly.
 
 ## Goal
 
