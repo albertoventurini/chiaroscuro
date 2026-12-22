@@ -5,10 +5,12 @@
 
 #include "raw_mono/presets.h"
 #include "raw_mono/filters.h"
+#include "raw_mono/hue_mixer.h"
 #include "raw_mono/tone_curve.h"
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -435,19 +437,6 @@ void draw_filter_section(DrawState& s, bool& any_active)
         if (ImGui::IsItemActive()) s.last_active_control = "Filter Strength";
         any_active |= ImGui::IsItemActive();
 
-        // Highlight ceiling: asymmetric soft compressor on the post-strength
-        // gain. Darkening (gain < 1) is unaffected; gains above 1 are smoothly
-        // clamped toward this value. Applied AFTER strength so the cap is in
-        // the same units as the multiplicative gain hitting each pixel.
-        if (StyledSlider("Highlight Ceiling", &s.dp.user.gain_ceiling, 0.0f, 8.0f, 0.0f, "%.2fx",
-                         "Soft ceiling on filter brightening. Tames glowing highlights "
-                         "(e.g. red wood under a red filter) without affecting darkened areas. "
-                         "1.0 = no brightening allowed; higher = looser cap.")) {
-            s.dirty = true;
-            s.hist_dirty = true;
-        }
-        if (ImGui::IsItemActive()) s.last_active_control = "Highlight Ceiling";
-        any_active |= ImGui::IsItemActive();
         if (is_neutral) ImGui::EndDisabled();
 
         // Collapsible channel weights panel
@@ -515,6 +504,106 @@ void draw_filter_section(DrawState& s, bool& any_active)
         StyledSlider("Strength", &s.dp.user.filter_strength, 1.0f, 3.0f, 1.0f, "%.2f");
         ImGui::EndDisabled();
     }
+}
+
+// Hue mixer: eight band sliders (EV), the targeted adjust tool, and the
+// Highlight Ceiling, which caps filter and mixer together.
+void draw_hue_mixer_section(DrawState& s, bool& any_active)
+{
+    if (!s.filter_interactive) {
+        ImGui::TextDisabled("Needs a colour source.");
+        return;
+    }
+    UserParams& u = s.dp.user;
+
+    // Targeted adjust tool toggle + reset
+    const bool tool_on = s.hue_pick_mode;
+    if (tool_on) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.45f, 0.7f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.5f, 0.75f, 1.0f));
+    }
+    if (ImGui::Button("Adjust in Image")) {
+        s.hue_pick_mode = !s.hue_pick_mode;
+        s.hue_pick_valid = false;
+        s.dirty = true;          // computes the hue field if it is missing
+    }
+    if (tool_on) ImGui::PopStyleColor(2);
+    WidgetTooltip("Drag up or down on the photo to brighten or darken the "
+                  "colour under the pointer. Moves the bands that colour "
+                  "belongs to.");
+    ImGui::SameLine();
+    const bool zero = u.hue_mix.is_zero();
+    if (zero) ImGui::BeginDisabled();
+    if (ImGui::Button("Reset##hue_mix")) {
+        u.hue_mix = {};
+        s.dirty = true;
+        s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Hue Mixer Reset");
+        s.sidecar_save_pending = true;
+    }
+    if (zero) ImGui::EndDisabled();
+    ImGui::Spacing();
+
+    // Band sliders, each with a swatch of its colour.  Bands the sampled
+    // point belongs to get a white outline.
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float line_h = ImGui::GetTextLineHeight();
+    for (int b = 0; b < kHueBands; ++b) {
+        const HueBand& band = hue_bands[b];
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float sz = line_h * 0.75f;
+        const ImVec2 a(p.x, p.y + (line_h - sz) * 0.5f + 1.0f);
+        const ImVec2 c(a.x + sz, a.y + sz);
+        dl->AddRectFilled(a, c, ImGui::ColorConvertFloat4ToU32(
+            ImVec4(band.swatch[0], band.swatch[1], band.swatch[2], 1.0f)), 2.0f);
+        const float w = s.hue_pick_valid ? s.hue_pick_w[b] : 0.0f;
+        if (w > 0.0f)
+            dl->AddRect(ImVec2(a.x - 2, a.y - 2), ImVec2(c.x + 2, c.y + 2),
+                        IM_COL32(255, 255, 255, static_cast<int>(80 + 175 * w)),
+                        3.0f, 0, 1.5f);
+        char label[48];
+        std::snprintf(label, sizeof(label), "      %.*s##hue_%.*s",
+                      static_cast<int>(band.label.size()), band.label.data(),
+                      static_cast<int>(band.name.size()), band.name.data());
+        if (StyledSlider(label, &u.hue_mix.ev[b], -kHueMixMaxEv, kHueMixMaxEv, 0.0f,
+                         "%+.2f EV",
+                         "Brighten (+) or darken (-) everything of this colour, "
+                         "in stops. Near-grey areas are left alone.")) {
+            u.hue_mix.ev[b] = std::clamp(u.hue_mix.ev[b], -kHueMixMaxEv, kHueMixMaxEv);
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Hue Mixer";
+        any_active |= ImGui::IsItemActive();
+        // Hover anywhere on the slider's two rows shows the band's area.
+        const ImVec2 q = ImGui::GetCursorScreenPos();
+        if (ImGui::IsItemActive()
+            || (ImGui::IsWindowHovered()
+                && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, q.y))))
+            s.hue_overlay_band = b;
+    }
+
+    // Highlight ceiling: asymmetric soft compressor on the combined
+    // filter x mixer gain.  Darkening is unaffected.
+    ImGui::Spacing();
+    bool weights_neutral = (u.filter_weights[0] == u.filter_weights[1]
+                         && u.filter_weights[1] == u.filter_weights[2]);
+    bool brightness_neutral = (u.channel_brightness[0] == 0.0f
+                            && u.channel_brightness[1] == 0.0f
+                            && u.channel_brightness[2] == 0.0f);
+    const bool no_gain = weights_neutral && brightness_neutral && zero;
+    if (no_gain) ImGui::BeginDisabled();
+    if (StyledSlider("Highlight Ceiling", &u.gain_ceiling, 0.0f, 8.0f, 0.0f, "%.2fx",
+                     "Soft cap on how much the colour filter and the hue mixer "
+                     "together may brighten. Tames glowing highlights without "
+                     "affecting darkened areas. 1.0 = no brightening; "
+                     "higher = looser cap; 0 = off.")) {
+        s.dirty = true;
+        s.hist_dirty = true;
+    }
+    if (ImGui::IsItemActive()) s.last_active_control = "Highlight Ceiling";
+    any_active |= ImGui::IsItemActive();
+    if (no_gain) ImGui::EndDisabled();
 }
 
 void draw_preset_section(DrawState& s)

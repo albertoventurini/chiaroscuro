@@ -99,6 +99,152 @@ static SDL_GPUTexture* create_logo_texture(SDL_GPUDevice* device) {
     return tex;
 }
 
+// RGBA8 texture from pixel data (w*h*4 bytes); nullptr on failure.
+static SDL_GPUTexture* create_rgba_texture(SDL_GPUDevice* device,
+                                           const unsigned char* rgba, int w, int h)
+{
+    SDL_GPUTextureCreateInfo info = {};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = w;
+    info.height = h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device, &info);
+    if (!tex) return nullptr;
+
+    SDL_GPUTransferBufferCreateInfo tbuf_info = {};
+    tbuf_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbuf_info.size = static_cast<Uint32>(w) * h * 4;
+    SDL_GPUTransferBuffer* tbuf = SDL_CreateGPUTransferBuffer(device, &tbuf_info);
+    if (!tbuf) { SDL_ReleaseGPUTexture(device, tex); return nullptr; }
+    void* dst = SDL_MapGPUTransferBuffer(device, tbuf, false);
+    std::memcpy(dst, rgba, tbuf_info.size);
+    SDL_UnmapGPUTransferBuffer(device, tbuf);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo src = {};
+    src.transfer_buffer = tbuf;
+    src.pixels_per_row = w;
+    SDL_GPUTextureRegion region = {};
+    region.texture = tex;
+    region.w = w;
+    region.h = h;
+    region.d = 1;
+    SDL_UploadToGPUTexture(cp, &src, &region, false);
+    SDL_EndGPUCopyPass(cp);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(device, tbuf);
+    return tex;
+}
+
+// Hue mixer affected-area overlay: keep es.hue_overlay_tex in step with the
+// hovered band.  The band weight w_b·s is averaged down to at most 1024 px
+// on the long side, warped through the geometry like the image (bilinear
+// is enough for an overlay), and stored as the band's colour with alpha
+// proportional to the weight.
+static void update_hue_overlay(EngineState& es)
+{
+    const int band = es.ds->hue_overlay_band;
+    const raw_mono::HueField& f = es.upstream.hue_field;
+    const auto& geo = es.ds->dp.user.geometry;
+    if (band < 0 || f.empty()) return;
+    if (es.hue_overlay_tex && band == es.hue_overlay_band
+        && es.upstream.field_gen == es.hue_overlay_field_gen
+        && geo == es.hue_overlay_geometry)
+        return;
+
+    const std::vector<float> full = raw_mono::hue_band_weight_map(f, band);
+    const int step = std::max(1, (std::max(f.width, f.height) + 1023) / 1024);
+    MonoImage m;
+    m.width = f.width / step;
+    m.height = f.height / step;
+    m.white_level = 1.0f;
+    m.data.assign(static_cast<size_t>(m.width) * m.height, 0.0f);
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < m.height; ++y)
+        for (int x = 0; x < m.width; ++x) {
+            float sum = 0.0f;
+            for (int j = 0; j < step; ++j)
+                for (int i = 0; i < step; ++i)
+                    sum += full[static_cast<size_t>(y * step + j) * f.width + x * step + i];
+            m.data[static_cast<size_t>(y) * m.width + x] = sum / (step * step);
+        }
+    if (!geo.is_identity())
+        raw_mono::apply_geometry_bilinear(m, geo);
+
+    const float* c = raw_mono::hue_bands[band].swatch;
+    std::vector<unsigned char> rgba(m.data.size() * 4);
+    for (size_t i = 0; i < m.data.size(); ++i) {
+        const float w = std::clamp(m.data[i], 0.0f, 1.0f);
+        rgba[i * 4 + 0] = static_cast<unsigned char>(c[0] * 255.0f + 0.5f);
+        rgba[i * 4 + 1] = static_cast<unsigned char>(c[1] * 255.0f + 0.5f);
+        rgba[i * 4 + 2] = static_cast<unsigned char>(c[2] * 255.0f + 0.5f);
+        rgba[i * 4 + 3] = static_cast<unsigned char>(w * 0.7f * 255.0f + 0.5f);
+    }
+    if (es.hue_overlay_tex)
+        SDL_ReleaseGPUTexture(es.gpu.device, es.hue_overlay_tex);
+    es.hue_overlay_tex = create_rgba_texture(es.gpu.device, rgba.data(), m.width, m.height);
+    es.hue_overlay_band = band;
+    es.hue_overlay_field_gen = es.upstream.field_gen;
+    es.hue_overlay_geometry = geo;
+}
+
+// Hue mixer targeted tool: sample the colour under a preview point (window
+// coordinates relative to the viewport) and start a drag.  The point is
+// mapped back through the geometry to the hue field, which is in source
+// pixels.  Returns false when there is nothing to sample.
+static bool hue_pick_begin(DrawState& ds, const ViewState& view,
+                           const raw_mono::HueField& field,
+                           float mx, float my, float screen_y)
+{
+    float nx, ny;
+    if (field.empty() || !screen_to_image_norm(view, mx, my, nx, ny))
+        return false;
+    float su = nx, sv = ny;
+    const raw_mono::GeometryParams& g = ds.dp.user.geometry;
+    if (!g.is_identity()) {
+        float inv[3][3];
+        raw_mono::build_inverse_homography(g, field.width, field.height, inv);
+        const float cu = nx - 0.5f, cv = ny - 0.5f;
+        const float sw = inv[2][0] * cu + inv[2][1] * cv + inv[2][2];
+        su = (inv[0][0] * cu + inv[0][1] * cv + inv[0][2]) / sw + 0.5f;
+        sv = (inv[1][0] * cu + inv[1][1] * cv + inv[1][2]) / sw + 0.5f;
+    }
+    const int x = static_cast<int>(su * field.width);
+    const int y = static_cast<int>(sv * field.height);
+    if (x < 0 || y < 0 || x >= field.width || y >= field.height)
+        return false;
+    float hue, s;
+    raw_mono::hue_field_at(field, x, y, hue, s);
+    raw_mono::hue_band_weights(hue, ds.hue_pick_w);
+    ds.hue_pick_s = s;
+    ds.hue_pick_nx = nx;
+    ds.hue_pick_ny = ny;
+    ds.hue_pick_valid = true;
+    ds.hue_pick_dragging = true;
+    ds.hue_pick_start_y = screen_y;
+    for (int b = 0; b < raw_mono::kHueBands; ++b)
+        ds.hue_pick_start_ev[b] = ds.dp.user.hue_mix.ev[b];
+    ds.last_active_control = "Hue Mixer";
+    return true;
+}
+
+// Drag: Δ EV = pixels up / 150, spread over the bands by the sampled
+// point's weights (they sum to 1, so the point's band value moves by Δ).
+static void hue_pick_drag(DrawState& ds, float screen_y)
+{
+    const float delta = (ds.hue_pick_start_y - screen_y) / 150.0f;
+    for (int b = 0; b < raw_mono::kHueBands; ++b)
+        ds.dp.user.hue_mix.ev[b] = std::clamp(
+            ds.hue_pick_start_ev[b] + delta * ds.hue_pick_w[b],
+            -raw_mono::kHueMixMaxEv, raw_mono::kHueMixMaxEv);
+    ds.dirty = true;
+    ds.hist_dirty = true;
+}
+
 // Apply debug view: overwrite working image with a visualization.
 // Writes display-referred [0,1] sRGB values directly (post-display-chain).
 static void apply_debug_view(MonoImage& working, int debug_view,
@@ -460,6 +606,7 @@ static void reprocess_if_dirty(EngineState& es)
                 if (b) SDL_PumpEvents();
             };
             hooks.debug_masks = true;
+            hooks.need_hue_field = es.ds->hue_pick_mode || es.ds->hue_overlay_band >= 0;
             hooks.log_timing = true;
             UpstreamResult ur = update_upstream(es.upstream, pi, es.ds->dp.user,
                                                 es.ds->interacting, hooks);
@@ -1209,7 +1356,13 @@ static void handle_events(EngineState& es)
                     }
                 } else if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT) {
                     bool alt_held = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
-                    if (alt_held && es.ds->masks.selected >= 0) {
+                    if (es.ds->hue_pick_mode && !alt_held && !es.ds->mask_mode) {
+                        if (!hue_pick_begin(*es.ds, es.view, es.upstream.hue_field,
+                                            ev.button.x - es.ds->viewport.x,
+                                            ev.button.y - es.ds->viewport.y,
+                                            ev.button.y))
+                            es.panning = true;
+                    } else if (alt_held && es.ds->masks.selected >= 0) {
                         auto& mask = es.ds->masks.masks[es.ds->masks.selected];
                         int si = mask.selected_shape;
                         float btn_x = ev.button.x - es.ds->viewport.x;
@@ -1405,6 +1558,10 @@ static void handle_events(EngineState& es)
                         es.ds->history.push(capture_snapshot(*es.ds), "Crop");
                         es.ds->sidecar_save_pending = true;
                     }
+                    if (es.ds->hue_pick_dragging) {
+                        es.ds->hue_pick_dragging = false;
+                        es.ds->dirty = true;
+                    }
                     if (es.ds->gradient_dragging) {
                         es.ds->gradient_dragging = false;
                         es.ds->gradient_drag_shape = -1;
@@ -1433,7 +1590,9 @@ static void handle_events(EngineState& es)
                 prev_my = imy;
             }
             if (es.image) {
-                if ((es.ds->crop_drag_edge >= 0 || es.ds->crop_drag_interior)
+                if (es.ds->hue_pick_dragging) {
+                    hue_pick_drag(*es.ds, ev.motion.y);
+                } else if ((es.ds->crop_drag_edge >= 0 || es.ds->crop_drag_interior)
                     && !io.WantCaptureMouse) {
                     apply_crop_drag(*es.ds, es.view, ev.motion.x, ev.motion.y);
                 } else if (es.ds->gradient_dragging && es.ds->masks.selected >= 0
@@ -1663,6 +1822,40 @@ static void build_imgui_frame(EngineState& es)
             }
             es.prev_crop_mode = es.ds->crop_mode;
             fit_view(es.view, dp.user.crop, es.ds->crop_mode);
+        }
+
+        // Hue mixer overlay: tint where the hovered band acts.  The hue field
+        // is computed on first hover if the mixer and the tool are off.
+        if (es.ds->hue_overlay_band >= 0 && es.ds->filter_interactive && !es.ds->crop_mode) {
+            if (es.upstream.hue_field.empty()) {
+                es.ds->dirty = true;
+            } else {
+                update_hue_overlay(es);
+                if (es.hue_overlay_tex) {
+                    ImVec2 q[4];
+                    const float corners[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                    for (int k = 0; k < 4; ++k) {
+                        image_norm_to_screen(es.view, corners[k][0], corners[k][1], q[k].x, q[k].y);
+                        q[k].x += es.ds->viewport.x;
+                        q[k].y += es.ds->viewport.y;
+                    }
+                    ImGui::GetBackgroundDrawList()->AddImageQuad(
+                        reinterpret_cast<ImTextureID>(es.hue_overlay_tex),
+                        q[0], q[1], q[2], q[3],
+                        ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1));
+                }
+            }
+        }
+
+        // Hue mixer tool: marker at the sampled point
+        if (es.ds->hue_pick_mode && es.ds->hue_pick_valid) {
+            float sx, sy;
+            image_norm_to_screen(es.view, es.ds->hue_pick_nx, es.ds->hue_pick_ny, sx, sy);
+            sx += es.ds->viewport.x;
+            sy += es.ds->viewport.y;
+            ImDrawList* fg = ImGui::GetBackgroundDrawList();
+            fg->AddCircle(ImVec2(sx, sy), 7.0f, IM_COL32(0, 0, 0, 200), 0, 3.0f);
+            fg->AddCircle(ImVec2(sx, sy), 7.0f, IM_COL32(255, 255, 255, 230), 0, 1.5f);
         }
 
         // Mask overlays (only while mask panel is open)
@@ -2107,6 +2300,8 @@ int show_ui(Options& opts, const char* initial_path)
     ImGui::DestroyContext();
     if (es.ds->logo_texture)
         SDL_ReleaseGPUTexture(es.gpu.device, es.ds->logo_texture);
+    if (es.hue_overlay_tex)
+        SDL_ReleaseGPUTexture(es.gpu.device, es.hue_overlay_tex);
     cleanup_gpu(es.gpu, es.window);
     SDL_DestroyWindow(es.window);
     SDL_Quit();

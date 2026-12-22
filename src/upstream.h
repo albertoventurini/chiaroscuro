@@ -39,6 +39,7 @@ struct UpstreamHooks {
     std::function<void(bool)> busy;
 
     bool debug_masks = false;   // keep the denoise and sharpen masks
+    bool need_hue_field = false;  // keep the hue field even with the mixer at zero
     bool log_timing  = false;   // print each step's time
 };
 

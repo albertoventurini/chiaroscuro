@@ -182,6 +182,18 @@ struct DrawState {
     float polygon_drag_anchor_x = 0;  // normalised image coords at drag start
     float polygon_drag_anchor_y = 0;
 
+    // Hue mixer targeted adjust tool: while on, a left-drag on the image
+    // moves the clicked colour's bands (vertical drag, up = brighter).
+    bool hue_pick_mode = false;
+    bool hue_pick_dragging = false;
+    bool hue_pick_valid = false;            // a point has been sampled
+    float hue_pick_nx = 0, hue_pick_ny = 0; // sampled point, displayed image (0..1)
+    float hue_pick_w[raw_mono::kHueBands] = {};        // band weights at the point
+    float hue_pick_s = 0;                   // colour weight at the point
+    float hue_pick_start_ev[raw_mono::kHueBands] = {};
+    float hue_pick_start_y = 0;             // mouse y at drag start (screen px)
+    int hue_overlay_band = -1;              // band slider hovered/dragged: tint its area
+
     // Edit history
     EditHistory history;
     std::string last_active_control;

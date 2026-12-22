@@ -41,6 +41,13 @@ struct EngineState {
 
     // Geometry warp GPU tracking
     raw_mono::GeometryParams applied_geometry_gpu;
+
+    // Hue mixer affected-area overlay: the hovered band's weight map,
+    // warped like the image, as an RGBA texture (band colour, alpha = w·s).
+    SDL_GPUTexture* hue_overlay_tex = nullptr;
+    int hue_overlay_band = -1;
+    double hue_overlay_field_gen = -1;
+    raw_mono::GeometryParams hue_overlay_geometry;
     bool geometry_lanczos_done = false;
 
     // GPU display chain

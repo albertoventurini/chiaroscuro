@@ -380,3 +380,22 @@ edit history, CLI `--hue-mix`, upstream steps "Hue field" (keyed on
 field and the EVs; single-pass fit while interacting, robust on release,
 `UpstreamState::mix_robust`). Goldens `raw_dng_hue_mix`,
 `raw_dng_sc_hue_mix`; existing hashes unchanged. Next: the UI.
+
+### UI, first part (2026-12-22)
+
+"Hue Mixer" section below Color Filters: "Adjust in Image" toggle, Reset,
+eight ±2 EV sliders with colour swatches, Highlight Ceiling (moved from the
+filter section; caps filter × mixer). Targeted tool: left-drag on the
+photo, 150 px per EV, spread by the sampled point's band weights; the
+point is mapped back through the geometry to the hue field; a marker shows
+it and its bands get an outline; one undo entry per drag. While the tool
+is on, the hue field is kept even with the mixer at zero
+(`UpstreamHooks::need_hue_field`).
+
+Affected-area overlay: while a band slider is hovered or dragged, the photo
+is tinted in the band's colour with opacity 0.7·w_b·s. The weight map is
+averaged down to ≤1024 px, warped with the bilinear geometry, uploaded as
+an RGBA texture and drawn as a quad through `image_norm_to_screen`, so it
+follows orientation, zoom and pan. Cached per band, hue field and
+geometry; hidden in crop mode. Hovering computes the hue field if it is
+missing. Not yet checked in the running app.

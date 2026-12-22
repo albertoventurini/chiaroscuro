@@ -293,7 +293,8 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     // depends only on base_rgb; it is computed on release the first time.
     // The gain is recomputed when an EV changes: with the single-pass blend
     // fit while dragging, the robust fit on release.
-    if (pi.has_rgb && !u.hue_mix.is_zero()) {
+    const bool mixer_on = pi.has_rgb && !u.hue_mix.is_zero();
+    if (pi.has_rgb && (mixer_on || h.need_hue_field)) {
         const Key fk = {st.rgb_gen};
         if (fk != st.field_key) {
             if (interacting) {
@@ -310,6 +311,9 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 busy(false);
             }
         }
+    }
+    if (mixer_on) {
+        const Key fk = {st.rgb_gen};
         if (st.field_key == fk) {
             Key mk = {st.field_gen};
             mk.insert(mk.end(), u.hue_mix.ev, u.hue_mix.ev + raw_mono::kHueBands);

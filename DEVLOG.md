@@ -1,5 +1,13 @@
 # Development Log
 
+## 2026-12-22 — Hue mixer UI: sliders and targeted tool
+
+- "Hue Mixer" section below Color Filters: eight band sliders with
+  swatches, Reset, and the Highlight Ceiling, moved here because it caps
+  filter and mixer together. "Adjust in Image": drag up/down on the photo
+  to move the bands of the colour under the pointer (one undo step per
+  drag). Hovering a band slider tints the photo where that band acts.
+
 ## 2026-12-22 — Hue mixer in the pipeline (no UI yet)
 
 - **Hue mixer:** eight hue bands (red … magenta, Oklab hue), each ±2 EV,
