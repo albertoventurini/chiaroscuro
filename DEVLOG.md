@@ -1,5 +1,32 @@
 # Development Log
 
+## 2026-12-22 — GPU denoise matches the CPU at the image border
+
+`test_upstream_gpu --gpu` failed: with denoise off, the preview's scene was
+31.0 dB from the export's (45 required); with denoise on, 51.0 dB.
+
+- **Cause:** the CPU wavelet blur (`atrous_blur_eaw`) mirrors at the border;
+  its shader `atrous_b3_eaw.comp` repeated the edge pixel. After chroma
+  denoise the interior agreed to 77 dB, the outer 16 px only to 48 dB.
+- **Why only denoise off failed:** the filter gain map was equally wrong in
+  both cases. Capture and pixel sharpen build their detail mask from a noise
+  model fitted to the scene. With denoise off, the border error flipped that
+  fit on the 128 × 96 test image from sloped (a = 6.5) to flat (a = 0), which
+  changed sharpening everywhere. With denoise on, both sides fit alike.
+- **Fix:** the shader mirrors too. The CPU was right: mirroring keeps
+  gradients symmetric at the edge and export uses it, so exports are
+  unchanged. This also corrects the preview's GPU mono wavelet denoise, which
+  shares the shader.
+- **Measured**, preview scene against export, red-type filter:
+
+  | image | denoise | before | after |
+  |---|---|---|---|
+  | test image | off | 31.0 dB | 131.7 dB |
+  | | on | 51.0 dB | 137.4 dB |
+  | E-M10 sample | off | 93.2 dB (max 0.5 % of white) | 126.9 dB (0.02 %) |
+  | | on | 79.8 dB (max 1.0 %) | 126.0 dB (0.01 %) |
+
+
 ## 2026-12-22 — Structure and Clarity no longer boost noise
 
 Both are unsharp masks and amplified whatever was there: at 0.5, noise in

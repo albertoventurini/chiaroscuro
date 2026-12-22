@@ -40,7 +40,7 @@ namespace {
 
 constexpr int W = 128, H = 96;
 constexpr float WL = 4095.0f;
-// GPU twins vs CPU: measured 50 dB with denoise, 48.5 dB without (12-bit,
+// GPU twins vs CPU: measured 137 dB with denoise, 132 dB without (12-bit,
 // relative to white).  45 dB leaves room for driver differences.
 constexpr double GPU_MIN_PSNR_DB = 45.0;
 

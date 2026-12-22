@@ -184,16 +184,18 @@ values of ARW2 and of a DNG with a LinearizationTable.
 
 ## Bug 10: GPU chroma denoise does not match the CPU; `upstream_gpu` fails
 
-**Status:** Open (found 2026-12-22)
-**Severity:** Medium (the preview can differ from the export when a colour
-filter is used with chroma denoise)
-**Location:** `src/denoise_wavelet_gpu.cpp` (`chroma_denoise_rgb_gpu()`),
-`chroma_denoise_rgb()` in `src/demosaic_common.cpp`
+**Status:** Fixed (2026-12-22)
+**Severity:** Low in practice (preview up to 1 % of white off near the frame
+edge; exports were never affected)
+**Location:** `src/shaders/atrous_b3_eaw.comp`
 
-`test_upstream_gpu --gpu` aborts in `test_gpu_twins_match_cpu`: with denoise
-off the GPU and CPU results are 31.0 dB apart (the test requires 45 dB). With
-denoise on they are 51.0 dB apart. Commit 69625b9 gives the same numbers.
-Cause not investigated; CI does not run GPU tests.
+The CPU wavelet blur mirrors at the image border; its GPU twin repeated the
+edge pixel. Both GPU denoisers (chroma and mono) use that shader, so their
+results differed near the border. `test_upstream_gpu --gpu` failed only with
+denoise off (31.0 dB) because the sharpening noise estimate then amplified
+the difference over the whole of the small test image (DEVLOG 2026-12-22).
+
+**Fix:** the shader mirrors like the CPU. The test now measures 131.7 dB.
 
 
 ## Bug 11: Three slow tests fail on the sample RAW
