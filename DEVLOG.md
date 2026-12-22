@@ -1,5 +1,42 @@
 # Development Log
 
+## 2026-12-22 — Sony ARW: tone curve no longer applied twice
+
+Sony ARW2 files showed bright hard-edged patches with dotted outlines
+(BUGS.md, Bug 9). `load_raw()` copied LibRaw's `color.curve` into a
+linearisation table and `linearise()` applied it, but LibRaw had already
+applied it in `unpack()`. The second pass sent 4000 to 15700 and left 8000
+alone, so tones jumped at level 4096.
+
+Checked in the LibRaw 0.21.4 source (the version installed), for every
+format that reaches `load_raw()` as Bayer data:
+
+| Format | Curve | Applied in `unpack()` |
+|---|---|---|
+| Sony ARW2 (compressed) | tag 0x7010 | yes, `sony_arw2_load_raw` |
+| Sony uncompressed, lossless | tag 0x7010, if present | no, and must not be: the data is linear already |
+| Nikon compressed NEF | maker note | yes, `nikon_load_raw` |
+| DNG, uncompressed or lossless JPEG | LinearizationTable | yes, `adobe_copy_pixel` |
+| 8-bit Kodak and others | built in or from the file | yes, in each decoder |
+
+LibRaw's own processing never applies the curve after `unpack()`, and the
+black and white levels it reports are for the decoded values. So
+`linearisation_table`, `linearise()` and the "Linearisation table" line of
+`--info` are removed.
+
+Measured: every pixel of the two Sony samples already lies on an output value
+of the curve. Levels are as before, black 512 and white 16383. (Clipped
+pixels in `_DSC0009.ARW` reach 16628, slightly above LibRaw's white.) JPEG
+exports with default settings: `_DSC0009.ARW` and `DSC01542.ARW` have no
+patches, and 56 % and 99 % of pixels change by 4 levels or more (mean level
+147 to 139 and 109 to 148). The other seven held-out files (Leica, Canon, Nikon, Pentax,
+Panasonic) and the Olympus sample are byte-identical. Golden hashes unchanged.
+
+Tests: `test/synthetic_raw.h` writes a minimal ARW2 or DNG. `test_raw_import`
+checks that ARW2 and LinearizationTable values are decoded once and that DNG
+black and white levels are kept; `test_upstream` checks that an ARW2 ramp stays
+monotonic from file to RGB. Applying the curve twice makes all three fail.
+
 ## 2026-12-22 — Bundled darktable noise profile database
 
 `--noise-profile` (channel noise equalisation, noise-aware denoise) now

@@ -15,6 +15,7 @@
 #endif
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/geometry.h"
+#include "synthetic_raw.h"
 
 #include <cassert>
 #include <chrono>
@@ -439,6 +440,38 @@ static void test_gpu_twins_match_cpu()
 
 // Adaptive denoise has a fixed cost of ~0.3 s per run, so the tests that
 // use it run separately (--adaptive, CTest upstream_adaptive, label slow).
+// Sony ARW2 tone curve, from file to demosaiced RGB.  The curve used to be
+// applied a second time after LibRaw's: levels just below 4096 jumped to
+// 17000 while those above stayed, so a smooth ramp was no longer monotonic.
+static void test_sony_ramp_stays_monotonic()
+{
+    synthetic_raw::TempFile f(synthetic_raw::make_arw2());
+    Options opts;
+    opts.quiet = true;
+    opts.no_sidecar = true;
+    opts.fusion = Options::FusionMode::bilinear;
+    opts.wb_mode = Options::WbMode::none;  // the file has no white balance
+    ProcessedImage pi = load_and_process(f.path.c_str(), opts);
+
+    const auto& rgb = pi.raw_demosaic_rgb.data.empty() ? pi.base_rgb
+                                                       : pi.raw_demosaic_rgb;
+    assert(rgb.width == synthetic_raw::arw2_w && rgb.height == synthetic_raw::arw2_h);
+    const int x = rgb.width / 2;
+    auto green = [&](int y) {
+        return rgb.data[(static_cast<size_t>(y) * rgb.width + x) * 3 + 1];
+    };
+    for (int y = 5; y < rgb.height - 4; ++y)
+        assert(green(y) >= green(y - 1));
+    assert(green(175) > 0.0f);
+
+    // Levels stay proportional to the decoded raw across the old break
+    // (rows 175 and 251 are 4000 and about 16000).
+    auto level = [](int y) { return static_cast<float>(synthetic_raw::arw2_level(y)); };
+    const float ratio = green(251) / green(175);
+    std::printf(" [ratio %.3f, expected %.3f]", ratio, level(251) / level(175));
+    assert(std::fabs(ratio / (level(251) / level(175)) - 1.0f) < 0.01f);
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep output if an assert aborts
@@ -457,6 +490,7 @@ int main(int argc, char** argv)
         RUN_TEST(test_mark_rgb_current);
         RUN_TEST(test_grayscale_source);
         RUN_TEST(test_render_mono_is_upstream_then_geometry);
+        RUN_TEST(test_sony_ramp_stays_monotonic);
     }
     std::printf("All upstream tests passed.\n");
     return 0;

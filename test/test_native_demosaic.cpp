@@ -343,7 +343,6 @@ static void test_native_rgb_colour_separation()
 static void test_native_real_file()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -366,7 +365,6 @@ static void test_native_real_file()
 static void test_native_real_file_red_filter()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
@@ -384,7 +382,6 @@ static void test_native_real_file_red_filter()
 static void test_native_rgb_real_file()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -418,7 +415,6 @@ static void test_native_rgb_real_file()
 static void test_native_vs_direct_gradient()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);

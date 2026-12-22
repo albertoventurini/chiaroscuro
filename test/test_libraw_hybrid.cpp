@@ -143,7 +143,6 @@ static void test_gain_map_red_filter_range()
 static void test_hybrid_wavelet_neutral_identity()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     // No Bayer filter applied (neutral is identity)
@@ -153,7 +152,6 @@ static void test_hybrid_wavelet_neutral_identity()
 
     // Now with explicit neutral Bayer filter (should be a no-op)
     auto img2 = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img2);
     auto buf2 = raw_mono::subtract_black(img2);
     raw_mono::normalise_channels(buf2, img2.cam_mul);
     raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
@@ -179,7 +177,6 @@ static void test_hybrid_wavelet_neutral_identity()
 static void test_hybrid_wavelet_red_filter_valid()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_red.weights);
@@ -202,7 +199,6 @@ static void test_hybrid_wavelet_red_filter_valid()
 
     // Compare with neutral path — red filter should produce different output
     auto img2 = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img2);
     auto buf2 = raw_mono::subtract_black(img2);
     raw_mono::normalise_channels(buf2, img2.cam_mul);
     raw_mono::apply_colour_filter(buf2, raw_mono::filter_neutral.weights);
@@ -225,7 +221,6 @@ static void test_hybrid_wavelet_red_filter_valid()
 static void test_neutral_diff_smaller_than_filtered()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
 
     // Neutral buf (no filter)
     auto buf_neutral = raw_mono::subtract_black(img);

@@ -334,7 +334,6 @@ static void test_full_pipeline_to_dng()
 {
     // Run the entire pipeline on a real RAW file and write DNG.
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);

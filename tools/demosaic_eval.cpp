@@ -70,11 +70,10 @@ void write_float_rgb_tiff(const char* path, const float* data, int w, int h,
     TIFFClose(tif);
 }
 
-// Stages 1, 3, 4, 5 of the main pipeline with its defaults
+// Stages 1, 3, 5 of the main pipeline with its defaults
 // (camera WB, min_gain normalisation, neutral filter).
-raw_mono::ProcessingBuffer prepare_buffer(raw_mono::RawImage& img)
+raw_mono::ProcessingBuffer prepare_buffer(const raw_mono::RawImage& img)
 {
-    raw_mono::linearise(img);
     raw_mono::ProcessingBuffer buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul, raw_mono::NormMethod::min_gain);
     return buf;

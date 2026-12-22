@@ -44,9 +44,6 @@ struct RawImage {
     float pre_mul[4] = {};   // daylight WB
     float cam_xyz[4][3] = {};  // XYZ → Camera colour matrix (DNG ColorMatrix convention)
 
-    // Linearisation LUT. Empty if the sensor is already linear.
-    std::vector<uint16_t> linearisation_table;
-
     // Camera identification.
     std::string make;
     std::string model;

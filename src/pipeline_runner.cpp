@@ -402,8 +402,8 @@ static raw_mono::UserParams resolve_user_params(const Options& opts,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ── Linearised RAW cache (avoids re-loading when the same file is reopened) ──
-// After linearise(), the RawImage is read-only
+// ── RAW cache (avoids re-loading when the same file is reopened) ──
+// Once loaded, the RawImage is read-only
 // (subtract_black takes const ref), so sharing via shared_ptr is safe.
 static std::mutex raw_cache_mutex;
 static std::string raw_cache_path;
@@ -451,7 +451,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
     if (!img_ptr) {
         img_ptr = std::make_shared<raw_mono::RawImage>(raw_mono::load_raw(path));
-        raw_mono::linearise(*img_ptr);
         std::lock_guard<std::mutex> lock(raw_cache_mutex);
         raw_cache_path = path;
         raw_cache = img_ptr;

@@ -21,8 +21,7 @@ halves:
 ```
 RAW (LibRaw) or TIFF
   │
-  │  Bayer domain (float)
-  ├─ linearise            LUT, runs before black subtraction (DNG spec)
+  │  Bayer domain (float); LibRaw has already applied any tone curve in the file
   ├─ subtract black       per channel
   ├─ normalise channels   white balance: camera | daylight | none | custom; min(mul) = 1
   ├─ equalise noise       attenuate WB-amplified channel noise (darktable profiles)

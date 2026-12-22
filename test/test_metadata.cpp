@@ -73,7 +73,6 @@ static void test_copy_exif_from_raw()
 {
     // Run pipeline and write DNG
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -114,7 +113,6 @@ static void test_exif_preserves_dng_structure()
 {
     // Verify that copy_exif does NOT overwrite DNG structural tags.
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -159,7 +157,6 @@ static void test_exif_no_makernote()
 {
     // Verify MakerNote is NOT copied (it's skipped in the MVP).
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -183,7 +180,6 @@ static void test_copy_exif_jpeg()
 {
     // Run pipeline and write JPEG
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -238,7 +234,6 @@ static void test_copy_exif_jpeg()
 static void test_jpeg_exif_no_makernote()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);

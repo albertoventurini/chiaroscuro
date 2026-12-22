@@ -294,7 +294,6 @@ void test_zero_input()
 void test_native_ahd_valid()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -318,7 +317,6 @@ void test_native_ahd_valid()
 void test_native_ahd_vs_libraw()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -367,7 +365,6 @@ void test_native_ahd_vs_libraw()
 void test_ahd_native_wrapper()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -389,7 +386,6 @@ void test_ahd_native_wrapper()
 void test_ahd_smoother_than_amaze()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 

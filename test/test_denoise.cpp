@@ -810,7 +810,6 @@ void test_integration_denoise_pipeline()
     // Load real RAW, run through pipeline, denoise, verify
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
 
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     float raw_white_level = buf.white_level;
     raw_mono::normalise_channels(buf, img.cam_mul);

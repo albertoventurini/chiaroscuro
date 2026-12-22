@@ -314,7 +314,6 @@ void test_native_vs_libraw()
 {
     // Load via our pipeline
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -369,7 +368,6 @@ void test_native_vs_libraw()
 void test_native_hybrid_wavelet_valid()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -393,7 +391,6 @@ void test_native_hybrid_wavelet_valid()
 void test_colour_filter_applied()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -428,7 +425,6 @@ void test_colour_filter_applied()
 void test_native_amaze_desaturate()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 

@@ -80,6 +80,11 @@ RawImage load_raw(const char* path)
     img.filters     = idata.filters;
 
     // --- Copy full sensor pixels ---
+    // The values are already linear: LibRaw applies color.curve (Sony ARW2,
+    // Nikon compressed NEF, DNG LinearizationTable) inside unpack(), and the
+    // black and white levels it reports are in that same linear domain.
+    // Don't apply color.curve here.  It can also be set when the data never
+    // needed it (uncompressed and lossless ARW).
     const int raw_width = sizes.raw_width;
     const uint16_t* src = raw.imgdata.rawdata.raw_image;
 
@@ -161,24 +166,6 @@ RawImage load_raw(const char* path)
         && img.cam_xyz[3][2] == 0.0f) {
         for (int c = 0; c < 3; ++c)
             img.cam_xyz[3][c] = img.cam_xyz[1][c];
-    }
-
-    // --- Linearisation table ---
-    // Check if a non-identity curve exists.  If curve[i] == i for all i
-    // up to the white level, there's no useful linearisation to store.
-    {
-        bool is_identity = true;
-        unsigned max_val = std::min(static_cast<unsigned>(color.maximum),
-                                    static_cast<unsigned>(0xFFFF));
-        for (unsigned i = 0; i <= max_val; ++i) {
-            if (color.curve[i] != static_cast<uint16_t>(i)) {
-                is_identity = false;
-                break;
-            }
-        }
-        if (!is_identity) {
-            img.linearisation_table.assign(color.curve, color.curve + 0x10000);
-        }
     }
 
     // --- Camera identification ---

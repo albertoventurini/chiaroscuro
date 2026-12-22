@@ -997,9 +997,6 @@ void print_info(const raw_mono::RawImage& img)
                 img.black_level[0], img.black_level[1],
                 img.black_level[2], img.black_level[3]);
     std::printf("White level:  %.0f\n", img.white_level);
-    std::printf("Linearisation table: %s\n",
-                img.linearisation_table.empty() ? "none (linear sensor)"
-                                                : "present");
 
     std::printf("\nWB (camera):  R=%.4f  G=%.4f  B=%.4f  G2=%.4f\n",
                 img.cam_mul[0], img.cam_mul[1],

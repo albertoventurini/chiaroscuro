@@ -215,130 +215,6 @@ static void test_subtract_black_with_pedestal()
 }
 
 // =========================================================================
-// Unit tests — linearise()
-// =========================================================================
-
-static void test_linearise_noop_when_empty()
-{
-    auto img = make_test_image();
-    // No linearisation table → linearise should be a no-op.
-    auto orig_data = img.data;
-    raw_mono::linearise(img);
-    ASSERT(img.data == orig_data);
-}
-
-static void test_linearise_applies_table()
-{
-    auto img = make_test_image();
-
-    // Build a simple linearisation table: LUT[x] = x * 2 (capped at 65535).
-    img.linearisation_table.resize(65536);
-    for (int i = 0; i < 65536; ++i)
-        img.linearisation_table[i] = static_cast<uint16_t>(
-            std::min(i * 2, 65535));
-
-    // Record original values.
-    auto orig_data  = img.data;
-    float orig_wl   = img.white_level;
-    float orig_bl[4];
-    for (int ch = 0; ch < 4; ++ch) orig_bl[ch] = img.black_level[ch];
-
-    raw_mono::linearise(img);
-
-    // Each pixel should be doubled.
-    for (size_t i = 0; i < img.data.size(); ++i) {
-        uint16_t expected = static_cast<uint16_t>(
-            std::min(static_cast<int>(orig_data[i]) * 2, 65535));
-        ASSERT(img.data[i] == expected);
-    }
-
-    // White level should also be doubled.
-    uint16_t expected_wl = static_cast<uint16_t>(
-        std::min(static_cast<int>(orig_wl) * 2, 65535));
-    ASSERT(std::fabs(img.white_level - static_cast<float>(expected_wl)) < 0.01f);
-
-    // Black levels should also be doubled.
-    for (int ch = 0; ch < 4; ++ch) {
-        float expected_bl = static_cast<float>(static_cast<uint16_t>(
-            std::min(static_cast<int>(orig_bl[ch]) * 2, 65535)));
-        ASSERT(std::fabs(img.black_level[ch] - expected_bl) < 0.01f);
-    }
-}
-
-static void test_linearise_then_subtract_black()
-{
-    auto img = make_test_image();
-
-    // Identity linearisation table (no change).
-    img.linearisation_table.resize(65536);
-    for (int i = 0; i < 65536; ++i)
-        img.linearisation_table[i] = static_cast<uint16_t>(i);
-
-    auto orig_data = img.data;
-    raw_mono::linearise(img);
-
-    // Identity table → data unchanged.
-    ASSERT(img.data == orig_data);
-
-    // subtract_black should still produce correct results.
-    auto buf = raw_mono::subtract_black(img);
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            int ch = img.cfa_color(row, col);
-            float expected = static_cast<float>(img.data[row * 4 + col])
-                           - img.black_level[ch];
-            ASSERT(std::fabs(buf.data[row * 4 + col] - expected) < 0.01f);
-        }
-    }
-}
-
-// Regression test: with a non-linear LUT, black levels must be linearised
-// before subtraction.  Subtracting raw-domain black from linearised pixels
-// gives wrong results (the old bug).
-static void test_linearise_nonlinear_then_subtract_black()
-{
-    auto img = make_test_image();
-    // Pixel values: R=500, G=600, B=700, G2=600
-    // Black levels: R=100, G=110, B=120, G2=110
-    // White level:  4095
-
-    // LUT[x] = x * 2.  After linearise():
-    //   pixels:      R=1000, G=1200, B=1400, G2=1200
-    //   black:       R=200,  G=220,  B=240,  G2=220
-    //   white:       8190
-    img.linearisation_table.resize(65536);
-    for (int i = 0; i < 65536; ++i)
-        img.linearisation_table[i] = static_cast<uint16_t>(
-            std::min(i * 2, 65535));
-
-    raw_mono::linearise(img);
-    auto buf = raw_mono::subtract_black(img);
-
-    // Expected: linearised_pixel - linearised_black.
-    // R: 1000 - 200 = 800   (NOT 1000 - 100 = 900, which was the old bug)
-    // G: 1200 - 220 = 980
-    // B: 1400 - 240 = 1160
-    // G2: 1200 - 220 = 980
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            int ch = img.cfa_color(row, col);
-            float expected;
-            switch (ch) {
-            case 0: expected = 800.0f;  break;  // R
-            case 1: expected = 980.0f;  break;  // G
-            case 2: expected = 1160.0f; break;  // B
-            case 3: expected = 980.0f;  break;  // G2
-            default: expected = 0.0f;
-            }
-            ASSERT(std::fabs(buf.data[row * 4 + col] - expected) < 0.01f);
-        }
-    }
-
-    // White level: 8190 - min(200,220,240,220) = 8190 - 200 = 7990
-    ASSERT(std::fabs(buf.white_level - 7990.0f) < 0.01f);
-}
-
-// =========================================================================
 // Unit tests — normalise_channels()
 // =========================================================================
 
@@ -1114,7 +990,6 @@ static void test_capture_sharpen_mask_protects_flat_region()
 static void test_pipeline_real_file_output_range()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
 
     // All values should be >= 0.
@@ -1133,7 +1008,6 @@ static void test_pipeline_real_file_output_range()
 static void test_pipeline_real_file_zero_fraction()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
 
     // Some pixels should be zero (those at or below black level).
@@ -1149,7 +1023,6 @@ static void test_pipeline_real_file_zero_fraction()
 static void test_pipeline_real_file_white_level()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
 
     // White level should be positive and less than the original.
@@ -1160,7 +1033,6 @@ static void test_pipeline_real_file_white_level()
 static void test_normalise_real_file_camera_wb()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
 
     float orig_wl = buf.white_level;
@@ -1184,7 +1056,6 @@ static void test_normalise_real_file_camera_wb()
 static void test_normalise_real_file_daylight_wb()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
 
     bool ok = raw_mono::normalise_channels(buf, img.pre_mul,
@@ -1199,7 +1070,6 @@ static void test_normalise_real_file_daylight_wb()
 static void test_colour_filter_real_file_red()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -1217,7 +1087,6 @@ static void test_colour_filter_real_file_red()
 static void test_bayer_to_mono_real_file()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
     raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
@@ -1240,7 +1109,6 @@ static void test_bayer_to_mono_real_file()
 static void test_auto_radius_real_file()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
-    raw_mono::linearise(img);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
 
@@ -1266,10 +1134,6 @@ int main()
     RUN_TEST(test_subtract_black_white_level);
     RUN_TEST(test_subtract_black_cfa_preserved);
     RUN_TEST(test_subtract_black_with_pedestal);
-    RUN_TEST(test_linearise_noop_when_empty);
-    RUN_TEST(test_linearise_applies_table);
-    RUN_TEST(test_linearise_then_subtract_black);
-    RUN_TEST(test_linearise_nonlinear_then_subtract_black);
     RUN_TEST(test_normalise_min_gain_values);
     RUN_TEST(test_normalise_green_method);
     RUN_TEST(test_normalise_min_gain_scaling);

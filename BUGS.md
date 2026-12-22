@@ -50,7 +50,7 @@ reject X-Trans at import, this is a non-issue for the current Bayer-only scope.
 
 ## Bug 3: `linearise()` truncates fractional black levels
 
-**Status:** Open (currently harmless)
+**Status:** Closed (2026-12-22): `linearise()` was removed, see Bug 9
 **Severity:** Low
 **Location:** `src/pipeline.cpp:38-40`
 
@@ -139,3 +139,25 @@ Golden cases `raw_dng_native_denoise*` cover the native path.
 the wavelet path of `libraw_hybrid_wavelet()`, and nothing calls that. The
 option, its sidecar field and the hybrid code are dead; remove them, or wire
 the factor into denoise if it is still wanted.
+
+
+## Bug 9: Sony ARW tones scrambled: linearisation table applied twice
+
+**Status:** Fixed (2026-12-22)
+**Severity:** High for Sony ARW files that carry a tone curve; other files
+have no table and are unaffected
+**Location:** `src/raw_import.cpp` (linearisation table), `linearise()` in
+`src/pipeline.cpp`
+
+LibRaw applies `color.curve` while unpacking. `load_raw()` copied the same
+curve into `linearisation_table` and `linearise()` applied it again. The
+curve only covers the 12-bit codes, and LibRaw's array is the identity after
+them, so on `_DSC0009.ARW` and `DSC01542.ARW` a level of 4000 became 15700
+while 8000 stayed 8000. Smooth tones that cross 4096 broke into hard-edged
+bright patches, with bilinear demosaic and every correction off too.
+
+**Fix:** the table and `linearise()` are gone. In LibRaw 0.21.4 no Bayer
+format that `load_raw()` accepts needs a curve applied after `unpack()`
+(DEVLOG 2026-12-22). `test_upstream` (`test_sony_ramp_stays_monotonic`) runs
+a synthetic ARW2 ramp from file to RGB; `test_raw_import` checks the decoded
+values of ARW2 and of a DNG with a LinearizationTable.

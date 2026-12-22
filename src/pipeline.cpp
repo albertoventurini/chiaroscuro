@@ -16,37 +16,6 @@ int ProcessingBuffer::cfa_color(int row, int col) const
         (filters >> (((r << 1 & 14) | (c & 1)) << 1)) & 3);
 }
 
-// ── Stage 4: Linearisation ──────────────────────────────────────────────
-
-void linearise(RawImage& raw)
-{
-    if (raw.linearisation_table.empty())
-        return;
-
-    const auto& lut = raw.linearisation_table;
-    const size_t lut_size = lut.size();
-
-    // Linearise pixel data.
-    for (uint16_t& v : raw.data) {
-        if (static_cast<size_t>(v) < lut_size)
-            v = lut[v];
-    }
-
-    // Linearise black levels through the same table so they stay in the
-    // same domain as the pixel data.  black_level[] values come from LibRaw
-    // as raw ADC counts; after this they're in the linearised domain.
-    for (int ch = 0; ch < 4; ++ch) {
-        auto bl = static_cast<size_t>(raw.black_level[ch]);
-        if (bl < lut_size)
-            raw.black_level[ch] = static_cast<float>(lut[bl]);
-    }
-
-    // Adjust white level through the same table.
-    auto wl = static_cast<size_t>(raw.white_level);
-    if (wl < lut_size)
-        raw.white_level = static_cast<float>(lut[wl]);
-}
-
 // ── Stage 3: Black level subtraction ────────────────────────────────────
 
 ProcessingBuffer subtract_black(const RawImage& raw)

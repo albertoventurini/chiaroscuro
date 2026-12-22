@@ -1,12 +1,15 @@
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
+#include <vector>
 
 #include "raw_mono/raw_image.h"
 #include "raw_mono/raw_import.h"
 #include "raw_mono/pipeline.h"
+#include "synthetic_raw.h"
 
 // =========================================================================
 // Helpers
@@ -108,6 +111,55 @@ static void test_cfa_grbg()
     ASSERT(img.cfa_color(0, 1) == 0);  // R
     ASSERT(img.cfa_color(1, 0) == 2);  // B
     ASSERT(img.cfa_color(1, 1) == 3);  // G2
+}
+
+// =========================================================================
+// Tone curves: LibRaw applies them inside unpack(), load_raw() must not
+// apply them again.  Each test loads a minimal file from synthetic_raw.h.
+// =========================================================================
+
+static void test_sony_arw2_curve_applied_once()
+{
+    synthetic_raw::TempFile f(synthetic_raw::make_arw2());
+    auto img = raw_mono::load_raw(f.path.c_str());
+    const int w = synthetic_raw::arw2_w, h = synthetic_raw::arw2_h;
+    ASSERT(img.width == w && img.height == h);
+    for (int row = 0; row < h; ++row)
+        for (int col = 0; col < w; ++col)
+            ASSERT(img.data[row * w + col] == synthetic_raw::arw2_level(row));
+}
+
+// DNG LinearizationTable.  BlackLevel and WhiteLevel are defined on the
+// linearised values, so they must come through untouched.
+static void test_dng_linearization_table_applied_once()
+{
+    const int w = 64, h = 64;
+    auto code = [](int i) { return i % 1024; };
+    std::vector<uint32_t> table(1024);
+    for (uint32_t i = 0; i < 1024; ++i) table[i] = 64 + i * i / 70;
+
+    std::vector<uint8_t> strip;
+    for (int i = 0; i < w * h; ++i) synthetic_raw::put(strip, static_cast<uint32_t>(code(i)), 2);
+
+    synthetic_raw::TempFile f(synthetic_raw::make_tiff({
+        {254, 4, {0}}, {256, 4, {w}}, {257, 4, {h}},
+        {258, 3, {16}}, {259, 3, {1}}, {262, 3, {32803}},
+        synthetic_raw::ascii_tag(271, "Test"), synthetic_raw::ascii_tag(272, "Synthetic"),
+        {277, 3, {1}}, {278, 4, {h}},
+        {33421, 3, {2, 2}}, {33422, 1, {0, 1, 1, 2}},
+        {50706, 1, {1, 4, 0, 0}},
+        {50712, 3, table},
+        {50714, 3, {64}},      // BlackLevel
+        {50717, 4, {15000}},   // WhiteLevel
+    }, strip));
+
+    auto img = raw_mono::load_raw(f.path.c_str());
+    ASSERT(img.width == w && img.height == h);
+    for (int i = 0; i < w * h; ++i)
+        ASSERT(img.data[i] == table[code(i)]);
+    for (int ch = 0; ch < 4; ++ch)
+        ASSERT(img.black_level[ch] == 64.0f);
+    ASSERT(img.white_level == 15000.0f);
 }
 
 // =========================================================================
@@ -219,6 +271,8 @@ int main()
     RUN_TEST(test_cfa_rggb_with_margin);
     RUN_TEST(test_cfa_bggr);
     RUN_TEST(test_cfa_grbg);
+    RUN_TEST(test_sony_arw2_curve_applied_once);
+    RUN_TEST(test_dng_linearization_table_applied_once);
 
 #ifdef TEST_RAW_FILE
     std::printf("\nIntegration tests (file: %s):\n", TEST_RAW_FILE);
