@@ -190,3 +190,184 @@ Results go in DEVLOG.
   next to branches (hue 184–277°). A 7×7 median + guided r8 removes most
   of them; lens correction alone does not.
 - Harness: `scripts/hue_mixer/huexp.cpp`.
+
+## Findings after CA correction (2026-12-22)
+
+Sample tree crop, sky mix (blue −2, aqua −1, green +1, orange +0.5),
+`build-huexp/hue_mixer_sky_after_ca.png` and `hue_mixer_blend_model.png`.
+
+- **CA correction removed the coloured fringe outlines** along the twigs;
+  without smoothing (r0) only thin edge lines remain, and a 5×5 median
+  before the guided filter (m2r4) removes most of those.
+- **Bright rims beside dark leaves remain in every colour-smoothing
+  variant.** They are not CA. A pixel on a blurred sky/leaf edge is a blend
+  of the two colours; its colour is greyish, so it gets almost no gain and
+  ends up brighter than the darkened sky next to it. An optical filter
+  instead blends the two *filtered* colours: the filtered luminance of a
+  two-colour mix is affine in the unfiltered luminance.
+- **Prototype of that model:** a guided filter on the output luminance
+  F = g·L with L as the guide (r 8), i.e. a local fit F ≈ a·L + b. With
+  ε 1e-4 it removes the rims and the leftover edge lines, even without
+  any colour smoothing; ε 1e-3 starts to soften the twigs. Not yet
+  measured: cost per slider drag (it depends on the gain, so it would run
+  on every drag) and whether it should apply to the colour filter's gain
+  too (same blend problem).
+
+## Blend fit (adopted 2026-12-22)
+
+Edge treatment for the mixer gain, replacing "smooth the colours first"
+as the fix for rims (`blend_fit_guide` / `blend_fit_gain` in
+`src/hue_mixer.cpp`). Model: within a window holding two colours, the
+optically filtered luminance is a straight line in the unfiltered one,
+F = a·L + b. Fitted per 17×17 window from the mixer's own outputs g·L;
+a and b are averaged over overlapping windows.
+
+- **Slope pulled towards the window's mean gain**, not towards 0 as in a
+  plain guided filter, so an area of one gain keeps exactly that gain with
+  its texture (`test_blend_fit_keeps_texture`). ε is relative to the
+  window's mean luminance², so exposure does not change the result.
+- **Clamped to the window's gain range**: a blend's gain is a weighted
+  mean of its components' gains. Without it, windows holding three or more
+  colours (dense twigs, Lumix 12-32) overshot into black outlines.
+- **Coarse grid** (He & Sun 2015): a and b fitted on a 4× coarser grid
+  and interpolated; the final step uses each pixel's own L. Same accuracy
+  as the exact fit (within 0.2 points below).
+- Weighting the fit by colour confidence was tried and gave nothing.
+
+Measurements (harness modes `fitnoise`, `fittime`, `fitreal`):
+
+- Realistic edge (blue sky / green leaf blended in RGB, real mixer):
+  worst brightness error against the optical result 61 % → 6 % at 8 px
+  blur, 58 % → 13 % at 20 px (`test_blend_fit_removes_rims`).
+- Noise (sample 4× downsampled, mosaic + noise + RCD; RMS output change
+  caused by the gain, % of local brightness; reference = clean image,
+  fitted):
+
+  | | no noise | ISO 200 | ISO 1600 | ISO 6400 |
+  |---|---|---|---|---|
+  | mixer alone | 23 | 24 | 27 | 33 |
+  | planned smoothing (guided r4) | 16 | 16 | 17 | 22 |
+  | fit, no colour smoothing | 7.1 | 7.5 | 8.9 | 11.9 |
+  | fit + colour guided r2 | 6.7 | 6.8 | 7.7 | 10.9 |
+
+  With r2 the edge error is 1–2 points higher (12.6 vs 10.8 at ISO 200);
+  ε (1e-3 vs 1e-2) makes no difference.
+- Cost at 16 MP: luminance part 50 ms once per source; per slider drag
+  the fit takes 34 ms, plus 40–55 ms for the mixer gain itself.
+- Visual, six photos, crop placed where the fit changes most
+  (`build-huexp/blendfit_*.png`): rims gone on all; colourless texture
+  (G16 stony ground) unchanged.
+
+Open: colour smoothing with the fit (none or r2; the median and r4 go
+either way); whether the fit applies to the colour filter's gain as well
+(combined gain, same blend problem); per-drag total ~80 ms vs the 50 ms
+target.
+
+### Robust refits (2026-12-22)
+
+The single-pass fit left a soft light halo: the blended edge pixels lift
+each window's line, so pure sky within ~16 px of a branch got up to 10–25 %
+too bright while the mixer's own gain there was right. Now the line is
+refitted with each pixel weighted by its agreement with the previous fit,
+w = 1 / (1 + (r/τ)²), τ = 0.1 × fitted luminance, three times
+(`BlendFitParams::robust_iterations`). Sky brightening near edges,
+mean-brightness measure, at 2–3 / 4–6 / 8–12 px:
+
+| photo | single pass | robust ×3 |
+|---|---|---|
+| 14-140, branches on sky | +24 / +21 / +11 % | +1 / +1 / +2 % |
+| XF10 b, branches on sky | +11 / +9 / +4 % | −5 / +6 / +3 % |
+| Lumix 23 mm | +20 / +13 / +6 % | +4 / +4 / 0 % |
+| XF10 a, dense twig mass on pale sky | +25 / +18 / +12 % | +33 / +15 / +8 % |
+
+(τ 0.05 or five iterations: no better. The Lumix 12 mm crop has no clean
+sky to measure.) Montages: `build-huexp/robustfit_*.png`.
+
+- Works where pure pixels are the majority of each window (isolated
+  branches). Fails inside dense twig masses, where the sky pockets are the
+  minority: the fit follows the twigs and the pockets stay light, a broad
+  glow around the tree. Colourless texture (G16) unchanged.
+- Noise test: slightly better than single pass at every level.
+- Cost: 290 ms per drag at 16 MP (single pass 30 ms, one refit 110 ms).
+
+### Local colour unmixing, first prototype (2026-12-22)
+
+Idea (local form of soft colour segmentation / matting): in chromaticity
+a blend of two colours lies on the segment between them; take pure colours
+from locally uniform pixels (k-means per 16 px tile), explain each other
+pixel as a two-colour mix, give it the blend of the two filtered colours.
+Harness: `unmix_gain()`, modes `unmixedge`, `selfnoise`, montages
+`build-huexp/unmix_*.png`.
+
+- Synthetic sky/leaf edge: worst error 0 % at 4 and 8 px blur (robust fit
+  1 %, 3 %); 8 % at 20 px (robust fit 9 %).
+- Real photos: fails. Most rim pixels are classed pure, because on a
+  defocused edge chromaticity changes slowly enough to look uniform over
+  5×5 px; they keep the mixer's own wrong gain, so the rims stay.
+  No sky halo by construction (pure sky keeps its gain).
+- Noise, method against itself (flat / edge, % of local brightness):
+  ISO 200 10.5 / 34, ISO 6400 29 / 55; robust fit 3.2 / 1.0 and
+  10 / 5.1. Hard decisions (pure or mix, which pair) flip with noise.
+
+Speed (decided 2026-12-22): per-drag cost is not a constraint on the
+release-time method. While a slider drags, a cheap version refreshes the
+preview (e.g. the mixer gain alone, or the single-pass fit at 30 ms); on
+release the best method runs and may take seconds, as capture sharpen does
+(`interacting` / `pending` in `src/upstream.cpp`). The 50 ms target applies
+to the drag-time version only.
+
+A second version would decide pure vs mixed geometrically for every pixel
+(on a segment between two dominant colours, not near an endpoint) instead
+of by local uniformity, prune cluster centres that are themselves blends
+of others, and use soft weights instead of hard choices.
+
+### Local colour unmixing, version 2 (2026-12-22)
+
+Changes from v1: pure colours are density peaks of each tile's chromaticity
+histogram (64 px region), a peak lying between two others is dropped as a
+blend; every pixel is explained softly (peak, or segment between two
+peaks) with weights from the measured chromaticity noise; results of the
+four nearest tiles are blended; unexplained pixels fall back to the robust
+fit. Harness `unmix2_gain()`, modes `unmixedge`, `selfnoise`, `v2diag`;
+montages `build-huexp/unmix2_*.png`. 1.5–4.3 s per photo.
+
+- Synthetic sky/leaf edge, worst error at 4 / 8 / 20 px blur: 0 / 2 / 3 %
+  (robust fit 1 / 3 / 9 %), after fixing the noise estimate (must not rise
+  with brightness) and the blend-peak pruning.
+- Noise against itself, flat / edge %: ISO 200 7.2 / 6.0, ISO 6400
+  14.1 / 16.3 (robust fit 3.2 / 1.0 and 10.0 / 5.1). Most of the noise was
+  in unexplained pixels while they fell back to their own gain
+  (`v2diag`); the robust fit as fallback halved it.
+- Real photos: worse than the robust fit. 34–41 % of pixels go unexplained;
+  with a colour-variation allowance (σ_model 0.006) fewer do, but rims come
+  back. Cause: the second colour of a blend (thin, dark, noisy twigs) is
+  rarely seen as a clean colour, so the blend's own colour becomes a peak
+  and keeps the wrong gain. Tile-border blocks visible in the label maps.
+  XF10 a (dense twigs) unchanged: +33 % at 2–3 px.
+
+Conclusion: a local peak model cannot recover a colour that is never seen
+clean. What could is a matting-style global solve that propagates each
+object's colour from where it is seen clean to where it is only blended
+(Levin et al. 2008); that is a research project in itself.
+
+### Decision (2026-12-22)
+
+**The robust blend fit is the mixer's edge treatment** (three residual-
+weighted refits, gain clamped to the window's range): it removes rims and
+halos around isolated edges and leaves a glow inside dense twig masses,
+which no method tried here fixes (unmixing v1/v2 above; a matting-style
+global solve is the only candidate left, a study of its own). darktable has
+the same problem: its color equalizer uses a guided filter on the
+adjustment and its manual warns of halos and edge bleeding.
+The median before the colour smoothing is removed.
+
+Integration choices (decided 2026-12-22):
+
+- **No colour smoothing before the fit** (`HueFieldParams::radius` 0):
+  sharpest colour edges; radius 2 measured about 1 point less noise error
+  but 1–2 points more at edges, and looked the same.
+- **Mixer only**: the fit runs on the mixer gain before it is combined
+  with the colour filter's gain; the colour filter's output is unchanged.
+- **Drag preview**: single-pass fit while a mixer slider is dragged
+  (`BlendFitParams::robust = false`, about 30 ms at 16 MP); the robust fit
+  runs on release (`interacting` / `pending` in `src/upstream.cpp`).

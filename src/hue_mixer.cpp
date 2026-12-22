@@ -184,4 +184,218 @@ std::vector<float> hue_band_weight_map(const HueField& f, int band)
     return out;
 }
 
+// ── Blend fit ────────────────────────────────────────────────────────────
+
+namespace {
+
+// Mean of each step×step block (partial blocks at the edges).
+void block_mean(const float* src, const float* mul, int w, int h, int step,
+                int lw, int lh, float* dst)
+{
+#pragma omp parallel for schedule(static)
+    for (int by = 0; by < lh; ++by) {
+        const int y0 = by * step, y1 = std::min(h, y0 + step);
+        for (int bx = 0; bx < lw; ++bx) {
+            const int x0 = bx * step, x1 = std::min(w, x0 + step);
+            double s = 0;
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    const size_t i = size_t(y) * w + x;
+                    s += mul ? double(src[i]) * mul[i] : src[i];
+                }
+            dst[size_t(by) * lw + bx] = float(s / ((y1 - y0) * (x1 - x0)));
+        }
+    }
+}
+
+} // namespace
+
+BlendFitGuide blend_fit_guide(const float* lum, int width, int height,
+                              const BlendFitParams& p)
+{
+    BlendFitGuide g;
+    g.width = width; g.height = height;
+    g.step = std::max(1, p.subsample);
+    g.lw = (width + g.step - 1) / g.step;
+    g.lh = (height + g.step - 1) / g.step;
+    g.lradius = std::max(1, (p.radius + g.step / 2) / g.step);
+    const size_t n = size_t(width) * height, ln = size_t(g.lw) * g.lh;
+    float peak = 0.0f;
+    for (size_t i = 0; i < n; ++i) peak = std::max(peak, lum[i]);
+    g.scale = peak > 0.0f ? 1.0f / peak : 1.0f;
+    g.lum.resize(n);
+#pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) g.lum[i] = std::max(lum[i], 0.0f) * g.scale;
+    g.mean.resize(ln); g.var.resize(ln);
+    std::vector<float> tmp(ln);
+    block_mean(g.lum.data(), nullptr, width, height, g.step, g.lw, g.lh, g.mean.data());
+    block_mean(g.lum.data(), g.lum.data(), width, height, g.step, g.lw, g.lh, g.var.data());
+    box_mean(g.mean.data(), g.mean.data(), tmp.data(), g.lw, g.lh, g.lradius);
+    box_mean(g.var.data(), g.var.data(), tmp.data(), g.lw, g.lh, g.lradius);
+    for (size_t i = 0; i < ln; ++i)
+        g.var[i] = std::max(g.var[i] - g.mean[i] * g.mean[i], 0.0f);
+    return g;
+}
+
+namespace {
+
+// One line fit per coarse window, then a and b averaged over windows.
+// wt (full resolution, optional) weights each pixel's contribution.
+void fit_lines(const BlendFitGuide& G, const std::vector<float>& gain,
+               const std::vector<float>* wt, float epsilon,
+               std::vector<float>& A, std::vector<float>& B,
+               std::vector<float>* gmin, std::vector<float>* gmax)
+{
+    const int w = G.width, h = G.height, lw = G.lw, lh = G.lh, s = G.step;
+    const size_t ln = size_t(lw) * lh;
+    std::vector<float> sF(ln), sLF(ln), sW, sL, sLL, tmp(ln);
+    if (wt) { sW.resize(ln); sL.resize(ln); sLL.resize(ln); }
+    if (gmin) { gmin->resize(ln); gmax->resize(ln); }
+#pragma omp parallel for schedule(static)
+    for (int by = 0; by < lh; ++by) {
+        const int y0 = by * s, y1 = std::min(h, y0 + s);
+        for (int bx = 0; bx < lw; ++bx) {
+            const int x0 = bx * s, x1 = std::min(w, x0 + s);
+            double f = 0, lf = 0, ww = 0, l = 0, ll = 0;
+            float lo = gain[size_t(y0) * w + x0], hi = lo;
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    const size_t i = size_t(y) * w + x;
+                    const double L = G.lum[i], c = wt ? (*wt)[i] : 1.0;
+                    const double F = L * gain[i];
+                    f += c * F;
+                    lf += c * F * L;
+                    if (wt) { ww += c; l += c * L; ll += c * L * L; }
+                    lo = std::min(lo, gain[i]);
+                    hi = std::max(hi, gain[i]);
+                }
+            const double k = 1.0 / ((y1 - y0) * (x1 - x0));
+            const size_t c = size_t(by) * lw + bx;
+            sF[c] = float(f * k);
+            sLF[c] = float(lf * k);
+            if (wt) { sW[c] = float(ww * k); sL[c] = float(l * k); sLL[c] = float(ll * k); }
+            if (gmin) { (*gmin)[c] = lo; (*gmax)[c] = hi; }
+        }
+    }
+    const int r = G.lradius;
+    box_mean(sF.data(), sF.data(), tmp.data(), lw, lh, r);
+    box_mean(sLF.data(), sLF.data(), tmp.data(), lw, lh, r);
+    if (wt) {
+        box_mean(sW.data(), sW.data(), tmp.data(), lw, lh, r);
+        box_mean(sL.data(), sL.data(), tmp.data(), lw, lh, r);
+        box_mean(sLL.data(), sLL.data(), tmp.data(), lw, lh, r);
+    }
+    A.resize(ln); B.resize(ln);
+    for (size_t i = 0; i < ln; ++i) {
+        float mL, var, mF, mLF;
+        if (wt) {
+            const float W = sW[i];
+            mL = sL[i] / W;
+            var = std::max(sLL[i] / W - mL * mL, 0.0f);
+            mF = sF[i] / W;
+            mLF = sLF[i] / W;
+        } else {
+            mL = G.mean[i]; var = G.var[i]; mF = sF[i]; mLF = sLF[i];
+        }
+        float a, b;
+        if (mL > 0.0f) {
+            // Slope pulled towards the window's mean gain where contrast is low.
+            const float e = epsilon * mL * mL;
+            a = (mLF - mL * mF + e * (mF / mL)) / (var + e);
+            b = mF - a * mL;
+        } else {
+            a = 1.0f;   // black window: F is 0 whatever the gain
+            b = 0.0f;
+        }
+        A[i] = a;
+        B[i] = b;
+    }
+    box_mean(A.data(), A.data(), tmp.data(), lw, lh, r);
+    box_mean(B.data(), B.data(), tmp.data(), lw, lh, r);
+}
+
+// Bilinear position of full-resolution coordinate p on the coarse grid
+// (coarse sample i sits at (i+0.5)·step − 0.5).
+struct Tap { int i0, i1; float t; };
+Tap coarse_tap(int p, int step, int n)
+{
+    const float f = std::clamp((p + 0.5f) / step - 0.5f, 0.0f, float(n - 1));
+    const int i0 = std::min(int(f), n - 1);
+    return {i0, std::min(i0 + 1, n - 1), f - i0};
+}
+
+} // namespace
+
+void blend_fit_gain(const BlendFitGuide& G, std::vector<float>& gain, const BlendFitParams& p)
+{
+    const int w = G.width, h = G.height, lw = G.lw, lh = G.lh;
+    const size_t n = size_t(w) * h, ln = size_t(lw) * lh;
+    if (gain.size() != n) return;
+    std::vector<float> A, B, gmin, gmax;
+    fit_lines(G, gain, nullptr, p.epsilon, A, B, &gmin, &gmax);
+
+    std::vector<Tap> xt(w);
+    for (int x = 0; x < w; ++x) xt[x] = coarse_tap(x, G.step, lw);
+    auto lerp2 = [&](const std::vector<float>& v, const Tap& ty, const Tap& tx) {
+        const float top = v[size_t(ty.i0) * lw + tx.i0] * (1 - tx.t) + v[size_t(ty.i0) * lw + tx.i1] * tx.t;
+        const float bot = v[size_t(ty.i1) * lw + tx.i0] * (1 - tx.t) + v[size_t(ty.i1) * lw + tx.i1] * tx.t;
+        return top * (1 - ty.t) + bot * ty.t;
+    };
+
+    for (int it = 0; p.robust && it < p.robust_iterations; ++it) {
+        // Weight each pixel by its agreement with the previous fit.
+        std::vector<float> wt(n);
+#pragma omp parallel for schedule(static)
+        for (int y = 0; y < h; ++y) {
+            const Tap ty = coarse_tap(y, G.step, lh);
+            for (int x = 0; x < w; ++x) {
+                const size_t i = size_t(y) * w + x;
+                const float L = G.lum[i];
+                const float fit = lerp2(A, ty, xt[x]) * L + lerp2(B, ty, xt[x]);
+                const float tau = p.robust_scale * (std::max(fit, 0.0f) + 0.01f);
+                const float r = (L * gain[i] - fit) / tau;
+                wt[i] = 1.0f / (1.0f + r * r);
+            }
+        }
+        fit_lines(G, gain, &wt, p.epsilon, A, B, nullptr, nullptr);
+    }
+
+    // Gain range over each window: a blend's gain is a weighted mean of its
+    // components' gains, so the result stays inside the range present.
+    {
+        const int r = G.lradius;
+        std::vector<float> lo(ln), hi(ln);
+#pragma omp parallel for schedule(static)
+        for (int y = 0; y < lh; ++y)
+            for (int x = 0; x < lw; ++x) {
+                float a = gmin[size_t(y) * lw + x], b = gmax[size_t(y) * lw + x];
+                for (int j = std::max(0, y - r); j <= std::min(lh - 1, y + r); ++j)
+                    for (int i = std::max(0, x - r); i <= std::min(lw - 1, x + r); ++i) {
+                        a = std::min(a, gmin[size_t(j) * lw + i]);
+                        b = std::max(b, gmax[size_t(j) * lw + i]);
+                    }
+                lo[size_t(y) * lw + x] = a;
+                hi[size_t(y) * lw + x] = b;
+            }
+        gmin.swap(lo);
+        gmax.swap(hi);
+    }
+
+#pragma omp parallel for schedule(static)
+    for (int y = 0; y < h; ++y) {
+        const Tap ty = coarse_tap(y, G.step, lh);
+        for (int x = 0; x < w; ++x) {
+            const Tap& tx = xt[x];
+            const size_t c00 = size_t(ty.i0) * lw + tx.i0, c01 = size_t(ty.i0) * lw + tx.i1,
+                         c10 = size_t(ty.i1) * lw + tx.i0, c11 = size_t(ty.i1) * lw + tx.i1;
+            const float lo = std::min(std::min(gmin[c00], gmin[c01]), std::min(gmin[c10], gmin[c11]));
+            const float hi = std::max(std::max(gmax[c00], gmax[c01]), std::max(gmax[c10], gmax[c11]));
+            const size_t i = size_t(y) * w + x;
+            const float L = G.lum[i], a = lerp2(A, ty, tx);
+            const float g = L > 0.0f ? (a * L + lerp2(B, ty, tx)) / L : a;
+            gain[i] = std::clamp(g, lo, hi);
+        }
+    }
+}
+
 } // namespace raw_mono

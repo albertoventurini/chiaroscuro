@@ -269,6 +269,87 @@ static void test_ceiling_on_combined_gain()
     ASSERT_NEAR(out.data[1], 0.125f, 1e-6f);
 }
 
+// ── Blend fit ────────────────────────────────────────────────────────────
+
+// An area of one gain keeps exactly that gain, texture included (a plain
+// guided filter would flatten texture below ε towards the mean).
+static void test_blend_fit_keeps_texture()
+{
+    const int w = 96, h = 80;
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(0.2f, 0.8f);
+    std::vector<float> L(w * h);
+    for (auto& v : L) v = u(rng);
+    std::vector<float> g(w * h, 0.37f);
+    BlendFitGuide G = blend_fit_guide(L.data(), w, h);
+    blend_fit_gain(G, g);
+    for (float v : g) ASSERT_NEAR(v, 0.37f, 1e-3f);
+}
+
+// A blurred edge (8 px) between blue sky and a green leaf, graded by the
+// real mixer (sky darkened, green brightened).  The blended pixels get the
+// gain of their blended colour and end up off the optical result, the blend
+// of the two filtered colours; the fit brings them back.
+static void test_blend_fit_removes_rims()
+{
+    HueMixParams m;
+    m.ev[find_hue_band("aqua")] = -1.0f;
+    m.ev[find_hue_band("blue")] = -2.0f;
+    m.ev[find_hue_band("orange")] = 0.5f;
+    m.ev[find_hue_band("green")] = 1.0f;
+    const float sky[3] = {0.42f, 0.58f, 0.85f}, leaf[3] = {0.05f, 0.09f, 0.025f};
+    auto lum = [](const float* p) { return 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]; };
+    const int w = 128, h = 32;
+    DemosaicRgbImage im;
+    im.width = w; im.height = h; im.white_level = 1.0f;
+    im.data.resize(size_t(w) * h * 3);
+    std::vector<float> share(size_t(w) * h), L(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            share[i] = std::clamp((x - 54 + 0.5f) / 8.0f, 0.0f, 1.0f);
+            for (int k = 0; k < 3; ++k)
+                im.data[i * 3 + k] = share[i] * sky[k] + (1 - share[i]) * leaf[k];
+            L[i] = lum(&im.data[i * 3]);
+        }
+    HueFieldParams hp;
+    hp.radius = 0;
+    std::vector<float> g = compute_hue_mix_gain(compute_hue_field(im, nullptr, hp), m);
+    const float gs = g[16 * w + 120], gl = g[16 * w + 4];
+    auto worst = [&](const std::vector<float>& gg) {
+        float e = 0;
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(16) * w + x;
+            const float t = share[i] * lum(sky) * gs + (1 - share[i]) * lum(leaf) * gl;
+            e = std::max(e, std::fabs(L[i] * gg[i] - t) / t);
+        }
+        return e;
+    };
+    const float before = worst(g);
+    blend_fit_gain(blend_fit_guide(L.data(), w, h), g);
+    const float after = worst(g);
+    std::printf("    worst error %.0f%% -> %.0f%% ", 100 * before, 100 * after);
+    ASSERT(before > 0.4f);
+    ASSERT(after < 0.15f);
+    // Away from the edge the gains are untouched.
+    ASSERT_NEAR(g[16 * w + 10], gl, 1e-3f * gl);
+    ASSERT_NEAR(g[16 * w + 110], gs, 1e-3f * gs);
+}
+
+// Scaling the luminance (exposure) does not change the fitted gain.
+static void test_blend_fit_exposure_invariant()
+{
+    const int w = 64, h = 64;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> u(0.01f, 0.5f), gu(0.3f, 3.0f);
+    std::vector<float> L(w * h), L4(w * h), g(w * h);
+    for (size_t i = 0; i < L.size(); ++i) { L[i] = u(rng); L4[i] = 4 * L[i]; g[i] = gu(rng); }
+    std::vector<float> g4 = g;
+    blend_fit_gain(blend_fit_guide(L.data(), w, h), g);
+    blend_fit_gain(blend_fit_guide(L4.data(), w, h), g4);
+    for (size_t i = 0; i < g.size(); ++i) ASSERT_NEAR(g[i], g4[i], 1e-4f * g[i]);
+}
+
 // ── Main ─────────────────────────────────────────────────────────────────
 
 int main()
@@ -290,6 +371,9 @@ int main()
     RUN_TEST(test_band_weight_map);
     RUN_TEST(test_camera_matrix);
     RUN_TEST(test_ceiling_on_combined_gain);
+    RUN_TEST(test_blend_fit_keeps_texture);
+    RUN_TEST(test_blend_fit_removes_rims);
+    RUN_TEST(test_blend_fit_exposure_invariant);
 
     std::printf("\n%d / %d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

@@ -4,6 +4,12 @@
 #include <cmath>
 #include <vector>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+#include <cstdint>
+#include <vector>
+
 namespace raw_mono {
 namespace {
 
@@ -68,6 +74,53 @@ static void box_filter(const float* src, float* dst, float* tmp,
 }
 
 } // anonymous namespace
+
+// Same result as box_filter (up to rounding), but the vertical pass sweeps
+// whole rows with a running column sum, which suits the cache; each thread
+// takes a band of rows.  Separate from box_filter so the guided filter's
+// output stays bit-identical.
+void box_mean(const float* src, float* dst, float* tmp, int w, int h, int radius)
+{
+    const int r = radius;
+    const float inv = 1.0f / (2 * r + 1);
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < h; ++y) {
+        const float* row = src + size_t(y) * w;
+        float* out = tmp + size_t(y) * w;
+        double sum = 0.0;
+        for (int k = -r; k <= r; ++k) sum += row[mirror(k, w)];
+        out[0] = float(sum * inv);
+        for (int x = 1; x < w; ++x) {
+            sum += row[mirror(x + r, w)] - row[mirror(x - r - 1, w)];
+            out[x] = float(sum * inv);
+        }
+    }
+    #pragma omp parallel
+    {
+        #ifdef _OPENMP
+        const int nt = omp_get_num_threads(), t = omp_get_thread_num();
+        #else
+        const int nt = 1, t = 0;
+        #endif
+        const int y0 = int(int64_t(h) * t / nt), y1 = int(int64_t(h) * (t + 1) / nt);
+        if (y0 < y1) {
+            std::vector<double> col(w, 0.0);
+            for (int k = y0 - r; k <= y0 + r; ++k) {
+                const float* rr = tmp + size_t(mirror(k, h)) * w;
+                for (int x = 0; x < w; ++x) col[x] += rr[x];
+            }
+            for (int y = y0; y < y1; ++y) {
+                if (y > y0) {
+                    const float* add = tmp + size_t(mirror(y + r, h)) * w;
+                    const float* sub = tmp + size_t(mirror(y - r - 1, h)) * w;
+                    for (int x = 0; x < w; ++x) col[x] += double(add[x]) - sub[x];
+                }
+                float* out = dst + size_t(y) * w;
+                for (int x = 0; x < w; ++x) out[x] = float(col[x] * inv);
+            }
+        }
+    }
+}
 
 void guided_filter(const float* guide, const float* input, float* output,
                    int w, int h, int radius, float epsilon)

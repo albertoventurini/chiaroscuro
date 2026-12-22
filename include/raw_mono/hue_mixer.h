@@ -68,7 +68,7 @@ void hue_band_weights(float hue_deg, float w[kHueBands]);
 // How the hue field is measured.  Defaults set by the 2026-12 experiments
 // (DEVLOG).
 struct HueFieldParams {
-    int   radius    = 4;       // guided filter radius on Oklab a/b (px); 0 = off
+    int   radius    = 0;       // guided filter radius on Oklab a/b (px); 0 = off (decided 2026-12-22: the blend fit handles edges and noise)
     float epsilon   = 1e-3f;   // guided filter ε, on the Oklab L scale (0..1)
     float chroma_lo = 0.02f;   // relative chroma C/L where s starts rising
     float chroma_hi = 0.08f;   // C/L where s reaches 1
@@ -99,6 +99,66 @@ std::vector<float> hue_mix_lut(const HueMixParams& mix);
 // Per-pixel mixer gain 2^(s·lut[h]).  Empty when mix is all zero.
 std::vector<float> compute_hue_mix_gain(const HueField& f,
                                         const HueMixParams& mix);
+
+// ── Blend fit: edge treatment for a gain map ─────────────────────────────
+//
+// A per-pixel hue gain gets blended pixels wrong: a pixel that is half
+// darkened sky and half brightened leaf has a greyish colour, gets almost no
+// gain, and ends up brighter than both sides (a rim).  An optical filter
+// instead gives the blend of the two filtered colours, so within a small
+// window holding two colours the filtered luminance is a straight line in
+// the unfiltered one: F = a·L + b.  The blend fit finds that line per
+// window from the pixels' own outputs F = g·L, averages a and b over the
+// overlapping windows, and returns the gain (a·L + b) / L.
+//
+// Where the window has too little contrast for a line, a is pulled towards
+// the window's mean gain mean(F) / mean(L), not towards 0 as in a plain
+// guided filter: an area of one gain keeps exactly that gain, texture
+// included.  ε is relative to the window's mean luminance squared, so the
+// result does not depend on exposure.
+//
+// a and b are smooth, so they are fitted on a grid `subsample` times
+// coarser and interpolated back (He & Sun 2015, "Fast guided filter");
+// the result still uses each pixel's own luminance, so edges stay sharp.
+//
+// Where three or more colours share a window the line does not fit, so the
+// result is clamped to the range of gains in the window.
+
+//
+// Robust second pass: the blended edge pixels themselves sit off the line
+// (that is the error being fixed) and pull it, which lifts the line for
+// the pure pixels nearby and leaves a soft halo.  So the line is fitted
+// again with each pixel weighted by how well it agrees with the first fit,
+// w = 1 / (1 + (r / τ)²), with r the pixel's residual and τ a fraction of
+// its fitted luminance.
+
+struct BlendFitParams {
+    int   radius       = 8;      // window radius (full-resolution px)
+    float epsilon      = 1e-3f;  // relative regularisation
+    int   subsample    = 4;      // grid step for the line fits (1 = exact)
+    bool  robust       = true;   // residual-weighted refits
+    int   robust_iterations = 3; // number of refits
+    float robust_scale = 0.1f;   // τ as a fraction of the fitted luminance
+};
+
+// The parts that depend only on the luminance, computed once per source.
+struct BlendFitGuide {
+    int width = 0, height = 0;    // full resolution
+    int lw = 0, lh = 0, step = 1, lradius = 0;   // coarse grid
+    float scale = 1.0f;           // luminance scale (1 / peak)
+    std::vector<float> lum;       // full-res luminance, scaled to max 1
+    std::vector<float> mean, var; // coarse: window mean and variance of lum
+    bool empty() const { return lum.empty(); }
+};
+
+BlendFitGuide blend_fit_guide(const float* lum, int width, int height,
+                              const BlendFitParams& p = {});
+
+// Replaces gain (width·height) with the blend-fitted gain, kept within the
+// range of gains present in the pixel's window (a blend's gain is a
+// weighted mean of its components' gains).
+void blend_fit_gain(const BlendFitGuide& guide, std::vector<float>& gain,
+                    const BlendFitParams& p = {});
 
 // Per-pixel weight of one band, w_b(h)·s, for the affected-area overlay.
 std::vector<float> hue_band_weight_map(const HueField& f, int band);
