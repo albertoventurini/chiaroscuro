@@ -482,6 +482,18 @@ static void test_gpu_twins_match_cpu()
     const double db2 = psnr(fresh(src, u2), st2.scene);
     std::printf("(no denoise: PSNR %.1f dB) ", db2);
     assert(db2 > GPU_MIN_PSNR_DB);
+
+    // Edge-aware off: the plain blur, on the mono denoise only.
+    UserParams u3 = u;
+    u3.denoise_edge_aware = false;
+    const raw_mono::MonoImage cpu3 = fresh(src, u3);
+    assert(!same(cpu3, cpu));
+    ProcessedImage pi3 = src;
+    UpstreamState st3;
+    update_upstream(st3, pi3, u3, false, gpu);
+    const double db3 = psnr(cpu3, st3.scene);
+    std::printf("(not edge-aware: PSNR %.1f dB) ", db3);
+    assert(db3 > GPU_MIN_PSNR_DB);
 }
 #endif
 

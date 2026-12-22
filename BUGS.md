@@ -236,3 +236,17 @@ Golden cases `raw_dng_native_denoise*` cover the native path.
 the wavelet path of `libraw_hybrid_wavelet()`, and nothing calls that. The
 option, its sidecar field and the hybrid code are dead; remove them, or wire
 the factor into denoise if it is still wanted.
+
+
+## Bug 14: GPU wavelet denoise ignores "Edge-aware" off
+
+**Status:** Fixed (2026-12-22, found the same day while fixing Bug 10)
+**Severity:** Medium (preview differed from export across the whole image
+with Edge-aware unticked; exports were never affected)
+**Location:** `src/denoise_wavelet_gpu.cpp`
+
+`denoise_wavelet_gpu()` dropped `WaveletDenoiseParams::edge_aware`, so the
+preview always used the edge-aware blur while export used the plain one.
+
+**Fix:** the flag is passed through; off sets the blur's range term to 0,
+which is the plain B3 kernel. `test_upstream_gpu` covers it.

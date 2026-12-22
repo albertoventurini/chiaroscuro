@@ -404,13 +404,14 @@ static bool download_partial_sums(ChromaDnGpuState& s, float* data)
 
 // ── GPU wavelet denoise for one channel ──────────────────────────────────
 
-// Denoise a single channel on GPU using edge-aware wavelet BayesShrink.
+// Denoise a single channel on GPU using wavelet BayesShrink.
 // Input is in s.tex_a, output written to s.tex_result.
-// Denoise a single channel on GPU using edge-aware wavelet BayesShrink.
 // sigma: raw noise estimate (NOT scaled by strength).
 // strength: controls BayesShrink threshold aggressiveness (0 = no-op, 1 = full).
+// edge_aware: bilateral range weights in the blur; false = plain B3 blur.
 static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
-                                float strength, float white_level)
+                                float strength, float white_level,
+                                bool edge_aware)
 {
     const int w = s.tex_w;
     const int h = s.tex_h;
@@ -455,7 +456,8 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
     for (int scale = 0; scale < num_scales; scale++) {
         int spacing = 1 << scale;
         float range_sigma = sigma * decomp_cascade;
-        float inv_rs2 = 1.0f / (range_sigma * range_sigma);
+        // 0 makes every range weight 1: the plain B3 blur, atrous_blur().
+        float inv_rs2 = edge_aware ? 1.0f / (range_sigma * range_sigma) : 0.0f;
 
         bool is_last = (scale == num_scales - 1);
 
@@ -660,7 +662,7 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
         auto tc1 = std::chrono::steady_clock::now();
 
         // Denoise on GPU (raw sigma + strength)
-        if (!denoise_channel_gpu(s, sigmas[ch], strength, wl)) {
+        if (!denoise_channel_gpu(s, sigmas[ch], strength, wl, /*edge_aware=*/true)) {
             chroma_denoise_rgb(rgb, strength);
             return;
         }
@@ -713,7 +715,8 @@ MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
     if (!upload_channel(s, input.data.data()))
         return {};
 
-    if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level))
+    if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level,
+                             params.edge_aware))
         return {};
 
     MonoImage out;

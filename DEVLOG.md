@@ -1,5 +1,14 @@
 # Development Log
 
+## 2026-12-22 — Preview honours "Edge-aware" off for wavelet denoise
+
+The GPU wavelet denoise ignored the checkbox (and `denoise_edge_aware`), so
+with it off the preview showed the edge-aware result and export the plain
+one. The flag now reaches the GPU blur, where off means a range term of 0,
+i.e. the plain B3 kernel. Preview against export on the test image with it
+off: 25.8 → 132.1 dB, now part of `test_upstream_gpu`. No shader change;
+exports are unchanged (Bug 14).
+
 ## 2026-12-22 — GPU denoise matches the CPU at the image border
 
 `test_upstream_gpu --gpu` failed: with denoise off, the preview's scene was
