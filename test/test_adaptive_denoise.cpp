@@ -216,6 +216,59 @@ static void test_heavy_tailed_noise_flat()
     CHECK(wsum / cnt > 0.9);
 }
 
+// Colour must not bleed across an edge.  Blue sky next to a warm trunk of
+// the same luminance: the sky must keep its blue right up to the edge, or
+// a colour filter or the hue mixer turns the bleed into a bright band.
+// Chroma noise must still drop.
+static void test_colour_stays_inside_edges()
+{
+    const float sky[3] = {900.0f, 1500.0f, 2600.0f};
+    const float ys = 0.2126f * sky[0] + 0.7152f * sky[1] + 0.0722f * sky[2];
+    float bark[3] = {1.25f, 0.95f, 0.76f};
+    const float yb = 0.2126f * bark[0] + 0.7152f * bark[1] + 0.0722f * bark[2];
+    for (float& v : bark) v *= ys / yb;
+
+    DemosaicRgbImage img;
+    img.width = W; img.height = H; img.white_level = WL;
+    img.data.resize(static_cast<size_t>(W) * H * 3);
+    std::mt19937 rng(5);
+    std::normal_distribution<float> nd(0.0f, 30.0f);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            for (int c = 0; c < 3; ++c)
+                img.data[(static_cast<size_t>(y) * W + x) * 3 + c] =
+                    (x < SPLIT ? sky[c] : bark[c]) + nd(rng);
+    const auto noisy = img;
+    adaptive_denoise_rgb(img, enabled_params());
+
+    // Blue minus luminance: mean and noise over columns [x0, x1).
+    auto chroma = [&](const DemosaicRgbImage& im, int x0, int x1, double& mean, double& sd) {
+        double s = 0.0, s2 = 0.0; size_t cnt = 0;
+        for (int y = 32; y < H - 32; ++y)
+            for (int x = x0; x < x1; ++x, ++cnt) {
+                size_t i = static_cast<size_t>(y) * W + x;
+                double v = im.data[i * 3 + 2] - luma(im, i);
+                s += v; s2 += v * v;
+            }
+        mean = s / cnt;
+        sd = std::sqrt(std::max(0.0, s2 / cnt - mean * mean));
+    };
+    const double step = (sky[2] - ys) - (bark[2] - ys);
+    double worst = 0.0, mean, sd;
+    for (int d = 2; d <= 60; d += 2) {
+        chroma(img, SPLIT - d, SPLIT - d + 2, mean, sd);
+        worst = std::max(worst, std::fabs(mean - (sky[2] - ys)) / step);
+        chroma(img, SPLIT + d - 2, SPLIT + d, mean, sd);
+        worst = std::max(worst, std::fabs(mean - (bark[2] - ys)) / step);
+    }
+    double sd_before, sd_after;
+    chroma(noisy, 64, SPLIT - 64, mean, sd_before);
+    chroma(img, 64, SPLIT - 64, mean, sd_after);
+    std::printf("[bleed %.1f%%, noise %.1f -> %.1f] ", 100.0 * worst, sd_before, sd_after);
+    CHECK(worst < 0.02);
+    CHECK(sd_after < 0.35 * sd_before);
+}
+
 static void test_brightness_dependent_noise()
 {
     // Strongly signal-dependent noise: a single global sigma would
@@ -282,6 +335,7 @@ int main()
     RUN_TEST(test_texture_untouched);
     RUN_TEST(test_mask_hugs_texture);
     RUN_TEST(test_heavy_tailed_noise_flat);
+    RUN_TEST(test_colour_stays_inside_edges);
     RUN_TEST(test_brightness_dependent_noise);
     RUN_TEST(test_protect_zero_still_runs);
     RUN_TEST(test_disabled_is_noop);

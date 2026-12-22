@@ -1,6 +1,5 @@
 #include "raw_mono/adaptive_denoise_rgb.h"
 #include "raw_mono/denoise.h"
-#include "raw_mono/denoise_wavelet.h"
 #include "raw_mono/gaussian_blur.h"
 #include "noise_estimate.h"
 #include "wavelet_utils.h"
@@ -554,6 +553,26 @@ static std::vector<float> compute_shadow_map(
     return shadow;
 }
 
+// Smooth one chroma plane with a cascade of edge-avoiding blurs.  `sigma` is
+// the luminance noise; chroma noise is about half of it, so the blur averages
+// chroma differences up to 6× their own noise and stops at real colour edges.
+// It must not cross them: the denoise weight is high right up to an outline,
+// and a plain blur carried the object's colour tens of pixels into the sky,
+// which a filter or the hue mixer turned into a bright band.
+static std::vector<float> smooth_chroma(const std::vector<float>& in, int w, int h,
+                                        float sigma)
+{
+    std::vector<float> cur(in), out(in.size()), tmp(in.size());
+    const int num_scales = choose_num_scales(w, h);
+    float rs = sigma;
+    for (int s = 0; s < num_scales; ++s) {
+        eaw_blur_fast(cur.data(), out.data(), tmp.data(), w, h, 1 << s, rs);
+        cur.swap(out);
+        rs *= 0.8535f;   // less noise is left after each level
+    }
+    return cur;
+}
+
 // ── Public API ─────────────────────────────────────────────────────────
 
 void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
@@ -572,15 +591,9 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
 
     constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
     const float wl = rgb.white_level > 0.0f ? rgb.white_level : 1.0f;
-    const float offset = wl / 2.0f;
 
     std::vector<float> y_in(n), y(n);
-    MonoImage cb, cr;
-    cb.width = cr.width = w;
-    cb.height = cr.height = h;
-    cb.white_level = cr.white_level = wl;
-    cb.data.resize(n);
-    cr.data.resize(n);
+    std::vector<float> cb(n), cr(n);
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
@@ -589,8 +602,8 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
         float b = rgb.data[i * 3 + 2];
         float yy = kr * r + kg * g + kb * b;
         y_in[i] = y[i] = yy;
-        cb.data[i] = std::clamp((b - yy) + offset, 0.0f, wl);
-        cr.data[i] = std::clamp((r - yy) + offset, 0.0f, wl);
+        cb[i] = b - yy;
+        cr[i] = r - yy;
     }
 
     // Shadow map from heavily smoothed Y
@@ -610,21 +623,19 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
         shadow_map.empty() ? nullptr : shadow_map.data(), nm);
     auto t1 = clock::now();
 
-    // Chroma: uniform wavelet denoise, blended in by the same weight so
-    // textured areas keep their exact RGB (the channel mixer and colour
-    // filters read chroma, so chroma smoothing would alter mono detail).
+    // Chroma: smoothed, blended in by the same weight so textured areas
+    // keep their exact RGB (the channel mixer and colour filters read
+    // chroma, so chroma smoothing would alter mono detail).
     MonoImage y_mono;
     y_mono.width = w; y_mono.height = h; y_mono.white_level = wl;
-    y_mono.data = y_in;
-    float sigma = estimate_sigma_mad(y_mono);
-    y_mono.data.clear();
-    MonoImage cb_d, cr_d;
-    if (sigma > 0.0f) {
-        WaveletDenoiseParams wp;
-        wp.strength = 1.5f;
-        wp.edge_aware = false;
-        cb_d = denoise_wavelet(cb, sigma, wp);
-        cr_d = denoise_wavelet(cr, sigma, wp);
+    y_mono.data = std::move(y_in);
+    const float sigma = estimate_sigma_mad(y_mono);
+    y_in = std::move(y_mono.data);
+    const bool have_chroma = sigma > 0.0f;
+    std::vector<float> cb_d, cr_d;
+    if (have_chroma) {
+        cb_d = smooth_chroma(cb, w, h, sigma);
+        cr_d = smooth_chroma(cr, w, h, sigma);
     }
     auto t2 = clock::now();
 
@@ -638,13 +649,12 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
                 "luma %.0fms  chroma %.0fms\n",
                 nm.a, nm.b, mean_w, ms(t0, t1), ms(t1, t2));
 
-    const bool have_chroma = !cb_d.data.empty();
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
         float wt = weight[i];
         float dy = y[i] - y_in[i];
-        float dcb = have_chroma ? wt * (cb_d.data[i] - cb.data[i]) : 0.0f;
-        float dcr = have_chroma ? wt * (cr_d.data[i] - cr.data[i]) : 0.0f;
+        float dcb = have_chroma ? wt * (cb_d[i] - cb[i]) : 0.0f;
+        float dcr = have_chroma ? wt * (cr_d[i] - cr[i]) : 0.0f;
         if (dy == 0.0f && dcb == 0.0f && dcr == 0.0f) continue;
         float dr = dcr + dy;
         float db = dcb + dy;

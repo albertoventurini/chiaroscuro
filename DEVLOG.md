@@ -1,5 +1,28 @@
 # Development Log
 
+## 2026-12-22 — Adaptive denoise: colour no longer bleeds across edges
+
+With adaptive denoise on, a colour filter or the hue mixer drew a bright band
+up to ~35 px wide in the sky beside trunks and hills. The chroma part of the
+denoiser was a plain 7-scale wavelet (`edge_aware = false`) that also
+overestimated coarse-scale noise, so it smoothed real colour differences
+away. The detail mask did not help: it is meant to hug outlines, so its
+weight is high right beside them. Invisible without a colour-dependent step.
+
+- **Fix:** chroma goes through the same edge-avoiding blur as luminance
+  (`smooth_chroma`, cascade of `eaw_blur_fast`), range set by the noise.
+- **Measured** on PC160674 (blue −0.78): sky 9 px from the trunk was 43 %
+  brighter than far sky, now 6 % (6 % without denoise); at 25 px 12 → 6 %.
+  Sky noise unchanged (1.44 %). In PC160671 at blue −2, sunlit trunks that
+  the bleed had turned black are back.
+- **Time:** chroma 1.2 → 0.8 s at 16 MP. Setting `edge_aware = true` on the
+  generic wavelet gave nearly the same image but took 13 s.
+- New test `test_colour_stays_inside_edges`; the older tests had only grey
+  scenes. Edits that combine adaptive denoise with a filter or the mixer
+  render differently.
+- Golden change, intended: the three `*_sc_upstream` cases, the only ones with
+  adaptive denoise on.
+
 ## 2026-12-22 — Hue mixer rebuilt: effect proportional to colour strength
 
 The first version gave any clearly coloured pixel the full slider value.

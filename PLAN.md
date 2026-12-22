@@ -36,7 +36,7 @@ RAW (LibRaw) or TIFF
   │  RGB domain
   ├─ lens correction      lensfun, optional
   ├─ dehaze
-  ├─ adaptive denoise     noise-relative, pixel-tight detail mask
+  ├─ adaptive denoise     noise-relative, pixel-tight detail mask; luma and chroma both edge-avoiding
   │
   │  RGB → mono
   ├─ desaturate           Rec.709 luminance
