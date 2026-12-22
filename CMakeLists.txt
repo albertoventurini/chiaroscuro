@@ -274,6 +274,9 @@ set_tests_properties(metadata PROPERTIES LABELS "slow")
 add_executable(test_tone_curve
     test/test_tone_curve.cpp
     src/gaussian_blur.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/tone_curve.cpp
     src/display_effects.cpp
     src/jpeg_writer.cpp
@@ -753,6 +756,9 @@ add_executable(test_mask_composite
     src/mask.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -803,6 +809,8 @@ add_executable(test_filter_ui
     src/jpeg_writer.cpp
     src/auto_exposure.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -844,6 +852,8 @@ add_executable(test_crop
     src/sidecar.cpp
     src/mask.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -899,6 +909,8 @@ add_executable(test_sidecar
     src/sidecar.cpp
     src/mask.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
     src/grain.cpp
     src/coating.cpp
 
@@ -979,6 +991,9 @@ if(SDL3_FOUND)
         src/gaussian_blur.cpp
         src/auto_exposure.cpp
         src/display_processing.cpp
+        src/pixel_sharpen.cpp
+        src/noise_estimate.cpp
+        src/wavelet_utils.cpp
         src/grain.cpp
     src/coating.cpp
     
@@ -1015,6 +1030,9 @@ if(SDL3_FOUND)
         test/test_crop_viewport.cpp
         src/preview_gpu.cpp
         src/display_processing.cpp
+        src/pixel_sharpen.cpp
+        src/noise_estimate.cpp
+        src/wavelet_utils.cpp
         src/grain.cpp
     src/coating.cpp
     
@@ -1379,6 +1397,9 @@ add_executable(test_geometry
     test/test_geometry.cpp
     src/geometry.cpp
     src/display_processing.cpp
+    src/pixel_sharpen.cpp
+    src/noise_estimate.cpp
+    src/wavelet_utils.cpp
     src/grain.cpp
     src/coating.cpp
 

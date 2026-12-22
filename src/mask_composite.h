@@ -5,6 +5,10 @@
 
 namespace raw_mono {
 
+// uses_detail_noise() for an edit with masks, which may add Structure or
+// Clarity of their own.
+bool uses_detail_noise(const UserParams& u, const MaskList& masks);
+
 // Simple interleaved RGB image for split-tone export.
 struct RgbImage {
     std::vector<float> data;  // interleaved R,G,B, size = w*h*3

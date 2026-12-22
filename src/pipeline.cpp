@@ -6,16 +6,6 @@
 
 namespace raw_mono {
 
-// ── CFA helper (same formula as RawImage::cfa_color) ────────────────────
-
-int ProcessingBuffer::cfa_color(int row, int col) const
-{
-    int r = row + top_margin;
-    int c = col + left_margin;
-    return static_cast<int>(
-        (filters >> (((r << 1 & 14) | (c & 1)) << 1)) & 3);
-}
-
 // ── Stage 4: Linearisation ──────────────────────────────────────────────
 
 void linearise(RawImage& raw)

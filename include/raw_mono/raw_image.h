@@ -65,7 +65,13 @@ struct RawImage {
 
     // Return the CFA colour channel index at position (row, col)
     // within the active area.  0=R, 1=G, 2=B, 3=G2.
-    int cfa_color(int row, int col) const;
+    int cfa_color(int row, int col) const
+    {
+        int r = row + top_margin;
+        int c = col + left_margin;
+        return static_cast<int>(
+            (filters >> (((r << 1 & 14) | (c & 1)) << 1)) & 3);
+    }
 };
 
 // Lightweight metadata subset of RawImage for output stages that don't

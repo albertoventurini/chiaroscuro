@@ -54,7 +54,7 @@ RAW (LibRaw) or TIFF
   ├─ tone curve           preset curve + parametric + contrast controls
   ├─ fine details / local contrast   local Laplacian, per-zone
   ├─ wavelet CbDL
-  ├─ structure, clarity   zone-weighted USM
+  ├─ structure, clarity   USM (structure zone-weighted); pixel-scale noise left out by the detail mask
   ├─ sRGB gamma
   ├─ coating unevenness   alternative-process presets
   ├─ grain                particle model

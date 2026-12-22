@@ -114,7 +114,7 @@ inline float limit_overshoot(float v, float lo, float hi)
 
 } // namespace
 
-std::vector<float> detail_mask(const MonoImage& img)
+DetailNoise estimate_detail_noise(const MonoImage& img)
 {
     const int w = img.width, h = img.height;
     const size_t n = static_cast<size_t>(w) * h;
@@ -141,7 +141,21 @@ std::vector<float> detail_mask(const MonoImage& img)
     highpass8(f.data(), a.data(), w, h);
     const float sig = noise::band_sigma(a.data(), w, h, flat);
     if (!(sig > 0.0f)) return {};
-    const float inv = 1.0f / (sig * sig);
+    return {nm.a, nm.b, sig};
+}
+
+std::vector<float> detail_mask(const MonoImage& img, const DetailNoise& dn)
+{
+    const int w = img.width, h = img.height;
+    const size_t n = static_cast<size_t>(w) * h;
+    if (!dn.valid() || w < 8 || h < 8) return {};
+    const noise::NoiseModel nm{dn.a, dn.b};
+    const float inv = 1.0f / (dn.sigma * dn.sigma);
+
+    std::vector<float> f(n), a(n), b(n);
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) f[i] = noise::vst_fwd(img.data[i], nm);
+    highpass8(f.data(), a.data(), w, h);
 
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) f[i] = std::min(a[i] * a[i] * inv, kEnergyCap);
@@ -149,6 +163,11 @@ std::vector<float> detail_mask(const MonoImage& img)
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) f[i] = detail::smoothstep(kMaskLo, kMaskHi, a[i]);
     return f;
+}
+
+std::vector<float> detail_mask(const MonoImage& img)
+{
+    return detail_mask(img, estimate_detail_noise(img));
 }
 
 void pixel_sharpen(MonoImage& img, float amount, std::vector<float>* mask_out)

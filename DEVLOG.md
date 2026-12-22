@@ -1,5 +1,42 @@
 # Development Log
 
+## 2026-12-22 — Structure and Clarity no longer boost noise
+
+Both are unsharp masks and amplified whatever was there: at 0.5, noise in
+skies and walls rose by 43–48 %, more than the detail did (+24–38 %).
+
+- **Fix:** they now take their boost from a copy of the image whose pixel
+  scale (σ 2 px) is removed where `detail_mask()`, the mask pixel sharpen and
+  capture sharpen use, finds only noise. Larger scales are boosted as before.
+  Negative amounts are unchanged: smoothing should smooth noise too.
+- **Measured**, JPEG export at 0.5, fine-scale contrast against no effect:
+
+  | photo | | smooth areas | detail |
+  |---|---|---|---|
+  | E-M10 sample | Structure | 1.47 → 1.04 | 1.35 → 1.35 |
+  | | Clarity | 1.45 → 1.04 | 1.35 → 1.35 |
+  | PC160674 | Structure | 1.48 → 1.07 | 1.33 → 1.33 |
+  | | Clarity | 1.47 → 1.07 | 1.32 → 1.32 |
+  | IMGP4424 (Pentax K-r) | Structure | 1.47 → 1.09 | 1.38 → 1.37 |
+  | | Clarity | 1.48 → 1.14 | 1.37 → 1.36 |
+
+- **Cost:** real texture too faint to tell from noise at pixel scale (soft
+  grass, for example) gets less of the boost. Nothing above ISO 400 tested.
+- **How:** the mask needs linear data, so it is built from the scene at the
+  start of the display chain from three numbers (`DetailNoise`), measured
+  before geometry. GPU twin: `usm_base.comp`, within 2 levels of the CPU.
+  The preview skips the mask while dragging on a downsampled CPU viewport.
+- **Tried and dropped:** a guided filter instead of the Gaussian cuts edge
+  halos by about 60 %, but also a quarter to two thirds of the boost on real
+  detail; Local Contrast is already the halo-free tool. A second, coarser
+  mask scale helped few areas.
+- **Time:** a sample JPEG export with Structure takes about 0.2 s longer (~3.5 s).
+- `cfa_color()` is now inline, so display code links without LibRaw.
+- Golden changes, intended: the seven JPEG cases that boost Structure or
+  Clarity (`raw_jpg_clarity*`, `raw_jpg_structure*`, `raw_jpg_sc_display`,
+  `raw_jpg_sc_cli_override`, `tif_jpg_sc_display`). Record with the default
+  thread count: `tif_dng_denoise_bm3d` depends on it.
+
 ## 2026-12-22 — Hue mixer: no colour overlay while dragging a band
 
 Hovering a band slider tints the area it acts on. The tint also stayed on

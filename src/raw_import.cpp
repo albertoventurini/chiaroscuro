@@ -11,17 +11,6 @@
 namespace raw_mono {
 
 // ---------------------------------------------------------------------------
-// cfa_color — re-implements LibRaw's FC() for standard Bayer patterns.
-// ---------------------------------------------------------------------------
-int RawImage::cfa_color(int row, int col) const
-{
-    int r = row + top_margin;
-    int c = col + left_margin;
-    return static_cast<int>(
-        (filters >> (((r << 1 & 14) | (c & 1)) << 1)) & 3);
-}
-
-// ---------------------------------------------------------------------------
 // load_raw
 // ---------------------------------------------------------------------------
 RawImage load_raw(const char* path)

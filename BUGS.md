@@ -157,3 +157,52 @@ single lens (the G16 and XF10 each return one; the E-M10 returns 142, and
 the first was a Meike 25 mm). A focal length of 0 never gets a profile.
 `test_lens_correction` (`test_unknown_lens_has_no_profile`) covers the
 E-M10 without a lens or focal length, the 14-140 by name, and both compacts.
+
+
+## Bug 9: Sony ARW tones scrambled: linearisation table applied twice
+
+**Status:** Open (found 2026-12-22)
+**Severity:** High for Sony ARW files that carry a tone curve; other files
+have no table and are unaffected
+**Location:** `src/raw_import.cpp` (linearisation table), `linearise()` in
+`src/pipeline.cpp`
+
+LibRaw applies `color.curve` while unpacking. `load_raw()` copies the same
+curve into `linearisation_table` and `linearise()` applies it again. The
+curve only covers the 12-bit codes, and LibRaw's array is the identity after
+them, so on `_DSC0009.ARW` and `DSC01542.ARW` a level of 4000 becomes 15700
+while 8000 stays 8000. Smooth tones that cross 4096 break into hard-edged
+bright patches. It shows with bilinear demosaic and every correction off.
+
+**Fix:** probably drop the table for data LibRaw has already linearised.
+Check first whether any format leaves the curve unapplied.
+
+
+## Bug 10: GPU chroma denoise does not match the CPU; `upstream_gpu` fails
+
+**Status:** Open (found 2026-12-22)
+**Severity:** Medium (the preview can differ from the export when a colour
+filter is used with chroma denoise)
+**Location:** `src/denoise_wavelet_gpu.cpp` (`chroma_denoise_rgb_gpu()`),
+`chroma_denoise_rgb()` in `src/demosaic_common.cpp`
+
+`test_upstream_gpu --gpu` aborts in `test_gpu_twins_match_cpu`: with denoise
+off the GPU and CPU results are 31.0 dB apart (the test requires 45 dB). With
+denoise on they are 51.0 dB apart. Commit 69625b9 gives the same numbers.
+Cause not investigated; CI does not run GPU tests.
+
+
+## Bug 11: Three slow tests fail on the sample RAW
+
+**Status:** Open (found 2026-12-22)
+**Severity:** Low until investigated: either the tests are out of date or
+quality regressed unnoticed
+**Location:** `test/`; CI skips slow tests
+
+- `pipeline`: `test_colour_filter_real_file_red`, white level is not 0.85 ×
+  the original
+- `native_demosaic`: `test_native_vs_direct_gradient`, native gradient is
+  below 40 % of the direct one
+- `ahd_demosaic`: `ahd_energy < amaze_energy * 1.5`
+
+Commit 69625b9 fails the same way.

@@ -38,6 +38,7 @@ struct EngineState {
     // Upstream steps (shared with export): scene, caches and debug masks
     UpstreamState upstream;
     bool  applied_lens_correction  = false;
+    bool  detail_noise_stale       = true;   // scene changed since it was measured
 
     // Geometry warp GPU tracking
     raw_mono::GeometryParams applied_geometry_gpu;

@@ -436,6 +436,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
         pi.pre_dehaze_rgb = pi.base_rgb;
     es.upstream = UpstreamState{};
+    es.detail_noise_stale = true;
     if (pi.has_rgb)
         es.upstream.mark_rgb_current(loaded_user);
     es.upstream.scene = pi.mono;
@@ -618,8 +619,17 @@ static void reprocess_if_dirty(EngineState& es)
             hooks.log_timing = true;
             UpstreamResult ur = update_upstream(es.upstream, pi, es.ds->dp.user,
                                                 es.ds->interacting, hooks);
-            if (ur.scene_changed)
+            if (ur.scene_changed) {
                 upstream_rebuilt = true;
+                es.detail_noise_stale = true;
+            }
+            // Measured as export does, on the scene before geometry.  While
+            // dragging, an earlier measurement will do until release.
+            if (es.detail_noise_stale && uses_detail_noise(dp.user, es.ds->masks)
+                && (!es.ds->interacting || !dp.detail_noise.valid())) {
+                dp.detail_noise = estimate_detail_noise(es.upstream.scene);
+                es.detail_noise_stale = false;
+            }
             if (ur.gain_changed) {
                 es.ds->current_filter = es.ds->dp.user.filter_name;
                 es.gpu_chain_active = false;
@@ -977,6 +987,11 @@ static void reprocess_if_dirty(EngineState& es)
                 if (comp_cmd) {
                     ensure_clarity_textures(es.gpu);
 
+                    // First: it uses the clarity blur's scratch texture.
+                    es.gpu.usm_base_ready = false;
+                    if (uses_detail_noise(dp.user))
+                        dispatch_usm_base(es.gpu, comp_cmd, dp.detail_noise);
+
                     if (need_clarity)
                         dispatch_blur_passes(es.gpu, comp_cmd, dp.user.clarity_radius,
                                              es.gpu.toned_texture,
@@ -1070,6 +1085,10 @@ static void reprocess_if_dirty(EngineState& es)
                     // Skip grain during interactive preview (position-dependent)
                     DisplayParams dp_interactive = dp;
                     dp_interactive.user.grain = {};
+                    // The noise was measured at full resolution; averaging
+                    // pixels removes most of it anyway.
+                    if (vr.out_w != vr.src_w || vr.out_h != vr.src_h)
+                        dp_interactive.detail_noise = {};
 
                     if (es.ds->masks.has_active_masks()) {
                         AlphaViewportInfo avp{es.upstream.scene.width, es.upstream.scene.height,

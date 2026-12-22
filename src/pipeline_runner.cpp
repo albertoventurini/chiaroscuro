@@ -310,7 +310,7 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
 // mono image, from UserParams alone.
 // ─────────────────────────────────────────────────────────────────────────────
 
-void render_mono(ProcessedImage& pi)
+void render_mono(ProcessedImage& pi, bool measure_noise)
 {
     const raw_mono::UserParams& u = pi.display_params.user;
 
@@ -321,6 +321,8 @@ void render_mono(ProcessedImage& pi)
     hooks.log_timing = pi.opts.verbose;
     update_upstream(st, pi, u, /*interacting=*/false, hooks);
     pi.mono = std::move(st.scene);
+    if (measure_noise)
+        pi.display_params.detail_noise = raw_mono::estimate_detail_noise(pi.mono);
 
     // Geometry after the sensor-space steps, as in the preview.
     if (!u.geometry.is_identity()) {
@@ -347,7 +349,7 @@ void export_image(ProcessedImage& pi,
                   raw_mono::ClipMode clip,
                   int output_bits)
 {
-    render_mono(pi);
+    render_mono(pi, jpeg && raw_mono::uses_detail_noise(pi.display_params.user, masks));
 
     const auto t_write = std::chrono::steady_clock::now();
     if (jpeg) {

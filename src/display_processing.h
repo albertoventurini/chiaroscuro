@@ -75,6 +75,9 @@ struct DisplayParams {
     float black_point    = 0.0f;  // preset output black
     float white_point    = 1.0f;  // preset output white
     uint64_t image_seed  = 0;     // filename hash for deterministic grain
+    DetailNoise detail_noise;    // of the linear scene; keeps Structure and
+                                 // Clarity from boosting noise (not valid =
+                                 // every pixel counts as detail)
     int llf_mode         = 0;    // DEBUG: 0=FLLF, 1=naive, 2=Fourier
     UserParams user;
 };
@@ -88,6 +91,10 @@ UserParams resolve_user_params(const Options& opts, const UserParams* saved);
 // grain seed, and base gain (manual --exposure or auto-exposure on scene).
 DisplayParams compute_display_params(const MonoImage& scene, const Options& opts,
                                      const UserParams& user);
+
+// True if the edit boosts Structure or Clarity, the modules that need
+// DisplayParams::detail_noise.
+bool uses_detail_noise(const UserParams& u);
 
 // Apply full display chain to a working copy.
 // Total gain = base_gain * 2^user.ev.

@@ -55,8 +55,9 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
 // Build pi.mono from the corrected source and pi.display_params.user alone:
 // the upstream steps of update_upstream() (src/upstream.h), then geometry.
 // Also refreshes base_rgb, filter_neutral and rgb.  Every export goes
-// through this.
-void render_mono(ProcessedImage& pi);
+// through this.  measure_noise also fills display_params.detail_noise, for
+// a display chain that needs it (uses_detail_noise()).
+void render_mono(ProcessedImage& pi, bool measure_noise = false);
 
 // Headless export: load_and_process() + write output file.
 int run_headless_export(Options opts);
