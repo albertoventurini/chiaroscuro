@@ -576,11 +576,12 @@ void draw_hue_mixer_section(DrawState& s, bool& any_active)
         }
         if (ImGui::IsItemActive()) s.last_active_control = "Hue Mixer";
         any_active |= ImGui::IsItemActive();
-        // Hover anywhere on the slider's two rows shows the band's area.
+        // Hover anywhere on the slider's two rows shows the band's area, but
+        // not while the button is held: a drag must show the actual result.
         const ImVec2 q = ImGui::GetCursorScreenPos();
-        if (ImGui::IsItemActive()
-            || (ImGui::IsWindowHovered()
-                && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, q.y))))
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)
+            && ImGui::IsWindowHovered()
+            && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, q.y)))
             s.hue_overlay_band = b;
     }
 

@@ -1,5 +1,12 @@
 # Development Log
 
+## 2026-12-22 — Hue mixer: no colour overlay while dragging a band
+
+Hovering a band slider tints the area it acts on. The tint also stayed on
+during a drag and hid the result being judged. It is now off while the left
+mouse button is held and returns on release if the pointer is still on the
+slider.
+
 ## 2026-12-22 — Adaptive denoise: colour no longer bleeds across edges
 
 With adaptive denoise on, a colour filter or the hue mixer drew a bright band

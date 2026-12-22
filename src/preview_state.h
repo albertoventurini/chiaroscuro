@@ -192,7 +192,7 @@ struct DrawState {
     float hue_pick_s = 0;                   // colour weight at the point
     float hue_pick_start_ev[raw_mono::kHueBands] = {};
     float hue_pick_start_y = 0;             // mouse y at drag start (screen px)
-    int hue_overlay_band = -1;              // band slider hovered/dragged: tint its area
+    int hue_overlay_band = -1;              // band slider hovered, button up: tint its area
 
     // Edit history
     EditHistory history;
