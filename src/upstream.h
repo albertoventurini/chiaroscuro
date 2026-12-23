@@ -27,8 +27,7 @@
 
 struct UpstreamHooks {
     // Optional GPU twins.  wavelet_denoise returns an empty image when the
-    // GPU is unavailable, and the CPU path runs instead.  It is only used
-    // when no noise profile is loaded (the GPU version has no noise model).
+    // GPU is unavailable, and the CPU path runs instead.
     std::function<raw_mono::MonoImage(const raw_mono::MonoImage&, float sigma,
                                       const raw_mono::WaveletDenoiseParams&)>
         wavelet_denoise;

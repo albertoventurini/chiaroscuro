@@ -236,6 +236,11 @@ def build_cases():
         base="tif_dng_denoise")
     add("raw_dng_denoise_no_edge", "raw", "dng",
         ["--denoise", "--no-denoise-edge-aware"], base="raw_dng_denoise")
+    # Denoise with the profile's noise level (noise EQ off, so that denoise is
+    # the only step that can differ).
+    add("raw_dng_denoise_noise_profile", "raw", "dng",
+        ["--denoise", "--noise-profile", "--noise-eq", "0"],
+        base="raw_dng_denoise")
     add("raw_dng_capture_sharpen", "raw", "dng", ["--capture-sharpen", "1.0"])
     add("raw_dng_capture_sharpen_auto", "raw", "dng",
         ["--capture-sharpen", "auto"])
@@ -257,8 +262,7 @@ def build_cases():
             ["--fusion", mode])
     add("raw_dng_native_filter_red", "raw", "dng",
         ["--fusion", "native", "--filter", "red"], base="raw_dng_fusion_native")
-    # Only legacy native fusion passes the profile on to denoise (its noise
-    # estimate). --noise-sigma has no case: nothing reachable reads it.
+    # --noise-sigma has no case: nothing reachable reads it.
     add("raw_dng_native_denoise", "raw", "dng",
         ["--fusion", "native", "--denoise"], base="raw_dng_fusion_native")
     add("raw_dng_native_denoise_noise_profile", "raw", "dng",

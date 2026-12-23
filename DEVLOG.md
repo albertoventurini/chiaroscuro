@@ -1,5 +1,50 @@
 # Development Log
 
+## 2026-12-23 — Denoise uses the noise profile with every demosaic
+
+`--noise-profile` reached denoise only with `--fusion native`; with the
+default RCD, denoise used the MAD estimate even when a profile was found
+(Bug 12).
+
+- **Now:** the profile is used after RCD, AMaZE, AHD, bilinear and native.
+  Not after `libraw` (its own scaling) or `jddcnn` (already denoised), not
+  when adaptive denoise is on (MAD then measures what is left), and not when
+  a sigma is given.
+- **Is the profile valid after demosaic?** Mono noise in the flattest blocks
+  of 17 photos (12 cameras, ISO 80–400), against each estimate: the
+  profile formula is mostly 0.7–0.95× the measured noise at every brightness.
+  MAD is one number: up to 2–4× too high in shadows, about half in
+  highlights. Two errors partly cancel in the formula: raw noise is about
+  2–3.6× what the profile says, and the formula overstates what RCD and the
+  luminance weights pass on by about 2.2×. Noise equalisation at 0.5 changes
+  mono noise by only 2–4 %.
+- **Against a clean reference** (photo averaged 4×4, re-mosaicked, noise added
+  at the measured level; strength 1; PSNR in dB on square-root values):
+
+  | photo, noise as at | wavelet MAD → profile | BM3D MAD → profile |
+  |---|---|---|
+  | E-M10 sample, ISO 200 | 34.7 → 47.1 | 46.2 → 50.5 |
+  | ISO 1600 | 33.1 → 38.6 | 42.3 → 42.6 |
+  | ISO 6400 | 30.6 → 32.7 | 37.4 → 36.8 |
+  | Nikon Z 6, ISO 200 | 48.3 → 53.2 | 56.1 → 55.7 |
+  | ISO 6400 | 39.0 → 39.9 | 42.7 → 42.7 |
+  | Canon G16, ISO 200 | 43.3 → 44.4 | 46.4 → 47.1 |
+  | ISO 6400 | 34.0 → 33.2 | 31.2 → 33.7 |
+
+  Scaling the profile by 1.25 helps NLM and mostly BM3D but costs wavelet
+  0.5–1.6 dB, so it is used as it is.
+- **GPU wavelet denoise** takes the profile: the threshold shader computes it
+  per pixel from the scale's lowpass, like the CPU. Before, a profile sent the
+  preview to the CPU. Preview against export on the test image: 129.6 dB.
+  On the E-M10 sample 144.4 dB, in 1.4 s instead of 9.3 s on the CPU.
+- **NLM strength** did nothing with a profile; it now scales the per-pixel
+  noise. Strength 1 is unchanged.
+- **Known limit:** dehaze runs before denoise and amplifies noise, which the
+  profile does not know, so denoise gets too gentle with strong dehaze.
+  Denoising first was up to 5.5 dB better in tests; to be done separately.
+- Golden: one new case, `raw_dng_denoise_noise_profile`; no existing hash
+  changed.
+
 ## 2026-12-22 — Preview honours "Edge-aware" off for wavelet denoise
 
 The GPU wavelet denoise ignored the checkbox (and `denoise_edge_aware`), so

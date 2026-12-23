@@ -3,11 +3,13 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 // BayesShrink soft threshold on detail band, accumulated into result.
 // When mode == 1 (final scale), also adds the lowpass residual and clamps.
+// With a noise profile the threshold is computed per pixel, from the noise
+// variance at this scale's lowpass level; twin of denoise_wavelet().
 //
 // Dispatch: ((width+15)/16, (height+15)/16, 1)
 
 layout(set = 0, binding = 0) uniform sampler2D detail_tex;
-layout(set = 0, binding = 1) uniform sampler2D lowpass_tex;  // used when mode=1
+layout(set = 0, binding = 1) uniform sampler2D lowpass_tex;  // this scale's blur
 
 layout(set = 1, binding = 0, r32f) uniform image2D result_img;  // read-write
 
@@ -17,6 +19,13 @@ layout(set = 2, binding = 0) uniform Params {
     int mode;       // 0 = normal, 1 = final (add lowpass + clamp)
     float threshold;
     float white_level;
+    int use_profile;    // 0 = threshold above, 1 = per pixel
+    float sigma_y_sq;   // variance of the detail band
+    float raw_white_level;
+    // Noise variance per CFA channel at this scale: a * level + b, with
+    // gains, strength and image units already included.
+    vec4 noise_a;
+    vec4 noise_b;
 };
 
 void main() {
@@ -26,14 +35,24 @@ void main() {
     vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
     float d = texture(detail_tex, uv).r;
 
+    float lowpass = texture(lowpass_tex, uv).r;
+
+    float t = threshold;
+    if (use_profile == 1) {
+        float level = clamp(lowpass / raw_white_level, 0.0, 1.0);
+        float sigma_n_sq = dot(max(noise_a * level + noise_b, vec4(0.0)), vec4(1.0));
+        float sigma_x_sq = max(sigma_y_sq - sigma_n_sq, 0.0);
+        t = (sigma_x_sq <= 0.0) ? 1e30 : sigma_n_sq / sqrt(sigma_x_sq);
+    }
+
     // Soft thresholding
     float ad = abs(d);
-    float td = (ad <= threshold) ? 0.0 : sign(d) * (ad - threshold);
+    float td = (ad <= t) ? 0.0 : sign(d) * (ad - t);
 
     float result = imageLoad(result_img, gid).r + td;
 
     if (mode == 1) {
-        result += texture(lowpass_tex, uv).r;
+        result += lowpass;
         result = clamp(result, 0.0, white_level);
     }
 

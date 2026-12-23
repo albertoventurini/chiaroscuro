@@ -2,6 +2,7 @@
 #define RAW_MONO_DENOISE_H
 
 #include "raw_mono/bayer_to_mono.h"   // MonoImage, NoiseAwareParams
+#include "raw_mono/denoise_wavelet.h" // WaveletDenoiseParams
 #include "raw_mono/noise_profile.h"   // NoiseCoeffs
 
 namespace raw_mono {
@@ -39,6 +40,10 @@ float estimate_sigma_mad(const MonoImage& img);
 // Priority: 1. params.sigma if > 0, 2. noise profile, 3. MAD estimator.
 // Does NOT apply strength scaling — caller handles that.
 float estimate_sigma(const MonoImage& img, const DenoiseParams& params);
+
+// The wavelet backend's settings, as denoise() passes them; also used for its
+// GPU twin.
+WaveletDenoiseParams wavelet_params(const DenoiseParams& params);
 
 // Top-level denoise dispatch. Calls the appropriate backend based on
 // params.mode:

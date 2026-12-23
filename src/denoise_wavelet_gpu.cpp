@@ -409,9 +409,12 @@ static bool download_partial_sums(ChromaDnGpuState& s, float* data)
 // sigma: raw noise estimate (NOT scaled by strength).
 // strength: controls BayesShrink threshold aggressiveness (0 = no-op, 1 = full).
 // edge_aware: bilateral range weights in the blur; false = plain B3 blur.
+// profile: if it has noise_coeffs, the threshold follows the noise model at
+// each pixel's level, as in denoise_wavelet(); nullptr = one threshold.
 static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
                                 float strength, float white_level,
-                                bool edge_aware)
+                                bool edge_aware,
+                                const WaveletDenoiseParams* profile = nullptr)
 {
     const int w = s.tex_w;
     const int h = s.tex_h;
@@ -542,7 +545,8 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
             sum_sq += static_cast<double>(partial[i]);
         float sigma_y_sq = static_cast<float>(sum_sq / static_cast<double>(n));
 
-        // BayesShrink threshold (global, no noise profile).
+        // BayesShrink threshold (global; the shader computes its own per
+        // pixel when there is a noise profile).
         // strength modulates sigma_n so that both the variance subtraction
         // and the threshold respond to the user's denoising intensity.
         float sigma_n = sigma * cascade * strength;
@@ -571,9 +575,31 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
             samps[1].sampler = s.sampler;
             SDL_BindGPUComputeSamplers(cp, 0, samps, 2);
 
-            struct { int width, height, mode; float threshold, white_level; } ta_params = {
-                w, h, is_last ? 1 : 0, threshold, white_level
+            // std140: the two vec4s start at offset 32.
+            struct {
+                int width, height, mode;
+                float threshold, white_level;
+                int use_profile;
+                float sigma_y_sq, raw_white_level;
+                float noise_a[4], noise_b[4];
+            } ta_params = {
+                w, h, is_last ? 1 : 0, threshold, white_level,
+                0, sigma_y_sq, 1.0f, {}, {}
             };
+            static_assert(sizeof(ta_params) == 64, "matches the shader's block");
+            if (profile && profile->noise_coeffs && profile->raw_white_level > 0.0f) {
+                ta_params.use_profile = 1;
+                ta_params.raw_white_level = profile->raw_white_level;
+                // CFA channels R, G, B, G2, a quarter of the variance each
+                const int ch_map[4] = {0, 1, 2, 1};
+                const float scale_n = profile->raw_white_level * cascade * strength;
+                for (int c = 0; c < 4; ++c) {
+                    const float g = profile->eff_gain[c] * scale_n;
+                    const auto& nc = *profile->noise_coeffs;
+                    ta_params.noise_a[c] = static_cast<float>(0.25 * nc.a[ch_map[c]] * g * g);
+                    ta_params.noise_b[c] = static_cast<float>(0.25 * nc.b[ch_map[c]] * g * g);
+                }
+            }
             SDL_PushGPUComputeUniformData(cmd, 0, &ta_params, sizeof(ta_params));
             SDL_DispatchGPUCompute(cp, s.num_wg_x, s.num_wg_y, 1);
             SDL_EndGPUComputePass(cp);
@@ -716,7 +742,7 @@ MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
         return {};
 
     if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level,
-                             params.edge_aware))
+                             params.edge_aware, &params))
         return {};
 
     MonoImage out;

@@ -79,14 +79,14 @@ MonoImage denoise_nlm(const MonoImage& input, float sigma,
     const float* src = input.data.data();
 
     // Precompute per-pixel inv_h_sq map.
-    // h(x) = sigma(x) from noise profile at local signal level.
-    // Fallback: h = sigma (global).
+    // h(x) = sigma(x) * strength, from noise profile at local signal level.
+    // Fallback: h = sigma (global, already scaled by strength).
     std::vector<float> inv_h_sq_map(n);
     if (has_profile) {
         for (size_t i = 0; i < n; i++) {
             float h_local = sigma_at_signal(
                 src[i], params.raw_white_level,
-                *params.noise_coeffs, params.eff_gain);
+                *params.noise_coeffs, params.eff_gain) * params.strength;
             // Floor at a fraction of global sigma to avoid division by zero
             // or excessive sharpening in near-black areas
             h_local = std::max(h_local, sigma * 0.1f);

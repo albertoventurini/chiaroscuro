@@ -9,7 +9,7 @@ namespace raw_mono {
 struct NlmDenoiseParams {
     int patch_radius  = 3;    // patch half-size (full patch = 2*r+1)
     int search_radius = 10;   // search window half-size
-    float strength    = 1.0f; // scales sigma
+    float strength    = 1.0f; // scales the profile's per-pixel sigma
 
     // Signal-dependent noise (optional).
     // When noise_coeffs != nullptr, the filtering parameter h varies
@@ -37,7 +37,7 @@ struct NlmDenoiseParams {
 //
 // sigma: estimated noise standard deviation in image units.
 //        Must be > 0 (caller is responsible for estimation).
-//        Used as global fallback when noise profile is not available.
+//        Used as is (strength included) when no noise profile is available.
 MonoImage denoise_nlm(const MonoImage& input, float sigma,
                       const NlmDenoiseParams& params = {});
 

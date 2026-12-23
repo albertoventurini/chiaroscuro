@@ -432,6 +432,67 @@ static void test_render_mono_is_upstream_then_geometry()
     assert(same(pi.mono, want));
 }
 
+// The same scene as if its camera had a noise profile.  a and b are large
+// (and one b negative, as in some real profiles) so that the noise level
+// varies strongly with brightness.
+static ProcessedImage with_noise_profile(ProcessedImage pi)
+{
+    pi.noise_profile_loaded = true;
+    pi.raw_white_level = WL;
+    pi.noise_aware.raw_white_level = WL;
+    pi.noise_aware.coeffs.a = {4e-4, 2e-4, 3e-4};
+    pi.noise_aware.coeffs.b = {1e-6, -2e-5, 1e-6};
+    const float gain[4] = {1.9f, 1.0f, 1.6f, 1.0f};
+    for (int c = 0; c < 4; ++c) pi.noise_aware.eff_gain[c] = gain[c];
+    return pi;
+}
+
+// --noise-profile must reach denoise whatever the demosaic, except where the
+// profile does not describe the demosaiced data (LibRaw's own scaling).
+static void test_noise_profile_loaded_for_every_demosaic()
+{
+    using FM = Options::FusionMode;
+    // A Sony ILCE-7M3 file, a camera in the bundled database.
+    synthetic_raw::TempFile f(synthetic_raw::make_arw2());
+    auto loaded = [&](FM mode, bool profile) {
+        Options opts;
+        opts.quiet = true;
+        opts.no_sidecar = true;
+        opts.fusion = mode;
+        opts.noise_profile = profile;
+        ProcessedImage pi = load_and_process(f.path.c_str(), opts);
+        assert(!pi.noise_profile_loaded || pi.noise_aware.coeffs.a[1] > 0.0);
+        return pi.noise_profile_loaded;
+    };
+    assert(Options{}.fusion == FM::rcd);
+    for (FM m : {FM::rcd, FM::amaze_native, FM::ahd_native, FM::bilinear, FM::native})
+        assert(loaded(m, true));
+    assert(!loaded(FM::rcd, false));
+    assert(!loaded(FM::libraw, true));
+}
+
+// Denoise takes its noise level from the profile, unless a sigma is given.
+static void test_denoise_uses_noise_profile()
+{
+    const ProcessedImage plain = make_rgb_image();
+    const ProcessedImage prof = with_noise_profile(plain);
+    UserParams u = busy_edit();
+    assert(!same(fresh(prof, u), fresh(plain, u)));
+    u.denoise_sigma = 60.0f;
+    assert(same(fresh(prof, u), fresh(plain, u)));
+}
+
+// Adaptive denoise removes most of the noise first, so the profile no longer
+// describes what is left: denoise measures the image instead.
+static void test_adaptive_denoise_turns_profile_off()
+{
+    const ProcessedImage plain = make_rgb_image();
+    const ProcessedImage prof = with_noise_profile(plain);
+    UserParams u = busy_edit();
+    u.adaptive_denoise.enabled = true;
+    assert(same(fresh(prof, u), fresh(plain, u)));
+}
+
 #if HAS_PREVIEW
 // The preview's GPU twins (wavelet denoise, chroma denoise) against the
 // CPU path that export uses: different implementations, so equal within a
@@ -494,6 +555,26 @@ static void test_gpu_twins_match_cpu()
     const double db3 = psnr(cpu3, st3.scene);
     std::printf("(not edge-aware: PSNR %.1f dB) ", db3);
     assert(db3 > GPU_MIN_PSNR_DB);
+
+    // Noise profile: a threshold per pixel, still on the GPU.
+    const ProcessedImage prof = with_noise_profile(src);
+    const raw_mono::MonoImage cpu4 = fresh(prof, u);
+    assert(!same(cpu4, cpu));
+    int gpu_calls = 0;
+    UpstreamHooks counted = gpu;
+    counted.wavelet_denoise = [&](const raw_mono::MonoImage& in, float sigma,
+                                  const raw_mono::WaveletDenoiseParams& wp) {
+        ++gpu_calls;
+        return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+    };
+    ProcessedImage pi4 = prof;
+    UpstreamState st4;
+    update_upstream(st4, pi4, u, false, counted);
+    const double db4 = psnr(cpu4, st4.scene);
+    std::printf("(noise profile: PSNR %.1f dB, against no profile %.1f dB) ",
+                db4, psnr(cpu4, cpu));
+    assert(gpu_calls == 1);
+    assert(db4 > GPU_MIN_PSNR_DB);
 }
 #endif
 
@@ -543,6 +624,7 @@ int main(int argc, char** argv)
     } else if (mode == "--adaptive") {
         RUN_TEST(test_each_adaptive_edit_matches_fresh_render);
         RUN_TEST(test_drag_then_release);
+        RUN_TEST(test_adaptive_denoise_turns_profile_off);
     } else {
         RUN_TEST(test_each_edit_matches_fresh_render);
         RUN_TEST(test_edit_sequence_matches_fresh_render);
@@ -551,6 +633,8 @@ int main(int argc, char** argv)
         RUN_TEST(test_grayscale_source);
         RUN_TEST(test_render_mono_is_upstream_then_geometry);
         RUN_TEST(test_sony_ramp_stays_monotonic);
+        RUN_TEST(test_noise_profile_loaded_for_every_demosaic);
+        RUN_TEST(test_denoise_uses_noise_profile);
     }
     std::printf("All upstream tests passed.\n");
     return 0;

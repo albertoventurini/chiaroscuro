@@ -214,7 +214,7 @@ Commit 69625b9 fails the same way.
 
 ## Bug 12: Noise-aware denoise only in legacy native fusion
 
-**Status:** Open
+**Status:** Fixed (2026-12-23)
 **Severity:** Medium (the noise profile is half-used in the default pipeline)
 **Location:** `src/pipeline_runner.cpp` ("Noise profile lookup", gated on
 `FusionMode::native`), `src/upstream.cpp` (`denoise_params`)
@@ -224,6 +224,13 @@ lookup that fills `noise_aware`, which `denoise_params()` passes to the
 denoisers as their noise estimate, only runs for `--fusion native`. With the
 default RCD, denoise falls back to a MAD estimate even when a profile is found.
 Golden cases `raw_dng_native_denoise*` cover the native path.
+
+**Fix:** the profile reaches denoise after every demosaic except `libraw`
+(its own scaling) and `jddcnn` (already denoised). MAD is still used when
+adaptive denoise is on, and a sigma set by hand goes before both. The GPU
+wavelet denoise takes the profile too, and NLM's strength now acts with a
+profile. Tests: `test_upstream`, `test_upstream_gpu`, `test_denoise`, and the
+golden case `raw_dng_denoise_noise_profile`.
 
 
 ## Bug 13: `--noise-sigma` has no effect

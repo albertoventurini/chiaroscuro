@@ -1020,6 +1020,43 @@ void test_wavelet_eaw_psnr()
     ASSERT(psnr_on > psnr_off);
 }
 
+// The strength setting must still act when a noise profile sets the
+// per-pixel filtering parameter.
+void test_nlm_profile_strength()
+{
+    raw_mono::NoiseCoeffs coeffs;
+    coeffs.a = {0.001, 0.001, 0.001};
+    coeffs.b = {0.0001, 0.0001, 0.0001};
+
+    raw_mono::MonoImage img;
+    img.width = 48;
+    img.height = 48;
+    img.white_level = 1.0f;
+    img.data.resize(48 * 48);
+    std::mt19937 rng(7);
+    std::normal_distribution<float> noise(0.0f, std::sqrt(0.001f * 0.5f + 0.0001f));
+    for (float& v : img.data) v = 0.5f + noise(rng);
+
+    raw_mono::DenoiseParams dp;
+    dp.mode = raw_mono::DenoiseMode::nlm;
+    dp.nlm_patch = 2;
+    dp.nlm_search = 5;
+    dp.noise_coeffs = &coeffs;
+    dp.raw_white_level = 1.0f;
+    auto residual = [&](float strength) {
+        dp.strength = strength;
+        auto out = raw_mono::denoise(img, dp);
+        double e = 0;
+        for (float v : out.data) e += (v - 0.5) * (v - 0.5);
+        return std::sqrt(e / out.data.size());
+    };
+    const double weak = residual(0.5f), full = residual(1.0f), strong = residual(2.0f);
+    std::printf("[residual noise at strength 0.5/1/2: %.4f/%.4f/%.4f] ",
+                weak, full, strong);
+    ASSERT(weak > 1.1 * full);
+    ASSERT(full > 1.1 * strong);
+}
+
 int main()
 {
     std::printf("=== test_denoise ===\n");
@@ -1065,6 +1102,7 @@ int main()
     std::printf("\nSignal-dependent noise tests:\n");
     RUN_TEST(test_wavelet_signal_dependent_smoothing);
     RUN_TEST(test_nlm_signal_dependent_smoothing);
+    RUN_TEST(test_nlm_profile_strength);
 
     // Edge-aware wavelet tests
     std::printf("\nEdge-aware wavelet tests:\n");

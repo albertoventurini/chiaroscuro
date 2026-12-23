@@ -72,7 +72,11 @@ raw_mono::DenoiseParams denoise_params(const UserParams& u,
     dp.edge_aware = u.denoise_edge_aware;
     dp.nlm_patch  = u.nlm_patch;
     dp.nlm_search = u.nlm_search;
-    if (pi.noise_profile_loaded) {
+    // The profile describes the noise of the demosaiced image.  A sigma set by
+    // hand goes first, and adaptive denoise has already removed most of that
+    // noise: then denoise measures what is left.
+    if (pi.noise_profile_loaded && u.denoise_sigma <= 0.0f
+        && !(pi.has_rgb && u.adaptive_denoise.is_active())) {
         dp.noise_coeffs    = &pi.noise_aware.coeffs;
         dp.raw_white_level = pi.raw_white_level;
         for (int c = 0; c < 4; ++c)
@@ -225,12 +229,10 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 bool on_gpu = false;
                 st.denoised = raw_mono::MonoImage{};
                 if (u.denoise_mode == raw_mono::DenoiseMode::wavelet
-                    && h.wavelet_denoise && !dp.noise_coeffs) {
+                    && h.wavelet_denoise) {
                     float sigma = raw_mono::estimate_sigma(pi.filter_neutral, dp);
-                    raw_mono::WaveletDenoiseParams wp;
-                    wp.strength   = dp.strength;
-                    wp.edge_aware = dp.edge_aware;
-                    st.denoised = h.wavelet_denoise(pi.filter_neutral, sigma, wp);
+                    st.denoised = h.wavelet_denoise(pi.filter_neutral, sigma,
+                                                    raw_mono::wavelet_params(dp));
                     on_gpu = !st.denoised.data.empty();
                 }
                 if (st.denoised.data.empty())

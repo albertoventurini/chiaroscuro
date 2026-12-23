@@ -126,6 +126,22 @@ static MonoImage copy_image(const MonoImage& input)
     return out;
 }
 
+WaveletDenoiseParams wavelet_params(const DenoiseParams& params)
+{
+    // Wavelet receives raw sigma; strength is applied only to the
+    // BayesShrink threshold, not to the noise estimate or EAW range.
+    WaveletDenoiseParams wp;
+    wp.strength = params.strength;
+    wp.edge_aware = params.edge_aware;
+    if (params.noise_coeffs) {
+        wp.noise_coeffs = params.noise_coeffs;
+        wp.raw_white_level = params.raw_white_level;
+        for (int c = 0; c < 4; c++)
+            wp.eff_gain[c] = params.eff_gain[c];
+    }
+    return wp;
+}
+
 // ── Top-level dispatch ───────────────────────────────────────────────────
 
 MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
@@ -140,20 +156,8 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
         return copy_image(input);
 
     switch (params.mode) {
-    case DenoiseMode::wavelet: {
-        // Wavelet receives raw sigma; strength is applied only to the
-        // BayesShrink threshold, not to the noise estimate or EAW range.
-        WaveletDenoiseParams wp;
-        wp.strength = params.strength;
-        wp.edge_aware = params.edge_aware;
-        if (params.noise_coeffs) {
-            wp.noise_coeffs = params.noise_coeffs;
-            wp.raw_white_level = params.raw_white_level;
-            for (int c = 0; c < 4; c++)
-                wp.eff_gain[c] = params.eff_gain[c];
-        }
-        return denoise_wavelet(input, sigma, wp);
-    }
+    case DenoiseMode::wavelet:
+        return denoise_wavelet(input, sigma, wavelet_params(params));
     case DenoiseMode::nlm: {
         float sigma_scaled = sigma * params.strength;
         NlmDenoiseParams np;

@@ -123,6 +123,13 @@ result after any edit is bit-identical to a fresh export render.
   Lookup: `$DARKTABLE_NOISEPROFILES`, then the installed copy, then the
   source tree copy. A system darktable is not consulted, so results don't
   depend on which darktable (if any) is installed.
+- **Denoise takes its noise level from the profile when there is one.** The
+  level then follows brightness, which the single MAD number cannot. In flat
+  areas of real photos the profile formula gives about 0.7–0.95× the measured
+  mono noise. That is an empirical match: the profile alone is well below the
+  raw noise, and the formula overstates what demosaic passes on (DEVLOG
+  2026-12-23). MAD is used without a profile, after `libraw` or `jddcnn`, and
+  when adaptive denoise is on, since that removes most of the noise first.
 
 ## Roadmap
 

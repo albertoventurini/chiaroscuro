@@ -588,7 +588,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     }
 
     // ── Noise profile lookup ──
-    if (opts.noise_profile && opts.fusion == Options::FusionMode::native) {
+    // For denoise after the demosaic, and for native fusion's CFA denoiser.
+    if (opts.noise_profile) {
         auto np = raw_mono::match_noise_profile(
             img.make, img.model, img.iso, opts.noise_profile_path);
 
@@ -684,6 +685,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
 
     // ── Stage 7: Fusion dispatch — all modes return DemosaicResult ──
     raw_mono::DemosaicResult result;
+    bool denoised_in_demosaic = false;
     auto fusion_t0 = std::chrono::steady_clock::now();
 
     if (opts.fusion == Options::FusionMode::libraw) {
@@ -747,6 +749,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
             opts.jddcnn_weights_path);
         if (!wpath.empty())
             result = raw_mono::jddcnn_demosaic(buf, wpath);
+        denoised_in_demosaic = !result.rgb.data.empty();
 
         if (result.rgb.data.empty()) {
             // Weights not found or non-RGGB CFA — fall back to native.
@@ -898,7 +901,8 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                     auto_baseline, opts.baseline_exposure, out.baseline_exposure);
     }
 
-    out.noise_profile_loaded = noise_profile_loaded;
+    // The profile no longer describes the noise once jddcnn has removed it.
+    out.noise_profile_loaded = noise_profile_loaded && !denoised_in_demosaic;
     out.noise_aware = noise_aware;
     out.raw_white_level = raw_white_level;
 
