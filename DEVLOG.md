@@ -1,5 +1,58 @@
 # Development Log
 
+## 2026-12-23 — Denoise measures noise in flat blocks, not over the whole photo
+
+Without a noise profile, which is the default, denoise took one noise number
+from the finest wavelet layer of the whole photo (MAD). It removed fine
+texture along with the noise.
+
+- **Cause, measured** with known noise added to 10 photos (9 cameras): texture
+  counts as noise. At full size the estimate was 1.0–3.1× the true noise at ISO
+  1600 and up to 5× at base ISO. Constant noise gives similar ratios,
+  so brightness-dependent noise and clipping are not the main cause; but one
+  number is also 1.4–5.3× too high in the darkest areas at ISO 1600 and about
+  half in the brightest.
+- **Now** `noise::measure_flat_noise()` takes 16 px blocks, groups them by
+  brightness, picks in each group the 0.5 % (at least 8) with the least detail in
+  wavelet layers 2–3, and reads the noise from their finest layer. A line,
+  variance = a·Y + b, is fitted to the groups; those well above it are
+  dropped as textured. Denoise uses it like a noise profile, in every mode and on
+  the GPU too.
+- **Reason:** texture shows at several scales, noise is mostly fine, so
+  choosing on the coarse layers and measuring on the finest separates them
+  (after Colom & Buades, IPOL 2013). The fit that adaptive denoise and pixel
+  sharpen use (`fit_noise_model`, faintest 10 % of pixels) was the alternative;
+  it picks by the quantity it measures, and read 0.7–2.7× against 0.97–1.23×.
+- **Judgement calls:** 16 px, 0.5 % and 12 groups. Blocks of 8 or 32 px, 0.25 or
+  2 % and 24 groups gave similar results, except on photos textured almost
+  everywhere. On pure noise it reads about 5 % low.
+- **Effect** of wavelet denoise at strength 1, mean change in PSNR over no
+  denoise, 10 photos (prototype of the same method):
+
+  | | MAD | flat blocks | exact noise |
+  |---|---|---|---|
+  | full size, ISO 1600 | +0.4 | +1.4 | +1.5 |
+  | shrunk 4×, ISO 1600 | −0.9 | +1.1 | +1.5 |
+  | shrunk 4×, ISO 200 | −5.6 | −1.5 | 0.0 |
+
+  Better than MAD in 27 of 30, worst −0.3 dB. NLM (4 photos): better in 12 of
+  12. BM3D: from +4.3 to −0.7 dB. Shrunk photos, used in the entries below,
+  overstate the problem: their texture is sharper than in real files.
+- **After adaptive denoise** little noise is left in flat areas, so denoise now
+  does almost nothing. With MAD it made the result worse in all 12 cases. After
+  `jddcnn` it does almost nothing either.
+- **Gamma-encoded TIFF:** noise there does not follow the line, but the result
+  was equal or better in 14 of 15 cases (worst −0.8 dB).
+- **Limits:** a photo with no flat area still reads too high (Sony A7 III, all
+  texture: 1.2× at full size, 2.8× shrunk at ISO 200).
+- **Unchanged:** chroma denoise and adaptive denoise. Time 0.5 s against 0.4 s
+  at 24 MP.
+- **Tests:** `test_upstream` checks the measurement against known noise with and
+  without texture, and that denoise does as well as with the exact noise.
+- **Golden:** the ten cases that run denoise with neither a profile nor a sigma set by
+  hand changed, as intended: `*_denoise`, `_no_edge`, `_light`, `_bm3d`, `_nlm` and
+  the three `sc_upstream` ones.
+
 ## 2026-12-23 — Wavelet denoise: edge-aware range follows the measured noise
 
 The edge-aware blur ignores neighbours that differ from the centre by clearly

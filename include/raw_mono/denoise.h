@@ -39,6 +39,8 @@ float estimate_sigma_mad(const MonoImage& img);
 // Estimate noise sigma from the image, using noise profile or MAD fallback.
 // Returns sigma in image units (not normalised).
 // Priority: 1. params.sigma if > 0, 2. noise profile, 3. MAD estimator.
+// MAD reads texture as noise: update_upstream() passes noise measured in flat
+// blocks as noise_coeffs, so it reaches 3 only when no block is usable.
 // Does NOT apply strength scaling — caller handles that.
 float estimate_sigma(const MonoImage& img, const DenoiseParams& params);
 

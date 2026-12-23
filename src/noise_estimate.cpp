@@ -82,6 +82,51 @@ float band_sigma(const float* d, int w, int h, const FlatBlocks& fb)
     return quantile_abs(v, 0.5f);
 }
 
+struct BinStat { double level, var, cnt; };
+
+static NoiseModel fit_lower_envelope(const std::vector<BinStat>& stats, float min_var)
+{
+    NoiseModel nm;
+    // Weighted least squares on (level, variance); estimates have roughly
+    // constant relative error, so weight ∝ count / var².  Texture can only
+    // inflate a bin, so bins well above the fit are dropped and the fit is
+    // repeated: the result follows the lower envelope (the flat areas).
+    std::vector<bool> keep(stats.size(), true);
+    for (int iter = 0; iter < 8; ++iter) {
+        double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+        int used = 0;
+        for (size_t k = 0; k < stats.size(); ++k) {
+            if (!keep[k]) continue;
+            const auto& st = stats[k];
+            double wgt = st.cnt / (st.var * st.var);
+            sw += wgt; sx += wgt * st.level; sy += wgt * st.var;
+            sxx += wgt * st.level * st.level; sxy += wgt * st.level * st.var;
+            ++used;
+        }
+        if (used == 0 || sw <= 0.0) break;
+        double det = sw * sxx - sx * sx;
+        nm.a = 0.0f;
+        if (used >= 3 && det > 0.0)
+            nm.a = static_cast<float>((sw * sxy - sx * sy) / det);
+        if (nm.a > 0.0f) {
+            nm.b = static_cast<float>((sy - nm.a * sx) / sw);
+        } else {
+            nm.a = 0.0f;
+            nm.b = static_cast<float>(sy / sw);
+        }
+
+        bool changed = false;
+        for (size_t k = 0; k < stats.size(); ++k) {
+            double pred = std::max(static_cast<double>(nm.a) * stats[k].level + nm.b,
+                                   0.1 * min_var);
+            bool k_keep = stats[k].var <= 1.3 * pred;
+            if (k_keep != keep[k]) { keep[k] = k_keep; changed = true; }
+        }
+        if (!changed) break;
+    }
+    return nm;
+}
+
 // Fit var = a*Y + b from finest-scale wavelet detail binned by local mean.
 NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl)
 {
@@ -146,7 +191,6 @@ NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl)
         std::vector<float>().swap(bins[b]);
     }
 
-    struct BinStat { double level, var, cnt; };
     std::vector<BinStat> stats;
     for (int b = 0; b < kBins; ++b) {
         size_t cnt = bin_cnt[b];
@@ -162,46 +206,99 @@ NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl)
     float min_var = 1e30f;
     for (const auto& st : stats) min_var = std::min(min_var, static_cast<float>(st.var));
 
-    // Weighted least squares on (level, variance); estimates have roughly
-    // constant relative error, so weight ∝ count / var².  Texture can only
-    // inflate a bin, so bins well above the fit are dropped and the fit is
-    // repeated: the result follows the lower envelope (the flat areas).
-    std::vector<bool> keep(stats.size(), true);
-    for (int iter = 0; iter < 8; ++iter) {
-        double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-        int used = 0;
-        for (size_t k = 0; k < stats.size(); ++k) {
-            if (!keep[k]) continue;
-            const auto& st = stats[k];
-            double wgt = st.cnt / (st.var * st.var);
-            sw += wgt; sx += wgt * st.level; sy += wgt * st.var;
-            sxx += wgt * st.level * st.level; sxy += wgt * st.level * st.var;
-            ++used;
-        }
-        if (used == 0 || sw <= 0.0) break;
-        double det = sw * sxx - sx * sx;
-        nm.a = 0.0f;
-        if (used >= 3 && det > 0.0)
-            nm.a = static_cast<float>((sw * sxy - sx * sy) / det);
-        if (nm.a > 0.0f) {
-            nm.b = static_cast<float>((sy - nm.a * sx) / sw);
-        } else {
-            nm.a = 0.0f;
-            nm.b = static_cast<float>(sy / sw);
-        }
-
-        bool changed = false;
-        for (size_t k = 0; k < stats.size(); ++k) {
-            double pred = std::max(static_cast<double>(nm.a) * stats[k].level + nm.b,
-                                   0.1 * min_var);
-            bool k_keep = stats[k].var <= 1.3 * pred;
-            if (k_keep != keep[k]) { keep[k] = k_keep; changed = true; }
-        }
-        if (!changed) break;
-    }
+    nm = fit_lower_envelope(stats, min_var);
     // Negative intercepts occur from black-level offsets; keep the
     // transform well-defined at Y = 0.
     nm.b = std::max(nm.b, 0.1f * min_var);
+    return nm;
+}
+
+NoiseModel measure_flat_noise(const MonoImage& img)
+{
+    // Judgement calls, with little effect on the result (DEVLOG 2026-12-23).
+    // Block: 256 samples, small enough to fit between textures.  Share: the
+    // 0.5 % of the cited paper, but at least 8 blocks, so that one odd block
+    // does not decide.  12 brightness bins are plenty for a straight line.
+    constexpr int kBlock = 16;
+    constexpr double kShare = 0.005;
+    constexpr size_t kMinFlat = 8;
+    constexpr size_t kMaxBins = 12;
+    constexpr size_t kMinPerBin = 50;
+
+    const int w = img.width, h = img.height;
+    const size_t n = img.data.size();
+    const int bw = w / kBlock, bh = h / kBlock;
+    NoiseModel nm;
+    if (bw == 0 || bh == 0) return nm;
+
+    // Wavelet layers 1-3
+    std::vector<float> layer[3];
+    std::vector<float> cur(img.data), next(n), tmp(n);
+    for (int s = 0; s < 3; ++s) {
+        detail::atrous_blur(cur.data(), next.data(), tmp.data(), w, h, 1 << s);
+        layer[s].resize(n);
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) layer[s][i] = cur[i] - next[i];
+        cur.swap(next);
+    }
+
+    struct Block { float level, coarse, fine; bool usable; };
+    std::vector<Block> blocks(static_cast<size_t>(bw) * bh);
+    const float clip = 0.9f * img.white_level;
+    #pragma omp parallel for schedule(static)
+    for (int by = 0; by < bh; ++by) {
+        for (int bx = 0; bx < bw; ++bx) {
+            double level = 0, coarse = 0, fine = 0;
+            bool clipped = false;
+            for (int y = by * kBlock; y < (by + 1) * kBlock; ++y) {
+                for (int x = bx * kBlock; x < (bx + 1) * kBlock; ++x) {
+                    const size_t i = static_cast<size_t>(y) * w + x;
+                    const float v = img.data[i];
+                    if (v <= 0.0f || v >= clip) clipped = true;
+                    level += v;
+                    fine += layer[0][i] * layer[0][i];
+                    coarse += layer[1][i] * layer[1][i] + layer[2][i] * layer[2][i];
+                }
+            }
+            constexpr double kN = kBlock * kBlock;
+            // No variation at all is a flat fill, not a noise sample.
+            blocks[static_cast<size_t>(by) * bw + bx] = {
+                static_cast<float>(level / kN), static_cast<float>(coarse / kN),
+                static_cast<float>(fine / kN), !clipped && fine > 0.0};
+        }
+    }
+    blocks.erase(std::remove_if(blocks.begin(), blocks.end(),
+                                [](const Block& b) { return !b.usable; }),
+                 blocks.end());
+    if (blocks.empty()) return nm;
+
+    std::sort(blocks.begin(), blocks.end(),
+              [](const Block& a, const Block& b) { return a.level < b.level; });
+    const size_t bins = std::clamp<size_t>(blocks.size() / kMinPerBin, 1, kMaxBins);
+    const float finest = detail::wavelet_layer_noise(LayerNoise::demosaiced_mono, 0, true);
+
+    std::vector<BinStat> stats;
+    float min_var = 1e30f;
+    for (size_t b = 0; b < bins; ++b) {
+        const auto first = blocks.begin() + blocks.size() * b / bins;
+        const auto last = blocks.begin() + blocks.size() * (b + 1) / bins;
+        std::sort(first, last,
+                  [](const Block& a, const Block& c) { return a.coarse < c.coarse; });
+        const size_t count = last - first;
+        const size_t flat = std::min(
+            count, std::max(kMinFlat, static_cast<size_t>(kShare * count)));
+        std::vector<float> levels, fines;
+        for (auto it = first; it != first + flat; ++it) {
+            levels.push_back(it->level);
+            fines.push_back(it->fine);
+        }
+        const float var = quantile_abs(fines, 0.5f) / (finest * finest);
+        stats.push_back({quantile_abs(levels, 0.5f), var, 1.0});
+        min_var = std::min(min_var, var);
+    }
+
+    nm = fit_lower_envelope(stats, min_var);
+    nm.b = std::max(nm.b, 0.0f);
     return nm;
 }
 

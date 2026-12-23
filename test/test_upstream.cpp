@@ -9,6 +9,7 @@
 
 #include "pipeline_runner.h"
 #include "upstream.h"
+#include "noise_estimate.h"
 #include "wavelet_utils.h"
 
 #if HAS_PREVIEW
@@ -413,6 +414,13 @@ static raw_mono::MonoImage denoise_then_dehaze(raw_mono::DemosaicRgbImage rgb,
     const raw_mono::MonoImage mono = raw_mono::desaturate_rgb(rgb);
     raw_mono::DenoiseParams dp;
     dp.strength = u.denoise_strength;
+    raw_mono::NoiseCoeffs nc;
+    const auto nm = raw_mono::noise::measure_flat_noise(mono);
+    assert(nm.valid());
+    nc.a.fill(nm.a / static_cast<double>(mono.white_level));
+    nc.b.fill(nm.b / static_cast<double>(mono.white_level) / mono.white_level);
+    dp.noise_coeffs = &nc;
+    dp.raw_white_level = mono.white_level;
     const raw_mono::MonoImage clean = raw_mono::denoise(mono, dp);
     for (size_t i = 0; i < mono.data.size(); ++i)
         for (int c = 0; c < 3; ++c)
@@ -607,6 +615,115 @@ static void test_wavelet_noise_matches_measurement()
     }
 }
 
+// A grey ramp with sensor noise (variance 2*Y + 400), through RCD.  With
+// `texture`, fine texture covers all but a 48 px strip in every 256 rows.
+struct NoisyRamp { raw_mono::DemosaicRgbImage clean, noisy; };
+
+static NoisyRamp make_noisy_ramp(bool texture)
+{
+    const int w = 1280, h = 1024;
+    raw_mono::ProcessingBuffer clean;
+    clean.width = w; clean.height = h;
+    clean.filters = 0x94949494; clean.white_level = 16383;
+    clean.data.resize(static_cast<size_t>(w) * h);
+    raw_mono::ProcessingBuffer noisy = clean;
+    std::mt19937 rng(11);
+    std::normal_distribution<float> normal;
+    // Texture with detail at several scales: smoothed white noise plus finer
+    std::vector<float> fine(clean.data.size()), broad(fine.size()), tmp(fine.size());
+    for (auto& v : fine) v = normal(rng);
+    raw_mono::detail::atrous_blur(fine.data(), broad.data(), tmp.data(), w, h, 1);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i = static_cast<size_t>(y) * w + x;
+            float v = 500.0f + 8000.0f * x / w;
+            if (texture && y % 256 >= 48) v *= 1.0f + 0.4f * broad[i];
+            clean.data[i] = v;
+            noisy.data[i] = v + std::sqrt(2.0f * v + 400.0f) * normal(rng);
+        }
+    return {raw_mono::rcd_demosaic_native(clean, nullptr).rgb,
+            raw_mono::rcd_demosaic_native(noisy, nullptr).rgb};
+}
+
+// The measured noise against the noise actually left after the demosaic, with
+// and without texture.
+static void test_flat_noise_measurement_ignores_texture()
+{
+    for (bool texture : {false, true}) {
+        const NoisyRamp r = make_noisy_ramp(texture);
+        const auto clean = raw_mono::desaturate_rgb(r.clean);
+        const auto noisy = raw_mono::desaturate_rgb(r.noisy);
+        const auto nm = raw_mono::noise::measure_flat_noise(noisy);
+        assert(nm.valid());
+        const int w = clean.width, h = clean.height;
+        for (int x0 : {w / 8, w / 2, 7 * w / 8}) {
+            double sq = 0, level = 0; size_t n = 0;
+            for (int y = 16; y < h - 16; ++y)
+                for (int x = x0 - 40; x < x0 + 40; ++x, ++n) {
+                    // the flat strips only, where the noise has one level
+                    if (texture && (y % 256 < 8 || y % 256 >= 40)) { --n; continue; }
+                    const size_t i = static_cast<size_t>(y) * w + x;
+                    const double d = noisy.data[i] - clean.data[i];
+                    sq += d * d; level += clean.data[i];
+                }
+            const double want = std::sqrt(sq / n);
+            const double got = std::sqrt(nm.a * level / n + nm.b);
+            assert(std::fabs(got / want - 1) < 0.15);
+        }
+        // Not vacuous: the single MAD number does read the texture as noise
+        const double mid = std::sqrt(nm.a * 4500.0 + nm.b);
+        const double mad = raw_mono::estimate_sigma_mad(noisy) / 0.79;
+        std::printf("[MAD/measured %.2f] ", mad / mid);
+        if (texture) assert(mad > 1.5 * mid);
+    }
+}
+
+// Without a profile, denoise must not remove fine texture as if it were noise:
+// it has to come as close to the clean image as when told the exact noise.
+// (Not closer than the noisy input: with this much texture, wavelet denoise
+// does not manage that even with the exact noise.)
+static void test_denoise_without_profile_keeps_texture()
+{
+    const NoisyRamp r = make_noisy_ramp(true);
+    ProcessedImage pi;
+    pi.has_rgb = true;
+    pi.pre_dehaze_rgb = pi.base_rgb = pi.rgb = r.noisy;
+    pi.filter_neutral = pi.mono = raw_mono::desaturate_rgb(r.noisy);
+    pi.metadata.white_level = r.noisy.white_level;
+    const auto clean = raw_mono::desaturate_rgb(r.clean);
+    auto error = [&](const raw_mono::MonoImage& m) {
+        double sq = 0;
+        for (size_t i = 0; i < m.data.size(); ++i) {
+            const double d = m.data[i] - clean.data[i];
+            sq += d * d;
+        }
+        return std::sqrt(sq / m.data.size());
+    };
+    // The exact noise as a profile: 2*Y + 400, times what the demosaic leaves
+    double level = 0;
+    for (float v : clean.data) level += v;
+    level /= clean.data.size();
+    const double noisy_err = error(pi.mono);
+    const double left = noisy_err * noisy_err / (2.0 * level + 400.0);
+    ProcessedImage exact = pi;
+    const double wl = r.noisy.white_level;
+    exact.noise_profile_loaded = true;
+    exact.raw_white_level = r.noisy.white_level;
+    exact.noise_aware.coeffs.a.fill(2.0 * left / wl);
+    exact.noise_aware.coeffs.b.fill(400.0 * left / wl / wl);
+    for (float& g : exact.noise_aware.eff_gain) g = 1.0f;
+
+    UserParams u;
+    u.sharpen_enabled = u.pixel_sharpen_enabled = false;
+    u.denoise_enabled = true;
+    u.denoise_strength = 1.0f;
+    const double best = error(fresh(exact, u));
+    const double got = error(fresh(pi, u));
+    std::printf("[rms error: input %.1f, exact noise %.1f, measured %.1f] ",
+                noisy_err, best, got);
+    assert(got < 1.05 * best);
+}
+
 // Denoise takes its noise level from the profile, unless a sigma is given.
 static void test_denoise_uses_noise_profile()
 {
@@ -775,6 +892,8 @@ int main(int argc, char** argv)
         RUN_TEST(test_sony_ramp_stays_monotonic);
         RUN_TEST(test_noise_profile_loaded_for_every_demosaic);
         RUN_TEST(test_denoise_uses_noise_profile);
+        RUN_TEST(test_flat_noise_measurement_ignores_texture);
+        RUN_TEST(test_denoise_without_profile_keeps_texture);
         RUN_TEST(test_wavelet_noise_matches_measurement);
     }
     std::printf("All upstream tests passed.\n");

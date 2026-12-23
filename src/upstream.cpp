@@ -1,4 +1,5 @@
 #include "upstream.h"
+#include "noise_estimate.h"
 
 #include "raw_mono/adaptive_denoise_rgb.h"
 #include "raw_mono/capture_sharpen.h"
@@ -234,7 +235,7 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
 
     // ── Denoise (on the neutral mono) ──
     // Before dehaze, which amplifies noise by a different amount at every
-    // pixel: the noise profile and the MAD estimate describe the noise here.
+    // pixel: the noise profile and the measured noise describe the noise here.
     {
         Key k = make_denoise_key(u, st.adapt_gen);
         if (k != st.denoise_key) {
@@ -253,6 +254,19 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 const raw_mono::MonoImage& in = rgb_source ? from_rgb
                                                            : pi.filter_neutral;
                 raw_mono::DenoiseParams dp = denoise_params(u, pi);
+                // No profile and no sigma set by hand: measure the noise.
+                // Without a usable block, denoise() falls back to MAD.
+                raw_mono::NoiseCoeffs measured;
+                if (dp.sigma <= 0.0f && !dp.noise_coeffs) {
+                    const auto nm = raw_mono::noise::measure_flat_noise(in);
+                    if (nm.valid()) {
+                        measured.a.fill(static_cast<double>(nm.a) / in.white_level);
+                        measured.b.fill(static_cast<double>(nm.b)
+                                        / in.white_level / in.white_level);
+                        dp.noise_coeffs    = &measured;
+                        dp.raw_white_level = in.white_level;
+                    }
+                }
                 bool on_gpu = false;
                 st.denoised = raw_mono::MonoImage{};
                 if (u.denoise_mode == raw_mono::DenoiseMode::wavelet

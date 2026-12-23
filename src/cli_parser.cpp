@@ -171,7 +171,7 @@ static void print_help(const char* prog)
 "                               bm3d_gpu\n"
 "  --no-denoise-edge-aware      Disable edge-aware wavelet decomposition\n"
 "  --denoise-sigma <value>      Explicit noise sigma (implies --denoise).\n"
-"                               Default: auto-estimated from noise profile or MAD.\n"
+"                               Default: from the noise profile, or measured.\n"
 "  --nlm-patch <n>              NLM patch radius (default: 3, NLM mode only)\n"
 "  --nlm-search <n>             NLM search radius (default: 10, NLM mode only)\n"
 "\n"

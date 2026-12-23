@@ -9,6 +9,11 @@
 //     ~unit-variance everywhere;
 //   * the σ of any detail band, measured only in blocks that are flat at
 //     the finest scale (median over blocks of each block's RMS).
+// And for denoise without a noise profile:
+//   * the same model, measured in blocks chosen for their lack of coarser
+//     detail (measure_flat_noise).
+
+#include "raw_mono/bayer_to_mono.h"  // MonoImage
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +62,19 @@ struct NoiseModel {
 // Fit var = a*Y + b from finest-scale wavelet detail binned by local mean.
 // `wl` is the white level of y_img.
 NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl);
+
+// Noise of a demosaiced luminance image: pixel variance = a*Y + b.
+//
+// Texture shows at several scales; noise is mostly fine.  So at each
+// brightness the blocks with the least detail in wavelet layers 2 and 3 are
+// taken as flat, and the noise is read from their finest layer.  Selecting on
+// other layers than the one measured keeps texture out without preferring
+// blocks whose noise happens to be low.  The selection follows M. Colom and
+// A. Buades, "Analysis and Extension of the Ponomarenko et al. Method", IPOL 3
+// (2013).  A photo without any flat area still reads too high.
+//
+// Not valid() when no block is usable (tiny, clipped or synthetic images).
+NoiseModel measure_flat_noise(const MonoImage& img);
 
 // Generalised Anscombe transform: var(f(Y)) ≈ 1.
 inline float vst_fwd(float y, const NoiseModel& nm)

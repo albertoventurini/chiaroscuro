@@ -127,7 +127,7 @@ result after any edit is bit-identical to a fresh export render.
   depend on which darktable (if any) is installed.
 - **Both denoisers before dehaze.** Dehaze amplifies noise by a different
   amount at every pixel. After it, noise no longer depends on brightness
-  alone, which the noise profile, the MAD estimate and adaptive denoise's own
+  alone, which the noise profile, the measured noise and adaptive denoise's own
   noise model all assume. Denoise works on luminance, so its change is added
   to R, G and B; the filter and the hue mixer read that RGB, with or without
   dehaze. The order is fixed, with no option (DEVLOG 2026-12-23).
@@ -135,12 +135,21 @@ result after any edit is bit-identical to a fresh export render.
   slightly uneven, but denoising first gained only 0.3 dB for wavelet with a
   profile and nothing for BM3D.
 - **Denoise takes its noise level from the profile when there is one.** The
-  level then follows brightness, which the single MAD number cannot. In flat
+  level then follows brightness, which a single number cannot. In flat
   areas of real photos the profile formula gives about 0.7–0.95× the measured
   mono noise. That is an empirical match: the profile alone is well below the
   raw noise, and the formula overstates what demosaic passes on (DEVLOG
-  2026-12-23). MAD is used without a profile, after `libraw` or `jddcnn`, and
-  when adaptive denoise is on, since that removes most of the noise first.
+  2026-12-23). It is not used after `libraw` or `jddcnn`, or when adaptive
+  denoise is on, since that removes most of the noise first.
+- **Otherwise denoise measures the noise in flat blocks**
+  (`noise::measure_flat_noise()`), which includes every photo opened without
+  `--noise-profile`, and TIFF input. At each brightness it takes the blocks
+  with the least coarse detail, reads their fine detail as noise, and fits
+  variance = a·Y + b. Texture shows at several scales, noise is mostly fine,
+  so this keeps texture out. A photo with no flat area still reads too high.
+  A sigma set by hand goes first. Chroma denoise, and the colour part of
+  adaptive denoise, still use the single MAD number, which counts texture as
+  noise; for colour at full size that is nearly right.
 
 ## Roadmap
 
