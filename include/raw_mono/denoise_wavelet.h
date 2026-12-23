@@ -6,10 +6,17 @@
 
 namespace raw_mono {
 
+// How noise is assumed to fall from one wavelet layer to the next.
+enum class LayerNoise {
+    demosaiced_mono,  // measured on demosaiced luminance
+    slow_decay        // 0.8535 per layer: removes much more at coarse scales
+};
+
 struct WaveletDenoiseParams {
     int num_scales = 0;       // 0 = auto (from image dimensions)
     float strength = 1.0f;    // scales sigma
     bool edge_aware = true;   // edge-aware (bilateral) à trous decomposition
+    LayerNoise layer_noise = LayerNoise::demosaiced_mono;
 
     // Signal-dependent noise (optional).
     // When noise_coeffs != nullptr, BayesShrink uses per-pixel thresholds
@@ -25,12 +32,14 @@ struct WaveletDenoiseParams {
 // Algorithm:
 //   1. Decompose into wavelet scales using B3-spline a-trous convolution
 //   2. Estimate noise variance at each scale (from input sigma and
-//      known variance propagation of the B3-spline kernel)
+//      the noise measured per layer, wavelet_layer_noise())
 //   3. BayesShrink: compute Bayes-optimal soft threshold per scale
 //      (per-pixel when noise profile available, per-scale otherwise)
 //   4. Reconstruct from thresholded details + lowpass residual
 //
-// sigma: estimated noise standard deviation in image units.
+// sigma: noise standard deviation of the finest layer in image units, as
+//        estimate_sigma_mad() measures it (with a noise profile it only sets
+//        the edge-aware range).
 //        Must be > 0 (caller is responsible for estimation).
 MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                           const WaveletDenoiseParams& params = {});

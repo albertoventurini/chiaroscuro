@@ -1,5 +1,43 @@
 # Development Log
 
+## 2026-12-23 — Wavelet denoise keeps broad detail
+
+Wavelet denoise removes from each layer of detail what is below the noise
+expected there. It assumed noise falls by 15 % per layer; it falls much
+faster, so the coarse layers lost real detail. Often the result was further
+from the clean image than no denoise at all.
+
+- **Measured** (flat grey with white noise → demosaic → desaturate), sigma of
+  each layer over the pixel sigma:
+
+  | | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+  |---|---|---|---|---|---|---|---|
+  | RCD | 0.78 | 0.28 | 0.12 | 0.06 | 0.03 | 0.014 | 0.007 |
+  | AMaZE | 0.81 | 0.26 | 0.11 | 0.06 | 0.03 | 0.014 | 0.007 |
+  | bilinear | 0.73 | 0.31 | 0.15 | 0.08 | 0.04 | 0.019 | 0.009 |
+  | assumed before | 1 | 0.85 | 0.73 | 0.62 | 0.53 | 0.45 | 0.39 |
+
+- **Now** `detail::wavelet_layer_noise()` holds the measured values, for the CPU
+  and the GPU twin. A noise profile gives the pixel noise, so all layers scale by
+  the table; a MAD (or hand-set) sigma is that of the finest layer, so the
+  first layer is unchanged and the others are relative to it. The edge-aware
+  blur's range still falls by 0.8535 per layer.
+- **Effect at strength 1**, 5 photos at ISO 200 and 1600 against the noiseless
+  scene (setup of the entry below): with the profile +2.7 dB on average, without
+  +4.7 dB, better in all 10 tests of each. With the profile, denoise now beats
+  no denoise in 8 of 10 (before: 1). Without it, MAD still reads texture as
+  noise and over-smooths finely textured photos.
+- **Chroma denoise is unchanged** (`LayerNoise::slow_decay`), on purpose: colour
+  noise falls more slowly (0.54, 0.38, 0.24, 0.13, …), and its look was not up
+  for change here. A table for it scored as well or better at strength 1.5
+  (10 tests).
+- `test_wavelet_signal_dependent_smoothing` compared absolute errors on flat
+  halves, which only rewards smoothing more; it now checks that the profile
+  removes relatively more where the noise is stronger.
+- **Golden:** the eleven cases that run wavelet denoise changed, as intended: `*_denoise`,
+  `_denoise_light`, `_no_edge`, `_sigma`, `_noise_profile` (RCD and native) and
+  the three `sc_upstream` sidecars. Chroma denoise, NLM and BM3D cases did not.
+
 ## 2026-12-23 — Denoise uses the noise profile with every demosaic
 
 `--noise-profile` reached denoise only with `--fusion native`; with the

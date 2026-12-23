@@ -81,6 +81,9 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength)
     dp.mode = DenoiseMode::wavelet;
     dp.sigma = 0.0f;
     dp.strength = strength;
+    // Colour noise falls more slowly with scale than luminance noise, and
+    // this smooths for the gain map rather than to remove only noise.
+    dp.layer_noise = LayerNoise::slow_decay;
 
     y_img = denoise(y_img, dp);
     cb = denoise(cb, dp);

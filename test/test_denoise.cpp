@@ -707,9 +707,6 @@ void test_wavelet_signal_dependent_smoothing()
     auto [mse_dark_global, mse_bright_global] = mse_halves(result_global);
     auto [mse_dark_noisy, mse_bright_noisy] = mse_halves(noisy_img);
 
-    double mse_total_profile = (mse_dark_profile + mse_bright_profile) / 2;
-    double mse_total_global  = (mse_dark_global  + mse_bright_global) / 2;
-
     std::printf("[dark MSE: noisy=%.6f, global=%.6f, profile=%.6f] ",
                 mse_dark_noisy, mse_dark_global, mse_dark_profile);
     std::printf("[bright MSE: noisy=%.6f, global=%.6f, profile=%.6f] ",
@@ -719,13 +716,63 @@ void test_wavelet_signal_dependent_smoothing()
     ASSERT(mse_dark_profile < mse_dark_noisy);
     ASSERT(mse_bright_profile < mse_bright_noisy);
 
-    // Key property: signal-dependent denoising avoids over-smoothing the dark
-    // half (where noise is lower than the global sigma estimate). The global
-    // approach uses a sigma too high for shadows, causing damage.
-    ASSERT(mse_dark_profile < mse_dark_global);
+    // Key property: the profile puts the smoothing where the noise is.  The
+    // share of noise left in the bright (noisier) half, relative to the dark
+    // half, is lower than with one sigma for both.  (On flat halves the
+    // absolute MSE only says which one smooths more, not which is right.)
+    double balance_profile = (mse_bright_profile / mse_bright_noisy)
+                           / (mse_dark_profile / mse_dark_noisy);
+    double balance_global  = (mse_bright_global / mse_bright_noisy)
+                           / (mse_dark_global / mse_dark_noisy);
+    ASSERT(balance_profile < 0.8 * balance_global);
+}
 
-    // Overall: profile-aware should have lower total MSE than global
-    ASSERT(mse_total_profile < mse_total_global);
+void test_wavelet_keeps_broad_detail()
+{
+    // Noise falls quickly from one wavelet layer to the next, so a faint but
+    // broad pattern is far above the noise of its own layer and must survive.
+    // The threshold used to assume 0.8535 per layer and wiped it out.
+    const int w = 256, h = 256;
+    const float sigma = 0.02f, amp = 0.012f, period = 32.0f;
+    raw_mono::NoiseCoeffs coeffs;   // the same noise at every level
+    coeffs.a = {0.0, 0.0, 0.0};
+    coeffs.b = {sigma * sigma, sigma * sigma, sigma * sigma};
+
+    raw_mono::MonoImage clean, noisy;
+    clean.width = w; clean.height = h; clean.white_level = 1.0f;
+    clean.data.resize(static_cast<size_t>(w) * h);
+    noisy = clean;
+    std::mt19937 rng(7);
+    std::normal_distribution<float> dist(0.0f, sigma);
+    auto wave = [&](int c) { return std::sin(2.0f * float(M_PI) * c / period); };
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++) {
+            clean.data[r * w + c] = 0.5f + amp * wave(c);
+            noisy.data[r * w + c] = clean.data[r * w + c] + dist(rng);
+        }
+
+    for (bool profile : {false, true}) {
+        raw_mono::DenoiseParams dp;
+        if (profile) {
+            dp.noise_coeffs = &coeffs;
+            dp.raw_white_level = 1.0f;
+        }
+        auto out = raw_mono::denoise(noisy, dp);
+        double dot = 0, norm = 0, err = 0, err0 = 0;
+        for (int r = 32; r < h - 32; r++)
+            for (int c = 32; c < w - 32; c++) {
+                const int i = r * w + c;
+                dot += (out.data[i] - 0.5) * wave(c);
+                norm += wave(c) * wave(c);
+                err += std::pow(out.data[i] - clean.data[i], 2);
+                err0 += std::pow(noisy.data[i] - clean.data[i], 2);
+            }
+        const double kept = dot / norm / amp, left = std::sqrt(err / err0);
+        std::printf("[%s: pattern kept %.2f, error left %.2f] ",
+                    profile ? "profile" : "MAD", kept, left);
+        ASSERT(kept > 0.5);
+        ASSERT(left < 0.4);
+    }
 }
 
 void test_nlm_signal_dependent_smoothing()
@@ -1101,6 +1148,7 @@ int main()
     // Signal-dependent noise tests
     std::printf("\nSignal-dependent noise tests:\n");
     RUN_TEST(test_wavelet_signal_dependent_smoothing);
+    RUN_TEST(test_wavelet_keeps_broad_detail);
     RUN_TEST(test_nlm_signal_dependent_smoothing);
     RUN_TEST(test_nlm_profile_strength);
 

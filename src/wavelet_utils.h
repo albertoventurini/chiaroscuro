@@ -2,6 +2,7 @@
 #define RAW_MONO_WAVELET_UTILS_H
 
 #include "raw_mono/bayer_to_mono.h"  // NoiseAwareParams
+#include "raw_mono/denoise_wavelet.h" // LayerNoise
 #include "raw_mono/pipeline.h"       // ProcessingBuffer
 
 namespace raw_mono {
@@ -27,6 +28,14 @@ void atrous_blur(const float* src, float* dst, float* tmp,
 void atrous_blur_eaw(const float* src, float* dst,
                      int width, int height, int spacing,
                      float inv_range_sigma_sq);
+
+// Decay of the edge-aware blur's range sigma from one layer to the next.
+inline constexpr float kRangeDecay = 0.8535f;
+
+// Noise sigma of the detail in wavelet layer `scale` (0 = finest).
+// from_pixel_sigma: relative to the noise of the image (a noise profile);
+// otherwise relative to the finest layer (a MAD estimate).
+float wavelet_layer_noise(LayerNoise kind, int scale, bool from_pixel_sigma);
 
 // Separable 3-tap notch filter: [1/4, 1/2, 1/4].
 // Unity gain at DC, zero at Nyquist (π).

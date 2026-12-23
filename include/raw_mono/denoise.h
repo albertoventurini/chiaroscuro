@@ -20,6 +20,7 @@ struct DenoiseParams {
     float sigma = 0.0f;           // 0 = auto-estimate
     float strength = 1.0f;        // scales sigma (0 = no-op, 1 = full)
     bool edge_aware = true;       // edge-aware wavelet decomposition
+    LayerNoise layer_noise = LayerNoise::demosaiced_mono;  // wavelet only
     const NoiseCoeffs* noise_coeffs = nullptr;  // from noise profile
     float raw_white_level = 0.0f;
     float eff_gain[4] = {1, 1, 1, 1};

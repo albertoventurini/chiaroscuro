@@ -11,16 +11,6 @@
 
 namespace raw_mono {
 
-// Variance reduction factor per a-trous scale.
-// For B3-spline kernel [1/16, 4/16, 6/16, 4/16, 1/16], the 2D separable
-// filter has sum-of-squares = (1 + 16 + 36 + 16 + 1)^2 / 256^2 ...
-// but for the *detail* coefficients (original - smoothed), the noise
-// variance factor at each scale is well-approximated by varf^(2*scale).
-//
-// We use the empirical cascade factor: each scale's detail noise is
-// attenuated by roughly 0.8535 per scale relative to the previous.
-static constexpr float VARF = 0.8535f;
-
 // Compute noise sigma at a given signal level from noise profile.
 // Returns sigma in image units. Uses Bayer-weighted average of per-channel
 // noise variances evaluated at the local signal level.
@@ -111,7 +101,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
 
         // Current becomes the smoothed version for the next scale
         std::swap(current, smoothed);
-        decomp_cascade *= VARF;
+        decomp_cascade *= detail::kRangeDecay;
     }
     // After the loop, 'current' holds the lowpass residual
 
@@ -119,8 +109,8 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
     // strength modulates sigma_n (the effective noise level used for
     // variance subtraction and thresholding), while the raw sigma is used
     // only for the EAW range parameter above.
-    float cascade = 1.0f;  // cascade attenuation factor: VARF^s
     for (int s = 0; s < num_scales; s++) {
+        const float layer = detail::wavelet_layer_noise(params.layer_noise, s, has_profile);
         // Observed variance of detail coefficients (global)
         double sum_sq = 0;
         for (size_t i = 0; i < n; i++)
@@ -136,7 +126,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                     lp[i], params.raw_white_level,
                     *params.noise_coeffs, params.eff_gain);
 
-                float sigma_n = sigma_local * cascade * params.strength;
+                float sigma_n = sigma_local * layer * params.strength;
                 float sigma_n_sq = sigma_n * sigma_n;
 
                 float sigma_x_sq = std::max(sigma_y_sq - sigma_n_sq, 0.0f);
@@ -156,7 +146,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
             }
         } else {
             // Global BayesShrink (no noise profile)
-            float sigma_n = sigma * cascade * params.strength;
+            float sigma_n = sigma * layer * params.strength;
             float sigma_n_sq = sigma_n * sigma_n;
             float sigma_x_sq = std::max(sigma_y_sq - sigma_n_sq, 0.0f);
 
@@ -176,8 +166,6 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                 }
             }
         }
-
-        cascade *= VARF;
     }
 
     // Reconstruct: sum thresholded details + lowpass residual

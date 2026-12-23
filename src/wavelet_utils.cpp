@@ -10,6 +10,23 @@
 namespace raw_mono {
 namespace detail {
 
+float wavelet_layer_noise(LayerNoise kind, int scale, bool from_pixel_sigma)
+{
+    if (kind == LayerNoise::slow_decay) {
+        float v = 1.0f;
+        for (int s = 0; s < scale; ++s) v *= kRangeDecay;
+        return v;
+    }
+    // White noise through RCD (AMaZE and AHD are within about 10 %),
+    // desaturated: sigma of each B3 detail layer over the pixel sigma.
+    // Below the last entry it halves per layer.
+    static constexpr float t[] = {0.79f, 0.28f, 0.12f, 0.06f, 0.03f, 0.015f, 0.007f};
+    static constexpr int n = sizeof(t) / sizeof(t[0]);
+    const float v = scale < n ? t[scale] : std::ldexp(t[n - 1], n - 1 - scale);
+    return from_pixel_sigma ? v : v / t[0];
+}
+
+
 int mirror(int pos, int size)
 {
     if (pos < 0)    return -pos;

@@ -8,6 +8,7 @@
 // Falls back to CPU implementations if GPU init fails.
 
 #include "denoise_wavelet_gpu.h"
+#include "wavelet_utils.h"
 
 #if HAS_PREVIEW
 
@@ -30,7 +31,6 @@ namespace raw_mono {
 
 // ── Constants ────────────────────────────────────────────────────────────
 
-static constexpr float VARF = 0.8535f;  // noise variance cascade factor per scale
 static constexpr int MAX_SCALES = 7;
 
 // ── Lazy GPU singleton ───────────────────────────────────────────────────
@@ -413,7 +413,7 @@ static bool download_partial_sums(ChromaDnGpuState& s, float* data)
 // each pixel's level, as in denoise_wavelet(); nullptr = one threshold.
 static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
                                 float strength, float white_level,
-                                bool edge_aware,
+                                bool edge_aware, LayerNoise layer_noise,
                                 const WaveletDenoiseParams* profile = nullptr)
 {
     const int w = s.tex_w;
@@ -454,7 +454,8 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
     SDL_GPUTexture* smooth_tex = s.tex_b;
 
     float decomp_cascade = 1.0f;
-    float cascade = 1.0f;
+    const bool has_profile = profile && profile->noise_coeffs
+                          && profile->raw_white_level > 0.0f;
 
     for (int scale = 0; scale < num_scales; scale++) {
         int spacing = 1 << scale;
@@ -549,7 +550,8 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
         // pixel when there is a noise profile).
         // strength modulates sigma_n so that both the variance subtraction
         // and the threshold respond to the user's denoising intensity.
-        float sigma_n = sigma * cascade * strength;
+        const float layer = detail::wavelet_layer_noise(layer_noise, scale, has_profile);
+        float sigma_n = sigma * layer * strength;
         float sigma_n_sq = sigma_n * sigma_n;
         float sigma_x_sq = std::max(sigma_y_sq - sigma_n_sq, 0.0f);
         float threshold = 0.0f;
@@ -587,12 +589,12 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
                 0, sigma_y_sq, 1.0f, {}, {}
             };
             static_assert(sizeof(ta_params) == 64, "matches the shader's block");
-            if (profile && profile->noise_coeffs && profile->raw_white_level > 0.0f) {
+            if (has_profile) {
                 ta_params.use_profile = 1;
                 ta_params.raw_white_level = profile->raw_white_level;
                 // CFA channels R, G, B, G2, a quarter of the variance each
                 const int ch_map[4] = {0, 1, 2, 1};
-                const float scale_n = profile->raw_white_level * cascade * strength;
+                const float scale_n = profile->raw_white_level * layer * strength;
                 for (int c = 0; c < 4; ++c) {
                     const float g = profile->eff_gain[c] * scale_n;
                     const auto& nc = *profile->noise_coeffs;
@@ -608,8 +610,7 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
 
         // Ping-pong: smooth becomes current for next scale
         std::swap(current_tex, smooth_tex);
-        decomp_cascade *= VARF;
-        cascade *= VARF;
+        decomp_cascade *= detail::kRangeDecay;
     }
 
     return true;
@@ -688,7 +689,8 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
         auto tc1 = std::chrono::steady_clock::now();
 
         // Denoise on GPU (raw sigma + strength)
-        if (!denoise_channel_gpu(s, sigmas[ch], strength, wl, /*edge_aware=*/true)) {
+        if (!denoise_channel_gpu(s, sigmas[ch], strength, wl, /*edge_aware=*/true,
+                                 LayerNoise::slow_decay)) {
             chroma_denoise_rgb(rgb, strength);
             return;
         }
@@ -742,7 +744,7 @@ MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
         return {};
 
     if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level,
-                             params.edge_aware, &params))
+                             params.edge_aware, params.layer_noise, &params))
         return {};
 
     MonoImage out;
