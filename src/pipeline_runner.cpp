@@ -725,12 +725,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
         if (opts.verbose) {
             std::printf("  Fusion:     amaze-native (clean-room AMaZE + Rec.709)\n");
         }
-    } else if (opts.fusion == Options::FusionMode::ahd_native) {
-        result = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
-
-        if (opts.verbose) {
-            std::printf("  Fusion:     ahd-native (native AHD + Rec.709)\n");
-        }
     } else if (opts.fusion == Options::FusionMode::rcd) {
         result = raw_mono::rcd_demosaic_native(buf, opts.native_params.cancel_flag);
 

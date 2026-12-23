@@ -121,8 +121,7 @@ static void print_help(const char* prog)
 "                               hue, in EV (-3..3); bands: red, orange, yellow,\n"
 "                               green, aqua, blue, purple, magenta; omitted = 0\n"
 "  --fusion <mode>              Demosaicer: rcd (default) | amaze-native |\n"
-"                               ahd-native | bilinear | libraw | jddcnn |\n"
-"                               native (legacy)\n"
+"                               bilinear | libraw | jddcnn | native (legacy)\n"
 "  --jddcnn-weights <path>     Path to jddcnn weight file (.dat)\n"
 "  Legacy --fusion native only (ignored by other modes):\n"
 "  --lum-weights <R,B>           Luminance weights R,B (default: 0.1095,0.0310)\n"
@@ -612,8 +611,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::libraw;
             else if (std::strcmp(val, "amaze-native") == 0)
                 opts.fusion = Options::FusionMode::amaze_native;
-            else if (std::strcmp(val, "ahd-native") == 0)
-                opts.fusion = Options::FusionMode::ahd_native;
             else if (std::strcmp(val, "rcd") == 0)
                 opts.fusion = Options::FusionMode::rcd;
             else if (std::strcmp(val, "native") == 0)
@@ -624,8 +621,8 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.fusion = Options::FusionMode::jddcnn;
             else {
                 std::fprintf(stderr, "Error: unknown --fusion mode '%s'"
-                             " (use: native, rcd, ahd-native,"
-                             " amaze-native, bilinear, libraw, jddcnn).\n", val);
+                             " (use: native, rcd, amaze-native,"
+                             " bilinear, libraw, jddcnn).\n", val);
                 return false;
             }
             opts.cli_set.insert("fusion");

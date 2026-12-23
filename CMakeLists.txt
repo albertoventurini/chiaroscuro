@@ -74,7 +74,6 @@ add_executable(raw-mono
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
     src/denoise_nlm.cpp
@@ -565,7 +564,6 @@ set_tests_properties(native_demosaic PROPERTIES LABELS "slow")
 add_executable(test_amaze_demosaic
     test/test_amaze_demosaic.cpp
     src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
@@ -625,7 +623,6 @@ add_executable(test_rcd_demosaic
     third_party/rawtherapee/rtengine/rcd_demosaic.cc
     third_party/rawtherapee/rtengine/border_interpolate.cc
     src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
@@ -706,56 +703,6 @@ endif()
 
 add_test(NAME ca_correct COMMAND test_ca_correct)
 
-add_executable(test_ahd_demosaic
-    test/test_ahd_demosaic.cpp
-    src/ahd_demosaic.cpp
-    src/bilinear_demosaic.cpp
-    src/amaze_demosaic.cpp
-    src/demosaic_common.cpp
-    src/colour_filter.cpp
-    src/hue_mixer.cpp
-    src/gaussian_blur.cpp
-    src/ca_correct.cpp
-    src/guided_filter.cpp
-    src/libraw_desat.cpp
-    src/wavelet_utils.cpp
-    src/raw_import.cpp
-    src/pipeline.cpp
-    src/bayer_to_mono.cpp
-    src/noise_profile.cpp
-    src/denoise.cpp
-    src/denoise_wavelet.cpp
-    src/denoise_nlm.cpp
-    src/bm3d/bm3d_transform.cpp
-    src/bm3d/bm3d_patch.cpp
-    src/bm3d/bm3d_group.cpp
-    src/bm3d/bm3d_stage1.cpp
-    src/bm3d/bm3d_stage2.cpp
-    src/bm3d_gpu/bm3d_gpu.cpp
-)
-
-target_include_directories(test_ahd_demosaic PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/src
-)
-
-target_link_libraries(test_ahd_demosaic PRIVATE
-    PkgConfig::LIBRAW
-)
-
-if(OpenMP_CXX_FOUND)
-    target_link_libraries(test_ahd_demosaic PRIVATE OpenMP::OpenMP_CXX)
-endif()
-
-if(TEST_RAW_FILE)
-    target_compile_definitions(test_ahd_demosaic PRIVATE
-        TEST_RAW_FILE="${TEST_RAW_FILE}"
-    )
-endif()
-
-add_test(NAME ahd_demosaic COMMAND test_ahd_demosaic)
-set_tests_properties(ahd_demosaic PROPERTIES LABELS "slow")
-
 add_executable(test_mask
     test/test_mask.cpp
     src/mask.cpp
@@ -822,7 +769,6 @@ add_executable(test_filter_ui
     src/hue_mixer.cpp
     src/ca_correct.cpp
     src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/pipeline.cpp
     src/raw_import.cpp
     src/guided_filter.cpp
@@ -895,7 +841,6 @@ add_executable(test_crop
     src/hue_mixer.cpp
     src/ca_correct.cpp
     src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/pipeline.cpp
     src/raw_import.cpp
     src/wavelet_utils.cpp
@@ -952,7 +897,6 @@ add_executable(test_sidecar
     src/hue_mixer.cpp
     src/ca_correct.cpp
     src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/pipeline.cpp
     src/raw_import.cpp
     src/wavelet_utils.cpp
@@ -1125,7 +1069,6 @@ add_executable(test_tiff_import
     src/gaussian_blur.cpp
     src/ca_correct.cpp
     src/amaze_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/guided_filter.cpp
     src/wavelet_utils.cpp
     src/pipeline.cpp
@@ -1198,7 +1141,6 @@ add_executable(test_export
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
     src/denoise_nlm.cpp
@@ -1295,7 +1237,6 @@ add_executable(test_upstream
     src/libraw_desat.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/denoise.cpp
     src/denoise_wavelet.cpp
     src/denoise_nlm.cpp
@@ -1483,7 +1424,6 @@ add_executable(demosaic_eval
     src/jddcnn_weights.cpp
     src/amaze_demosaic.cpp
     src/rcd_demosaic.cpp
-    src/ahd_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp

@@ -257,7 +257,7 @@ def build_cases():
     add("raw_dng_clip_scale", "raw", "dng", ["--clip", "scale"])
     add("raw_dng_bits8", "raw", "dng", ["--output-bits", "8"])
     add("raw_dng_baseline_exposure", "raw", "dng", ["-E", "1.0"])
-    for mode in ("amaze-native", "ahd-native", "bilinear", "libraw", "native"):
+    for mode in ("amaze-native", "bilinear", "libraw", "native"):
         add("raw_dng_fusion_" + mode.replace("-", "_"), "raw", "dng",
             ["--fusion", mode])
     add("raw_dng_native_filter_red", "raw", "dng",

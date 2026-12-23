@@ -117,9 +117,9 @@ itself instead (see `doc/NEXT_STEPS.md`).
 
 ## Bug 7: AHD's camera → sRGB matrix balances rows, not columns
 
-**Status:** Open (found 2026-12-21, while building the hue mixer)
+**Status:** Closed (2026-12-23): the `ahd-native` mode was removed
 **Severity:** Low (only ahd-native, and only its homogeneity map)
-**Location:** `src/ahd_demosaic.cpp`, `build_lab_state()`
+**Location:** `src/ahd_demosaic.cpp`, `build_lab_state()` (removed)
 
 `build_lab_state()` inverts the ColorMatrix, multiplies by XYZ → sRGB, then
 normalises each *row* of the result to sum 1, and says this matches
@@ -133,8 +133,10 @@ small differences between channels turn into large Lab chroma.
 AHD only uses Lab to choose between the horizontal and vertical
 interpolations, so the effect is limited to which direction it picks.
 The correct derivation is `camera_to_srgb_matrix()` in
-`src/colour_matrix.h` (used by the hue mixer). Switching AHD to it changes
-ahd-native output, so it needs a check against the RCD ground truth first.
+`src/colour_matrix.h` (used by the hue mixer).
+
+**Resolution:** not fixed. The mode was an early experiment and is gone;
+nothing else used this matrix.
 
 
 ## Bug 8: Lens correction applies a random profile when the lens is unknown
@@ -214,7 +216,8 @@ CI skips slow tests
 
 **Fix:** both tests replaced by a comparison with a picture whose true RGB is
 known (`test/demosaic_truth.h`): native must be closer to it than the raw
-mosaic, AHD closer than bilinear.
+mosaic, AHD closer than bilinear. The AHD test was removed with its mode
+(Bug 7).
 
 
 ## Bug 12: Noise-aware denoise only in legacy native fusion

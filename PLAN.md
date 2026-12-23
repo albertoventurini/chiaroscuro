@@ -30,7 +30,7 @@ RAW (LibRaw) or TIFF
   │
   │  Demosaic → linear RGB
   ├─ RCD (default)        port of RawTherapee 5.11, bit-identical to upstream
-  │    alternatives: amaze-native, ahd-native, bilinear, libraw, jddcnn, native (legacy)
+  │    alternatives: amaze-native, bilinear, libraw, jddcnn, native (legacy)
   │
   │  RGB domain
   ├─ lens correction      lensfun, optional

@@ -16,7 +16,7 @@
 //       Run one demosaic mode exactly as pipeline_runner does (stages 3–5 with
 //       camera WB, neutral filter, then the demosaic) and write the
 //       demosaiced float32 RGB TIFF, values divided by the output white level.
-//       Modes: native, amaze-native, ahd-native, libraw, jddcnn, bilinear.
+//       Modes: native, amaze-native, libraw, jddcnn, bilinear.
 //       Exits with status 3 if jddcnn weights are unavailable (no fallback).
 
 #include "raw_mono/bayer_to_mono.h"
@@ -187,8 +187,6 @@ int cmd_run(int argc, char** argv)
             result = raw_mono::amaze_demosaic_native(buf);
         } else if (mode == "rcd") {
             result = raw_mono::rcd_demosaic_native(buf);
-        } else if (mode == "ahd-native") {
-            result = raw_mono::ahd_demosaic_native(buf, img.cam_xyz);
         } else if (mode == "bilinear") {
             result = raw_mono::bilinear_demosaic(buf);
         } else if (mode == "jddcnn") {

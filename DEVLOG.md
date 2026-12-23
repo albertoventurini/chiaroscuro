@@ -1,5 +1,17 @@
 # Development Log
 
+## 2026-12-23 — `ahd-native` demosaic removed (closes Bug 7)
+
+The mode was an early experiment. Its colour matrix was wrong (Bug 7), and
+fixing it was not worth it for a mode nobody uses.
+
+- **Gone:** the demosaic, its `--fusion` value, its test and its golden case.
+- **Unchanged:** every other mode. All remaining golden exports have the same
+  hashes. `libraw` still uses AAHD, which is LibRaw's own code.
+- **Old settings:** `--fusion ahd-native` now gives the unknown-mode error. A
+  sidecar that says `"ahd-native"` loads without a message as RCD, the default,
+  like any unknown mode name; its other settings are kept.
+
 ## 2026-12-23 — Redscale preset
 
 New `redscale` preset (Alternative Processes): colour film shot through its

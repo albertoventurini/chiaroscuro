@@ -11,7 +11,6 @@
 #endif
 
 #include "amaze_demosaic.h"
-#include "ahd_demosaic.h"
 
 namespace raw_mono {
 
@@ -142,26 +141,6 @@ MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
 {
     return desaturate_float(rgb.data.data(), rgb.width, rgb.height,
                             rgb.white_level, channel_weights);
-}
-
-DemosaicResult ahd_demosaic_native(const ProcessingBuffer& buf,
-                                   const float cam_xyz[4][3])
-{
-    auto result = ahd_demosaic_buffer(
-        buf.data.data(), buf.width, buf.height,
-        buf.filters, buf.top_margin, buf.left_margin,
-        buf.white_level, cam_xyz);
-
-    // AHD operates in uint16 internally — convert to float at boundary
-    DemosaicRgbImage rgb;
-    rgb.width = result.width;
-    rgb.height = result.height;
-    rgb.data.resize(result.rgb.size());
-    for (size_t i = 0; i < result.rgb.size(); ++i)
-        rgb.data[i] = static_cast<float>(result.rgb[i]);
-
-    auto mono = desaturate_rgb(rgb);
-    return {std::move(mono), std::move(rgb)};
 }
 
 } // namespace raw_mono

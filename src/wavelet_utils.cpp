@@ -12,7 +12,7 @@ namespace detail {
 
 namespace {
 
-// White noise through RCD (AMaZE and AHD are within about 10 %), desaturated,
+// White noise through RCD (AMaZE is within about 10 %), desaturated,
 // then B3 blurs without edge weights; relative to the pixel sigma.
 constexpr int kTableSize = 7;
 constexpr float kDetailNoise[kTableSize] =     // of each detail layer

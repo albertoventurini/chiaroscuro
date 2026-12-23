@@ -564,7 +564,7 @@ static void test_noise_profile_loaded_for_every_demosaic()
         return pi.noise_profile_loaded;
     };
     assert(Options{}.fusion == FM::rcd);
-    for (FM m : {FM::rcd, FM::amaze_native, FM::ahd_native, FM::bilinear, FM::native})
+    for (FM m : {FM::rcd, FM::amaze_native, FM::bilinear, FM::native})
         assert(loaded(m, true));
     assert(!loaded(FM::rcd, false));
     assert(!loaded(FM::libraw, true));

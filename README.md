@@ -4,7 +4,7 @@ A black-and-white photo editor built for monochrome photography.
 
 General-purpose RAW editors treat B&W as a desaturation checkbox. Chiaroscuro
 starts from the sensor data instead: RAW files are demosaiced (RCD by default,
-with AMaZE, AHD and a CNN available) and denoised into a clean linear RGB
+with AMaZE and a CNN available) and denoised into a clean linear RGB
 image. A channel mixer and virtual colour filters then decide how colour maps
 to grey, followed by tone curves, film presets, local contrast, grain and
 masked local adjustments.

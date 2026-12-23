@@ -37,13 +37,6 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength = 1.5f);
 // Returns DemosaicResult with mono (Rec.709 desaturation) and rgb.
 DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf);
 
-// AHD demosaic from ProcessingBuffer (no file re-read, no LibRaw).
-// Uses native AHD operating on the in-memory buffer with CIELab homogeneity.
-// cam_xyz is needed for CIELab conversion (may be nullptr for luma-only).
-// Returns DemosaicResult with mono (Rec.709 desaturation) and rgb.
-DemosaicResult ahd_demosaic_native(const ProcessingBuffer& buf,
-                                   const float cam_xyz[4][3]);
-
 // RCD (Ratio Corrected Demosaicing) from ProcessingBuffer.  Port of
 // RawTherapee 5.11's RCD, bit-identical to upstream (src/rcd_demosaic.cpp).
 // cancel (optional): when set mid-run, returns an empty result.

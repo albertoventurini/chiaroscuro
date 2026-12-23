@@ -45,8 +45,6 @@ struct Options {
         libraw,
         // Native clean-room AMaZE (buffer-based, sees colour filter)
         amaze_native,
-        // Native AHD (buffer-based)
-        ahd_native,
         // RCD (port of RawTherapee 5.11, buffer-based)
         rcd,
         native,
