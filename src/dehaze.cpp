@@ -204,17 +204,24 @@ void dehaze_rgb(DemosaicRgbImage& img, float strength, float distance)
     box_min_2d(trans.data(), trans.data(), tmp.data(), w, h, w1);
 
     // ── 4. Guided filter refinement ─────────────────────────────────
-    // Use luminance of the original image as the guide
+    // Use luminance of the original image as the guide, relative to that of
+    // the atmospheric light, so that the regularisation means the same at
+    // every exposure and raw scale.  The regularisation is the variance above
+    // which guide variation counts as an edge: (1 %)^2, as brightness
+    // differences below about 1 % are not visible.  Without it, invisible
+    // variations blow up into blocks.
+    constexpr float guide_eps = 0.01f * 0.01f;
+    const float al_y = 0.2126f * al.A[0] + 0.7152f * al.A[1] + 0.0722f * al.A[2];
     std::vector<float> guide(N);
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < N; ++i)
-        guide[i] = 0.2126f * rgb[i * 3]
-                 + 0.7152f * rgb[i * 3 + 1]
-                 + 0.0722f * rgb[i * 3 + 2];
+        guide[i] = (0.2126f * rgb[i * 3]
+                  + 0.7152f * rgb[i * 3 + 1]
+                  + 0.0722f * rgb[i * 3 + 2]) / al_y;
 
     std::vector<float> trans_refined(N);
     guided_filter(guide.data(), trans.data(), trans_refined.data(),
-                  w, h, w2, 0.025f);
+                  w, h, w2, guide_eps);
 
     // ── 5. Recover scene radiance ───────────────────────────────────
     // J_c = (I_c - A_c) / max(t, t_min) + A_c

@@ -472,6 +472,17 @@ endif()
 
 add_test(NAME guided_filter COMMAND test_guided_filter)
 
+add_executable(test_dehaze
+    test/test_dehaze.cpp
+    src/dehaze.cpp
+    src/guided_filter.cpp
+)
+target_include_directories(test_dehaze PRIVATE ${CMAKE_SOURCE_DIR}/include)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_dehaze PRIVATE OpenMP::OpenMP_CXX)
+endif()
+add_test(NAME dehaze COMMAND test_dehaze)
+
 add_executable(test_hue_mixer
     test/test_hue_mixer.cpp
     src/hue_mixer.cpp

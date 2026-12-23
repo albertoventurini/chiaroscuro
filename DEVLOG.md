@@ -1,5 +1,31 @@
 # Development Log
 
+## 2026-12-23 — Haze removal: haze map smoothing works on flat areas
+
+`dehaze_rgb()` smooths its haze map with a guided filter: the photo's
+brightness decides where edges are. Its regularisation, 0.025, was compared
+with the variance of a guide in raw units (thousands), so it was effectively
+zero: the faintest brightness variation counted as an edge. Where brightness
+is nearly flat but colour noise remains, the map blew up into visible blocks.
+Cleaner input makes this worse, so it had to be fixed before moving denoise
+ahead of haze removal.
+
+- **Now** the guide is relative to the brightness of the atmospheric light, so
+  the result no longer depends on raw units or exposure, and the regularisation
+  is 0.01² = 1e-4. It is the variance above which the filter treats variation
+  as an edge. The eye sees brightness differences down to about 1 %; smaller
+  ones should not shape the haze map. This is an order of magnitude, not an
+  exact limit: darker tones have a finer one, and haze removal increases
+  contrast.
+- **Checked on photos** (haze removal 0.6, wavelet denoise first, 5 photos at ISO
+  200/1600, change in dB against the noiseless scene): Canon 6D +2.5 / +0.1,
+  Panasonic +1.3 / +0.3, Olympus and Sony 0.0 to −0.1, Nikon −0.6 / −0.3.
+  1e-5 gave nearly the same, so the exact value matters little.
+- New `test_dehaze`: on a flat wall with colour noise, the largest step between
+  neighbours was 1.2 % of white, now 0.013 %.
+- **Golden:** all cases with haze removal changed, as intended: the three
+  `*_dehaze*` cases and the three `sc_upstream` ones.
+
 ## 2026-12-23 — Wavelet denoise keeps broad detail
 
 Wavelet denoise removes from each layer of detail what is below the noise
