@@ -453,13 +453,13 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
     SDL_GPUTexture* current_tex = s.tex_a;
     SDL_GPUTexture* smooth_tex = s.tex_b;
 
-    float decomp_cascade = 1.0f;
     const bool has_profile = profile && profile->noise_coeffs
                           && profile->raw_white_level > 0.0f;
 
     for (int scale = 0; scale < num_scales; scale++) {
         int spacing = 1 << scale;
-        float range_sigma = sigma * decomp_cascade;
+        float range_sigma = sigma * detail::wavelet_range_noise(
+            layer_noise, scale, has_profile);
         // 0 makes every range weight 1: the plain B3 blur, atrous_blur().
         float inv_rs2 = edge_aware ? 1.0f / (range_sigma * range_sigma) : 0.0f;
 
@@ -610,7 +610,6 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
 
         // Ping-pong: smooth becomes current for next scale
         std::swap(current_tex, smooth_tex);
-        decomp_cascade *= detail::kRangeDecay;
     }
 
     return true;

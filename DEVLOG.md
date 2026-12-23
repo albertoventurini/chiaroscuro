@@ -1,5 +1,29 @@
 # Development Log
 
+## 2026-12-23 — Wavelet denoise: edge-aware range follows the measured noise
+
+The edge-aware blur ignores neighbours that differ from the centre by clearly
+more than the noise. Its range shrank by 0.8535 per layer, a number with no
+known reason. In flat areas the blurs leave 39 %, 18 %, 9 %, 4 % … of the noise,
+so at coarse layers the range was many times the noise and real edges were
+blurred across.
+
+- **Now** the range is the noise left in the image each layer starts from
+  (`wavelet_range_noise()`), measured like the per-layer thresholds: white noise
+  through RCD, desaturated. A MAD estimate measures only the finest layer, so
+  it is converted to the noise of the image first, which widens the first
+  layer's range by 1/0.79. CPU and GPU share the table.
+- **Reason, not score:** strength 1, no haze removal, 5 photos at ISO 200/1600,
+  mean change in PSNR against the noiseless scene: −0.1 dB with a noise profile
+  (−0.3 to +0.1), −0.2 dB with MAD (−0.8 to +0.6). MAD loses most on the Sony
+  photo; a likely cause is that MAD counts fine texture as noise, which a
+  correct range no longer hides. Leaving out the MAD conversion scored +0.7 dB,
+  but it has no justification: it would offset one error with another.
+- Chroma denoise and adaptive denoise still use 0.8535.
+- New `test_wavelet_noise_matches_measurement` checks both noise tables against
+  noise sent through the real demosaic and blurs.
+- **Golden:** the seven edge-aware wavelet cases changed, as intended.
+
 ## 2026-12-23 — Both denoisers run before haze removal
 
 The order was haze removal → adaptive denoise → denoise. It is now adaptive

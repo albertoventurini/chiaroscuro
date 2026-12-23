@@ -29,13 +29,15 @@ void atrous_blur_eaw(const float* src, float* dst,
                      int width, int height, int spacing,
                      float inv_range_sigma_sq);
 
-// Decay of the edge-aware blur's range sigma from one layer to the next.
-inline constexpr float kRangeDecay = 0.8535f;
-
 // Noise sigma of the detail in wavelet layer `scale` (0 = finest).
 // from_pixel_sigma: relative to the noise of the image (a noise profile);
 // otherwise relative to the finest layer (a MAD estimate).
 float wavelet_layer_noise(LayerNoise kind, int scale, bool from_pixel_sigma);
+
+// Noise sigma of the image that layer `scale` is split from, i.e. what is left
+// after `scale` blurs: the range sigma of the edge-aware blur.  Relative to
+// the same sigma as wavelet_layer_noise().
+float wavelet_range_noise(LayerNoise kind, int scale, bool from_pixel_sigma);
 
 // Separable 3-tap notch filter: [1/4, 1/2, 1/4].
 // Unity gain at DC, zero at Nyquist (π).

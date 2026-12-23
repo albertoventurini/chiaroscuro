@@ -6,7 +6,8 @@
 
 namespace raw_mono {
 
-// How noise is assumed to fall from one wavelet layer to the next.
+// How noise is assumed to fall from one wavelet layer to the next, for the
+// thresholds and the edge-aware blur.
 enum class LayerNoise {
     demosaiced_mono,  // measured on demosaiced luminance
     slow_decay        // 0.8535 per layer: removes much more at coarse scales
@@ -38,8 +39,8 @@ struct WaveletDenoiseParams {
 //   4. Reconstruct from thresholded details + lowpass residual
 //
 // sigma: noise standard deviation of the finest layer in image units, as
-//        estimate_sigma_mad() measures it (with a noise profile it only sets
-//        the edge-aware range).
+//        estimate_sigma_mad() measures it.  With a noise profile: that of the image, and it only sets
+//        the edge-aware range.
 //        Must be > 0 (caller is responsible for estimation).
 MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                           const WaveletDenoiseParams& params = {});

@@ -10,22 +10,40 @@
 namespace raw_mono {
 namespace detail {
 
-float wavelet_layer_noise(LayerNoise kind, int scale, bool from_pixel_sigma)
+namespace {
+
+// White noise through RCD (AMaZE and AHD are within about 10 %), desaturated,
+// then B3 blurs without edge weights; relative to the pixel sigma.
+constexpr int kTableSize = 7;
+constexpr float kDetailNoise[kTableSize] =     // of each detail layer
+    {0.79f, 0.28f, 0.12f, 0.06f, 0.03f, 0.015f, 0.007f};
+constexpr float kRemainingNoise[kTableSize] =  // of the image before each blur
+    {1.0f, 0.39f, 0.18f, 0.086f, 0.042f, 0.021f, 0.010f};
+
+float noise_at(const float* table, LayerNoise kind, int scale, bool from_pixel_sigma)
 {
     if (kind == LayerNoise::slow_decay) {
         float v = 1.0f;
-        for (int s = 0; s < scale; ++s) v *= kRangeDecay;
+        for (int s = 0; s < scale; ++s) v *= 0.8535f;
         return v;
     }
-    // White noise through RCD (AMaZE and AHD are within about 10 %),
-    // desaturated: sigma of each B3 detail layer over the pixel sigma.
     // Below the last entry it halves per layer.
-    static constexpr float t[] = {0.79f, 0.28f, 0.12f, 0.06f, 0.03f, 0.015f, 0.007f};
-    static constexpr int n = sizeof(t) / sizeof(t[0]);
-    const float v = scale < n ? t[scale] : std::ldexp(t[n - 1], n - 1 - scale);
-    return from_pixel_sigma ? v : v / t[0];
+    const float v = scale < kTableSize
+        ? table[scale] : std::ldexp(table[kTableSize - 1], kTableSize - 1 - scale);
+    return from_pixel_sigma ? v : v / kDetailNoise[0];
 }
 
+} // namespace
+
+float wavelet_layer_noise(LayerNoise kind, int scale, bool from_pixel_sigma)
+{
+    return noise_at(kDetailNoise, kind, scale, from_pixel_sigma);
+}
+
+float wavelet_range_noise(LayerNoise kind, int scale, bool from_pixel_sigma)
+{
+    return noise_at(kRemainingNoise, kind, scale, from_pixel_sigma);
+}
 
 int mirror(int pos, int size)
 {

@@ -9,6 +9,7 @@
 
 #include "pipeline_runner.h"
 #include "upstream.h"
+#include "wavelet_utils.h"
 
 #if HAS_PREVIEW
 #include "denoise_wavelet_gpu.h"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <random>
 #include <vector>
 
 #define RUN_TEST(name) do { \
@@ -560,6 +562,51 @@ static void test_noise_profile_loaded_for_every_demosaic()
     assert(!loaded(FM::libraw, true));
 }
 
+// The noise wavelet denoise assumes in each layer, against white noise that
+// went through RCD and desaturation.  Both the detail layers (thresholds) and
+// the image before each blur (edge-aware range).
+static void test_wavelet_noise_matches_measurement()
+{
+    const int w = 1200, h = 1200, layers = 5, margin = 100;
+    raw_mono::ProcessingBuffer buf;
+    buf.width = w; buf.height = h;
+    buf.filters = 0x94949494; buf.white_level = 16383;
+    buf.data.resize(static_cast<size_t>(w) * h);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> noise(4000.0f, 40.0f);
+    for (auto& v : buf.data) v = noise(rng);
+    std::vector<float> cur = raw_mono::desaturate_rgb(
+        raw_mono::rcd_demosaic_native(buf, nullptr).rgb).data;
+
+    auto sigma = [&](const std::vector<float>& a) {
+        double sum = 0, sq = 0; size_t n = 0;
+        for (int y = margin; y < h - margin; ++y)
+            for (int x = margin; x < w - margin; ++x, ++n) {
+                const double v = a[static_cast<size_t>(y) * w + x] - 4000.0;
+                sum += v; sq += v * v;
+            }
+        return std::sqrt(sq / n - (sum / n) * (sum / n));
+    };
+    const auto kind = raw_mono::LayerNoise::demosaiced_mono;
+    const double pixel = sigma(cur);
+    double finest = 0;
+    std::vector<float> next(cur.size()), tmp(cur.size()), detail(cur.size());
+    for (int s = 0; s < layers; ++s) {
+        const double before = sigma(cur);
+        raw_mono::detail::atrous_blur(cur.data(), next.data(), tmp.data(), w, h, 1 << s);
+        for (size_t i = 0; i < cur.size(); ++i) detail[i] = cur[i] - next[i];
+        const double layer = sigma(detail);
+        if (s == 0) finest = layer;
+        auto near = [](double got, double want) { return std::fabs(got / want - 1) < 0.1; };
+        // Relative to the pixel noise (profile) and to the finest layer (MAD)
+        assert(near(raw_mono::detail::wavelet_range_noise(kind, s, true), before / pixel));
+        assert(near(raw_mono::detail::wavelet_range_noise(kind, s, false), before / finest));
+        assert(near(raw_mono::detail::wavelet_layer_noise(kind, s, true), layer / pixel));
+        assert(near(raw_mono::detail::wavelet_layer_noise(kind, s, false), layer / finest));
+        cur.swap(next);
+    }
+}
+
 // Denoise takes its noise level from the profile, unless a sigma is given.
 static void test_denoise_uses_noise_profile()
 {
@@ -728,6 +775,7 @@ int main(int argc, char** argv)
         RUN_TEST(test_sony_ramp_stays_monotonic);
         RUN_TEST(test_noise_profile_loaded_for_every_demosaic);
         RUN_TEST(test_denoise_uses_noise_profile);
+        RUN_TEST(test_wavelet_noise_matches_measurement);
     }
     std::printf("All upstream tests passed.\n");
     return 0;
