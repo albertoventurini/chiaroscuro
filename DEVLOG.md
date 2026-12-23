@@ -7,7 +7,10 @@ fusion read. That fusion left the app on 2026-04-05 (2f607ac) and its source
 was no longer compiled, so the option did nothing.
 
 - **Gone:** the option, its sidecar field, `libraw_hybrid_wavelet()`, the
-  colour-strength map only it used, and its two tests (also not compiled).
+  colour-strength map only it used, and `test_libraw_hybrid.cpp` (also not
+  compiled). That file's five other tests, of the LibRaw demosaic,
+  desaturation and the filter gain map, passed when built by hand; the golden
+  exports and `test_filter_ui` cover that code.
 - **Unchanged:** `--denoise-sigma`, `--noise-profile` and `--noise-eq`. All
   golden exports have the same hashes.
 - **Old settings:** `--noise-sigma` now gives the unknown-option error. A
