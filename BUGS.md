@@ -200,16 +200,21 @@ the difference over the whole of the small test image (DEVLOG 2026-12-22).
 
 ## Bug 11: Two slow tests fail on the sample RAW
 
-**Status:** Open (found 2026-12-22)
-**Severity:** Low until investigated: either the tests are out of date or
-quality regressed unnoticed
-**Location:** `test/`; CI skips slow tests
+**Status:** Fixed (2026-12-23)
+**Severity:** Low (the tests were wrong; the demosaic code had not regressed)
+**Location:** `test/test_native_demosaic.cpp`, `test/test_ahd_demosaic.cpp`;
+CI skips slow tests
 
-- `native_demosaic`: `test_native_vs_direct_gradient`, native gradient is
-  below 40 % of the direct one
-- `ahd_demosaic`: `ahd_energy < amaze_energy * 1.5`
+- `test_native_vs_direct_gradient` wanted native to have 40 % of the raw
+  mosaic's horizontal gradient, but that gradient is mostly the colour
+  pattern. It never passed in that form (since 41279db, 2026-03-14).
+- `test_ahd_smoother_than_amaze` compared AHD on a 0–65535 scale with AMaZE
+  on the sensor's scale, since b0be45b (2026-03-17). On one scale the ratio is
+  0.96, against a limit of 1.5. Bug 7 is not the cause.
 
-Commit 69625b9 fails the same way.
+**Fix:** both tests replaced by a comparison with a picture whose true RGB is
+known (`test/demosaic_truth.h`): native must be closer to it than the raw
+mosaic, AHD closer than bilinear.
 
 
 ## Bug 12: Noise-aware denoise only in legacy native fusion

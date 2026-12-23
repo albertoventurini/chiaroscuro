@@ -339,6 +339,7 @@ static void test_native_rgb_colour_separation()
 
 #include "raw_mono/raw_import.h"
 #include "raw_mono/filters.h"
+#include "demosaic_truth.h"
 
 static void test_native_real_file()
 {
@@ -412,28 +413,33 @@ static void test_native_rgb_real_file()
     ASSERT(sum_b / npix > 0.0);
 }
 
-static void test_native_vs_direct_gradient()
+// The raw mosaic read directly as mono carries the whole colour pattern as
+// error; a demosaic that does not get closer to the true picture than that is
+// not doing its job.  Judged on a picture whose true RGB is known.
+static void test_native_closer_to_truth_than_mosaic()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
-    raw_mono::apply_colour_filter(buf, raw_mono::filter_neutral.weights);
+    auto truth = make_demosaic_truth(img, buf);
+    const auto& m = truth.mosaic;
 
-    auto direct = raw_mono::bayer_to_mono(buf).mono;
-    auto native = raw_mono::bayer_to_mono_native(buf).mono;
+    // The target is the mono native aims for: its own luminance weights.
+    raw_mono::NativeDemosaicParams params;
+    auto target = truth.mono(params.lum_weight_r,
+                             1.0f - params.lum_weight_r - params.lum_weight_b,
+                             params.lum_weight_b);
 
-    // Compute sum of absolute horizontal gradients as a sharpness proxy
-    double direct_grad = 0.0, native_grad = 0.0;
-    int w = direct.width, h = direct.height;
-    for (int r = 0; r < h; ++r)
-        for (int c = 1; c < w; ++c) {
-            size_t i = static_cast<size_t>(r) * w + c;
-            direct_grad += std::fabs(direct.data[i] - direct.data[i - 1]);
-            native_grad += std::fabs(native.data[i] - native.data[i - 1]);
-        }
+    auto direct = raw_mono::bayer_to_mono(m).mono;
+    auto native = raw_mono::bayer_to_mono_native(m, params).mono;
 
-    // Native should have reasonable sharpness (at least 40% of direct)
-    ASSERT(native_grad >= direct_grad * 0.40);
+    double direct_db = psnr_vs_truth(direct.data, target, m.width, m.height,
+                                     m.white_level);
+    double native_db = psnr_vs_truth(native.data, target, m.width, m.height,
+                                     m.white_level);
+    std::printf("\n    PSNR vs truth: native=%.2f dB, mosaic=%.2f dB\n    ",
+                native_db, direct_db);
+    ASSERT(native_db > direct_db);
 }
 
 #endif // TEST_RAW_FILE
@@ -462,7 +468,7 @@ int main()
     RUN_TEST(test_native_real_file);
     RUN_TEST(test_native_real_file_red_filter);
     RUN_TEST(test_native_rgb_real_file);
-    RUN_TEST(test_native_vs_direct_gradient);
+    RUN_TEST(test_native_closer_to_truth_than_mosaic);
 #else
     std::printf("\nIntegration tests: SKIPPED (no TEST_RAW_FILE defined)\n");
 #endif

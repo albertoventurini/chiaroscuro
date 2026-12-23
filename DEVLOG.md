@@ -1,5 +1,31 @@
 # Development Log
 
+## 2026-12-23 — Demosaic tests compare with a known picture (Bug 11)
+
+Two slow tests failed on the E-M10 sample. Both tests were wrong; no demosaic
+code changed and golden exports are the same.
+
+- **Native against the raw mosaic:** the test wanted 40 % of the mosaic's
+  horizontal gradient. Neighbouring mosaic samples have different colours, so
+  that gradient is mostly the colour pattern: mean step 71.0 for the mosaic,
+  29.4 for RCD, 30.3 for AMaZE, 23.5 for native. It failed from the day the
+  mosaic replaced adaptive fusion as the reference (41279db, 2026-03-14).
+- **AHD against AMaZE:** the test compared Laplacian energy, which grows with
+  the square of the scale. AMaZE's RGB moved to the sensor's range (b0be45b,
+  2026-03-17) and AHD's stayed at 0–65535, 80× in energy. On one scale the
+  ratio is 0.96. The pipeline reads `white_level`, so photos were not affected.
+- **Now** both tests score the error against a known picture: the sample binned
+  4× per channel, then sampled as a mosaic (`test/demosaic_truth.h`, the method
+  of `scripts/demosaic_ground_truth.py`). Neither has a tuned limit:
+  - native must beat the raw mosaic: 39.6 against 37.5 dB;
+  - AHD must beat bilinear, which ignores edges: 43.0 against 39.8 dB.
+- **What they catch:** both fail when the output is blurred with a 3×3 kernel.
+  The AHD test does not catch a reversed choice of direction, which still scores
+  0.3 dB above bilinear on this photo. Native's bar is low because native only
+  ties with bilinear here, as the 2026-12 ground-truth runs found.
+- **Bug 7 is not the cause:** with the correct matrix (scratch copy) the energy
+  ratio is 0.95.
+
 ## 2026-12-23 — Adaptive denoise finds the noise in a small calm area
 
 On photos with little calm area, adaptive denoise smoothed fine texture as if it

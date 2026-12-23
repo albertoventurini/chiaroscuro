@@ -709,6 +709,7 @@ add_test(NAME ca_correct COMMAND test_ca_correct)
 add_executable(test_ahd_demosaic
     test/test_ahd_demosaic.cpp
     src/ahd_demosaic.cpp
+    src/bilinear_demosaic.cpp
     src/amaze_demosaic.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp

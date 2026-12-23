@@ -289,6 +289,8 @@ void test_zero_input()
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/libraw_desat.h"
+#include "bilinear_demosaic.h"
+#include "demosaic_truth.h"
 
 // Test 10: Native AHD produces valid output on real data
 void test_native_ahd_valid()
@@ -382,46 +384,28 @@ void test_ahd_native_wrapper()
     ASSERT(sum > 0.0);
 }
 
-// Test 13: AHD is smoother than AMaZE (key design property)
-void test_ahd_smoother_than_amaze()
+// Test 13: AHD gets closer to the true picture than bilinear, which averages
+// neighbours without looking for edges.  AHD exists to improve on that by
+// choosing a direction per pixel.  Judged on a picture whose true RGB is known.
+void test_ahd_closer_to_truth_than_bilinear()
 {
     auto img = raw_mono::load_raw(TEST_RAW_FILE);
     auto buf = raw_mono::subtract_black(img);
     raw_mono::normalise_channels(buf, img.cam_mul);
+    auto truth = make_demosaic_truth(img, buf);
+    const auto& m = truth.mosaic;
+    auto target = truth.mono(0.2126f, 0.7152f, 0.0722f);  // Rec.709, as both use
 
-    auto ahd = raw_mono::ahd_demosaic_native(buf, img.cam_xyz).rgb;
-    auto amaze = raw_mono::amaze_demosaic_native(buf).rgb;
+    auto ahd = raw_mono::ahd_demosaic_native(m, img.cam_xyz).mono;
+    auto bilinear = raw_mono::bilinear_demosaic(m).mono;
 
-    // Measure high-frequency energy (sum of squared Laplacian)
-    // over green channel in interior
-    auto laplacian_energy = [](const raw_mono::DemosaicRgbImage& rgb) -> double {
-        double energy = 0.0;
-        int count = 0;
-        for (int r = 20; r < rgb.height - 20; r += 3) {
-            for (int c = 20; c < rgb.width - 20; c += 3) {
-                int idx = r * rgb.width + c;
-                float g = static_cast<float>(rgb.data[idx * 3 + 1]);
-                float gn = static_cast<float>(rgb.data[(idx - rgb.width) * 3 + 1]);
-                float gs = static_cast<float>(rgb.data[(idx + rgb.width) * 3 + 1]);
-                float gw = static_cast<float>(rgb.data[(idx - 1) * 3 + 1]);
-                float ge = static_cast<float>(rgb.data[(idx + 1) * 3 + 1]);
-                float lap = 4.0f * g - gn - gs - gw - ge;
-                energy += lap * lap;
-                count++;
-            }
-        }
-        return energy / count;
-    };
-
-    double ahd_energy = laplacian_energy(ahd);
-    double amaze_energy = laplacian_energy(amaze);
-
-    std::printf("\n    Laplacian energy: AHD=%.0f, AMaZE=%.0f (ratio=%.2f)\n    ",
-                ahd_energy, amaze_energy, ahd_energy / amaze_energy);
-
-    // AHD should be smoother (lower high-frequency energy).
-    // Being more lenient here — the key is that it's not dramatically sharper.
-    ASSERT(ahd_energy < amaze_energy * 1.5);
+    double ahd_db = psnr_vs_truth(ahd.data, target, m.width, m.height,
+                                  m.white_level);
+    double bilinear_db = psnr_vs_truth(bilinear.data, target, m.width, m.height,
+                                       m.white_level);
+    std::printf("\n    PSNR vs truth: AHD=%.2f dB, bilinear=%.2f dB\n    ",
+                ahd_db, bilinear_db);
+    ASSERT(ahd_db > bilinear_db);
 }
 
 #endif // TEST_RAW_FILE
@@ -450,7 +434,7 @@ int main()
     RUN_TEST(test_native_ahd_valid);
     RUN_TEST(test_native_ahd_vs_libraw);
     RUN_TEST(test_ahd_native_wrapper);
-    RUN_TEST(test_ahd_smoother_than_amaze);
+    RUN_TEST(test_ahd_closer_to_truth_than_bilinear);
 #else
     std::printf("\n  (Integration tests skipped — no TEST_RAW_FILE)\n");
 #endif
