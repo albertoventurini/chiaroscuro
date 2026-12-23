@@ -11,6 +11,13 @@ UI where every control is designed for thinking in tones rather than colour.
 - UI/UX: judge changes by *does this help the photographer express their
   intent in B&W?*
 - Prefer solid solutions based on fundamentals over band-aids.
+- Principles first, photos second. Every decision, fix and constant needs a
+  sound reason (physics, optics, statistics, perception, a published method);
+  photos then check it. Never choose something only because it scores best on
+  the sample photos: that fits those photos and may fail on others.
+- When a choice has no solid reason but visibly affects the photo, consider
+  making it a user-facing control. If it has no visible effect, keep it fixed
+  and say in the code that it is a judgement call.
 
 ## Naming
 
