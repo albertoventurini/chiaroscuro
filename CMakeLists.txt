@@ -936,6 +936,11 @@ if(Python3_FOUND)
                 --binary $<TARGET_FILE:raw-mono>
                 --raw ${CMAKE_SOURCE_DIR}/test/samples/olympus_em10.ORF)
     set_tests_properties(golden_exports PROPERTIES LABELS "slow" TIMEOUT 1800)
+
+    add_test(NAME info_cli
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/test_info_cli.py
+                --binary $<TARGET_FILE:raw-mono>
+                --raw ${CMAKE_SOURCE_DIR}/test/samples/olympus_em10.ORF)
 endif()
 
 if(SDL3_FOUND)
