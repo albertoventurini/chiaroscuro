@@ -1,5 +1,19 @@
 # Development Log
 
+## 2026-12-23 — `--noise-sigma` removed (closes Bug 13)
+
+The option set a threshold factor that only the old LibRaw hybrid wavelet
+fusion read. That fusion left the app on 2026-04-05 (2f607ac) and its source
+was no longer compiled, so the option did nothing.
+
+- **Gone:** the option, its sidecar field, `libraw_hybrid_wavelet()`, the
+  colour-strength map only it used, and its two tests (also not compiled).
+- **Unchanged:** `--denoise-sigma`, `--noise-profile` and `--noise-eq`. All
+  golden exports have the same hashes.
+- **Old settings:** `--noise-sigma` now gives the unknown-option error. A
+  sidecar with `noise_sigma` loads as before; the field is ignored and dropped
+  at the next save.
+
 ## 2026-12-23 — `ahd-native` demosaic removed (closes Bug 7)
 
 The mode was an early experiment. Its colour matrix was wrong (Bug 7), and

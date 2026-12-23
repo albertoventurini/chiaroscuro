@@ -744,9 +744,6 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         apply("noise_profile", [&](const json& v) {
             opts.noise_profile = v.get<bool>();
         });
-        apply("noise_sigma", [&](const json& v) {
-            opts.noise_sigma = v.get<float>();
-        });
         apply("noise_eq", [&](const json& v) {
             opts.noise_eq = v.get<float>();
         });
@@ -848,7 +845,6 @@ void save_sidecar(const char* input_path,
         p["norm_method"]         = norm_method_str(opts.norm_method);
         p["fusion"]              = fusion_mode_str(opts.fusion);
         p["noise_profile"]       = opts.noise_profile;
-        p["noise_sigma"]         = opts.noise_sigma;
         p["noise_eq"]            = opts.noise_eq;
         p["lens_correction"]     = opts.lens_correction;
         p["ca_correction"]       = opts.ca_correction;

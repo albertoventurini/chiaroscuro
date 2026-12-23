@@ -243,14 +243,16 @@ golden case `raw_dng_denoise_noise_profile`.
 
 ## Bug 13: `--noise-sigma` has no effect
 
-**Status:** Open
+**Status:** Closed (2026-12-23): the option was removed
 **Severity:** Low
 **Location:** `src/cli_parser.cpp`, `src/wavelet_utils.cpp`
 
-`--noise-sigma` sets `NoiseAwareParams::sigma_factor`, whose only reader is
-the wavelet path of `libraw_hybrid_wavelet()`, and nothing calls that. The
-option, its sidecar field and the hybrid code are dead; remove them, or wire
-the factor into denoise if it is still wanted.
+`--noise-sigma` set `NoiseAwareParams::sigma_factor`, whose only reader was
+the wavelet path of `libraw_hybrid_wavelet()`, and nothing in the app called
+that.
+
+**Fix:** the option, its sidecar field and the hybrid code are gone. To set
+the noise level by hand, use `--denoise-sigma`.
 
 
 ## Bug 14: GPU wavelet denoise ignores "Edge-aware" off

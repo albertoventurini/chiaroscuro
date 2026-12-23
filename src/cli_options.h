@@ -60,7 +60,6 @@ struct Options {
     // Noise profile
     const char* noise_profile_path = nullptr;  // explicit path or nullptr for auto
     bool  noise_profile       = false;         // enable noise-aware processing
-    float noise_sigma         = 3.0f;          // threshold factor (1.0-6.0)
 
     // Noise equalisation
     float noise_eq            = 0.5f;          // 0.0 = off, 1.0 = full

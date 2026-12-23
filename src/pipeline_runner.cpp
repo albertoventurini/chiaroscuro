@@ -622,7 +622,6 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
             noise_profile_loaded = true;
             noise_aware.coeffs = np.coeffs;
             noise_aware.raw_white_level = raw_white_level;
-            noise_aware.sigma_factor = opts.noise_sigma;
 
             float wb_gain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
             if (wb && wb_applied) {
@@ -654,9 +653,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                             np.coeffs.a[0], np.coeffs.a[1], np.coeffs.a[2],
                             np.coeffs.b[0], np.coeffs.b[1], np.coeffs.b[2]);
                 std::printf("              database: %s\n", np.path.c_str());
-                std::printf("              sigma_factor=%.1f"
-                            " eff_gain=[%.2f, %.2f, %.2f, %.2f]\n",
-                            opts.noise_sigma,
+                std::printf("              eff_gain=[%.2f, %.2f, %.2f, %.2f]\n",
                             noise_aware.eff_gain[0], noise_aware.eff_gain[1],
                             noise_aware.eff_gain[2], noise_aware.eff_gain[3]);
             }

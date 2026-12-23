@@ -1,9 +1,7 @@
 #ifndef RAW_MONO_WAVELET_UTILS_H
 #define RAW_MONO_WAVELET_UTILS_H
 
-#include "raw_mono/bayer_to_mono.h"  // NoiseAwareParams
 #include "raw_mono/denoise_wavelet.h" // LayerNoise
-#include "raw_mono/pipeline.h"       // ProcessingBuffer
 
 namespace raw_mono {
 namespace detail {
@@ -44,14 +42,6 @@ float wavelet_range_noise(LayerNoise kind, int scale, bool from_pixel_sigma);
 // src → horizontal pass → tmp → vertical pass → dst.
 void notch_filter_3tap(const float* src, float* dst, float* tmp,
                        int width, int height);
-
-// Compute per-pixel colour-strength alpha map from the Bayer mosaic.
-// Same 2×2 cell metric as Level 2 adaptive fusion.
-// Each 2×2 cell gets a single alpha value shared by all 4 pixels.
-void compute_alpha_map(const ProcessingBuffer& buf,
-                       float* alpha_map,
-                       float lo, float hi, float eps,
-                       const NoiseAwareParams* noise_aware);
 
 } // namespace detail
 } // namespace raw_mono

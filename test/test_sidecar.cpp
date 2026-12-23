@@ -252,7 +252,6 @@ static void test_pipeline_section_round_trip() {
     opts.norm_method = NormMethod::green;
     opts.fusion = Options::FusionMode::amaze_native;
     opts.noise_profile = true;
-    opts.noise_sigma = 4.0f;
     opts.noise_eq = 0.8f;
     opts.lens_correction = true;
     opts.ca_correction = false;   // non-default, so the round trip shows

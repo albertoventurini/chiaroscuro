@@ -180,7 +180,6 @@ static void print_help(const char* prog)
 "                               Enables channel noise equalisation, and gives\n"
 "                               --denoise its noise level (unless --denoise-sigma\n"
 "                               or adaptive denoise is used).\n"
-"  --noise-sigma <n>            Noise threshold factor (default: 3.0, range 1-6)\n"
 "  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
 "DEHAZE:\n"
@@ -912,18 +911,6 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 opts.noise_profile_path = argv[++i];
             }
             opts.cli_set.insert("noise_profile");
-            continue;
-        }
-        if (arg == "--noise-sigma") {
-            const char* val = next_arg(argc, argv, i, "--noise-sigma");
-            if (!val) return false;
-            char* end = nullptr;
-            opts.noise_sigma = std::strtof(val, &end);
-            if (end == val || opts.noise_sigma < 1.0f || opts.noise_sigma > 6.0f) {
-                std::fprintf(stderr, "Error: --noise-sigma must be 1.0-6.0.\n");
-                return false;
-            }
-            opts.cli_set.insert("noise_sigma");
             continue;
         }
         if (arg == "--noise-eq") {

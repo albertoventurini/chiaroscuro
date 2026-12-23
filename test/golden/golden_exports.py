@@ -262,7 +262,6 @@ def build_cases():
             ["--fusion", mode])
     add("raw_dng_native_filter_red", "raw", "dng",
         ["--fusion", "native", "--filter", "red"], base="raw_dng_fusion_native")
-    # --noise-sigma has no case: nothing reachable reads it.
     add("raw_dng_native_denoise", "raw", "dng",
         ["--fusion", "native", "--denoise"], base="raw_dng_fusion_native")
     add("raw_dng_native_denoise_noise_profile", "raw", "dng",

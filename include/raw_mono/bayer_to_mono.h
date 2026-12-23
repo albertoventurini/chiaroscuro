@@ -35,16 +35,14 @@ struct DemosaicResult {
 // ── Stage 7: Bayer-to-mono direct readout ────────────────────────────────
 // Convert a gain-normalised, filter-weighted Bayer mosaic into a single-
 // channel monochrome image at full sensor resolution.  Each Bayer pixel
-// is copied as-is as a luminance sample (direct readout).  Used internally
-// as a baseline by other fusion modes.
+// is copied as-is as a luminance sample (direct readout).  Used by tests.
 DemosaicResult bayer_to_mono(const ProcessingBuffer& buf);
 
-// Noise-aware threshold parameters used by native demosaic, etc.
+// Noise profile of the photo, used by denoise and native demosaic.
 struct NoiseAwareParams {
     NoiseCoeffs coeffs;              // from match_noise_profile()
     float raw_white_level = 0.0f;   // buf.white_level BEFORE WB/filter gains
     float eff_gain[4] = {1,1,1,1};  // wb_gain[ch] * filter_weight[ch]
-    float sigma_factor = 3.0f;      // threshold = sigma_factor * noise_sigma
 };
 
 // Crop a DemosaicResult (mono + RGB) to a sub-region.
