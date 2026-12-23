@@ -405,6 +405,31 @@ static raw_mono::UserParams resolve_user_params(const Options& opts,
     return raw_mono::resolve_user_params(opts, saved);
 }
 
+// Adaptive denoise and dehaze as at load, in the order of update_upstream()
+// but without denoise.  render_mono() runs all steps again from the source.
+static void apply_load_rgb_steps(raw_mono::DemosaicRgbImage& rgb,
+                                 const raw_mono::UserParams& user, bool quiet)
+{
+    using clock = std::chrono::steady_clock;
+    auto ms = [](clock::time_point t0) {
+        return static_cast<long long>(std::chrono::duration_cast<
+            std::chrono::milliseconds>(clock::now() - t0).count());
+    };
+    if (user.adaptive_denoise.is_active()) {
+        auto t0 = clock::now();
+        raw_mono::adaptive_denoise_rgb(rgb, user.adaptive_denoise);
+        if (!quiet)
+            std::printf("  Adaptive denoise RGB: %lld ms\n", ms(t0));
+    }
+    if (user.dehaze_strength > 0.0f) {
+        auto t0 = clock::now();
+        raw_mono::dehaze_rgb(rgb, user.dehaze_strength, user.dehaze_distance);
+        if (!quiet)
+            std::printf("  Dehaze:     strength=%.2f distance=%.2f (%lld ms)\n",
+                        user.dehaze_strength, user.dehaze_distance, ms(t0));
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // ── RAW cache (avoids re-loading when the same file is reopened) ──
 // Once loaded, the RawImage is read-only
@@ -826,19 +851,7 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
     //    render_mono() and, in the preview, on the GPU)
     if (out.has_rgb) {
         out.pre_dehaze_rgb = result.rgb;  // pre-dehaze copy for interactive re-apply
-        out.base_rgb = result.rgb;        // working copy (dehaze modifies this)
-    }
-
-    // B2. Dehaze (on base_rgb, before desaturation)
-    if (out.has_rgb && user.dehaze_strength > 0.0f) {
-        auto t_dh0 = std::chrono::steady_clock::now();
-        raw_mono::dehaze_rgb(out.base_rgb, user.dehaze_strength, user.dehaze_distance);
-        if (!opts.quiet) {
-            auto t_dh1 = std::chrono::steady_clock::now();
-            std::printf("  Dehaze:     strength=%.2f distance=%.2f (%lld ms)\n",
-                        user.dehaze_strength, user.dehaze_distance,
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_dh1 - t_dh0).count()));
-        }
+        out.base_rgb = result.rgb;        // working copy
     }
 
     if (!opts.quiet) {
@@ -847,16 +860,10 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_copy1 - t_copy0).count()));
     }
 
-    // B3. Adaptive denoise RGB (structure-adaptive wavelet on YCbCr)
-    if (out.has_rgb && user.adaptive_denoise.is_active()) {
-        auto t_ad0 = std::chrono::steady_clock::now();
-        raw_mono::adaptive_denoise_rgb(out.base_rgb, user.adaptive_denoise);
-        if (!opts.quiet) {
-            auto t_ad1 = std::chrono::steady_clock::now();
-            std::printf("  Adaptive denoise RGB: %lld ms\n",
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_ad1 - t_ad0).count()));
-        }
-    }
+    // B2. Adaptive denoise and dehaze, for the auto exposure and as the preview's
+    //     starting point
+    if (out.has_rgb)
+        apply_load_rgb_steps(out.base_rgb, user, opts.quiet);
 
     // D. Neutral mono.  Denoise, filter and sharpen are not applied here:
     //    render_mono() applies them from UserParams at export, and the
@@ -989,20 +996,8 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         out.base_rgb = result.rgb;
     }
 
-    // Dehaze (on base_rgb, before desaturation)
-    if (out.has_rgb && user.dehaze_strength > 0.0f) {
-        raw_mono::dehaze_rgb(out.base_rgb, user.dehaze_strength, user.dehaze_distance);
-        if (!opts.quiet)
-            std::printf("  Dehaze:     strength=%.2f distance=%.2f\n",
-                        user.dehaze_strength, user.dehaze_distance);
-    }
-
-    // Adaptive denoise RGB (structure-adaptive wavelet on YCbCr)
-    if (out.has_rgb && user.adaptive_denoise.is_active()) {
-        raw_mono::adaptive_denoise_rgb(out.base_rgb, user.adaptive_denoise);
-        if (!opts.quiet)
-            std::printf("  Adaptive denoise RGB\n");
-    }
+    if (out.has_rgb)
+        apply_load_rgb_steps(out.base_rgb, user, opts.quiet);
 
     // Neutral mono (Rec.709 for TIFF input); a grayscale TIFF is kept as is.
     // render_mono() does the rest from UserParams.

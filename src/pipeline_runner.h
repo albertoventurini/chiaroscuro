@@ -16,8 +16,8 @@
 struct ProcessedImage {
     raw_mono::MonoImage mono;
     raw_mono::DemosaicRgbImage rgb;          // RGB for the filter gain map
-    raw_mono::DemosaicRgbImage base_rgb;     // dehazed (or lens-corrected) RGB for downstream
-    raw_mono::DemosaicRgbImage pre_dehaze_rgb; // post-lens-correction, pre-dehaze (for re-apply)
+    raw_mono::DemosaicRgbImage base_rgb;     // denoised and dehazed RGB for the filter and hue mixer
+    raw_mono::DemosaicRgbImage pre_dehaze_rgb; // source of the upstream steps: after lens correction
     raw_mono::DemosaicRgbImage raw_demosaic_rgb;  // uncorrected demosaic output (for toggle)
     raw_mono::MonoImage filter_neutral;
     raw_mono::DisplayParams display_params;
@@ -45,7 +45,7 @@ struct ProcessedImage {
     int orientation() const { return metadata.orientation; }
 };
 
-// Load a RAW: demosaic, lens/geometry correction, dehaze, adaptive denoise.
+// Load a RAW: demosaic, lens correction, adaptive denoise, dehaze.
 // mono and filter_neutral hold the neutral desaturation of base_rgb.
 ProcessedImage load_and_process(const char* path, const Options& base_opts);
 

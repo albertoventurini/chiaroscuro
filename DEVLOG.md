@@ -1,5 +1,32 @@
 # Development Log
 
+## 2026-12-23 — Both denoisers run before haze removal
+
+The order was haze removal → adaptive denoise → denoise. It is now adaptive
+denoise → denoise → haze removal, the same in preview and export.
+
+- **Why:** haze removal divides by the local haze transmission, so it amplifies
+  noise by a different amount at every pixel. After it, noise no longer depends
+  on brightness alone, which the noise profile, the MAD estimate and adaptive
+  denoise's noise model all assume. Adaptive denoise comes first because it
+  fits its model to noise that no other step has touched.
+- **How:** denoise works on luminance and haze removal needs RGB, so the change
+  denoise makes is added equally to R, G and B. The filter and the hue mixer
+  read this RGB with haze removal off too, so moving that slider off zero does
+  not change what they see.
+- **Interactive cost:** the haze sliders no longer rerun denoise; a denoise
+  change now reruns haze removal. Both wait for slider release.
+- **Effect of today's three changes together** (haze removal 0.6, 5 photos at
+  ISO 200/1600, change in mean PSNR against the noiseless scene): wavelet +1.4 dB
+  with a noise profile (9 of 10 better), +3.1 dB without (10 of 10); BM3D +1.4 dB
+  (10 of 10) and +0.9 dB (8 of 10; the Sony photo loses up to 2.7 dB).
+- **Order of the two denoisers:** adaptive first scored better in 15 of 20 cases
+  (+1.7 dB on average), but worse in all 4 on the Sony photo, where it
+  overestimates the noise and removes fine texture.
+- **Tests:** four new ones in `test_upstream`, all failing on the old order.
+- **Golden:** the three `sc_upstream` cases changed, as intended: the only ones
+  that combine denoise with haze removal or a filter.
+
 ## 2026-12-23 — Haze removal: haze map smoothing works on flat areas
 
 `dehaze_rgb()` smooths its haze map with a guided filter: the photo's

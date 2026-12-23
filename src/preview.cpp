@@ -430,8 +430,8 @@ static void init_image_state(EngineState& es, const char* file_path)
         es.ds->history.push(capture_snapshot(*es.ds), "Initial");
     }
 
-    // Upstream steps: load_and_process() has applied dehaze and adaptive
-    // denoise to base_rgb; the first frame runs the rest.
+    // Upstream steps: load_and_process() has applied dehaze to base_rgb; the
+    // first frame runs the rest (all of it if a denoise is on).
     es.applied_lens_correction = pi.lens_correction_applied;
     if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
         pi.pre_dehaze_rgb = pi.base_rgb;

@@ -3,9 +3,12 @@
 // The upstream steps, shared by export and the preview so that both apply
 // the same steps, in the same order, with the same parameters:
 //
-//   dehaze → adaptive denoise → desaturate → denoise → chroma denoise →
-//   filter gain → hue field → hue mixer gain → apply gain →
-//   capture sharpen → pixel sharpen
+//   adaptive denoise → desaturate → denoise → denoised luminance back into
+//   the RGB → dehaze → desaturate → chroma denoise → filter gain →
+//   hue field → hue mixer gain → apply gain → capture sharpen →
+//   pixel sharpen
+//
+// Both denoisers come before dehaze, which amplifies noise unevenly.
 //
 // Geometry comes after these, in the caller: render_mono() warps on the
 // CPU, the preview on the GPU.  Running denoise and capture sharpen before
@@ -46,7 +49,8 @@ struct UpstreamState {
     raw_mono::MonoImage scene;        // output: the mono before geometry
 
     // Intermediates, kept for incremental updates and the debug views
-    raw_mono::MonoImage denoised;     // empty when denoise is off
+    raw_mono::DemosaicRgbImage adapted;  // after adaptive denoise; empty = off
+    raw_mono::MonoImage denoised;     // before dehaze; empty when denoise is off
     std::vector<float> gain;          // strength-1 gain map; empty = neutral
     std::vector<float> mix;           // hue mixer gain; empty = off
     raw_mono::HueField hue_field;     // hue and colour strength of base_rgb
@@ -56,14 +60,15 @@ struct UpstreamState {
     // The source (pre_dehaze_rgb or filter_neutral) changed: rerun all.
     void invalidate();
 
-    // base_rgb and filter_neutral already hold dehaze and adaptive denoise
-    // for u (load_and_process() applies them), so don't redo them.
+    // base_rgb and filter_neutral already hold dehaze for u
+    // (load_and_process() applies it), so don't redo it.  No effect if u uses
+    // a denoise, which comes before dehaze.
     void mark_rgb_current(const raw_mono::UserParams& u);
 
     // Inputs each step last ran with; empty = never ran.
-    std::vector<double> rgb_key, denoise_key, chroma_key, gain_key,
+    std::vector<double> adapt_key, rgb_key, denoise_key, chroma_key, gain_key,
                         field_key, mix_key, filter_key, sharpen_key;
-    double rgb_gen = 0, denoise_gen = 0, chroma_gen = 0, gain_gen = 0,
+    double adapt_gen = 0, rgb_gen = 0, denoise_gen = 0, chroma_gen = 0, gain_gen = 0,
            field_gen = 0, mix_gen = 0;
 };
 

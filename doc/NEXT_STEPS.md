@@ -25,9 +25,6 @@ candidates:
   `apply_lens_correction()` (`src/lens_correction.cpp`) runs a Lanczos-3
   warp for distortion and TCA on the demosaiced RGB, before adaptive
   denoise. Options and analysis in "Lens distortion placement" below.
-- **Dehaze before adaptive denoise.** Dehaze changes local gain. Does
-  the adaptive denoise, which uses one noise σ for the whole frame from
-  flat blocks, see the hazy regions' amplified noise correctly?
 - **Capture sharpen after the colour filter gain map.** Richardson–Lucy
   assumes the image is the scene convolved with the PSF. A smooth
   multiplicative gain map nearly preserves that, but gain edges (halos)
@@ -146,7 +143,7 @@ film scans (roadmap) before adding new ones; see `doc/PRESETS.md`.
 ## Lens distortion placement — analysis
 
 Today: demosaic → lens correction (distortion + TCA, one Lanczos-3 warp
-of R, G, B) → dehaze → adaptive denoise → mono → denoise → colour filter
+of R, G, B) → adaptive denoise → denoise → dehaze → mono → colour filter
 → capture sharpen → pixel sharpen → geometry (second Lanczos-3 warp).
 
 ### What resampling does to noise

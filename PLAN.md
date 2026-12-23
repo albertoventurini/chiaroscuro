@@ -34,12 +34,13 @@ RAW (LibRaw) or TIFF
   │
   │  RGB domain
   ├─ lens correction      lensfun, optional
-  ├─ dehaze
   ├─ adaptive denoise     noise-relative, pixel-tight detail mask; luma and chroma both edge-avoiding
+  ├─ denoise              on Rec.709 luminance, put back into R, G, B by adding the difference;
+  │                       wavelet (default) | NLM | BM3D (CPU or GPU)
+  ├─ dehaze
   │
   │  RGB → mono
   ├─ desaturate           Rec.709 luminance
-  ├─ denoise              wavelet (default) | NLM | BM3D (CPU or GPU)
   ├─ colour filter        per-pixel gain map from chroma-denoised RGB, strength exponent
   ├─ hue mixer            per-band EV by hue × colour strength, in linear light; ceiling on filter × mixer
   ├─ capture sharpen      Richardson–Lucy, joint-bilateral adjoint, detail mask (shared with pixel sharpen)
@@ -65,11 +66,12 @@ RAW (LibRaw) or TIFF
 Edits are `UserParams`, saved as JSON sidecars and replayed on headless
 export (`--no-gui`). Command-line edit options are setters on `UserParams`,
 applied over the sidecar (or the preset) by `resolve_user_params()`;
-`Options` holds only load-time and output settings. Loading stops after adaptive denoise; everything from
-dehaze to the DNG is `render_mono()` (`src/pipeline_runner.cpp`),
+`Options` holds only load-time and output settings. Loading stops after lens correction (it also applies
+adaptive denoise and dehaze, only to set the auto exposure); everything from
+adaptive denoise to the DNG is `render_mono()` (`src/pipeline_runner.cpp`),
 which reads only `UserParams` and is the one path every export takes.
 
-Dehaze through pixel sharpen is `update_upstream()` (`src/upstream.cpp`),
+Adaptive denoise through pixel sharpen is `update_upstream()` (`src/upstream.cpp`),
 shared by export and the preview. It is incremental: each step reruns
 only when its inputs change, and while a slider is dragged the slow steps
 wait for release. Export runs it once from an empty state on the CPU; the
@@ -123,6 +125,15 @@ result after any edit is bit-identical to a fresh export render.
   Lookup: `$DARKTABLE_NOISEPROFILES`, then the installed copy, then the
   source tree copy. A system darktable is not consulted, so results don't
   depend on which darktable (if any) is installed.
+- **Both denoisers before dehaze.** Dehaze amplifies noise by a different
+  amount at every pixel. After it, noise no longer depends on brightness
+  alone, which the noise profile, the MAD estimate and adaptive denoise's own
+  noise model all assume. Denoise works on luminance, so its change is added
+  to R, G and B; the filter and the hue mixer read that RGB, with or without
+  dehaze. The order is fixed, with no option (DEVLOG 2026-12-23).
+- **Lens correction stays before denoise.** Its resampling makes the noise
+  slightly uneven, but denoising first gained only 0.3 dB for wavelet with a
+  profile and nothing for BM3D.
 - **Denoise takes its noise level from the profile when there is one.** The
   level then follows brightness, which the single MAD number cannot. In flat
   areas of real photos the profile formula gives about 0.7–0.95× the measured

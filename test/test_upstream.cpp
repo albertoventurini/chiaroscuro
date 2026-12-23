@@ -13,10 +13,14 @@
 #if HAS_PREVIEW
 #include "denoise_wavelet_gpu.h"
 #endif
+#include "raw_mono/adaptive_denoise_rgb.h"
+#include "raw_mono/dehaze.h"
 #include "raw_mono/demosaic_common.h"
+#include "raw_mono/denoise.h"
 #include "raw_mono/geometry.h"
 #include "synthetic_raw.h"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -362,32 +366,117 @@ static void test_hue_mix_drag_then_release()
 }
 
 // The preview starts from load_and_process()'s base_rgb, which already has
-// dehaze and adaptive denoise; mark_rgb_current() must not skip a change.
+// dehaze but no denoise; mark_rgb_current() must not skip a change.
 static void test_mark_rgb_current()
 {
-    ProcessedImage src = make_rgb_image();
-    UserParams loaded = busy_edit();
-    {   // what load_and_process() leaves behind
-        ProcessedImage tmp = src;
+    for (bool denoise : {false, true}) {
+        ProcessedImage src = make_rgb_image();
+        UserParams loaded = busy_edit();
+        loaded.denoise_enabled = denoise;
+        // What load_and_process() leaves behind
+        raw_mono::dehaze_rgb(src.base_rgb, loaded.dehaze_strength,
+                             loaded.dehaze_distance);
+        src.filter_neutral = raw_mono::desaturate_rgb(src.base_rgb);
+
+        ProcessedImage pi = src;
         UpstreamState st;
-        update_upstream(st, tmp, loaded, false);
-        src.base_rgb = tmp.base_rgb;
-        src.filter_neutral = tmp.filter_neutral;
+        st.mark_rgb_current(loaded);
+        update_upstream(st, pi, loaded, false);
+        assert(same(st.scene, fresh(src, loaded)));
+
+        // A snapshot restored over the loaded edit with different dehaze.
+        UserParams restored = loaded;
+        restored.dehaze_strength = 0.7f;
+        ProcessedImage pi2 = src;
+        UpstreamState st2;
+        st2.mark_rgb_current(loaded);
+        update_upstream(st2, pi2, restored, false);
+        assert(same(st2.scene, fresh(src, restored)));
+
+        // Denoise switched on or off after loading.
+        restored = loaded;
+        restored.denoise_enabled = !denoise;
+        preview_edit(st, pi, restored);
+        assert(same(st.scene, fresh(src, restored)));
     }
+}
+
+// The order of the noise-sensitive steps: adaptive denoise, denoise, dehaze.
+// Dehaze amplifies noise unevenly, so both denoisers must come before it.
+static raw_mono::MonoImage denoise_then_dehaze(raw_mono::DemosaicRgbImage rgb,
+                                               const UserParams& u)
+{
+    if (u.adaptive_denoise.is_active())
+        raw_mono::adaptive_denoise_rgb(rgb, u.adaptive_denoise);
+    const raw_mono::MonoImage mono = raw_mono::desaturate_rgb(rgb);
+    raw_mono::DenoiseParams dp;
+    dp.strength = u.denoise_strength;
+    const raw_mono::MonoImage clean = raw_mono::denoise(mono, dp);
+    for (size_t i = 0; i < mono.data.size(); ++i)
+        for (int c = 0; c < 3; ++c)
+            rgb.data[i * 3 + c] += clean.data[i] - mono.data[i];
+    raw_mono::dehaze_rgb(rgb, u.dehaze_strength, u.dehaze_distance);
+    return raw_mono::desaturate_rgb(rgb);
+}
+
+static void check_order(bool adaptive)
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u;
+    u.dehaze_strength = 0.6f;
+    u.dehaze_distance = 0.5f;
+    u.denoise_enabled = true;
+    u.denoise_strength = 1.0f;
+    u.adaptive_denoise.enabled = adaptive;
+    u.sharpen_enabled = false;
+    u.pixel_sharpen_enabled = false;
+    const raw_mono::MonoImage got = fresh(src, u);
+    const raw_mono::MonoImage want = denoise_then_dehaze(src.pre_dehaze_rgb, u);
+    float worst = 0.0f;
+    for (size_t i = 0; i < got.data.size(); ++i)
+        worst = std::max(worst, std::fabs(got.data[i] - want.data[i]) / WL);
+    std::printf("[largest difference %.6f] ", worst);
+    assert(worst < 1e-5f);
+}
+
+static void test_denoise_runs_before_dehaze() { check_order(false); }
+static void test_adaptive_denoise_runs_first() { check_order(true); }
+
+// The filter reads the denoised RGB, with dehaze off as well.
+static void test_filter_reads_denoised_rgb()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u = busy_edit();
+    u.dehaze_strength = 0.0f;
     ProcessedImage pi = src;
     UpstreamState st;
-    st.mark_rgb_current(loaded);
-    update_upstream(st, pi, loaded, false);
-    assert(same(st.scene, fresh(src, loaded)));
+    update_upstream(st, pi, u, false);
+    const raw_mono::MonoImage lum = raw_mono::desaturate_rgb(pi.base_rgb);
+    for (size_t i = 0; i < lum.data.size(); ++i)
+        assert(std::fabs(lum.data[i] - st.denoised.data[i]) < 1e-3f * WL);
+    const std::vector<float> gain = st.gain;
+    u.denoise_enabled = false;
+    preview_edit(st, pi, u);
+    assert(st.gain != gain);
+    assert(pi.base_rgb.data == src.pre_dehaze_rgb.data);
+}
 
-    // A snapshot restored over the loaded edit with different dehaze.
-    UserParams restored = loaded;
-    restored.dehaze_strength = 0.7f;
-    ProcessedImage pi2 = src;
-    UpstreamState st2;
-    st2.mark_rgb_current(loaded);
-    update_upstream(st2, pi2, restored, false);
-    assert(same(st2.scene, fresh(src, restored)));
+// Dehaze comes after denoise, so its slider does not rerun denoise.
+static void test_dehaze_does_not_rerun_denoise()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams u = busy_edit();
+    ProcessedImage pi = src;
+    UpstreamState st;
+    update_upstream(st, pi, u, false);
+    const double denoise_gen = st.denoise_gen, rgb_gen = st.rgb_gen;
+    u.dehaze_strength = 0.7f;
+    UpstreamResult r = update_upstream(st, pi, u, true);
+    assert(r.pending && st.rgb_gen == rgb_gen);
+    r = update_upstream(st, pi, u, false);
+    assert(!r.pending && r.scene_changed);
+    assert(st.rgb_gen != rgb_gen && st.denoise_gen == denoise_gen);
+    assert(same(st.scene, fresh(src, u)));
 }
 
 // Grayscale sources skip the RGB steps but still denoise and sharpen.
@@ -625,11 +714,15 @@ int main(int argc, char** argv)
         RUN_TEST(test_each_adaptive_edit_matches_fresh_render);
         RUN_TEST(test_drag_then_release);
         RUN_TEST(test_adaptive_denoise_turns_profile_off);
+        RUN_TEST(test_adaptive_denoise_runs_first);
     } else {
         RUN_TEST(test_each_edit_matches_fresh_render);
         RUN_TEST(test_edit_sequence_matches_fresh_render);
         RUN_TEST(test_hue_mix_drag_then_release);
         RUN_TEST(test_mark_rgb_current);
+        RUN_TEST(test_denoise_runs_before_dehaze);
+        RUN_TEST(test_filter_reads_denoised_rgb);
+        RUN_TEST(test_dehaze_does_not_rerun_denoise);
         RUN_TEST(test_grayscale_source);
         RUN_TEST(test_render_mono_is_upstream_then_geometry);
         RUN_TEST(test_sony_ramp_stays_monotonic);

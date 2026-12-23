@@ -8,6 +8,7 @@
 #include "raw_mono/denoise.h"
 #include "raw_mono/pixel_sharpen.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,21 +22,20 @@ using Key = std::vector<double>;
 // (a distance while strength is 0, say) are left out so that changing them
 // does not rerun the step.
 
-Key make_rgb_key(const UserParams& u)
+Key make_adapt_key(const UserParams& u)
 {
-    Key k;
-    if (u.dehaze_strength > 0.0f)
-        k.insert(k.end(), {u.dehaze_strength, u.dehaze_distance});
-    else
-        k.insert(k.end(), {0.0, 0.0});
     const auto& a = u.adaptive_denoise;
-    if (a.is_active())
-        k.insert(k.end(), {1.0, a.smooth_denoise, a.shadow_denoise,
-                           a.shadow_threshold, a.detail_protect,
-                           a.structure_radius, a.detail_threshold});
-    else
-        k.push_back(0.0);
-    return k;
+    if (!a.is_active())
+        return {0.0};
+    return {1.0, a.smooth_denoise, a.shadow_denoise, a.shadow_threshold,
+            a.detail_protect, a.structure_radius, a.detail_threshold};
+}
+
+Key make_rgb_key(const UserParams& u, double adapt_gen, double denoise_gen)
+{
+    if (u.dehaze_strength > 0.0f)
+        return {adapt_gen, denoise_gen, u.dehaze_strength, u.dehaze_distance};
+    return {adapt_gen, denoise_gen, 0.0, 0.0};
 }
 
 bool denoise_active(const UserParams& u)
@@ -43,11 +43,11 @@ bool denoise_active(const UserParams& u)
     return u.denoise_enabled && u.denoise_strength > 0.0f;
 }
 
-Key denoise_key(const UserParams& u, double rgb_gen)
+Key make_denoise_key(const UserParams& u, double adapt_gen)
 {
     if (!denoise_active(u))
-        return {rgb_gen, 0.0};
-    return {rgb_gen, 1.0, u.denoise_strength,
+        return {adapt_gen, 0.0};
+    return {adapt_gen, 1.0, u.denoise_strength,
             static_cast<double>(u.denoise_mode), u.denoise_sigma,
             u.denoise_edge_aware ? 1.0 : 0.0,
             static_cast<double>(u.nlm_patch), static_cast<double>(u.nlm_search)};
@@ -132,6 +132,7 @@ const char* denoise_label(raw_mono::DenoiseMode m, bool gpu)
 
 void UpstreamState::invalidate()
 {
+    adapt_key.clear();
     rgb_key.clear();
     denoise_key.clear();
     chroma_key.clear();
@@ -145,7 +146,14 @@ void UpstreamState::invalidate()
 
 void UpstreamState::mark_rgb_current(const raw_mono::UserParams& u)
 {
-    rgb_key = make_rgb_key(u);
+    // base_rgb depends on both; leave them to the first update.
+    if (denoise_active(u) || u.adaptive_denoise.is_active())
+        return;
+    adapt_key = make_adapt_key(u);
+    adapt_gen += 1;
+    denoise_key = make_denoise_key(u, adapt_gen);
+    denoise_gen += 1;
+    rgb_key = make_rgb_key(u, adapt_gen, denoise_gen);
     rgb_gen += 1;
 }
 
@@ -165,6 +173,23 @@ struct StepTimer {
     }
 };
 
+// Give rgb the luminance of `to` instead of `from`, by adding the difference
+// to all three channels.  Colour differences stay as they are.
+void replace_luminance(raw_mono::DemosaicRgbImage& rgb,
+                       const raw_mono::MonoImage& from,
+                       const raw_mono::MonoImage& to)
+{
+    const size_t n = from.data.size();
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i) {
+        const float d = to.data[i] - from.data[i];
+        for (int c = 0; c < 3; ++c) {
+            float& v = rgb.data[i * 3 + c];
+            v = std::max(v + d, std::min(v, 0.0f));   // no new negatives
+        }
+    }
+}
+
 } // namespace
 
 UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
@@ -174,47 +199,44 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     UpstreamResult r;
     auto busy = [&](bool b) { if (h.busy) h.busy(b); };
 
-    // ── Dehaze → adaptive denoise → desaturate (RGB sources) ──
-    if (pi.has_rgb) {
-        Key k = make_rgb_key(u);
-        bool need_weight = h.debug_masks && u.adaptive_denoise.is_active()
-                        && st.adaptive_denoise_weight.empty();
-        if ((k != st.rgb_key || need_weight) && !pi.pre_dehaze_rgb.data.empty()) {
+    const bool rgb_source = pi.has_rgb && !pi.pre_dehaze_rgb.data.empty();
+
+    // ── Adaptive denoise (RGB sources) ──
+    // First, because it fits a noise model to the image: noise must still
+    // depend on brightness alone, which it no longer does after dehaze.
+    {
+        const bool active = pi.has_rgb && u.adaptive_denoise.is_active();
+        Key k = make_adapt_key(u);
+        const bool need_weight = h.debug_masks && active
+                              && st.adaptive_denoise_weight.empty();
+        if (k != st.adapt_key || need_weight) {
             if (interacting) {
                 r.pending = true;
             } else {
-                busy(true);
-                pi.base_rgb = pi.pre_dehaze_rgb;
-                if (u.dehaze_strength > 0.0f) {
-                    StepTimer t{"Dehaze", h.log_timing};
-                    raw_mono::dehaze_rgb(pi.base_rgb, u.dehaze_strength,
-                                         u.dehaze_distance);
-                }
                 st.adaptive_denoise_weight.clear();
-                if (u.adaptive_denoise.is_active()) {
+                st.adapted = {};
+                if (active && rgb_source) {
+                    busy(true);
                     StepTimer t{"Adaptive denoise", h.log_timing};
+                    st.adapted = pi.pre_dehaze_rgb;
                     raw_mono::adaptive_denoise_rgb(
-                        pi.base_rgb, u.adaptive_denoise,
+                        st.adapted, u.adaptive_denoise,
                         h.debug_masks ? &st.adaptive_denoise_weight : nullptr);
+                    busy(false);
                 }
-                {
-                    StepTimer t{"Desaturate", h.log_timing};
-                    pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
-                }
-                st.rgb_key = std::move(k);
-                st.rgb_gen += 1;
-                busy(false);
+                st.adapt_key = std::move(k);
+                st.adapt_gen += 1;
             }
         }
-    } else if (st.rgb_key.empty()) {
-        // Grayscale source: filter_neutral is the input as loaded.
-        st.rgb_key = {-1.0};
-        st.rgb_gen += 1;
     }
+    const raw_mono::DemosaicRgbImage& source =
+        st.adapted.data.empty() ? pi.pre_dehaze_rgb : st.adapted;
 
     // ── Denoise (on the neutral mono) ──
+    // Before dehaze, which amplifies noise by a different amount at every
+    // pixel: the noise profile and the MAD estimate describe the noise here.
     {
-        Key k = denoise_key(u, st.rgb_gen);
+        Key k = make_denoise_key(u, st.adapt_gen);
         if (k != st.denoise_key) {
             if (interacting) {
                 r.pending = true;
@@ -225,18 +247,23 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
             } else {
                 busy(true);
                 auto t0 = std::chrono::steady_clock::now();
+                raw_mono::MonoImage from_rgb;
+                if (rgb_source)
+                    from_rgb = raw_mono::desaturate_rgb(source);
+                const raw_mono::MonoImage& in = rgb_source ? from_rgb
+                                                           : pi.filter_neutral;
                 raw_mono::DenoiseParams dp = denoise_params(u, pi);
                 bool on_gpu = false;
                 st.denoised = raw_mono::MonoImage{};
                 if (u.denoise_mode == raw_mono::DenoiseMode::wavelet
                     && h.wavelet_denoise) {
-                    float sigma = raw_mono::estimate_sigma(pi.filter_neutral, dp);
-                    st.denoised = h.wavelet_denoise(pi.filter_neutral, sigma,
+                    float sigma = raw_mono::estimate_sigma(in, dp);
+                    st.denoised = h.wavelet_denoise(in, sigma,
                                                     raw_mono::wavelet_params(dp));
                     on_gpu = !st.denoised.data.empty();
                 }
                 if (st.denoised.data.empty())
-                    st.denoised = raw_mono::denoise(pi.filter_neutral, dp);
+                    st.denoised = raw_mono::denoise(in, dp);
                 if (h.log_timing) {
                     double ms = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - t0).count();
@@ -245,6 +272,35 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 }
                 st.denoise_key = std::move(k);
                 st.denoise_gen += 1;
+                busy(false);
+            }
+        }
+    }
+
+    // ── Denoised luminance → RGB, dehaze, desaturate (RGB sources) ──
+    // base_rgb feeds the filter and the hue mixer, so they see the denoised
+    // luminance too, with or without dehaze.
+    if (rgb_source) {
+        Key k = make_rgb_key(u, st.adapt_gen, st.denoise_gen);
+        if (k != st.rgb_key) {
+            if (interacting) {
+                r.pending = true;
+            } else {
+                busy(true);
+                pi.base_rgb = source;
+                pi.filter_neutral = raw_mono::desaturate_rgb(source);
+                if (!st.denoised.data.empty()) {
+                    replace_luminance(pi.base_rgb, pi.filter_neutral, st.denoised);
+                    pi.filter_neutral = st.denoised;
+                }
+                if (u.dehaze_strength > 0.0f) {
+                    StepTimer t{"Dehaze", h.log_timing};
+                    raw_mono::dehaze_rgb(pi.base_rgb, u.dehaze_strength,
+                                         u.dehaze_distance);
+                    pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
+                }
+                st.rgb_key = std::move(k);
+                st.rgb_gen += 1;
                 busy(false);
             }
         }
@@ -334,7 +390,7 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     static const std::vector<float> no_gain;
     const bool use_filter = !st.gain.empty() && u.filter_strength != 0.0f;
     const bool use_gain = use_filter || !st.mix.empty();
-    Key fk = {st.denoise_gen, st.gain_gen, st.mix_gen,
+    Key fk = {st.rgb_gen, rgb_source ? 0.0 : st.denoise_gen, st.gain_gen, st.mix_gen,
               use_filter ? u.filter_strength : 0.0f,
               use_gain ? u.gain_ceiling : 0.0f};
     Key sk = sharpen_key(u, pi);
@@ -349,7 +405,7 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     }
 
     const raw_mono::MonoImage& neutral =
-        st.denoised.data.empty() ? pi.filter_neutral : st.denoised;
+        rgb_source || st.denoised.data.empty() ? pi.filter_neutral : st.denoised;
     if (use_gain) {
         StepTimer t{"Apply gain", h.log_timing};
         raw_mono::apply_gain_map(st.scene, neutral,
