@@ -1,5 +1,24 @@
 # Development Log
 
+## 2026-12-23 — Redscale preset
+
+New `redscale` preset (Alternative Processes): colour film shot through its
+back. Dark red shadows, orange midtones, yellow highlights. It uses the existing
+Color Tint zones and tone curve; no engine change.
+
+- **Filter:** orange, because the light crosses the film's orange base first.
+- **Tint:** the yellow Global tint keeps white fully coloured (the Highlights
+  zone alone tints it by about a third). It pulls every zone towards yellow, so
+  the other hues are set redder than the result.
+- **Curve:** puts each tonal region on the tint zone of the same name, so only
+  highlights turn yellow. A first version matched the standard preset's
+  luminance instead; that turned skies and sunlit ground yellow, because orange
+  cannot be that bright.
+- **Trade-off:** photos look darker than with a neutral preset. The colours
+  follow brightness only, so exposure decides where yellow starts.
+- **Checked** on six photos from three cameras' formats (CR2, ORF, RAF); the
+  exports of the five presets in the golden table are unchanged.
+
 ## 2026-12-23 — Demosaic tests compare with a known picture (Bug 11)
 
 Two slow tests failed on the E-M10 sample. Both tests were wrong; no demosaic

@@ -385,6 +385,40 @@ inline constexpr FilmPreset preset_platinum_palladium = {
     {false, 0.30f, 250.0f, 0},
 };
 
+inline constexpr FilmPreset preset_redscale = {
+    "redscale",
+    "Colour film shot through its back: dark red shadows, orange midtones, yellow highlights",
+    // Orange filter: the light crosses the film's orange base before it
+    // reaches the emulsion, so little blue is recorded.
+    "Alternative Processes", "orange",
+    // Tone curve: puts each tonal region on the tint zone of the same name, so
+    // only highlights turn yellow and lights stay orange.  The four middle
+    // points are region_centres -> the tint zone centres (0.10, 0.30, 0.60,
+    // 0.85).  That is close to sRGB gamma x 0.92, which sets the white end.
+    // Tinting keeps the largest RGB channel equal to the grey value, so the
+    // photo looks darker than with a neutral preset, as red and orange are.
+    {{{0.000f, 0.00f}, {0.023f, 0.10f}, {0.090f, 0.30f}, {0.360f, 0.60f},
+      {0.850f, 0.85f}, {1.000f, 0.92f}}, 6},
+    0.0f, 60.0f,     // clarity, clarity_radius
+    0.0f, 1.0f,      // black_point, white_point
+    {}, {}, {},      // structure, fine_details, local_contrast
+    // Split tone: the red-sensitive layer is exposed first, then green, and
+    // blue hardly at all, so tones go from red to yellow with exposure.  The
+    // yellow global tint keeps white fully coloured, where the highlights zone
+    // has faded to a third.  It also pulls every zone towards yellow, so the
+    // zone hues are set redder than the result: about 10-15 degrees in the
+    // shadows, 25-30 in the midtones, 60 in the highlights.  The exact hues are
+    // a judgement call (they vary with film and exposure); all are editable.
+    {
+        {60.0f, 0.65f},   // global
+        {345.0f, 1.0f},   // shadows
+        {350.0f, 1.0f},   // darks
+        {5.0f, 1.0f},     // lights
+        {60.0f, 1.0f},    // highlights
+    },
+    {},              // coating: off
+};
+
 // All presets, grouped by category for display order.
 inline constexpr FilmPreset all_presets[] = {
     // Tonal
@@ -393,7 +427,7 @@ inline constexpr FilmPreset all_presets[] = {
     // Film Stocks
     preset_l_mono_d, preset_tri_x, preset_acros, preset_hp5, preset_tmax400,
     // Alternative Processes
-    preset_cyanotype, preset_platinum_palladium
+    preset_cyanotype, preset_platinum_palladium, preset_redscale
 };
 
 inline constexpr int num_presets = static_cast<int>(

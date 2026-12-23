@@ -75,7 +75,7 @@ static void test_all_presets_findable()
 
 static void test_preset_count()
 {
-    ASSERT(raw_mono::num_presets == 12);
+    ASSERT(raw_mono::num_presets == 13);
 }
 
 // =========================================================================

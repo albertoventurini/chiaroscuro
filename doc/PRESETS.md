@@ -164,6 +164,7 @@ For presets based on a photographer's aesthetic (not a specific film stock), the
 | kenna | Ethereal, luminous, committed blacks | 0.002 | 0.330 | 0.978 | 0.0 |
 | fan-ho | Cinematic noir, narrow midtone band | 0.001 | 0.305 | 1.000 | 0.05 |
 | high-contrast | Moriyama-style extreme | 0.000 | 0.450 | 1.000 | 0.0 |
+| redscale | Red to yellow tint, orange filter | 0.051 | 0.43 | 0.920 | 0.0 |
 
 Shadow darkness: Moriyama > Fan Ho > Kenna > L-Mono-D > Tri-X > T-Max/Standard > Acros > HP5/Flat
 
