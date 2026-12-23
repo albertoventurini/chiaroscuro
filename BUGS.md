@@ -267,3 +267,16 @@ preview always used the edge-aware blur while export used the plain one.
 
 **Fix:** the flag is passed through; off sets the blur's range term to 0,
 which is the plain B3 kernel. `test_upstream_gpu` covers it.
+
+
+## Bug 15: `--info` opens the editor unless `--no-gui` is given
+
+**Status:** Fixed (2026-12-23)
+**Severity:** Low
+**Location:** `src/main.cpp`
+
+Only `run_headless_export()` reads `info_only`, and `main()` called it only
+for `--no-gui`. `--info` alone went to the window and printed nothing.
+
+**Fix:** `main()` takes the headless path for `--info` too, and `--info`
+without an input file is an error. Test: `test/test_info_cli.py`.

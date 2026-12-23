@@ -24,9 +24,11 @@ int main(int argc, char* argv[])
         }
     }
 
-    if (opts.no_gui) {
+    // --info prints and exits, so it never opens the window either
+    if (opts.no_gui || opts.info_only) {
         if (!opts.input_path) {
-            std::fprintf(stderr, "Error: --no-gui requires an input file.\n");
+            std::fprintf(stderr, "Error: %s requires an input file.\n",
+                         opts.info_only ? "--info" : "--no-gui");
             return 1;
         }
         return run_headless_export(opts);

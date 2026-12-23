@@ -1,5 +1,17 @@
 # Development Log
 
+## 2026-12-23 — `--info` works without `--no-gui` (Bug 15)
+
+`chiaroscuro --info photo.ORF` opened the editor, because `main()` only took
+the headless path for `--no-gui`. It now prints the details and exits.
+
+- **No input file:** `--info` alone is an error with exit code 1, as for
+  `--no-gui`. Before, it opened an empty window.
+- **Help:** the text now says that TIFF works too.
+- **Test:** `info_cli` runs the real binary on a RAW, a TIFF and a missing
+  file, and checks that nothing is written next to the photo.
+- **Unchanged:** exports; all golden hashes are the same.
+
 ## 2026-12-23 — `--noise-sigma` removed (closes Bug 13)
 
 The option set a threshold factor that only the old LibRaw hybrid wavelet
