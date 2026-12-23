@@ -1,5 +1,4 @@
 #include "raw_mono/adaptive_denoise_rgb.h"
-#include "raw_mono/denoise.h"
 #include "raw_mono/gaussian_blur.h"
 #include "noise_estimate.h"
 #include "wavelet_utils.h"
@@ -26,12 +25,12 @@ using namespace noise;
 // brightness), so a single noise level for the whole frame is wrong in
 // both directions.  We therefore:
 //
-//   1. Fit a noise model var(Y) = a*Y + b from the image itself.
+//   1. Measure a noise model var(Y) = a*Y + b in the flat blocks of the image.
 //   2. Apply a generalised Anscombe transform (VST) so the noise becomes
 //      approximately unit-variance everywhere.
-//   3. Decompose with an à-trous wavelet and measure each band's noise
-//      level directly (demosaiced noise is spatially correlated, so the
-//      white-noise cascade factor under-estimates coarse-scale noise).
+//   3. Decompose with an à-trous wavelet.  Each band's noise follows from the
+//      model and from how coarse the noise is, measured in the same blocks
+//      (demosaicing and resampling make it coarser than white noise).
 //   4. Build a structure map from local detail energy *relative to the
 //      noise*: pure noise gives ratio ≈ 1, real texture gives ≫ 1.
 //   5. Shrink each band with a locally adaptive BayesShrink threshold and
@@ -41,8 +40,7 @@ using namespace noise;
 // The image is updated by adding deltas, so wherever the weight is 0 the
 // output equals the input exactly.
 
-// Noise estimation (noise model, VST, flat-block band σ) lives in
-// noise_estimate.h; it is shared with pixel sharpen.
+// Noise estimation (noise model, VST) lives in noise_estimate.h.
 
 
 // ── Noise at every scale ───────────────────────────────────────────────
@@ -51,19 +49,21 @@ using namespace noise;
 // that are flat at the finest scale (gradients, shading), so their noise
 // cannot be measured from the image.  It is predicted instead:
 //
-//   1. In the flat blocks, measure the finest band's σ and the σ of
-//      neighbour differences.  Their ratio depends only on how correlated
-//      the noise is (demosaicing correlates it over a pixel or two).
-//   2. Model the noise as white noise through a separable [c, 1-2c, c]
-//      kernel and pick c to match that ratio.
+//   1. After the VST the noise model says how strong the finest band's noise
+//      is.  It is not measured again here: blocks picked for having little
+//      fine detail are texture in a photo with few calm parts, and their
+//      texture was then removed as noise (DEVLOG 2026-12-23).
+//   2. measure_flat_noise() also gives the finest band's σ relative to that of
+//      neighbour differences.  This depends only on how correlated the noise
+//      is (demosaicing correlates it over a pixel or two).  Model the noise as
+//      white noise through a separable [c, 1-2c, c] kernel and pick c to match.
 //   3. Run the same decomposition on a synthetic patch of that noise and
-//      scale its band σ's to the measured finest-band σ.
+//      scale its band σ's to the finest-band σ.
 
 struct NoiseScales {
     std::vector<float> band;   // σ per plain à-trous band
     float hp = 0.0f;           // σ of the 3×3 high-pass (f - notch3(f))
     float corr = 0.0f;         // fitted correlation kernel coefficient c
-    size_t flat_blocks = 0;
 };
 
 static std::vector<float> synthetic_noise(int P, float c)
@@ -117,32 +117,13 @@ static void fine_stats(const std::vector<float>& a, int P, float& s_d0, float& s
     s_diff = static_cast<float>(std::sqrt(s / c));
 }
 
-// `scratch1`, `scratch2`: w*h buffers.
-static NoiseScales predict_noise_scales(const float* f, int w, int h, int num_scales,
-                                        float* scratch1, float* scratch2)
+// `layer_to_diff`: FlatNoise::layer_to_diff.
+static NoiseScales predict_noise_scales(float layer_to_diff, int num_scales)
 {
-    const size_t n = static_cast<size_t>(w) * h;
     NoiseScales ns;
     ns.band.assign(num_scales, 0.0f);
-
-    // Measured: finest band and neighbour differences, in flat blocks.
-    std::vector<float> blur(n);
-    detail::atrous_blur(f, blur.data(), scratch2, w, h, 1);
-    float* d0 = scratch1;
-    #pragma omp parallel for schedule(static)
-    for (size_t i = 0; i < n; ++i) d0[i] = f[i] - blur[i];
-    FlatBlocks flat = find_flat_blocks(d0, w, h);
-    ns.flat_blocks = flat.origins.size();
-    const float m_d0 = band_sigma(d0, w, h, flat);
-    #pragma omp parallel for schedule(static)
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            size_t i = static_cast<size_t>(y) * w + x;
-            blur[i] = (x + 1 < w) ? f[i + 1] - f[i] : 0.0f;
-        }
-    const float m_diff = band_sigma(blur.data(), w, h, flat);
-    if (m_d0 <= 0.0f || m_diff <= 0.0f) return ns;
-    const float target = m_d0 / m_diff;
+    if (layer_to_diff <= 0.0f) return ns;
+    const float target = layer_to_diff;
 
     // Fit the correlation coefficient c.
     constexpr int P = 512;
@@ -159,7 +140,8 @@ static NoiseScales predict_noise_scales(const float* f, int w, int h, int num_sc
     float best_c = -0.15f + 0.0125f * best;
     ns.corr = best_c;
 
-    // Band σ's of the fitted noise, scaled to the measured finest band.
+    // Band σ's of the fitted noise, scaled to the finest band.  Pixel noise is
+    // 1 after the VST; the model converts with the same factor.
     auto a = synthetic_noise(P, best_c);
     std::vector<float> cur(a), sm(a.size()), t(a.size()), d(a.size());
     std::vector<float> syn(num_scales, 0.0f);
@@ -174,7 +156,8 @@ static NoiseScales predict_noise_scales(const float* f, int w, int h, int num_sc
     for (size_t i = 0; i < a.size(); ++i) d[i] = a[i] - sm[i];
     const float syn_hp = rms_interior(d, P, 8);
 
-    const float scale = syn[0] > 0.0f ? m_d0 / syn[0] : 0.0f;
+    const float finest = detail::wavelet_layer_noise(LayerNoise::demosaiced_mono, 0, true);
+    const float scale = syn[0] > 0.0f ? finest / syn[0] : 0.0f;
     for (int s = 0; s < num_scales; ++s) ns.band[s] = syn[s] * scale;
     ns.hp = syn_hp * scale;
     return ns;
@@ -320,9 +303,8 @@ static void cross_bilateral_mean(const float* src, const float* guide, float* ds
 
 // Returns per-pixel denoise weight in [0,1]; updates y in place.
 static std::vector<float> denoise_luma_adaptive(
-    std::vector<float>& y, int w, int h, float wl,
-    const AdaptiveDenoiseParams& p, const float* shadow_map,
-    NoiseModel& nm_out)
+    std::vector<float>& y, int w, int h, const FlatNoise& nm,
+    const AdaptiveDenoiseParams& p, const float* shadow_map)
 {
     using clock = std::chrono::steady_clock;
     const bool timing = std::getenv("CHIAROSCURO_AD_TIMING") != nullptr;
@@ -338,26 +320,22 @@ static std::vector<float> denoise_luma_adaptive(
     const size_t n = static_cast<size_t>(w) * h;
     std::vector<float> weight(n, 0.0f);
 
-    NoiseModel nm = fit_noise_model(y.data(), w, h, wl);
-    nm_out = nm;
     if (!nm.valid()) return weight;
 
     std::vector<float> f(n);
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) f[i] = vst_fwd(y[i], nm);
-    lap("noise fit");
+    lap("vst");
 
     const int num_scales = choose_num_scales(w, h);
     const int guide_level = std::min(kGuideLevel, num_scales);
 
     std::vector<float> current(n), smoothed(n), tmp(n), energy(n), local(n);
 
-    // Noise σ of every band (and of the 3×3 high-pass), predicted from
-    // fine-scale statistics of the flat parts of the image; see
+    // Noise σ of every band (and of the 3×3 high-pass); see
     // predict_noise_scales().  σ_level(s) is the noise left in the image
     // after s smoothings: the sum over the bands still in it.
-    NoiseScales ns = predict_noise_scales(f.data(), w, h, num_scales,
-                                          energy.data(), tmp.data());
+    NoiseScales ns = predict_noise_scales(nm.layer_to_diff, num_scales);
     const std::vector<float>& band_sig = ns.band;
     std::vector<float> level_sig(num_scales + 1, 0.0f);
     for (int s = num_scales - 1; s >= 0; --s)
@@ -617,20 +595,29 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
         shadow_map = compute_shadow_map(lum.data(), w, h, params.shadow_threshold);
     }
 
-    NoiseModel nm;
+    MonoImage y_mono;
+    y_mono.width = w; y_mono.height = h; y_mono.white_level = wl;
+    y_mono.data = std::move(y_in);
+    const FlatNoise nm = measure_flat_noise(y_mono, &rgb);
+    y_in = std::move(y_mono.data);
+
     std::vector<float> weight = denoise_luma_adaptive(
-        y, w, h, wl, params,
-        shadow_map.empty() ? nullptr : shadow_map.data(), nm);
+        y, w, h, nm, params,
+        shadow_map.empty() ? nullptr : shadow_map.data());
     auto t1 = clock::now();
 
     // Chroma: smoothed, blended in by the same weight so textured areas
     // keep their exact RGB (the channel mixer and colour filters read
     // chroma, so chroma smoothing would alter mono detail).
-    MonoImage y_mono;
-    y_mono.width = w; y_mono.height = h; y_mono.white_level = wl;
-    y_mono.data = std::move(y_in);
-    const float sigma = estimate_sigma_mad(y_mono);
-    y_in = std::move(y_mono.data);
+    // One range for the whole image: the finest band's noise at the median
+    // brightness.
+    float sigma = 0.0f;
+    if (nm.valid()) {
+        std::vector<float> level(y_in);
+        std::nth_element(level.begin(), level.begin() + n / 2, level.end());
+        sigma = std::sqrt(nm.a * std::max(level[n / 2], 0.0f) + nm.b)
+              * detail::wavelet_layer_noise(LayerNoise::demosaiced_mono, 0, true);
+    }
     const bool have_chroma = sigma > 0.0f;
     std::vector<float> cb_d, cr_d;
     if (have_chroma) {

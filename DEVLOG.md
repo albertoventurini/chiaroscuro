@@ -1,5 +1,61 @@
 # Development Log
 
+## 2026-12-23 — Adaptive denoise finds the noise in a small calm area
+
+On photos with little calm area, adaptive denoise smoothed fine texture as if it
+were noise.
+
+- **Cause, measured** on 10 photos with known noise added. It was not the noise
+  model (`fit_noise_model`): the exact noise lost as much, because after the
+  variance-stabilising transform every layer's noise was measured again, and an
+  error in the model's level cancels there. That second measurement used the
+  calmest fifth of the 64 px blocks, ranked by fine detail, the quantity it then
+  measured. With less calm area than that it measured texture: 3.6× the true
+  noise in the finest layer and 8–10× in the next two on a Sony photo shrunk 4×
+  at ISO 200.
+- **Now** the noise level comes from `noise::measure_flat_noise()`, the
+  measurement standard denoise uses. How coarse the noise is (finest layer over
+  neighbour difference) is measured in the same blocks and gives the other
+  layers. Fixed layer ratios scored slightly higher after RCD, but noise is
+  coarser after lens correction: they left 61 % of it after a half-pixel shift,
+  against 35 %.
+- **Colour** takes its smoothing range from the same model instead of the MAD
+  number, which read 1.05–3.4× too high at full size: +0.1 dB on average, worst
+  photo −0.2 → +0.2 dB (prototype). The 0.8535 decay per layer stays; the
+  measured decay cost 0.8 dB at full size.
+- **Two faults in `measure_flat_noise()`**, which also affected standard denoise:
+  - Blown areas are flat but for float rounding, and passed as almost noiseless
+    samples that took over the fit. On the Pentax sample `--denoise` changed
+    almost nothing. Blocks where red or green is clipped, at white or black, are
+    now skipped. Blue is ignored: it carries 0.5 % of the luminance noise.
+  - When the best line had negative noise at black, only that constant was set
+    to 0, which left the line too steep and too high (3.6× on the Pentax photo
+    at ISO 200, now 1.8×). The slope is now fitted again with the constant at 0.
+- **Effect**, mean change in PSNR over no denoise, worst photo in brackets
+  (default strength, 10 photos, full size = central 12 MP):
+
+  | | before | now |
+  |---|---|---|
+  | full size, ISO 1600 | +3.2 (−4.6) | +3.4 (0.0) |
+  | full size, ISO 6400 | +5.4 (−0.8) | +5.0 (+0.5) |
+  | shrunk 4×, ISO 1600 | +0.7 (−11.7) | +2.2 (−0.7) |
+  | shrunk 4×, ISO 200 | −2.9 (−15.7) | +1.0 (−1.1) |
+
+  At full size it cleans some photos a little less, at worst by 1.2 dB (Pentax);
+  on clean samples the level reads up to 5 % low. Standard denoise: +2.5 dB at
+  full size before and after, but `--denoise` now works on the Pentax sample.
+- **Limit:** a photo with no calm area still reads too high (1.3× at full size
+  and ISO 1600 on an all-texture Sony photo).
+- **After `jddcnn`** adaptive denoise now does almost nothing. Before, it left
+  93 % of the little noise there anyway.
+- **Unchanged:** `fit_noise_model()`, pixel sharpen and capture sharpen.
+- **Tests:** a small calm strip beside texture (`test_adaptive_denoise`); clipped
+  areas and the line at the dark end (`test_upstream`).
+- **Golden:** the nine cases that run denoise with a measured noise level changed, as
+  intended: `raw_dng_denoise`, `_no_edge`, `tif_dng_denoise`, `_light`, `_nlm`,
+  `_bm3d` and the three `sc_upstream` ones (which also run adaptive denoise).
+  Cases with a profile or a sigma set by hand did not.
+
 ## 2026-12-23 — Denoise measures noise in flat blocks, not over the whole photo
 
 Without a noise profile, which is the default, denoise took one noise number

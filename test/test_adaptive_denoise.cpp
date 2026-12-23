@@ -294,6 +294,48 @@ static void test_brightness_dependent_noise()
     CHECK(lite_a < 0.4 * lite_b);
 }
 
+// A photo that is textured nearly everywhere, with a small calm strip (1/8).
+// The noise must be read from the strip.  Read from the calmest fifth, as it
+// once was, texture counted as noise and was smoothed away.
+static void test_small_calm_part_is_enough()
+{
+    const int calm = H / 8;
+    std::vector<float> truth(static_cast<size_t>(W) * H);
+    std::mt19937 rng(3);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    std::vector<float> fine(truth.size());
+    for (float& v : fine) v = nd(rng);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            // Texture at several scales: white noise plus its 4x4 mean, ±7 %
+            float broad = 0.0f;
+            for (int j = 0; j < 4; ++j)
+                for (int i = 0; i < 4; ++i)
+                    broad += fine[static_cast<size_t>((y + j) % H) * W + (x + i) % W] / 4.0f;
+            const size_t i = static_cast<size_t>(y) * W + x;
+            truth[i] = 1000.0f + 1500.0f * x / W;
+            if (y >= calm) truth[i] *= 1.0f + 0.05f * (fine[i] + broad);
+        }
+    auto img = make_noisy(truth, 1.0f, 25.0f);
+    const auto noisy = img;
+    adaptive_denoise_rgb(img, enabled_params());
+    auto rms = [&](const DemosaicRgbImage& im, int y0, int y1) {
+        double se = 0.0; size_t cnt = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = 16; x < W - 16; ++x, ++cnt) {
+                const size_t i = static_cast<size_t>(y) * W + x;
+                const double e = luma(im, i) - truth[i];
+                se += e * e;
+            }
+        return std::sqrt(se / cnt);
+    };
+    const double calm_b = rms(noisy, 8, calm - 8), calm_a = rms(img, 8, calm - 8);
+    const double tex_b = rms(noisy, calm + 8, H - 8), tex_a = rms(img, calm + 8, H - 8);
+    std::printf("[calm %.1f->%.1f texture %.1f->%.1f] ", calm_b, calm_a, tex_b, tex_a);
+    CHECK(calm_a < 0.5 * calm_b);
+    CHECK(tex_a < 1.05 * tex_b);
+}
+
 static void test_protect_zero_still_runs()
 {
     auto truth = make_truth();
@@ -337,6 +379,7 @@ int main()
     RUN_TEST(test_heavy_tailed_noise_flat);
     RUN_TEST(test_colour_stays_inside_edges);
     RUN_TEST(test_brightness_dependent_noise);
+    RUN_TEST(test_small_calm_part_is_enough);
     RUN_TEST(test_protect_zero_still_runs);
     RUN_TEST(test_disabled_is_noop);
     RUN_TEST(test_strength_zero_is_noop);

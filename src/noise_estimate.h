@@ -2,18 +2,19 @@
 #define RAW_MONO_NOISE_ESTIMATE_H
 
 // Noise estimation from the image itself, shared by adaptive denoise and
-// pixel sharpen:
+// the sharpeners:
 //   * a signal-dependent noise model var(Y) = a*Y + b, fitted to the
 //     lower envelope of finest-scale detail binned by brightness;
 //   * the generalised Anscombe transform (VST) that makes that noise
 //     ~unit-variance everywhere;
 //   * the σ of any detail band, measured only in blocks that are flat at
 //     the finest scale (median over blocks of each block's RMS).
-// And for denoise without a noise profile:
+// And for denoise without a noise profile and adaptive denoise:
 //   * the same model, measured in blocks chosen for their lack of coarser
 //     detail (measure_flat_noise).
 
 #include "raw_mono/bayer_to_mono.h"  // MonoImage
+#include "raw_mono/demosaic_common.h" // DemosaicRgbImage
 
 #include <algorithm>
 #include <cmath>
@@ -63,6 +64,14 @@ struct NoiseModel {
 // `wl` is the white level of y_img.
 NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl);
 
+// What measure_flat_noise() finds: the noise model, and how coarse the noise is.
+struct FlatNoise : NoiseModel {
+    // Noise in the finest wavelet layer over the noise of the difference between
+    // horizontal neighbours.  Noise that is correlated over a few pixels (by the
+    // demosaic, by resampling) gives a higher number.  0 if not measured.
+    float layer_to_diff = 0.0f;
+};
+
 // Noise of a demosaiced luminance image: pixel variance = a*Y + b.
 //
 // Texture shows at several scales; noise is mostly fine.  So at each
@@ -73,8 +82,13 @@ NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl);
 // A. Buades, "Analysis and Extension of the Ponomarenko et al. Method", IPOL 3
 // (2013).  A photo without any flat area still reads too high.
 //
+// Areas clipped at white or black have lost their noise and are skipped.  `rgb`,
+// the image `img` was made from, also shows areas where only red or green is
+// clipped.
+//
 // Not valid() when no block is usable (tiny, clipped or synthetic images).
-NoiseModel measure_flat_noise(const MonoImage& img);
+FlatNoise measure_flat_noise(const MonoImage& img,
+                             const DemosaicRgbImage* rgb = nullptr);
 
 // Generalised Anscombe transform: var(f(Y)) ≈ 1.
 inline float vst_fwd(float y, const NoiseModel& nm)

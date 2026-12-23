@@ -10,11 +10,11 @@ namespace raw_mono {
 
 // Structure-adaptive wavelet denoise on an RGB image.
 //
-// Fits a signal-dependent noise model to the image, variance-stabilises Y,
-// and denoises only where local detail energy is indistinguishable from
-// noise (flat areas such as sky).  Textured areas, and a margin around
-// them, are left exactly as they were when detail_protect = 1.  Chroma is
-// denoised by the same per-pixel weight.
+// Measures a signal-dependent noise model in the flat parts of the image (a
+// small calm area is enough), variance-stabilises Y, and denoises only where
+// local detail energy is indistinguishable from noise (flat areas such as
+// sky).  Textured areas, and a margin around them, are left exactly as they
+// were when detail_protect = 1.  Chroma is denoised by the same per-pixel weight.
 //
 // If weight_out is non-null it receives the per-pixel denoise weight
 // (0 = untouched, 1 = fully denoised), for the preview's debug view.

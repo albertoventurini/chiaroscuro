@@ -84,7 +84,15 @@ float band_sigma(const float* d, int w, int h, const FlatBlocks& fb)
 
 struct BinStat { double level, var, cnt; };
 
-static NoiseModel fit_lower_envelope(const std::vector<BinStat>& stats, float min_var)
+// A bin with more than this times the variance of the line is textured: dropped.
+constexpr double kAbove = 1.3;
+
+// `through_zero_if_negative`: noise variance cannot be negative at Y = 0, so
+// when the best line has b < 0, the best line with b = 0 is used instead.
+// (Only setting b to 0 would keep the steep slope that went with the negative
+// b, and lift the line above the points.)
+static NoiseModel fit_lower_envelope(const std::vector<BinStat>& stats, float min_var,
+                                     bool through_zero_if_negative = false)
 {
     NoiseModel nm;
     // Weighted least squares on (level, variance); estimates have roughly
@@ -110,6 +118,10 @@ static NoiseModel fit_lower_envelope(const std::vector<BinStat>& stats, float mi
             nm.a = static_cast<float>((sw * sxy - sx * sy) / det);
         if (nm.a > 0.0f) {
             nm.b = static_cast<float>((sy - nm.a * sx) / sw);
+            if (through_zero_if_negative && nm.b < 0.0f) {
+                nm.a = static_cast<float>(sxy / sxx);
+                nm.b = 0.0f;
+            }
         } else {
             nm.a = 0.0f;
             nm.b = static_cast<float>(sy / sw);
@@ -119,7 +131,7 @@ static NoiseModel fit_lower_envelope(const std::vector<BinStat>& stats, float mi
         for (size_t k = 0; k < stats.size(); ++k) {
             double pred = std::max(static_cast<double>(nm.a) * stats[k].level + nm.b,
                                    0.1 * min_var);
-            bool k_keep = stats[k].var <= 1.3 * pred;
+            bool k_keep = stats[k].var <= kAbove * pred;
             if (k_keep != keep[k]) { keep[k] = k_keep; changed = true; }
         }
         if (!changed) break;
@@ -213,7 +225,39 @@ NoiseModel fit_noise_model(const float* y_img, int w, int h, float wl)
     return nm;
 }
 
-NoiseModel measure_flat_noise(const MonoImage& img)
+// Marks blocks that hold clipped pixels of one channel, which have lost part or
+// all of their noise.  At black that is any value of zero.  At white, clipping
+// leaves neighbours equal, or on a smooth ramp once a lens profile has
+// brightened the corners; noise does not.  So a pixel also counts as clipped if
+// it lies on a straight line with its neighbours both ways, up to float
+// rounding.  `get(i)` is the channel's value at pixel i.
+template <class Get>
+static void mark_clipped(Get get, int w, int block, int bw, int bh,
+                         std::vector<char>& bad)
+{
+    constexpr float kRounding = 1e-5f;     // relative; float is good to 1e-7
+    // An edge of a blown area has strong detail and is never picked as flat, so
+    // this need not catch every pixel.  A tenth leaves room for coarsely
+    // quantised (8-bit) input, where noisy neighbours are sometimes equal.
+    const int max_clipped = block * block / 10;
+    #pragma omp parallel for schedule(static)
+    for (int by = 0; by < bh; ++by)
+        for (int bx = 0; bx < bw; ++bx) {
+            int count = 0;
+            for (int y = by * block + 1; y < (by + 1) * block - 1; ++y)
+                for (int x = bx * block + 1; x < (bx + 1) * block - 1; ++x) {
+                    const size_t i = static_cast<size_t>(y) * w + x;
+                    const float twice = 2.0f * get(i);
+                    const float tol = kRounding * std::fabs(twice);
+                    count += twice <= 0.0f
+                          || (std::fabs(get(i - 1) + get(i + 1) - twice) <= tol
+                              && std::fabs(get(i - w) + get(i + w) - twice) <= tol);
+                }
+            if (count > max_clipped) bad[static_cast<size_t>(by) * bw + bx] = 1;
+        }
+}
+
+FlatNoise measure_flat_noise(const MonoImage& img, const DemosaicRgbImage* rgb)
 {
     // Judgement calls, with little effect on the result (DEVLOG 2026-12-23).
     // Block: 256 samples, small enough to fit between textures.  Share: the
@@ -228,7 +272,7 @@ NoiseModel measure_flat_noise(const MonoImage& img)
     const int w = img.width, h = img.height;
     const size_t n = img.data.size();
     const int bw = w / kBlock, bh = h / kBlock;
-    NoiseModel nm;
+    FlatNoise nm;
     if (bw == 0 || bh == 0) return nm;
 
     // Wavelet layers 1-3
@@ -242,14 +286,25 @@ NoiseModel measure_flat_noise(const MonoImage& img)
         cur.swap(next);
     }
 
-    struct Block { float level, coarse, fine; bool usable; };
+    std::vector<char> lost(static_cast<size_t>(bw) * bh, 0);
+    mark_clipped([&](size_t i) { return img.data[i]; }, w, kBlock, bw, bh, lost);
+    // Not blue: at 7 % of the luminance it carries about 0.5 % of its noise, and
+    // it is often zero in dark areas whose luminance noise is a good sample.
+    if (rgb && rgb->data.size() == n * 3)
+        for (int c = 0; c < 2; ++c)
+            mark_clipped([&](size_t i) { return rgb->data[i * 3 + c]; },
+                         w, kBlock, bw, bh, lost);
+
+    // Sums of squares per pixel: layers 2 and 3, layer 1, neighbour difference
+    struct Block { float level, coarse, fine, diff; bool usable; };
     std::vector<Block> blocks(static_cast<size_t>(bw) * bh);
     const float clip = 0.9f * img.white_level;
     #pragma omp parallel for schedule(static)
     for (int by = 0; by < bh; ++by) {
         for (int bx = 0; bx < bw; ++bx) {
-            double level = 0, coarse = 0, fine = 0;
-            bool clipped = false;
+            double level = 0, coarse = 0, fine = 0, diff = 0;
+            const size_t k = static_cast<size_t>(by) * bw + bx;
+            bool clipped = lost[k];
             for (int y = by * kBlock; y < (by + 1) * kBlock; ++y) {
                 for (int x = bx * kBlock; x < (bx + 1) * kBlock; ++x) {
                     const size_t i = static_cast<size_t>(y) * w + x;
@@ -257,14 +312,19 @@ NoiseModel measure_flat_noise(const MonoImage& img)
                     if (v <= 0.0f || v >= clip) clipped = true;
                     level += v;
                     fine += layer[0][i] * layer[0][i];
+                    if (x > bx * kBlock) {
+                        const float d = v - img.data[i - 1];
+                        diff += d * d;
+                    }
                     coarse += layer[1][i] * layer[1][i] + layer[2][i] * layer[2][i];
                 }
             }
             constexpr double kN = kBlock * kBlock;
-            // No variation at all is a flat fill, not a noise sample.
-            blocks[static_cast<size_t>(by) * bw + bx] = {
+            constexpr double kPairs = kBlock * (kBlock - 1);
+            blocks[k] = {
                 static_cast<float>(level / kN), static_cast<float>(coarse / kN),
-                static_cast<float>(fine / kN), !clipped && fine > 0.0};
+                static_cast<float>(fine / kN), static_cast<float>(diff / kPairs),
+                !clipped && fine > 0.0};
         }
     }
     blocks.erase(std::remove_if(blocks.begin(), blocks.end(),
@@ -278,6 +338,7 @@ NoiseModel measure_flat_noise(const MonoImage& img)
     const float finest = detail::wavelet_layer_noise(LayerNoise::demosaiced_mono, 0, true);
 
     std::vector<BinStat> stats;
+    std::vector<float> ratios;             // layer 1 over neighbour difference
     float min_var = 1e30f;
     for (size_t b = 0; b < bins; ++b) {
         const auto first = blocks.begin() + blocks.size() * b / bins;
@@ -287,18 +348,29 @@ NoiseModel measure_flat_noise(const MonoImage& img)
         const size_t count = last - first;
         const size_t flat = std::min(
             count, std::max(kMinFlat, static_cast<size_t>(kShare * count)));
-        std::vector<float> levels, fines;
+        std::vector<float> levels, fines, diffs;
         for (auto it = first; it != first + flat; ++it) {
             levels.push_back(it->level);
             fines.push_back(it->fine);
+            diffs.push_back(it->diff);
         }
-        const float var = quantile_abs(fines, 0.5f) / (finest * finest);
+        const float fine = quantile_abs(fines, 0.5f);
+        const float var = fine / (finest * finest);
+        ratios.push_back(std::sqrt(fine / std::max(quantile_abs(diffs, 0.5f), 1e-30f)));
         stats.push_back({quantile_abs(levels, 0.5f), var, 1.0});
         min_var = std::min(min_var, var);
     }
 
-    nm = fit_lower_envelope(stats, min_var);
+    static_cast<NoiseModel&>(nm) = fit_lower_envelope(stats, min_var, true);
     nm.b = std::max(nm.b, 0.0f);
+
+    // Coarseness from the bins that follow the line; the others are textured.
+    std::vector<float> clean;
+    for (size_t b = 0; b < stats.size(); ++b)
+        if (stats[b].var <= kAbove * (nm.a * stats[b].level + nm.b))
+            clean.push_back(ratios[b]);
+    if (clean.empty()) clean = ratios;
+    nm.layer_to_diff = quantile_abs(clean, 0.5f);
     return nm;
 }
 

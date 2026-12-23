@@ -258,7 +258,8 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 // Without a usable block, denoise() falls back to MAD.
                 raw_mono::NoiseCoeffs measured;
                 if (dp.sigma <= 0.0f && !dp.noise_coeffs) {
-                    const auto nm = raw_mono::noise::measure_flat_noise(in);
+                    const auto nm = raw_mono::noise::measure_flat_noise(
+                        in, rgb_source ? &source : nullptr);
                     if (nm.valid()) {
                         measured.a.fill(static_cast<double>(nm.a) / in.white_level);
                         measured.b.fill(static_cast<double>(nm.b)

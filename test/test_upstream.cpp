@@ -678,6 +678,67 @@ static void test_flat_noise_measurement_ignores_texture()
     }
 }
 
+// Clipped areas have lost their noise.  Taken as a sample they pulled the whole
+// estimate towards zero, and denoise did nothing.
+static void test_flat_noise_measurement_skips_clipped_areas()
+{
+    const NoisyRamp r = make_noisy_ramp(false);
+    const auto noisy = raw_mono::desaturate_rgb(r.noisy);
+    const auto want = raw_mono::noise::measure_flat_noise(noisy, &r.noisy);
+    assert(want.valid());
+    // The right fifth blown in all channels, or in green only.  0.8 of the
+    // white level: white balance leaves blown areas below it.
+    // Then green lost at black in the darkest fifth, noise and all.
+    for (int kind : {0, 1, 2}) {
+        raw_mono::DemosaicRgbImage rgb = r.noisy;
+        const int x0 = kind == 2 ? 0 : rgb.width * 4 / 5;
+        for (int y = 0; y < rgb.height; ++y)
+            for (int x = x0; x < x0 + rgb.width / 5; ++x)
+                for (int c = 0; c < 3; ++c)
+                    if (kind == 0 || c == 1)
+                        rgb.data[(static_cast<size_t>(y) * rgb.width + x) * 3 + c] =
+                            kind == 2 ? 0.0f : 0.8f * rgb.white_level;
+        const auto got = raw_mono::noise::measure_flat_noise(
+            raw_mono::desaturate_rgb(rgb), &rgb);
+        assert(got.valid());
+        for (float level : {1000.0f, 4000.0f}) {
+            const double ratio = std::sqrt((got.a * level + got.b)
+                                           / (want.a * level + want.b));
+            std::printf("[%.2f] ", ratio);
+            assert(std::fabs(ratio - 1) < 0.1);
+        }
+    }
+    // Blue carries hardly any of the luminance noise: losing it loses no block
+    raw_mono::DemosaicRgbImage no_blue = r.noisy;
+    for (size_t i = 2; i < no_blue.data.size(); i += 3) no_blue.data[i] = 0.0f;
+    assert(raw_mono::noise::measure_flat_noise(
+        raw_mono::desaturate_rgb(no_blue), &no_blue).valid());
+}
+
+// Where texture grows with brightness the best line would need negative noise
+// at black.  The line must then still not pass above what was measured.
+static void test_flat_noise_line_stays_on_the_measurements()
+{
+    const int w = 1280, h = 1024;
+    raw_mono::MonoImage img;
+    img.width = w; img.height = h; img.white_level = 16383;
+    img.data.resize(static_cast<size_t>(w) * h);
+    std::mt19937 rng(4);
+    std::normal_distribution<float> normal;
+    // sigma = 5 % of the level everywhere: variance is a parabola through 0
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const float v = 500.0f + 8000.0f * x / w;
+            img.data[static_cast<size_t>(y) * w + x] = v * (1.0f + 0.05f * normal(rng));
+        }
+    const auto nm = raw_mono::noise::measure_flat_noise(img);
+    assert(nm.valid());
+    // White noise: the finest layer holds 0.89 of it, not 0.79
+    const double dark = std::sqrt(nm.a * 900.0 + nm.b) / (0.05 * 900.0 * 0.89 / 0.79);
+    std::printf("[at the dark end %.2f] ", dark);
+    assert(dark < 1.15);
+}
+
 // Without a profile, denoise must not remove fine texture as if it were noise:
 // it has to come as close to the clean image as when told the exact noise.
 // (Not closer than the noisy input: with this much texture, wavelet denoise
@@ -893,6 +954,8 @@ int main(int argc, char** argv)
         RUN_TEST(test_noise_profile_loaded_for_every_demosaic);
         RUN_TEST(test_denoise_uses_noise_profile);
         RUN_TEST(test_flat_noise_measurement_ignores_texture);
+    RUN_TEST(test_flat_noise_measurement_skips_clipped_areas);
+    RUN_TEST(test_flat_noise_line_stays_on_the_measurements);
         RUN_TEST(test_denoise_without_profile_keeps_texture);
         RUN_TEST(test_wavelet_noise_matches_measurement);
     }

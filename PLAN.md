@@ -146,10 +146,17 @@ result after any edit is bit-identical to a fresh export render.
   `--noise-profile`, and TIFF input. At each brightness it takes the blocks
   with the least coarse detail, reads their fine detail as noise, and fits
   variance = a·Y + b. Texture shows at several scales, noise is mostly fine,
-  so this keeps texture out. A photo with no flat area still reads too high.
-  A sigma set by hand goes first. Chroma denoise, and the colour part of
-  adaptive denoise, still use the single MAD number, which counts texture as
-  noise; for colour at full size that is nearly right.
+  so this keeps texture out. Blocks where red or green is clipped at white
+  or black are skipped: they have lost their noise (blue hardly counts in
+  luminance). A photo with no flat area
+  still reads too high. A sigma set by hand goes first. Chroma denoise still
+  uses the single MAD number, which counts texture as noise; for colour at full
+  size that is nearly right.
+- **Adaptive denoise uses the same measurement** for luminance and colour. The
+  noise model gives the strength of the finest layer's noise; how coarse the
+  noise is, measured in the same blocks, gives the other layers. Neither is
+  measured in blocks picked for having little fine detail: those are texture in
+  a photo with few calm parts. A small calm area is enough (DEVLOG 2026-12-23).
 
 ## Roadmap
 
