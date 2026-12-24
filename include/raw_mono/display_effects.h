@@ -70,6 +70,9 @@ void apply_srgb_gamma(MonoImage& img);
 // ── Split tone helpers ──────────────────────────────────────────────────
 // Apply split tone colour mapping to a mono value.
 // Writes tinted RGB triplet to r, g, b.
+// The tinted colours of the active zones are mixed by weight, so opposite hues
+// cancel to a neutral instead of jumping from one hue to the other.  Weights
+// adding up to more than 1 (global on top of the zones) are scaled back to 1.
 void apply_split_tone_rgb(float v, const SplitToneParams& st,
                           float& r, float& g, float& b);
 

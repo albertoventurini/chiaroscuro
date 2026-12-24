@@ -337,6 +337,24 @@ target_link_libraries(test_presets PRIVATE
 
 add_test(NAME presets COMMAND test_presets)
 
+add_executable(test_split_tone
+    test/test_split_tone.cpp
+    src/gaussian_blur.cpp
+    src/tone_curve.cpp
+    src/display_effects.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
+)
+
+target_include_directories(test_split_tone PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+add_test(NAME split_tone COMMAND test_split_tone)
+
 add_executable(test_noise_profile
     test/test_noise_profile.cpp
     src/noise_profile.cpp
@@ -690,9 +708,15 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 # The reference must take RawTherapee's scalar path, which is what the
-# port reproduces bit for bit.
+# port reproduces bit for bit.  Compilers for other processors (Apple's ARM)
+# reject the x86 options, and have no SSE path to turn off.
+set(CA_REFERENCE_OPTIONS -ffp-contract=off)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i[3-6]86)$")
+    list(APPEND CA_REFERENCE_OPTIONS -mno-sse3 -mno-ssse3 -mno-sse4.1
+         -mno-sse4.2 -mno-avx -mno-avx2 -mno-fma)
+endif()
 set_source_files_properties(third_party/rawtherapee/rtengine/ca_reference.cc
-    PROPERTIES COMPILE_OPTIONS "-mno-sse3;-mno-ssse3;-mno-sse4.1;-mno-sse4.2;-mno-avx;-mno-avx2;-mno-fma;-ffp-contract=off")
+    PROPERTIES COMPILE_OPTIONS "${CA_REFERENCE_OPTIONS}")
 set_source_files_properties(src/ca_correct.cpp
     PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 

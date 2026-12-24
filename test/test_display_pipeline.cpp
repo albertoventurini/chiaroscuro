@@ -928,6 +928,7 @@ struct GPURenderParams {
     bool structure_enabled = false;
     int mask_count = 0;
     float mask_gains[4] = {};
+    SplitToneParams split_tone;
 };
 
 // Build GPU LUT atlas: row 0 = global, rows 1-4 = per-mask
@@ -1178,8 +1179,12 @@ static std::vector<uint8_t> render_gpu(
         mc.gains[i].gain = rp.mask_gains[i];
     SDL_PushGPUFragmentUniformData(cmd, 2, &mc, sizeof(mc));
 
-    // Fragment UBO 3 (set 3, binding 3): SplitTone (inactive — all zeros)
+    // Fragment UBO 3 (set 3, binding 3): SplitTone (global zones only)
     SplitToneUBO st = {};
+    for (int z = 0; z < 5; ++z) {
+        st.zones[z][0] = rp.split_tone.zone(z).hue / 360.0f;
+        st.zones[z][1] = rp.split_tone.zone(z).saturation;
+    }
     SDL_PushGPUFragmentUniformData(cmd, 3, &st, sizeof(st));
 
     SDL_DrawGPUPrimitives(rpass, 4, 1, 0, 0);
@@ -1623,6 +1628,43 @@ static void check_gpu_grain(const DisplayParams& dp)
     assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 2, 0.01f);
 }
 
+// preview.frag and apply_split_tone_rgb() must give the same colours.
+static void test_gpu_split_tone()
+{
+    MonoImage scene = make_ramp(gpu.width, gpu.height);
+    MonoImage cpu = scene;
+
+    DisplayParams dp;
+    dp.base_gain = 1.0f;
+    dp.user.base_curve = preset_flat.curve;
+    dp.black_point = 0.0f;
+    dp.white_point = 1.0f;
+    dp.user.clarity_enabled = false;
+    dp.user.structure = {};
+    apply_display_chain(cpu, dp);
+
+    const SplitToneParams cases[] = {
+        { {}, {242.0f, 0.74f}, {236.0f, 0.58f}, {58.0f, 0.42f}, {} },
+        { {60.0f, 0.65f}, {345.0f, 1.0f}, {120.0f, 1.0f}, {5.0f, 1.0f}, {300.0f, 1.0f} },
+    };
+    for (const auto& st : cases) {
+        GPURenderParams rp;
+        rp.gain = 1.0f;
+        rp.split_tone = st;
+        auto out = render_gpu(scene.data.data(), dp, rp);
+        int worst = 0;
+        for (size_t i = 0; i < cpu.data.size(); ++i) {
+            float c[3];
+            apply_split_tone_rgb(std::clamp(cpu.data[i], 0.0f, 1.0f), st, c[0], c[1], c[2]);
+            for (int k = 0; k < 3; ++k)
+                worst = std::max(worst, std::abs(static_cast<int>(out[i * 4 + k])
+                                                 - static_cast<int>(c[k] * 255.0f + 0.5f)));
+        }
+        if (worst > 2)
+            throw std::runtime_error("GPU/CPU tint mismatch: " + std::to_string(worst) + "/255");
+    }
+}
+
 static void test_gpu_grain_approx_branch()
 {
     // Moderate amount: many particles, mostly the skewed-normal branch.
@@ -1744,6 +1786,7 @@ int main()
         RUN_TEST(test_gpu_both_noise_aware);
         RUN_TEST(test_gpu_single_mask);
         RUN_TEST(test_gpu_two_masks_additive);
+        RUN_TEST(test_gpu_split_tone);
         RUN_TEST(test_gpu_grain_approx_branch);
         RUN_TEST(test_gpu_grain_exact_branch);
         RUN_TEST(test_gpu_grain_crop_clump_bias);

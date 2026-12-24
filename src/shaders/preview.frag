@@ -51,36 +51,23 @@ vec3 hsv_to_rgb(float h, float s, float v) {
     return vec3(v, p, q);
 }
 
+// Same as apply_split_tone_rgb() in display_effects.cpp.
 vec3 apply_split_tone_at(float v, int base) {
-    float sx = 0.0, sy = 0.0, sw = 0.0;
-    vec4 centres = vec4(0.10, 0.30, 0.60, 0.85);
-    float hw = 0.25;
+    const vec4 c = vec4(0.10, 0.30, 0.60, 0.85);  // split_tone_centres
+    // Fade into darks, lights and highlights; neighbours add up to 1.
+    vec3 t = clamp((v - c.xyz) / (c.yzw - c.xyz), 0.0, 1.0);
+    vec3 f = 0.5 - 0.5 * cos(3.14159265 * t);
+    float weight[5] = float[5](1.0, 1.0 - f.x, f.x - f.y, f.y - f.z, f.z);
 
+    vec3 taken = vec3(0.0);  // light each tint takes away from a white pixel
+    float sum = 0.0;
     for (int z = 0; z < 5; z++) {
-        float sat = st_zones[base + z].y;
-        if (sat <= 0.0) continue;
-        float weight;
-        if (z == 0) {
-            weight = sat;  // global: flat weight
-        } else {
-            float dist = abs(v - centres[z - 1]) / hw;
-            if (dist >= 1.0) continue;
-            weight = 0.5 * (1.0 + cos(3.14159265 * dist)) * sat;
-        }
-        float hue_rad = st_zones[base + z].x * 6.28318530;
-        sx += weight * cos(hue_rad);
-        sy += weight * sin(hue_rad);
-        sw += weight;
+        float w = weight[z] * st_zones[base + z].y;
+        if (w <= 0.0) continue;
+        taken += w * (1.0 - hsv_to_rgb(st_zones[base + z].x, 1.0, 1.0));
+        sum += w;
     }
-
-    if (sw > 0.0) {
-        float avg_hue = atan(sy, sx) / 6.28318530;
-        if (avg_hue < 0.0) avg_hue += 1.0;
-        float blend = min(sw, 1.0);
-        vec3 tint = hsv_to_rgb(avg_hue, 1.0, v);
-        return mix(vec3(v), tint, blend);
-    }
-    return vec3(v);
+    return v * (1.0 - taken / max(sum, 1.0));
 }
 
 vec3 apply_split_tone(float v) {
