@@ -35,7 +35,8 @@ static float sigma_at_signal(float signal, float white_level,
 }
 
 MonoImage denoise_wavelet(const MonoImage& input, float sigma,
-                          const WaveletDenoiseParams& params)
+                          const WaveletDenoiseParams& params,
+                          const Progress& progress)
 {
     const int w = input.width;
     const int h = input.height;
@@ -101,6 +102,9 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
 
         // Current becomes the smoothed version for the next scale
         std::swap(current, smoothed);
+
+        // The blurs above are most of the work; shrinking is the last tenth.
+        progress.update(0.9f * (s + 1) / num_scales);
     }
     // After the loop, 'current' holds the lowpass residual
 

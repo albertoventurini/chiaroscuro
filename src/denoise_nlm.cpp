@@ -54,7 +54,8 @@ static float sigma_at_signal(float signal, float white_level,
 }
 
 MonoImage denoise_nlm(const MonoImage& input, float sigma,
-                      const NlmDenoiseParams& params)
+                      const NlmDenoiseParams& params,
+                      const Progress& progress)
 {
     const int w = input.width;
     const int h = input.height;
@@ -107,8 +108,11 @@ MonoImage denoise_nlm(const MonoImage& input, float sigma,
     std::vector<double> sat(n);
 
     // Process each offset in the search window
+    const int side = 2 * sr + 1;
     for (int dy = -sr; dy <= sr; dy++) {
         for (int dx = -sr; dx <= sr; dx++) {
+            progress.update(static_cast<float>((dy + sr) * side + dx + sr)
+                            / (side * side));
             if (dx == 0 && dy == 0)
                 continue;  // central pixel handled separately
 

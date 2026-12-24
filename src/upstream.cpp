@@ -191,14 +191,15 @@ void replace_luminance(raw_mono::DemosaicRgbImage& rgb,
     }
 }
 
-} // namespace
-
-UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
-                               const UserParams& u, bool interacting,
-                               const UpstreamHooks& h)
+UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
+                         const UserParams& u, bool interacting,
+                         const UpstreamHooks& h)
 {
     UpstreamResult r;
-    auto busy = [&](bool b) { if (h.busy) h.busy(b); };
+    auto begin = [&](WorkStep s) {
+        h.progress.check();
+        if (h.step) h.step(s);
+    };
 
     const bool rgb_source = pi.has_rgb && !pi.pre_dehaze_rgb.data.empty();
 
@@ -214,16 +215,17 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
             if (interacting) {
                 r.pending = true;
             } else {
+                st.adapt_key.clear();   // redone if cancelled below
                 st.adaptive_denoise_weight.clear();
                 st.adapted = {};
                 if (active && rgb_source) {
-                    busy(true);
+                    begin(WorkStep::adaptive_denoise);
                     StepTimer t{"Adaptive denoise", h.log_timing};
                     st.adapted = pi.pre_dehaze_rgb;
                     raw_mono::adaptive_denoise_rgb(
                         st.adapted, u.adaptive_denoise,
-                        h.debug_masks ? &st.adaptive_denoise_weight : nullptr);
-                    busy(false);
+                        h.debug_masks ? &st.adaptive_denoise_weight : nullptr,
+                        h.progress);
                 }
                 st.adapt_key = std::move(k);
                 st.adapt_gen += 1;
@@ -246,7 +248,8 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 st.denoise_key = std::move(k);
                 st.denoise_gen += 1;
             } else {
-                busy(true);
+                begin(WorkStep::denoise);
+                st.denoise_key.clear();
                 auto t0 = std::chrono::steady_clock::now();
                 raw_mono::MonoImage from_rgb;
                 if (rgb_source)
@@ -278,7 +281,7 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                     on_gpu = !st.denoised.data.empty();
                 }
                 if (st.denoised.data.empty())
-                    st.denoised = raw_mono::denoise(in, dp);
+                    st.denoised = raw_mono::denoise(in, dp, h.progress);
                 if (h.log_timing) {
                     double ms = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - t0).count();
@@ -287,7 +290,6 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 }
                 st.denoise_key = std::move(k);
                 st.denoise_gen += 1;
-                busy(false);
             }
         }
     }
@@ -301,7 +303,8 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
             if (interacting) {
                 r.pending = true;
             } else {
-                busy(true);
+                begin(WorkStep::dehaze);
+                st.rgb_key.clear();
                 pi.base_rgb = source;
                 pi.filter_neutral = raw_mono::desaturate_rgb(source);
                 if (!st.denoised.data.empty()) {
@@ -316,7 +319,6 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 }
                 st.rgb_key = std::move(k);
                 st.rgb_gen += 1;
-                busy(false);
             }
         }
     }
@@ -330,7 +332,8 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
             if (interacting && !st.chroma_key.empty()) {
                 r.pending = true;
             } else {
-                busy(true);
+                begin(WorkStep::colour_filter);
+                st.chroma_key.clear();
                 pi.rgb = pi.base_rgb;
                 if (u.chroma_denoise > 0.0f) {
                     StepTimer t{"Chroma denoise", h.log_timing};
@@ -341,7 +344,6 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                 }
                 st.chroma_key = std::move(ck);
                 st.chroma_gen += 1;
-                busy(false);
             }
         }
         const float* w = u.filter_weights;
@@ -372,12 +374,11 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
             if (interacting) {
                 r.pending = true;
             } else {
-                busy(true);
+                begin(WorkStep::hue_mixer);
                 StepTimer t{"Hue field", h.log_timing};
                 st.hue_field = raw_mono::compute_hue_field(pi.base_rgb, pi.rgb_to_srgb);
                 st.field_key = fk;
                 st.field_gen += 1;
-                busy(false);
             }
         }
     }
@@ -432,7 +433,9 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     st.filter_key = std::move(fk);
     r.scene_changed = true;
 
-    if (interacting) {
+    const bool pixel_sharpen_on =
+        u.pixel_sharpen_enabled && u.pixel_sharpen_amount > 0.0f;
+    if (interacting && (capture_sharpen_active(u) || pixel_sharpen_on)) {
         // Sharpen after release.
         st.sharpen_key.clear();
         r.pending = true;
@@ -440,17 +443,62 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
     }
 
     if (capture_sharpen_active(u)) {
-        busy(true);
+        begin(WorkStep::sharpen);
         StepTimer t{"Capture sharpen", h.log_timing};
         raw_mono::capture_sharpen(st.scene, capture_sharpen_params(u, pi));
-        busy(false);
     }
     st.pixel_sharpen_mask.clear();
-    if (u.pixel_sharpen_enabled && u.pixel_sharpen_amount > 0.0f) {
+    if (pixel_sharpen_on) {
+        if (!capture_sharpen_active(u)) begin(WorkStep::sharpen);
         StepTimer t{"Pixel sharpen", h.log_timing};
         raw_mono::pixel_sharpen(st.scene, u.pixel_sharpen_amount,
                                 h.debug_masks ? &st.pixel_sharpen_mask : nullptr);
     }
     st.sharpen_key = std::move(sk);
     return r;
+}
+
+} // namespace
+
+UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
+                               const UserParams& u, bool interacting,
+                               const UpstreamHooks& h)
+{
+    try {
+        return run_steps(st, pi, u, interacting, h);
+    } catch (...) {
+        // The scene may be half done, or missing: rebuild it next time.
+        st.filter_key.clear();
+        st.sharpen_key.clear();
+        throw;
+    }
+}
+
+bool first_filter_pending(const UpstreamState& st, const ProcessedImage& pi,
+                          const UserParams& u)
+{
+    return pi.has_rgb && filter_active(u) && st.chroma_key.empty();
+}
+
+bool step_still_wanted(WorkStep step, const UserParams& a, const UserParams& b,
+                       const ProcessedImage& pi)
+{
+    if (a.lens_correction != b.lens_correction) return false;
+    if (step == WorkStep::lens_correction) return true;
+    if (make_adapt_key(a) != make_adapt_key(b)) return false;
+    if (step == WorkStep::adaptive_denoise) return true;
+    if (make_denoise_key(a, 0) != make_denoise_key(b, 0)) return false;
+    if (step == WorkStep::denoise) return true;
+    if (make_rgb_key(a, 0, 0) != make_rgb_key(b, 0, 0)) return false;
+    if (step == WorkStep::dehaze || step == WorkStep::hue_mixer) return true;
+    if (a.chroma_denoise != b.chroma_denoise
+        || filter_active(a) != filter_active(b)) return false;
+    if (step == WorkStep::colour_filter) return true;
+    for (int c = 0; c < 3; ++c)
+        if (a.filter_weights[c] != b.filter_weights[c]
+            || a.channel_brightness[c] != b.channel_brightness[c]) return false;
+    return a.filter_strength == b.filter_strength
+        && a.gain_ceiling == b.gain_ceiling
+        && a.hue_mix == b.hue_mix
+        && sharpen_key(a, pi) == sharpen_key(b, pi);
 }

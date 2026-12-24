@@ -1,5 +1,33 @@
 # Development Log
 
+## 2026-12-24 — Denoising and exports run in the background, with progress
+
+GNOME offered to kill the app during denoising, because the slow work ran on
+the thread that has to answer the desktop.
+
+- **Background job:** adaptive denoise, denoise, dehaze, sharpening and JPEG
+  export run on their own thread, with one core left free. The photo stays
+  visible and exposure and tone can be edited meanwhile. Changing a setting
+  that the running step depends on cancels it and starts again.
+- **Progress:** step name, bar and percentage in the toolbar, after 0.25 s.
+  Steps that cannot tell how far they are show a moving bar. Exports read
+  "Exporting: Denoise 58%".
+- **Closing the window** during an export waits for the file, with the
+  progress still showing.
+- **GPU BM3D** is sent in bands of rows of about 40 ms, so that it can report
+  progress and be cancelled. The sums are integers, so the band size does not
+  change the result.
+- **Window images:** the thread alone was not enough. With vsync, getting the
+  next window image could block for 5.8 s, and GNOME still called the app
+  stuck. The window now uses mailbox presentation where available (no
+  tearing), does not wait for an image, and draws nothing while hidden.
+- **Checked** in a headless GNOME 48 session on the E-M10 sample: with GPU
+  BM3D, adaptive denoise, an export and closing during an export, GNOME saw
+  the window as responsive throughout. An app frozen on purpose was reported
+  as stuck, so the check can fail.
+- **Unchanged:** all golden exports have the same hashes. They do not cover
+  GPU BM3D, which `test_bm3d_gpu` checks.
+
 ## 2026-12-23 — `--info` works without `--no-gui` (Bug 15)
 
 `chiaroscuro --info photo.ORF` opened the editor, because `main()` only took

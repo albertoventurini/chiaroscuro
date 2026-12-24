@@ -414,7 +414,8 @@ static bool download_partial_sums(ChromaDnGpuState& s, float* data)
 static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
                                 float strength, float white_level,
                                 bool edge_aware, LayerNoise layer_noise,
-                                const WaveletDenoiseParams* profile = nullptr)
+                                const WaveletDenoiseParams* profile = nullptr,
+                                const Progress& progress = {})
 {
     const int w = s.tex_w;
     const int h = s.tex_h;
@@ -610,6 +611,7 @@ static bool denoise_channel_gpu(ChromaDnGpuState& s, float sigma,
 
         // Ping-pong: smooth becomes current for next scale
         std::swap(current_tex, smooth_tex);
+        progress.update(static_cast<float>(scale + 1) / num_scales);
     }
 
     return true;
@@ -725,7 +727,8 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
 }
 
 MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
-                              const WaveletDenoiseParams& params)
+                              const WaveletDenoiseParams& params,
+                              const Progress& progress)
 {
     if (sigma <= 0.0f || params.strength <= 0.0f || input.data.empty())
         return {};
@@ -743,7 +746,7 @@ MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
         return {};
 
     if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level,
-                             params.edge_aware, params.layer_noise, &params))
+                             params.edge_aware, params.layer_noise, &params, progress))
         return {};
 
     MonoImage out;
@@ -771,7 +774,8 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
     chroma_denoise_rgb(rgb, strength);
 }
 
-MonoImage denoise_wavelet_gpu(const MonoImage&, float, const WaveletDenoiseParams&)
+MonoImage denoise_wavelet_gpu(const MonoImage&, float, const WaveletDenoiseParams&,
+                              const Progress&)
 {
     return {};
 }

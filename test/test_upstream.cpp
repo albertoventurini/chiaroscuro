@@ -8,6 +8,7 @@
 // output, so the comparison is not vacuous.
 
 #include "pipeline_runner.h"
+#include "background_job.h"
 #include "upstream.h"
 #include "noise_estimate.h"
 #include "wavelet_utils.h"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <unistd.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -926,6 +928,169 @@ static void test_sony_ramp_stays_monotonic()
     assert(std::fabs(ratio / (level(251) / level(175)) - 1.0f) < 0.01f);
 }
 
+// ── Cancelling and background jobs ──
+
+// Stop an update at its nth slow step, then finish it: same image as one
+// that was never stopped.  The denoisers notice the request themselves; the
+// other steps stop at the start of the next one.
+static void check_cancel_and_resume(const UserParams& first, const UserParams& u)
+{
+    const ProcessedImage src = make_rgb_image();
+    const raw_mono::MonoImage want = fresh(src, u);
+    int cancelled = 0;
+    for (int stop_at = 1; ; ++stop_at) {
+        ProcessedImage pi = src;
+        UpstreamState st;
+        update_upstream(st, pi, first, false);
+
+        raw_mono::ProgressState ps;
+        int n = 0;
+        UpstreamHooks h;
+        h.progress = raw_mono::Progress(&ps);
+        h.step = [&](WorkStep) { if (++n == stop_at) ps.cancel = true; };
+        bool threw = false;
+        try { update_upstream(st, pi, u, false, h); }
+        catch (const raw_mono::OperationCancelled&) { threw = true; }
+        if (n < stop_at) break;
+        cancelled += threw;
+
+        // Back to the old settings, whose results may be gone...
+        ProcessedImage pi_back = pi;
+        UpstreamState st_back = st;
+        update_upstream(st_back, pi_back, first, true);
+        update_upstream(st_back, pi_back, first, false);
+        assert(same(st_back.scene, fresh(src, first)));
+        // ...or on with the new ones.
+        update_upstream(st, pi, u, false);
+        assert(same(st.scene, want));
+    }
+    assert(cancelled >= 3);
+}
+
+static void test_cancel_and_resume()
+{
+    UserParams first = busy_edit();
+    UserParams u = first;
+    u.denoise_strength = 1.4f;
+    u.hue_mix.ev[5] = -1.0f;
+    for (auto m : {raw_mono::DenoiseMode::wavelet, raw_mono::DenoiseMode::nlm,
+                   raw_mono::DenoiseMode::bm3d}) {
+        u.denoise_mode = m;
+        u.nlm_search = 3;
+        check_cancel_and_resume(first, u);
+    }
+}
+
+static void test_cancel_and_resume_adaptive()
+{
+    UserParams first = busy_edit();
+    first.adaptive_denoise.enabled = true;
+    UserParams u = first;
+    u.adaptive_denoise.smooth_denoise = 0.3f;
+    check_cancel_and_resume(first, u);
+}
+
+// The denoisers reach 100 % and never report more.
+static void test_denoisers_report_progress()
+{
+    const raw_mono::MonoImage in = make_gray_image().filter_neutral;
+    for (auto m : {raw_mono::DenoiseMode::wavelet, raw_mono::DenoiseMode::nlm,
+                   raw_mono::DenoiseMode::bm3d}) {
+        raw_mono::DenoiseParams dp;
+        dp.mode = m;
+        dp.nlm_search = 3;
+        raw_mono::ProgressState ps;
+        raw_mono::denoise(in, dp, raw_mono::Progress(&ps));
+        assert(ps.fraction >= 0.89f && ps.fraction <= 1.0f);
+        ps.cancel = true;
+        bool threw = false;
+        try { raw_mono::denoise(in, dp, raw_mono::Progress(&ps)); }
+        catch (const raw_mono::OperationCancelled&) { threw = true; }
+        assert(threw);
+    }
+}
+
+static void test_step_still_wanted()
+{
+    const ProcessedImage pi = make_rgb_image();
+    const UserParams a = busy_edit();
+    UserParams b = a;
+    b.ev = 1.0f;                       // not an upstream setting
+    assert(step_still_wanted(WorkStep::sharpen, a, b, pi));
+    b.filter_strength = 0.4f;          // read after the denoise
+    assert(step_still_wanted(WorkStep::denoise, a, b, pi));
+    assert(!step_still_wanted(WorkStep::sharpen, a, b, pi));
+    b = a;
+    b.denoise_strength = 0.3f;
+    assert(step_still_wanted(WorkStep::adaptive_denoise, a, b, pi));
+    assert(!step_still_wanted(WorkStep::denoise, a, b, pi));
+    assert(!step_still_wanted(WorkStep::sharpen, a, b, pi));
+    b = a;
+    b.lens_correction = !a.lens_correction;
+    assert(!step_still_wanted(WorkStep::adaptive_denoise, a, b, pi));
+}
+
+static void test_edit_job()
+{
+    const ProcessedImage src = make_rgb_image();
+    const UserParams u = busy_edit();
+    ProcessedImage pi = src;
+    UpstreamState st;
+    st.scene = pi.mono;
+
+    // Stopped at once: the old scene stays, and nothing is lost.
+    auto j = start_edit_job(pi, st, u, {}, {});
+    assert(same(st.scene, src.mono));     // the caller can still draw it
+    j->job.cancel();
+    if (!finish_edit_job(*j, pi, st))
+        assert(same(st.scene, src.mono));
+    assert(pi.pre_dehaze_rgb.data == src.pre_dehaze_rgb.data);
+
+    EditJobOptions o;
+    o.measure_noise = true;
+    j = start_edit_job(pi, st, u, o, {});
+    const bool new_scene = finish_edit_job(*j, pi, st);
+    assert(new_scene || same(st.scene, fresh(src, u)));
+    assert(j->job.succeeded() && j->job.finished());
+    assert(same(st.scene, fresh(src, u)));
+
+    // Nothing left to do.
+    const UpstreamResult r = update_upstream(st, pi, u, true);
+    assert(!r.pending && !r.scene_changed);
+
+    // An error inside the job is reported, not thrown.
+    BackgroundJob bad;
+    bad.start(WorkStep::denoise, {}, [](const UpstreamHooks&) {
+        throw std::runtime_error("no luck");
+    });
+    bad.wait();
+    assert(!bad.succeeded() && bad.error() == "no luck");
+}
+
+static void test_export_job_leaves_photo_alone()
+{
+    ProcessedImage pi = make_rgb_image();
+    pi.display_params.user = busy_edit();
+    const ProcessedImage before = pi;
+    ExportRequest rq;
+    rq.display_params = pi.display_params;
+    rq.src_path = "/nonexistent.orf";
+    rq.out_path = "/tmp/test_export_job_" + std::to_string(getpid()) + ".jpg";
+    auto j = start_export_job(pi, rq, pi.lens_correction_applied);
+    j->job.wait();
+    std::FILE* f = std::fopen(rq.out_path.c_str(), "rb");
+    std::remove(rq.out_path.c_str());
+    assert(f);
+    std::fseek(f, 0, SEEK_END);
+    assert(std::ftell(f) > 1000);
+    std::fclose(f);
+    assert(j->job.step() == WorkStep::write_file);
+    assert(pi.base_rgb.data == before.base_rgb.data);
+    assert(pi.rgb.data == before.rgb.data);
+    assert(pi.pre_dehaze_rgb.data == before.pre_dehaze_rgb.data);
+    assert(same(pi.filter_neutral, before.filter_neutral));
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep output if an assert aborts
@@ -935,15 +1100,22 @@ int main(int argc, char** argv)
 #if HAS_PREVIEW
         RUN_TEST(test_gpu_twins_match_cpu);
 #endif
+    } else if (mode == "--cancel") {   // ~7 s
+        RUN_TEST(test_cancel_and_resume);
     } else if (mode == "--adaptive") {
         RUN_TEST(test_each_adaptive_edit_matches_fresh_render);
         RUN_TEST(test_drag_then_release);
         RUN_TEST(test_adaptive_denoise_turns_profile_off);
         RUN_TEST(test_adaptive_denoise_runs_first);
+        RUN_TEST(test_cancel_and_resume_adaptive);
     } else {
         RUN_TEST(test_each_edit_matches_fresh_render);
         RUN_TEST(test_edit_sequence_matches_fresh_render);
         RUN_TEST(test_hue_mix_drag_then_release);
+        RUN_TEST(test_denoisers_report_progress);
+        RUN_TEST(test_step_still_wanted);
+        RUN_TEST(test_edit_job);
+        RUN_TEST(test_export_job_leaves_photo_alone);
         RUN_TEST(test_mark_rgb_current);
         RUN_TEST(test_denoise_runs_before_dehaze);
         RUN_TEST(test_filter_reads_denoised_rgb);

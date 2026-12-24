@@ -24,9 +24,16 @@
 #include "pipeline_runner.h"
 #include "raw_mono/denoise_wavelet.h"
 #include "raw_mono/hue_mixer.h"
+#include "raw_mono/progress.h"
 
 #include <functional>
 #include <vector>
+
+// The slow steps, in the order they run.
+enum class WorkStep {
+    lens_correction, adaptive_denoise, denoise, dehaze, colour_filter,
+    hue_mixer, sharpen, write_file
+};
 
 struct UpstreamHooks {
     // Optional GPU twins.  wavelet_denoise returns an empty image when the
@@ -37,8 +44,12 @@ struct UpstreamHooks {
     std::function<void(raw_mono::DemosaicRgbImage&, float strength)>
         chroma_denoise;
 
-    // Called with true before and false after each slow step (wait cursor).
-    std::function<void(bool)> busy;
+    // Called before each slow step.
+    std::function<void(WorkStep)> step;
+    // Passed to the denoisers, and checked for a cancel request before each
+    // step.  A cancelled update throws raw_mono::OperationCancelled; the
+    // state stays usable and the next update redoes what was lost.
+    raw_mono::Progress progress;
 
     bool debug_masks = false;   // keep the denoise and sharpen masks
     bool need_hue_field = false;  // keep the hue field even with the mixer at zero
@@ -86,3 +97,14 @@ UpstreamResult update_upstream(UpstreamState& st, ProcessedImage& pi,
                                const raw_mono::UserParams& u,
                                bool interacting,
                                const UpstreamHooks& hooks = {});
+
+// While interacting, every slow step waits for release except this one: the
+// first use of a colour filter needs chroma denoise, as there is no earlier
+// result to show.  True if update_upstream(interacting = true) would run it.
+bool first_filter_pending(const UpstreamState& st, const ProcessedImage& pi,
+                          const raw_mono::UserParams& u);
+
+// True if `step`, running with settings `a`, is also what settings `b` need:
+// neither it nor any step before it reads a setting that differs.
+bool step_still_wanted(WorkStep step, const raw_mono::UserParams& a,
+                       const raw_mono::UserParams& b, const ProcessedImage& pi);

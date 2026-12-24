@@ -2,6 +2,7 @@
 #include "bm3d_group.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -50,7 +51,8 @@ static float patch_distance(const float* img, int x1, int y1,
 }
 
 void bm3d_stage1(const float* noisy, float* basic,
-                  int width, int height, float sigma, int pstep)
+                  int width, int height, float sigma, int pstep,
+                  const Progress& progress)
 {
     // Pad image by SWIN_RADIUS on all sides (edge replication)
     const int pad = SWIN_RADIUS;
@@ -81,6 +83,9 @@ void bm3d_stage1(const float* noisy, float* basic,
     const int ry_begin = pad;
     const int ry_end = pad + height - PSIZE;
 
+    std::atomic<int> rows_done{0};
+    const int num_rows = std::max(1, (ry_end - ry_begin) / pstep + 1);
+
     #pragma omp parallel
     {
         // Per-thread accumulation buffers and group
@@ -90,6 +95,7 @@ void bm3d_stage1(const float* noisy, float* basic,
 
         #pragma omp for schedule(dynamic, 16)
         for (int ry = ry_begin; ry <= ry_end; ry += pstep) {
+            if (progress.cancelled()) continue;
             for (int rx = pad; rx <= pad + width - PSIZE; rx += pstep) {
                 // ── Block matching ──
                 group.reset();
@@ -147,6 +153,7 @@ void bm3d_stage1(const float* noisy, float* basic,
                     }
                 }
             }
+            progress.set(static_cast<float>(++rows_done) / num_rows);
         }
 
         // Reduce per-thread buffers into shared buffers
@@ -158,6 +165,7 @@ void bm3d_stage1(const float* noisy, float* basic,
             }
         }
     } // omp parallel
+    progress.check();
 
     // ── Extract result ──
     for (int r = 0; r < height; r++) {

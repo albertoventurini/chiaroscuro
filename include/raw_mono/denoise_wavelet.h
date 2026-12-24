@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_DENOISE_WAVELET_H
 #define RAW_MONO_DENOISE_WAVELET_H
 
+#include "raw_mono/progress.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/noise_profile.h"
 
@@ -43,7 +44,8 @@ struct WaveletDenoiseParams {
 //        the edge-aware range.
 //        Must be > 0 (caller is responsible for estimation).
 MonoImage denoise_wavelet(const MonoImage& input, float sigma,
-                          const WaveletDenoiseParams& params = {});
+                          const WaveletDenoiseParams& params = {},
+                          const Progress& progress = {});
 
 } // namespace raw_mono
 

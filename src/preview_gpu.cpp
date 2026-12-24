@@ -157,8 +157,16 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
         return false;
     }
 
+    // Mailbox, not vsync: with vsync, getting the next window image waits
+    // until the desktop releases one, with no time limit, and a window that
+    // waits does not answer the desktop.  Mailbox replaces a frame that has
+    // not been shown yet; it does not tear, and the main loop paces itself.
+    const SDL_GPUPresentMode present_mode =
+        SDL_WindowSupportsGPUPresentMode(gpu.device, window,
+                                         SDL_GPU_PRESENTMODE_MAILBOX)
+        ? SDL_GPU_PRESENTMODE_MAILBOX : SDL_GPU_PRESENTMODE_VSYNC;
     SDL_SetGPUSwapchainParameters(gpu.device, window,
-        SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
+        SDL_GPU_SWAPCHAINCOMPOSITION_SDR, present_mode);
     gpu.swapchain_format = SDL_GetGPUSwapchainTextureFormat(gpu.device, window);
 
     // --- Shaders + pipeline ---

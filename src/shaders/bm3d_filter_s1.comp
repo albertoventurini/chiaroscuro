@@ -26,6 +26,7 @@ layout(set = 2, binding = 0) uniform Params {
     int num_refs_x;
     float base_threshold;
     float scale;
+    int first_row;   // first row of reference patches in this dispatch
 };
 
 const int PSIZE = 8;
@@ -71,12 +72,13 @@ void main()
     int col = t % 8;
 
     // Reference patch position
+    int ref_y = int(gl_WorkGroupID.y) + first_row;
     int rx = int(gl_WorkGroupID.x) * pstep + pad;
-    int ry = int(gl_WorkGroupID.y) * pstep + pad;
+    int ry = ref_y * pstep + pad;
 
     // ── Step 1: Read match table, decode offsets ──
     if (t == 0) {
-        int ref_idx = int(gl_WorkGroupID.y) * num_refs_x + int(gl_WorkGroupID.x);
+        int ref_idx = ref_y * num_refs_x + int(gl_WorkGroupID.x);
         int base = ref_idx * 17;
         s_count = matches[base];
 

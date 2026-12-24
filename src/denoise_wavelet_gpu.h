@@ -19,6 +19,7 @@ bool wavelet_gpu_available();
 // sigma: raw noise estimate (not scaled by strength).
 // Returns empty MonoImage if GPU is unavailable.
 MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
-                              const WaveletDenoiseParams& params = {});
+                              const WaveletDenoiseParams& params = {},
+                              const Progress& progress = {});
 
 } // namespace raw_mono

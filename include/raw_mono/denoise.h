@@ -4,6 +4,7 @@
 #include "raw_mono/bayer_to_mono.h"   // MonoImage, NoiseAwareParams
 #include "raw_mono/denoise_wavelet.h" // WaveletDenoiseParams
 #include "raw_mono/noise_profile.h"   // NoiseCoeffs
+#include "raw_mono/progress.h"
 
 namespace raw_mono {
 
@@ -56,10 +57,12 @@ WaveletDenoiseParams wavelet_params(const DenoiseParams& params);
 //
 // Sigma estimation is shared across all backends.
 // If strength == 0, returns a copy of the input (no-op).
-MonoImage denoise(const MonoImage& input, const DenoiseParams& params = {});
+MonoImage denoise(const MonoImage& input, const DenoiseParams& params = {},
+                  const Progress& progress = {});
 
 // Denoise using BM3D directly (legacy API, still available).
-MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params = {});
+MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params = {},
+                       const Progress& progress = {});
 
 // Denoise a DemosaicRgbImage in-place in YCbCr space with uniform strength.
 // Converts RGB→YCbCr, denoises all three channels with the same strength

@@ -231,12 +231,28 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         ImGui::SameLine();
         ImGui::TextDisabled("%.0f%%", s.current_zoom_pct);
 
-        // Processing indicator (on-demand chroma denoise, etc.)
-        if (s.is_processing) {
+        // Background work: step name and progress bar
+        if (!s.job_label.empty()) {
             ImGui::SameLine();
             ImGui::TextDisabled("|");
             ImGui::SameLine();
-            ImGui::TextDisabled("Processing...");
+            ImGui::TextUnformatted(s.job_label.c_str());
+            ImGui::SameLine();
+            const ImVec2 size(180.0f, 0.0f);
+            if (s.job_fraction >= 0.0f) {
+                ImGui::ProgressBar(s.job_fraction, size, "");
+                ImGui::SameLine();
+                ImGui::Text("%d%%", static_cast<int>(s.job_fraction * 100.0f));
+            } else {
+                // Not known: a moving bar without a number
+                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()),
+                                   size, "");
+            }
+        } else if (!s.status_text.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", s.status_text.c_str());
         }
 
         // Right-aligned: crop + mask mode toggles

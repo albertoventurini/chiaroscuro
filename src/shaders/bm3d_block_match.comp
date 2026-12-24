@@ -20,6 +20,7 @@ layout(set = 2, binding = 0) uniform Params {
     int pad;
     int pstep;
     float max_dist;
+    int first_row;   // first row of reference patches in this dispatch
 };
 
 const int PSIZE = 8;
@@ -43,8 +44,9 @@ void main()
     int tid = int(gl_LocalInvocationID.x);
 
     // Reference patch position
+    int ref_y = int(gl_WorkGroupID.y) + first_row;
     int rx = int(gl_WorkGroupID.x) * pstep + pad;
-    int ry = int(gl_WorkGroupID.y) * pstep + pad;
+    int ry = ref_y * pstep + pad;
 
     // Initialize found count
     if (tid == 0)
@@ -145,7 +147,7 @@ void main()
         int count = p2;
 
         // Write to match table
-        int ref_idx = int(gl_WorkGroupID.y) * num_refs_x + int(gl_WorkGroupID.x);
+        int ref_idx = ref_y * num_refs_x + int(gl_WorkGroupID.x);
         int base = ref_idx * 17;
         matches[base] = count;
 

@@ -3,6 +3,7 @@
 
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/noise_profile.h"
+#include "raw_mono/progress.h"
 
 namespace raw_mono {
 
@@ -39,7 +40,8 @@ struct NlmDenoiseParams {
 //        Must be > 0 (caller is responsible for estimation).
 //        Used as is (strength included) when no noise profile is available.
 MonoImage denoise_nlm(const MonoImage& input, float sigma,
-                      const NlmDenoiseParams& params = {});
+                      const NlmDenoiseParams& params = {},
+                      const Progress& progress = {});
 
 } // namespace raw_mono
 
