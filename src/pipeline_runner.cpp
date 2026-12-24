@@ -310,7 +310,8 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
 // mono image, from UserParams alone.
 // ─────────────────────────────────────────────────────────────────────────────
 
-void render_mono(ProcessedImage& pi, bool measure_noise)
+void render_mono(ProcessedImage& pi, bool measure_noise,
+                 const UpstreamHooks* extra)
 {
     const raw_mono::UserParams& u = pi.display_params.user;
 
@@ -318,6 +319,7 @@ void render_mono(ProcessedImage& pi, bool measure_noise)
     // on the CPU.
     UpstreamState st;
     UpstreamHooks hooks;
+    if (extra) hooks = *extra;
     hooks.log_timing = pi.opts.verbose;
     update_upstream(st, pi, u, /*interacting=*/false, hooks);
     pi.mono = std::move(st.scene);
@@ -347,9 +349,12 @@ void export_image(ProcessedImage& pi,
                   int jpeg_quality,
                   float scale,
                   raw_mono::ClipMode clip,
-                  int output_bits)
+                  int output_bits,
+                  const UpstreamHooks* hooks)
 {
-    render_mono(pi, jpeg && raw_mono::uses_detail_noise(pi.display_params.user, masks));
+    render_mono(pi, jpeg && raw_mono::uses_detail_noise(pi.display_params.user, masks),
+                hooks);
+    if (hooks && hooks->step) hooks->step(WorkStep::write_file);
 
     const auto t_write = std::chrono::steady_clock::now();
     if (jpeg) {

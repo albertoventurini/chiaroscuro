@@ -304,7 +304,8 @@ static void cross_bilateral_mean(const float* src, const float* guide, float* ds
 // Returns per-pixel denoise weight in [0,1]; updates y in place.
 static std::vector<float> denoise_luma_adaptive(
     std::vector<float>& y, int w, int h, const FlatNoise& nm,
-    const AdaptiveDenoiseParams& p, const float* shadow_map)
+    const AdaptiveDenoiseParams& p, const float* shadow_map,
+    const Progress& progress)
 {
     using clock = std::chrono::steady_clock;
     const bool timing = std::getenv("CHIAROSCURO_AD_TIMING") != nullptr;
@@ -343,6 +344,12 @@ static std::vector<float> denoise_luma_adaptive(
                                  + band_sig[s] * band_sig[s]);
     lap("band noise");
 
+    // One blur and one shrink per band, about equal in cost.
+    int steps_done = 0;
+    auto step_done = [&] {
+        progress.update(static_cast<float>(++steps_done) / (2 * num_scales));
+    };
+
     // Edge-avoiding decomposition up to the guide level; those bands are
     // kept (the mask needs the guide before they can be shrunk).
     std::vector<std::vector<float>> fine(guide_level, std::vector<float>(n));
@@ -354,6 +361,7 @@ static std::vector<float> denoise_luma_adaptive(
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; ++i) band[i] = current[i] - smoothed[i];
         std::swap(current, smoothed);
+        step_done();
     };
     std::copy(f.begin(), f.end(), current.begin());
     for (int s = 0; s < guide_level; ++s) eaw_step(s, fine[s]);
@@ -486,7 +494,7 @@ static std::vector<float> denoise_luma_adaptive(
         }
     };
     lap("median");
-    for (int s = 0; s < guide_level; ++s) { shrink_band(fine[s], s); lap("shrink band"); }
+    for (int s = 0; s < guide_level; ++s) { shrink_band(fine[s], s); step_done(); lap("shrink band"); }
     fine.clear();
     fine.shrink_to_fit();
     d_box.clear();
@@ -498,6 +506,7 @@ static std::vector<float> denoise_luma_adaptive(
         eaw_step(s, d);
         lap("eaw coarse");
         shrink_band(d, s);
+        step_done();
         lap("shrink band");
     }
     lap("shrink");
@@ -538,7 +547,7 @@ static std::vector<float> compute_shadow_map(
 // and a plain blur carried the object's colour tens of pixels into the sky,
 // which a filter or the hue mixer turned into a bright band.
 static std::vector<float> smooth_chroma(const std::vector<float>& in, int w, int h,
-                                        float sigma)
+                                        float sigma, const Progress& progress)
 {
     std::vector<float> cur(in), out(in.size()), tmp(in.size());
     const int num_scales = choose_num_scales(w, h);
@@ -547,6 +556,7 @@ static std::vector<float> smooth_chroma(const std::vector<float>& in, int w, int
         eaw_blur_fast(cur.data(), out.data(), tmp.data(), w, h, 1 << s, rs);
         cur.swap(out);
         rs *= 0.8535f;   // less noise is left after each level
+        progress.update(static_cast<float>(s + 1) / num_scales);
     }
     return cur;
 }
@@ -555,7 +565,8 @@ static std::vector<float> smooth_chroma(const std::vector<float>& in, int w, int
 
 void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
                           const AdaptiveDenoiseParams& params,
-                          std::vector<float>* weight_out)
+                          std::vector<float>* weight_out,
+                          const Progress& progress)
 {
     if (weight_out) weight_out->clear();
     if (!params.is_active()) return;
@@ -603,7 +614,8 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
 
     std::vector<float> weight = denoise_luma_adaptive(
         y, w, h, nm, params,
-        shadow_map.empty() ? nullptr : shadow_map.data());
+        shadow_map.empty() ? nullptr : shadow_map.data(),
+        progress.part(0.0f, 0.5f));
     auto t1 = clock::now();
 
     // Chroma: smoothed, blended in by the same weight so textured areas
@@ -621,8 +633,8 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
     const bool have_chroma = sigma > 0.0f;
     std::vector<float> cb_d, cr_d;
     if (have_chroma) {
-        cb_d = smooth_chroma(cb, w, h, sigma);
-        cr_d = smooth_chroma(cr, w, h, sigma);
+        cb_d = smooth_chroma(cb, w, h, sigma, progress.part(0.5f, 0.75f));
+        cr_d = smooth_chroma(cr, w, h, sigma, progress.part(0.75f, 1.0f));
     }
     auto t2 = clock::now();
 

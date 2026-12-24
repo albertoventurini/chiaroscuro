@@ -9,6 +9,8 @@
 
 #include <string>
 
+struct UpstreamHooks;   // src/upstream.h
+
 // Result of loading an image: the corrected source (RGB, or a grayscale
 // TIFF in filter_neutral) plus the edit state.  load_and_process() stops at
 // the corrected source; render_mono() turns it into the final mono image.
@@ -57,7 +59,8 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
 // Also refreshes base_rgb, filter_neutral and rgb.  Every export goes
 // through this.  measure_noise also fills display_params.detail_noise, for
 // a display chain that needs it (uses_detail_noise()).
-void render_mono(ProcessedImage& pi, bool measure_noise = false);
+void render_mono(ProcessedImage& pi, bool measure_noise = false,
+                 const UpstreamHooks* hooks = nullptr);
 
 // Headless export: load_and_process() + write output file.
 int run_headless_export(Options opts);
@@ -88,4 +91,5 @@ void export_image(ProcessedImage& pi,
                   int jpeg_quality,
                   float scale,
                   raw_mono::ClipMode clip,
-                  int output_bits);
+                  int output_bits,
+                  const UpstreamHooks* hooks = nullptr);  // for progress

@@ -3,6 +3,7 @@
 
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/presets.h"
+#include "raw_mono/progress.h"
 
 #include <vector>
 
@@ -20,7 +21,8 @@ namespace raw_mono {
 // (0 = untouched, 1 = fully denoised), for the preview's debug view.
 void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
                           const AdaptiveDenoiseParams& params,
-                          std::vector<float>* weight_out = nullptr);
+                          std::vector<float>* weight_out = nullptr,
+                          const Progress& progress = {});
 
 } // namespace raw_mono
 

@@ -11,6 +11,7 @@ layout(std430, set = 1, binding = 1) buffer DenomBuf { int denom[]; };
 layout(set = 2, binding = 0) uniform Params {
     int pw; int ph; int pstep; int pad; int num_refs_x;
     float sigma_sq; float scale;
+    int first_row;
 };
 
 const int MAX_PATCHES = 16;
@@ -249,12 +250,13 @@ void main()
     int t = int(gl_LocalInvocationID.x);
     int row = t / 8, col = t % 8;
 
+    int ref_y = int(gl_WorkGroupID.y) + first_row;
     int rx = int(gl_WorkGroupID.x) * pstep + pad;
-    int ry = int(gl_WorkGroupID.y) * pstep + pad;
+    int ry = ref_y * pstep + pad;
 
     // Read match table
     if (t == 0) {
-        int ref_idx = int(gl_WorkGroupID.y) * num_refs_x + int(gl_WorkGroupID.x);
+        int ref_idx = ref_y * num_refs_x + int(gl_WorkGroupID.x);
         int base_off = ref_idx * 17;
         s_count = matches[base_off];
         int n = s_count; int lg = 0;

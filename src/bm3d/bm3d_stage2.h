@@ -1,6 +1,8 @@
 #ifndef RAW_MONO_BM3D_STAGE2_H
 #define RAW_MONO_BM3D_STAGE2_H
 
+#include "raw_mono/progress.h"
+
 namespace raw_mono {
 namespace bm3d_impl {
 
@@ -17,7 +19,8 @@ namespace bm3d_impl {
 //   sigma    — noise standard deviation
 //   pstep    — reference patch step (3 = standard)
 void bm3d_stage2(const float* noisy, const float* basic, float* output,
-                  int width, int height, float sigma, int pstep = 3);
+                  int width, int height, float sigma, int pstep = 3,
+                  const Progress& progress = {});
 
 } // namespace bm3d_impl
 } // namespace raw_mono

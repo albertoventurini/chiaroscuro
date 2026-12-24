@@ -226,6 +226,26 @@ static void test_gpu_fallback_zero_sigma()
 
 // =========================================================================
 
+static void test_gpu_progress_and_cancel()
+{
+    auto img = make_noisy(640, 480, 1000.0f, 30.0f);
+    const auto plain = raw_mono::denoise_bm3d_gpu(img, 30.0f);
+    if (plain.data.empty()) return;   // no GPU
+    raw_mono::ProgressState ps;
+    const auto again = raw_mono::denoise_bm3d_gpu(img, 30.0f, 3,
+                                                  raw_mono::Progress(&ps));
+    ASSERT(ps.fraction == 1.0f);
+    // The band heights follow the timing; the result must not.
+    ASSERT(again.data == plain.data);
+    ps.cancel = true;
+    bool threw = false;
+    try {
+        raw_mono::denoise_bm3d_gpu(img, 30.0f, 3, raw_mono::Progress(&ps));
+    } catch (const raw_mono::OperationCancelled&) { threw = true; }
+    ASSERT(threw);
+    ASSERT(raw_mono::denoise_bm3d_gpu(img, 30.0f).data == plain.data);
+}
+
 int main()
 {
     std::printf("test_bm3d_gpu\n");
@@ -236,6 +256,7 @@ int main()
     RUN_TEST(test_gpu_identity_on_constant);
     RUN_TEST(test_gpu_vs_cpu_64x64);
     RUN_TEST(test_gpu_vs_cpu_128x128);
+    RUN_TEST(test_gpu_progress_and_cancel);
 
     std::printf("\n%d / %d passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

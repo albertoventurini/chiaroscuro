@@ -98,6 +98,7 @@ add_executable(raw-mono
     src/preview_theme.cpp
     src/preview_custom_widgets.cpp
     src/preview_layout.cpp
+    src/background_job.cpp
     src/preview_crop.cpp
     src/viewport_region.cpp
     src/display_processing.cpp
@@ -1205,6 +1206,7 @@ set_tests_properties(export PROPERTIES LABELS "slow")
 
 add_executable(test_upstream
     test/test_upstream.cpp
+    src/background_job.cpp
     src/pipeline_runner.cpp
     src/upstream.cpp
     src/cli_parser.cpp
@@ -1299,6 +1301,8 @@ endif()
 add_test(NAME upstream COMMAND test_upstream)
 add_test(NAME upstream_adaptive COMMAND test_upstream --adaptive)
 set_tests_properties(upstream_adaptive PROPERTIES LABELS "slow")
+add_test(NAME upstream_cancel COMMAND test_upstream --cancel)
+set_tests_properties(upstream_cancel PROPERTIES LABELS "slow")
 
 # The same test built with the GPU twins, comparing them with the CPU path.
 if(SDL3_FOUND)

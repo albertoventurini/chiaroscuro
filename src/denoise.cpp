@@ -145,7 +145,8 @@ WaveletDenoiseParams wavelet_params(const DenoiseParams& params)
 
 // ── Top-level dispatch ───────────────────────────────────────────────────
 
-MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
+MonoImage denoise(const MonoImage& input, const DenoiseParams& params,
+                  const Progress& progress)
 {
     if (params.strength <= 0.0f)
         return copy_image(input);
@@ -158,7 +159,7 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
 
     switch (params.mode) {
     case DenoiseMode::wavelet:
-        return denoise_wavelet(input, sigma, wavelet_params(params));
+        return denoise_wavelet(input, sigma, wavelet_params(params), progress);
     case DenoiseMode::nlm: {
         float sigma_scaled = sigma * params.strength;
         NlmDenoiseParams np;
@@ -171,16 +172,17 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
             for (int c = 0; c < 4; c++)
                 np.eff_gain[c] = params.eff_gain[c];
         }
-        return denoise_nlm(input, sigma_scaled, np);
+        return denoise_nlm(input, sigma_scaled, np, progress);
     }
     case DenoiseMode::bm3d:
-        return denoise_bm3d(input, params);
+        return denoise_bm3d(input, params, progress);
     case DenoiseMode::bm3d_gpu: {
         float sigma_scaled = sigma * params.strength;
-        MonoImage result = denoise_bm3d_gpu(input, sigma_scaled, params.pstep);
+        MonoImage result = denoise_bm3d_gpu(input, sigma_scaled, params.pstep,
+                                            progress);
         if (result.data.empty()) {
             std::fprintf(stderr, "Warning: GPU BM3D unavailable, falling back to CPU BM3D\n");
-            return denoise_bm3d(input, params);
+            return denoise_bm3d(input, params, progress);
         }
         return result;
     }
@@ -191,7 +193,8 @@ MonoImage denoise(const MonoImage& input, const DenoiseParams& params)
 
 // ── BM3D backend ─────────────────────────────────────────────────────────
 
-MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params)
+MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params,
+                       const Progress& progress)
 {
     // No-op if strength is zero
     if (params.strength <= 0.0f)
@@ -212,12 +215,14 @@ MonoImage denoise_bm3d(const MonoImage& input, const DenoiseParams& params)
 
     // ── Stage 1: Hard thresholding ──
     std::vector<float> basic(n);
-    bm3d_impl::bm3d_stage1(input.data.data(), basic.data(), w, h, sigma, params.pstep);
+    bm3d_impl::bm3d_stage1(input.data.data(), basic.data(), w, h, sigma, params.pstep,
+                           progress.part(0.0f, 0.5f));
 
     // ── Stage 2: Wiener filtering ──
     std::vector<float> denoised(n);
     bm3d_impl::bm3d_stage2(input.data.data(), basic.data(), denoised.data(),
-                             w, h, sigma, params.pstep);
+                             w, h, sigma, params.pstep,
+                             progress.part(0.5f, 1.0f));
 
     // ── Build output ──
     MonoImage out;

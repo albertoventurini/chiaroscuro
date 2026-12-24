@@ -2,6 +2,7 @@
 
 #if HAS_PREVIEW
 
+#include "background_job.h"
 #include "display_module.h"
 #include "preview_state.h"
 #include "preview_gpu.h"
@@ -10,7 +11,9 @@
 #include "raw_mono/geometry.h"
 #include "viewport_region.h"
 
+#include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -93,8 +96,17 @@ struct EngineState {
 
     // File dialog + loading
     std::string pending_open;
-    std::string pending_export;
     bool open_loading = false;
+
+    // Background work, one job at a time: exports first, in order.
+    std::unique_ptr<EditJob> edit_job;
+    std::unique_ptr<ExportJob> export_job;
+    std::deque<ExportRequest> export_queue;
+    std::optional<UserParams> failed_edit;   // do not retry the same settings
+    uint64_t last_progress_draw = 0;
+    uint64_t status_until = 0;               // when ds->status_text goes away
+
+    bool exporting() const { return export_job || !export_queue.empty(); }
 
     // Loop control
     bool running = true;

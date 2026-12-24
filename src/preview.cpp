@@ -432,6 +432,7 @@ static void init_image_state(EngineState& es, const char* file_path)
 
     // Upstream steps: load_and_process() has applied dehaze to base_rgb; the
     // first frame runs the rest (all of it if a denoise is on).
+    es.failed_edit.reset();
     es.applied_lens_correction = pi.lens_correction_applied;
     if (pi.has_rgb && pi.pre_dehaze_rgb.data.empty())
         pi.pre_dehaze_rgb = pi.base_rgb;
@@ -478,6 +479,12 @@ static bool handle_pending_open(EngineState& es, Options& opts)
 
     // Phase 1: kick off background load
     if (!es.pending_open.empty() && !es.open_loading) {
+        // The current photo's jobs come first: exports finish, edits stop.
+        if (es.exporting()) return false;
+        if (es.edit_job) {
+            es.edit_job->job.cancel();
+            return false;
+        }
         es.open_loading = true;
 
         // Save current sidecar before switching
@@ -544,22 +551,199 @@ static bool handle_pending_open(EngineState& es, Options& opts)
     return false;
 }
 
-// Handle pending JPEG export from export dialog.
-static void handle_pending_export(EngineState& es)
+static void show_status(EngineState& es, std::string text)
 {
+    es.ds->status_text = std::move(text);
+    es.status_until = SDL_GetTicks() + 6000;
+    es.needs_render = true;
+}
+
+// The displayed scene was replaced: drop what was derived from it.
+static void on_scene_changed(EngineState& es)
+{
+    es.ds->dirty = true;
+    es.ds->hist_dirty = true;
+    es.viewport_cache_valid = false;
+    es.display_cache.invalidate();
+    es.detail_noise_stale = true;
+    if (es.gpu_chain_active) {
+        upload_texture(es.gpu, es.upstream.scene.data.data(), false);
+        es.applied_geometry_gpu = {};  // force geometry re-dispatch
+        es.geometry_lanczos_done = false;
+    }
+}
+
+static void on_gain_changed(EngineState& es)
+{
+    es.ds->current_filter = es.ds->dp.user.filter_name;
+    es.gpu_chain_active = false;
+}
+
+// Take back a finished (or stopped) edit job's buffers and show its result.
+static void collect_edit_job(EngineState& es)
+{
+    const std::unique_ptr<EditJob> j = std::move(es.edit_job);
+    const bool new_scene = finish_edit_job(*j, *es.image, es.upstream);
+    if (j->lens_done)
+        es.applied_lens_correction = j->user.lens_correction;
+    if (new_scene) {
+        on_scene_changed(es);
+        if (j->noise.valid()) {
+            es.image->display_params.detail_noise = j->noise;
+            es.detail_noise_stale = false;
+        }
+    }
+    // A stopped job may have replaced the gain without saying so.
+    if (j->result.gain_changed || !j->job.succeeded())
+        on_gain_changed(es);
+    es.failed_edit.reset();
+    if (!j->job.error().empty()) {
+        std::fprintf(stderr, "Error: %s\n", j->job.error().c_str());
+        show_status(es, "Processing failed: " + j->job.error());
+        es.failed_edit = j->user;
+    }
+    // Look again: settings may have changed meanwhile, or slow steps remain.
+    es.ds->dirty = true;
+    es.needs_render = true;
+}
+
+// Collect finished background jobs, and start the next export.
+static void handle_jobs(EngineState& es)
+{
+    if (es.edit_job && !es.running)
+        es.edit_job->job.cancel();
+    if (es.edit_job && es.edit_job->job.finished())
+        collect_edit_job(es);
+
+    if (es.export_job && es.export_job->job.finished()) {
+        const auto j = std::move(es.export_job);
+        if (j->job.succeeded()) {
+            const std::string& out = j->request.out_path;
+            show_status(es, "Exported " + out.substr(out.find_last_of('/') + 1));
+        } else {
+            std::fprintf(stderr, "Error: export failed: %s\n", j->job.error().c_str());
+            show_status(es, "Export failed: " + j->job.error());
+        }
+        es.ds->dirty = true;   // edits that waited for the export
+    }
+
+    // Export dialog confirmed: keep the settings of this moment.
     auto& ex = es.ds->export_settings;
-    if (ex.do_export && !ex.output_path.empty() && es.image) {
-        ex.do_export = false;
-        SDL_SetCursor(es.wait_cursor);
-        SDL_PumpEvents();
-        export_image(*es.image, es.ds->masks, ex.output_path.c_str(),
-                     es.ds->file_path.c_str(),
-                     true, ex.quality, ex.scale,
-                     es.image->opts.clip, es.image->opts.output_bits);
-        SDL_SetCursor(SDL_GetDefaultCursor());
+    if (ex.do_export && !ex.output_path.empty() && es.image)
+        es.export_queue.push_back({es.image->display_params, es.ds->masks,
+                                   ex.output_path, es.ds->file_path,
+                                   ex.quality, ex.scale});
+    ex.do_export = false;
+
+    if (!es.export_queue.empty() && !es.export_job && !es.edit_job) {
+        try {
+            es.export_job = start_export_job(*es.image,
+                                             std::move(es.export_queue.front()),
+                                             es.applied_lens_correction);
+        } catch (const std::exception& e) {   // out of memory
+            std::fprintf(stderr, "Error: export failed: %s\n", e.what());
+            show_status(es, std::string("Export failed: ") + e.what());
+        }
+        es.export_queue.pop_front();
+    }
+
+    // Progress for the toolbar.  Jobs that end quickly are not shown, so
+    // that the bar does not flicker.
+    constexpr double SHOW_AFTER_S = 0.25;
+    constexpr uint64_t REDRAW_MS = 50;
+    const BackgroundJob* job = es.export_job ? &es.export_job->job
+                             : es.edit_job   ? &es.edit_job->job : nullptr;
+    const uint64_t now = SDL_GetTicks();
+    if (job && job->age().count() >= SHOW_AFTER_S) {
+        es.ds->job_label = work_step_label(job->step());
+        if (es.export_job)
+            es.ds->job_label = "Exporting: " + es.ds->job_label;
+        es.ds->job_fraction = job->fraction();
+        if (now - es.last_progress_draw >= REDRAW_MS) {
+            es.last_progress_draw = now;
+            es.needs_render = true;
+        }
+    } else if (!es.ds->job_label.empty()) {
+        es.ds->job_label.clear();
         es.needs_render = true;
     }
-    ex.do_export = false;
+    if (!es.ds->status_text.empty() && now >= es.status_until) {
+        es.ds->status_text.clear();
+        es.needs_render = true;
+    }
+}
+
+// Bring the scene up to date with the settings: the fast steps here, the
+// slow ones in a background job after release.
+static void update_scene(EngineState& es)
+{
+    auto& pi = *es.image;
+    DisplayParams& dp = pi.display_params;
+    const raw_mono::UserParams& u = dp.user;
+
+    if (es.edit_job) {
+        // The upstream buffers are in the job.  Stop it if the step it is on
+        // would have to be redone anyway.
+        if (!step_still_wanted(es.edit_job->job.step(), es.edit_job->user, u, pi))
+            es.edit_job->job.cancel();
+        return;
+    }
+
+    UpstreamHooks hooks;
+    hooks.wavelet_denoise = [](const MonoImage& in, float sigma,
+                               const raw_mono::WaveletDenoiseParams& wp) {
+        return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+    };
+    hooks.chroma_denoise = [](DemosaicRgbImage& rgb, float strength) {
+        raw_mono::chroma_denoise_rgb_gpu(rgb, strength);
+    };
+    hooks.debug_masks = true;
+    hooks.need_hue_field = es.ds->hue_pick_mode || es.ds->hue_overlay_band >= 0;
+    hooks.log_timing = true;
+
+    const bool interacting = es.ds->interacting;
+    const bool can_start = !es.exporting() && es.running
+        && !(es.failed_edit && step_still_wanted(WorkStep::sharpen,
+                                                 *es.failed_edit, u, pi));
+    auto start = [&](EditJobOptions o) {
+        o.keep_hue_field = hooks.need_hue_field;
+        es.edit_job = start_edit_job(pi, es.upstream, u, o, hooks);
+    };
+
+    const bool lens_changed = u.lens_correction != es.applied_lens_correction
+        && pi.has_rgb && !pi.raw_demosaic_rgb.data.empty();
+    const bool noise_used = uses_detail_noise(u, es.ds->masks);
+
+    bool pending = lens_changed;
+    if (first_filter_pending(es.upstream, pi, u)) {
+        // Even the fast pass is slow this once: run it in the background.
+        // collect_edit_job() comes back here for the rest.
+        if (can_start) {
+            EditJobOptions o;
+            o.interacting = true;
+            start(o);
+        }
+        return;
+    }
+    const UpstreamResult ur = update_upstream(es.upstream, pi, u,
+                                              /*interacting=*/true, hooks);
+    pending |= ur.pending;
+    if (ur.scene_changed) on_scene_changed(es);
+    if (ur.gain_changed) on_gain_changed(es);
+
+    if (!interacting && pending && can_start) {
+        EditJobOptions o;
+        o.redo_lens = lens_changed;
+        o.measure_noise = noise_used;
+        start(o);
+    }
+    // Measured as export does, on the scene before geometry.  While dragging
+    // or waiting for a job, an earlier measurement will do.
+    if (es.detail_noise_stale && noise_used
+        && ((!interacting && !es.edit_job) || !dp.detail_noise.valid())) {
+        dp.detail_noise = estimate_detail_noise(es.upstream.scene);
+        es.detail_noise_stale = false;
+    }
 }
 
 // Reprocess image if dirty: filter changes, GPU/CPU display chain, histogram.
@@ -570,85 +754,7 @@ static void reprocess_if_dirty(EngineState& es)
     auto& pi = *es.image;
     DisplayParams& dp = pi.display_params;
 
-    // ── Upstream chain: lens correction, then the steps shared with export ──
-    {
-        bool upstream_rebuilt = false;
-
-        // Step -1: Lens correction toggle (skip during interaction — expensive)
-        bool lens_changed = (es.ds->dp.user.lens_correction != es.applied_lens_correction);
-        if (lens_changed && !es.ds->interacting && pi.has_rgb
-            && !pi.raw_demosaic_rgb.data.empty()) {
-            SDL_SetCursor(es.wait_cursor);
-            SDL_PumpEvents();
-            bool want_lc = es.ds->dp.user.lens_correction;
-            if (want_lc && es.ds->lens_correction_available) {
-                // Re-apply lens correction from raw demosaic
-                DemosaicRgbImage corrected = pi.raw_demosaic_rgb;
-                apply_lens_correction(
-                    corrected,
-                    pi.metadata.make, pi.metadata.model,
-                    pi.metadata.lens_make, pi.metadata.lens_model,
-                    pi.metadata.focal_length, pi.metadata.aperture);
-                pi.pre_dehaze_rgb = std::move(corrected);
-            } else {
-                // Revert to uncorrected
-                pi.pre_dehaze_rgb = pi.raw_demosaic_rgb;
-            }
-            es.applied_lens_correction = want_lc;
-            es.upstream.invalidate();
-            SDL_SetCursor(SDL_GetDefaultCursor());
-        }
-
-        // Upstream steps, shared with export (src/upstream.cpp)
-        {
-            UpstreamHooks hooks;
-            hooks.wavelet_denoise = [](const MonoImage& in, float sigma,
-                                       const raw_mono::WaveletDenoiseParams& wp) {
-                return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
-            };
-            hooks.chroma_denoise = [](DemosaicRgbImage& rgb, float strength) {
-                raw_mono::chroma_denoise_rgb_gpu(rgb, strength);
-            };
-            hooks.busy = [&es](bool b) {
-                es.ds->is_processing = b;
-                SDL_SetCursor(b ? es.wait_cursor : SDL_GetDefaultCursor());
-                if (b) SDL_PumpEvents();
-            };
-            hooks.debug_masks = true;
-            hooks.need_hue_field = es.ds->hue_pick_mode || es.ds->hue_overlay_band >= 0;
-            hooks.log_timing = true;
-            UpstreamResult ur = update_upstream(es.upstream, pi, es.ds->dp.user,
-                                                es.ds->interacting, hooks);
-            if (ur.scene_changed) {
-                upstream_rebuilt = true;
-                es.detail_noise_stale = true;
-            }
-            // Measured as export does, on the scene before geometry.  While
-            // dragging, an earlier measurement will do until release.
-            if (es.detail_noise_stale && uses_detail_noise(dp.user, es.ds->masks)
-                && (!es.ds->interacting || !dp.detail_noise.valid())) {
-                dp.detail_noise = estimate_detail_noise(es.upstream.scene);
-                es.detail_noise_stale = false;
-            }
-            if (ur.gain_changed) {
-                es.ds->current_filter = es.ds->dp.user.filter_name;
-                es.gpu_chain_active = false;
-            }
-        }
-
-        // Step 4: Downsample if upstream changed
-        if (upstream_rebuilt) {
-            es.ds->dirty = true;
-            es.ds->hist_dirty = true;
-            es.viewport_cache_valid = false;
-            es.display_cache.invalidate();
-            if (es.gpu_chain_active) {
-                upload_texture(es.gpu, es.upstream.scene.data.data(), false);
-                es.applied_geometry_gpu = {};  // force geometry re-dispatch
-                es.geometry_lanczos_done = false;
-            }
-        }
-    }
+    update_scene(es);
 
     // Grain size is relative to the cropped width: a crop change (which
     // otherwise only redraws the overlay) must re-render the grain.
@@ -1855,7 +1961,8 @@ static void build_imgui_frame(EngineState& es)
         // is computed on first hover if the mixer and the tool are off.
         if (es.ds->hue_overlay_band >= 0 && es.ds->filter_interactive && !es.ds->crop_mode) {
             if (es.upstream.hue_field.empty()) {
-                es.ds->dirty = true;
+                if (!es.edit_job && !es.exporting())
+                    es.ds->dirty = true;
             } else {
                 update_hue_overlay(es);
                 if (es.hue_overlay_tex) {
@@ -1985,21 +2092,22 @@ static void build_imgui_frame(EngineState& es)
 }
 
 // Acquire swapchain, render image quad, ImGui overlay.
-static void render_gpu_frame(EngineState& es)
+// Returns false if the window cannot take a frame yet: try again later.
+static bool render_gpu_frame(EngineState& es)
 {
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
-    if (!cmd) return;
+    if (!cmd) return false;
 
     SDL_GPUTexture* swapchain = nullptr;
     Uint32 sc_w, sc_h;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, es.window,
-                                                &swapchain, &sc_w, &sc_h)) {
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return;
-    }
-    if (!swapchain) {
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return;
+    // Not the waiting variant: the desktop may hold on to the last frames for
+    // seconds (busy GPU, hidden window), and a window that waits for them
+    // does not answer it and is reported as stuck.
+    if (!SDL_AcquireGPUSwapchainTexture(cmd, es.window,
+                                        &swapchain, &sc_w, &sc_h)
+        || !swapchain) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        return false;
     }
 
     ImDrawData* draw_data = ImGui::GetDrawData();
@@ -2201,6 +2309,7 @@ static void render_gpu_frame(EngineState& es)
     ImGui_ImplSDLGPU3_RenderDrawData(draw_data, cmd, pass, nullptr);
     SDL_EndGPURenderPass(pass);
     SDL_SubmitGPUCommandBuffer(cmd);
+    return true;
 }
 
 // ── Main entry point ──
@@ -2280,11 +2389,12 @@ int show_ui(Options& opts, const char* initial_path)
     es.wait_cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
 
     // ── Main loop ──
-    while (es.running) {
+    // Closing the window waits for exports; the loop keeps it responsive.
+    while (es.running || es.exporting()) {
         uint64_t frame_start = SDL_GetTicks();
 
+        handle_jobs(es);
         if (handle_pending_open(es, opts)) continue;
-        handle_pending_export(es);
         reprocess_if_dirty(es);
         handle_events(es);
         coalesce_and_save(es);
@@ -2293,17 +2403,20 @@ int show_ui(Options& opts, const char* initial_path)
             es.needs_render = true;
             es.ds->render_dirty = false;
         }
-        if (!es.needs_render) { SDL_Delay(16); continue; }
+        // A hidden window gets no frames; needs_render stays set for later.
+        const bool hidden = SDL_GetWindowFlags(es.window)
+            & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
+        if (!es.needs_render || hidden) { SDL_Delay(16); continue; }
 
         build_imgui_frame(es);
-        render_gpu_frame(es);
+        const bool drawn = render_gpu_frame(es);
 
         // Keep rendering while ImGui has active widgets (text inputs,
         // combos, animations) — otherwise they won't update until the
         // next SDL event (e.g. mouse move).
         ImGuiIO& io = ImGui::GetIO();
         es.needs_render = io.WantCaptureMouse || io.WantCaptureKeyboard
-                       || io.WantTextInput;
+                       || io.WantTextInput || !drawn;
 
         uint64_t elapsed = SDL_GetTicks() - frame_start;
         if (elapsed < 16)
@@ -2311,6 +2424,14 @@ int show_ui(Options& opts, const char* initial_path)
     }
 
     // ── Cleanup ──
+
+    if (es.edit_job) {   // the export on exit needs its buffers
+        es.edit_job->job.cancel();
+        finish_edit_job(*es.edit_job, *es.image, es.upstream);
+        if (es.edit_job->lens_done)
+            es.applied_lens_correction = es.edit_job->user.lens_correction;
+        es.edit_job.reset();
+    }
 
     // Final sidecar save
     if (es.image && !es.ds->sidecar_input_path.empty() && es.ds->sidecar_opts)

@@ -329,6 +329,7 @@ static void dispatch_normalize(SDL_GPUCommandBuffer* cmd,
 struct BlockMatchParams {
     int pw, ph, num_refs_x, num_refs_y, pad, pstep;
     float max_dist;
+    int first_row;
 };
 
 static void dispatch_block_match(SDL_GPUCommandBuffer* cmd,
@@ -337,7 +338,8 @@ static void dispatch_block_match(SDL_GPUCommandBuffer* cmd,
                                   SDL_GPUBuffer* match_buf,
                                   int pw, int ph,
                                   int num_refs_x, int num_refs_y,
-                                  int pad, int pstep, float max_dist)
+                                  int pad, int pstep, float max_dist,
+                                  int first_row, int row_count)
 {
     SDL_GPUStorageBufferReadWriteBinding rw = {};
     rw.buffer = match_buf;
@@ -359,15 +361,17 @@ static void dispatch_block_match(SDL_GPUCommandBuffer* cmd,
     params.pad = pad;
     params.pstep = pstep;
     params.max_dist = max_dist;
+    params.first_row = first_row;
     SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
 
-    SDL_DispatchGPUCompute(cp, num_refs_x, num_refs_y, 1);
+    SDL_DispatchGPUCompute(cp, num_refs_x, row_count, 1);
     SDL_EndGPUComputePass(cp);
 }
 
 struct FilterS1Params {
     int pw, ph, pstep, pad, num_refs_x;
     float base_threshold, scale;
+    int first_row;
 };
 
 static void dispatch_filter_s1(SDL_GPUCommandBuffer* cmd,
@@ -378,7 +382,8 @@ static void dispatch_filter_s1(SDL_GPUCommandBuffer* cmd,
                                 SDL_GPUBuffer* denom_buf,
                                 int pw, int ph, int pstep, int pad,
                                 int num_refs_x, int num_refs_y,
-                                float base_threshold, float scale_factor)
+                                float base_threshold, float scale_factor,
+                                int first_row, int row_count)
 {
     // RW buffers: numer + denom
     SDL_GPUStorageBufferReadWriteBinding rw[2] = {};
@@ -403,15 +408,17 @@ static void dispatch_filter_s1(SDL_GPUCommandBuffer* cmd,
     params.num_refs_x = num_refs_x;
     params.base_threshold = base_threshold;
     params.scale = scale_factor;
+    params.first_row = first_row;
     SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
 
-    SDL_DispatchGPUCompute(cp, num_refs_x, num_refs_y, 1);
+    SDL_DispatchGPUCompute(cp, num_refs_x, row_count, 1);
     SDL_EndGPUComputePass(cp);
 }
 
 struct FilterS2Params {
     int pw, ph, pstep, pad, num_refs_x;
     float sigma_sq, scale;
+    int first_row;
 };
 
 static void dispatch_filter_s2(SDL_GPUCommandBuffer* cmd,
@@ -423,7 +430,8 @@ static void dispatch_filter_s2(SDL_GPUCommandBuffer* cmd,
                                 SDL_GPUBuffer* denom_buf,
                                 int pw, int ph, int pstep, int pad,
                                 int num_refs_x, int num_refs_y,
-                                float sigma_sq, float scale_factor)
+                                float sigma_sq, float scale_factor,
+                                int first_row, int row_count)
 {
     SDL_GPUStorageBufferReadWriteBinding rw[2] = {};
     rw[0].buffer = numer_buf;
@@ -446,15 +454,17 @@ static void dispatch_filter_s2(SDL_GPUCommandBuffer* cmd,
     params.num_refs_x = num_refs_x;
     params.sigma_sq = sigma_sq;
     params.scale = scale_factor;
+    params.first_row = first_row;
     SDL_PushGPUComputeUniformData(cmd, 0, &params, sizeof(params));
 
-    SDL_DispatchGPUCompute(cp, num_refs_x, num_refs_y, 1);
+    SDL_DispatchGPUCompute(cp, num_refs_x, row_count, 1);
     SDL_EndGPUComputePass(cp);
 }
 
 // ── Main entry point ─────────────────────────────────────────────────────
 
-MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
+MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep,
+                           const Progress& progress)
 {
     if (sigma <= 0.0f || input.data.empty())
         return {};
@@ -571,132 +581,79 @@ MonoImage denoise_bm3d_gpu(const MonoImage& input, float sigma, int pstep)
         SDL_ReleaseGPUBuffer(dev, padded_basic_buf);
     };
 
-#ifdef NDEBUG
-    // ── Release build: 2 submissions (one per stage) ──
+    // Block matching and filtering run in bands of reference rows.  A whole
+    // stage in one submission holds the GPU for seconds, and the window (and
+    // the desktop) cannot draw meanwhile.  The filters add integers, so the
+    // bands give the same result as one dispatch.  The band size follows the
+    // time the last band took, aiming at BAND_MS: a judgement call, short
+    // enough to keep the window moving, long enough that submissions cost
+    // little.
+    constexpr double BAND_MS = 40.0;
+    constexpr int MAX_BAND = 256;
+    int band = 8;
 
-    // Stage 1
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
-    dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
-    dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
-    dispatch_block_match(cmd, s.block_match_pipeline,
-                         padded_noisy_buf, match_table_buf,
-                         pw, ph, num_refs_x, num_refs_y,
-                         pad, pstep, max_dist_s1);
-    dispatch_filter_s1(cmd, s.filter_s1_pipeline,
-                       padded_noisy_buf, match_table_buf,
-                       numer_buf, denom_buf,
-                       pw, ph, pstep, pad,
-                       num_refs_x, num_refs_y,
-                       base_threshold_s1, SCALE_FACTOR);
-    dispatch_normalize(cmd, s.normalize_pipeline,
-                       numer_buf, denom_buf, padded_noisy_buf, padded_basic_buf,
-                       pw, ph, w, h, pad, true);
-    if (!submit_and_wait(cmd)) { release_all(); return {}; }
+    auto run_stage = [&](SDL_GPUBuffer* match_src, float max_dist,
+                         auto dispatch_filter, SDL_GPUBuffer* dst,
+                         bool padded_output, const Progress& stage) -> bool {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if (!cmd) return false;
+        dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
+        dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
+        if (!submit_and_wait(cmd)) return false;
 
-    // Stage 2
-    cmd = SDL_AcquireGPUCommandBuffer(dev);
-    dispatch_clear(cmd, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
-    dispatch_clear(cmd, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
-    dispatch_block_match(cmd, s.block_match_pipeline,
-                         padded_basic_buf, match_table_buf,
-                         pw, ph, num_refs_x, num_refs_y,
-                         pad, pstep, max_dist_s2);
-    dispatch_filter_s2(cmd, s.filter_s2_pipeline,
-                       padded_noisy_buf, padded_basic_buf, match_table_buf,
-                       numer_buf, denom_buf,
-                       pw, ph, pstep, pad,
-                       num_refs_x, num_refs_y,
-                       sigma_sq, SCALE_FACTOR);
-    dispatch_normalize(cmd, s.normalize_pipeline,
-                       numer_buf, denom_buf, padded_noisy_buf, output_buf,
-                       pw, ph, w, h, pad, false);
-    if (!submit_and_wait(cmd)) { release_all(); return {}; }
+        for (int row = 0; row < num_refs_y && !stage.cancelled();) {
+            const int rows = std::min(band, num_refs_y - row);
+            cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if (!cmd) return false;
+            dispatch_block_match(cmd, s.block_match_pipeline,
+                                 match_src, match_table_buf,
+                                 pw, ph, num_refs_x, num_refs_y,
+                                 pad, pstep, max_dist, row, rows);
+            dispatch_filter(cmd, row, rows);
+            const Uint64 ns = submit_and_wait(cmd);
+            if (!ns) return false;
+            row += rows;
+            stage.set(static_cast<float>(row) / num_refs_y);
+            const double per_row_ms = ns / 1e6 / rows;
+            // At most double: the first bands include start-up costs.
+            band = std::clamp(static_cast<int>(BAND_MS / per_row_ms),
+                              1, std::min(2 * band, MAX_BAND));
+        }
+        if (stage.cancelled()) return true;   // the caller throws
 
-#else
-    // ── Debug build: per-pass submissions with timing ──
-
-    Uint64 t_total = SDL_GetTicksNS();
-
-    auto timed_pass = [&](auto dispatch_fn) -> Uint64 {
-        SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
-        dispatch_fn(cb);
-        return submit_and_wait(cb);
+        cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if (!cmd) return false;
+        dispatch_normalize(cmd, s.normalize_pipeline,
+                           numer_buf, denom_buf, padded_noisy_buf, dst,
+                           pw, ph, w, h, pad, padded_output);
+        return submit_and_wait(cmd) != 0;
     };
 
-    // Stage 1
-    Uint64 t_s1_clear = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_clear(cb, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
-        dispatch_clear(cb, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
-    });
-    if (!t_s1_clear) { release_all(); return {}; }
-
-    Uint64 t_s1_match = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_block_match(cb, s.block_match_pipeline,
-                             padded_noisy_buf, match_table_buf,
-                             pw, ph, num_refs_x, num_refs_y,
-                             pad, pstep, max_dist_s1);
-    });
-    if (!t_s1_match) { release_all(); return {}; }
-
-    Uint64 t_s1_filter = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_filter_s1(cb, s.filter_s1_pipeline,
+    auto filter_s1 = [&](SDL_GPUCommandBuffer* cmd, int row, int rows) {
+        dispatch_filter_s1(cmd, s.filter_s1_pipeline,
                            padded_noisy_buf, match_table_buf,
                            numer_buf, denom_buf,
-                           pw, ph, pstep, pad,
-                           num_refs_x, num_refs_y,
-                           base_threshold_s1, SCALE_FACTOR);
-    });
-    if (!t_s1_filter) { release_all(); return {}; }
-
-    Uint64 t_s1_norm = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_normalize(cb, s.normalize_pipeline,
-                           numer_buf, denom_buf, padded_noisy_buf, padded_basic_buf,
-                           pw, ph, w, h, pad, true);
-    });
-    if (!t_s1_norm) { release_all(); return {}; }
-
-    // Stage 2
-    Uint64 t_s2_clear = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_clear(cb, s.clear_pipeline, numer_buf, static_cast<int>(buf_size));
-        dispatch_clear(cb, s.clear_pipeline, denom_buf, static_cast<int>(buf_size));
-    });
-    if (!t_s2_clear) { release_all(); return {}; }
-
-    Uint64 t_s2_match = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_block_match(cb, s.block_match_pipeline,
-                             padded_basic_buf, match_table_buf,
-                             pw, ph, num_refs_x, num_refs_y,
-                             pad, pstep, max_dist_s2);
-    });
-    if (!t_s2_match) { release_all(); return {}; }
-
-    Uint64 t_s2_filter = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_filter_s2(cb, s.filter_s2_pipeline,
+                           pw, ph, pstep, pad, num_refs_x, num_refs_y,
+                           base_threshold_s1, SCALE_FACTOR, row, rows);
+    };
+    auto filter_s2 = [&](SDL_GPUCommandBuffer* cmd, int row, int rows) {
+        dispatch_filter_s2(cmd, s.filter_s2_pipeline,
                            padded_noisy_buf, padded_basic_buf, match_table_buf,
                            numer_buf, denom_buf,
-                           pw, ph, pstep, pad,
-                           num_refs_x, num_refs_y,
-                           sigma_sq, SCALE_FACTOR);
-    });
-    if (!t_s2_filter) { release_all(); return {}; }
+                           pw, ph, pstep, pad, num_refs_x, num_refs_y,
+                           sigma_sq, SCALE_FACTOR, row, rows);
+    };
 
-    Uint64 t_s2_norm = timed_pass([&](SDL_GPUCommandBuffer* cb) {
-        dispatch_normalize(cb, s.normalize_pipeline,
-                           numer_buf, denom_buf, padded_noisy_buf, output_buf,
-                           pw, ph, w, h, pad, false);
-    });
-    if (!t_s2_norm) { release_all(); return {}; }
-
-    Uint64 t_s1 = t_s1_clear + t_s1_match + t_s1_filter + t_s1_norm;
-    Uint64 t_s2 = t_s2_clear + t_s2_match + t_s2_filter + t_s2_norm;
-    std::fprintf(stderr,
-        "  BM3D GPU timing (%dx%d, %.0f ms total):\n"
-        "    Stage 1: match %4.0f ms  filter %4.0f ms  norm %4.0f ms  = %4.0f ms\n"
-        "    Stage 2: match %4.0f ms  filter %4.0f ms  norm %4.0f ms  = %4.0f ms\n",
-        w, h, (SDL_GetTicksNS() - t_total) / 1e6,
-        t_s1_match / 1e6, t_s1_filter / 1e6, t_s1_norm / 1e6, t_s1 / 1e6,
-        t_s2_match / 1e6, t_s2_filter / 1e6, t_s2_norm / 1e6, t_s2 / 1e6);
-#endif
+    bool stages_ok = run_stage(padded_noisy_buf, max_dist_s1, filter_s1,
+                               padded_basic_buf, true, progress.part(0.0f, 0.5f));
+    if (stages_ok && !progress.cancelled())
+        stages_ok = run_stage(padded_basic_buf, max_dist_s2, filter_s2,
+                              output_buf, false, progress.part(0.5f, 1.0f));
+    if (!stages_ok || progress.cancelled()) {
+        release_all();
+        progress.check();
+        return {};
+    }
 
     // Download result
     std::vector<float> result(static_cast<size_t>(w) * h);
@@ -730,7 +687,7 @@ bool bm3d_gpu_available()
 
 namespace raw_mono {
 
-MonoImage denoise_bm3d_gpu(const MonoImage&, float, int)
+MonoImage denoise_bm3d_gpu(const MonoImage&, float, int, const Progress&)
 {
     return {};
 }
