@@ -281,41 +281,40 @@ void apply_split_tone_rgb(float v, const SplitToneParams& st,
                           float& r, float& g, float& b)
 {
     constexpr float pi = 3.14159265358979f;
-    constexpr float two_pi = 6.28318530717959f;
-    constexpr float centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
-    constexpr float hw = 0.25f;
+    const float* c = split_tone_centres;
 
-    float sx = 0.0f, sy = 0.0f, sw = 0.0f;
-
-    for (int z = 0; z < 5; ++z) {
-        float sat = st.zone(z).saturation;
-        if (sat <= 0.0f) continue;
-        float weight;
-        if (z == 0) {
-            weight = sat;  // global: flat weight
-        } else {
-            float dist = std::fabs(v - centres[z - 1]) / hw;
-            if (dist >= 1.0f) continue;
-            weight = 0.5f * (1.0f + std::cos(pi * dist)) * sat;
-        }
-        float hue_rad = st.zone(z).hue / 360.0f * two_pi;
-        sx += weight * std::cos(hue_rad);
-        sy += weight * std::sin(hue_rad);
-        sw += weight;
-    }
-
-    if (sw > 0.0f) {
-        float avg_hue = std::atan2(sy, sx) / two_pi;
-        if (avg_hue < 0.0f) avg_hue += 1.0f;
-        float blend = std::min(sw, 1.0f);
-        float tr, tg, tb;
-        hsv_to_rgb_cpu(avg_hue * 360.0f, 1.0f, v, tr, tg, tb);
-        r = v + blend * (tr - v);
-        g = v + blend * (tg - v);
-        b = v + blend * (tb - v);
+    // Global, then the four zones.  Neighbours crossfade with a raised cosine:
+    // its slope is 0 at both ends, so no visible band where a fade starts.
+    float weight[5] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    if (v <= c[0]) {
+        weight[1] = 1.0f;
+    } else if (v >= c[3]) {
+        weight[4] = 1.0f;
     } else {
-        r = g = b = v;
+        int i = v < c[1] ? 0 : v < c[2] ? 1 : 2;
+        float t = (v - c[i]) / (c[i + 1] - c[i]);
+        float next = 0.5f - 0.5f * std::cos(pi * t);
+        weight[1 + i] = 1.0f - next;
+        weight[2 + i] = next;
     }
+
+    // Light each tint takes away from a white pixel, per channel.
+    float dr = 0.0f, dg = 0.0f, db = 0.0f, sum = 0.0f;
+    for (int z = 0; z < 5; ++z) {
+        float w = weight[z] * st.zone(z).saturation;
+        if (w <= 0.0f) continue;
+        float tr, tg, tb;
+        hsv_to_rgb_cpu(st.zone(z).hue, 1.0f, 1.0f, tr, tg, tb);
+        dr += w * (1.0f - tr);
+        dg += w * (1.0f - tg);
+        db += w * (1.0f - tb);
+        sum += w;
+    }
+
+    float scale = v / std::max(sum, 1.0f);
+    r = v - scale * dr;
+    g = v - scale * dg;
+    b = v - scale * db;
 }
 
 } // namespace raw_mono

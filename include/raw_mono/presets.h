@@ -52,12 +52,17 @@ struct SplitToneZone {
     float saturation = 0.0f; // 0–1 (0 = no tint)
 };
 
+// Display-space tone where each zone acts alone.  Between two centres one zone
+// fades out as the next fades in, so their weights always add up to 1; shadows
+// hold down to black and highlights up to white.  preview.frag has a copy.
+inline constexpr float split_tone_centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
+
 struct SplitToneParams {
-    SplitToneZone global;      // flat weight across entire range
-    SplitToneZone shadows;     // display-space zone centre ~0.10
-    SplitToneZone darks;       // ~0.30
-    SplitToneZone lights;      // ~0.60
-    SplitToneZone highlights;  // ~0.85
+    SplitToneZone global;      // the same at every tone, added to the zones
+    SplitToneZone shadows;     // zones: see split_tone_centres
+    SplitToneZone darks;
+    SplitToneZone lights;
+    SplitToneZone highlights;
 
     bool is_active() const {
         return global.saturation > 0
@@ -346,7 +351,7 @@ inline constexpr FilmPreset preset_cyanotype = {
         {215.0f, 0.85f},   // shadows: deep Prussian blue
         {210.0f, 0.70f},   // darks: rich blue
         {205.0f, 0.45f},   // lights: lighter cyan-blue
-        {200.0f, 0.10f},   // highlights: very faint blue wash
+        {200.0f, 0.05f},   // highlights: very faint blue wash, up to paper white
     },
     // Coating unevenness: off by default (enable manually for hand-coated look)
     {false, 0.35f, 250.0f, 0},
@@ -378,7 +383,7 @@ inline constexpr FilmPreset preset_platinum_palladium = {
         {30.0f, 0.05f},   // shadows: barely tinted (eye reads them as black)
         {32.0f, 0.10f},   // darks: subtle warm cast emerges
         {35.0f, 0.18f},   // lights: peak warmth — sepia-warm grey
-        {35.0f, 0.14f},   // highlights: clear paper-tone warmth, easing toward white
+        {35.0f, 0.07f},   // highlights: faint paper-tone warmth, up to paper white
     },
     // Coating unevenness: off by default.  Slightly less amount than cyanotype
     // — visible coating texture is a defect in fine Pt/Pd printing, not a feature.
@@ -404,17 +409,14 @@ inline constexpr FilmPreset preset_redscale = {
     {}, {}, {},      // structure, fine_details, local_contrast
     // Split tone: the red-sensitive layer is exposed first, then green, and
     // blue hardly at all, so tones go from red to yellow with exposure.  The
-    // yellow global tint keeps white fully coloured, where the highlights zone
-    // has faded to a third.  It also pulls every zone towards yellow, so the
-    // zone hues are set redder than the result: about 10-15 degrees in the
-    // shadows, 25-30 in the midtones, 60 in the highlights.  The exact hues are
-    // a judgement call (they vary with film and exposure); all are editable.
+    // exact hues are a judgement call (they vary with film and exposure); all
+    // are editable.
     {
-        {60.0f, 0.65f},   // global
-        {345.0f, 1.0f},   // shadows
-        {350.0f, 1.0f},   // darks
-        {5.0f, 1.0f},     // lights
-        {60.0f, 1.0f},    // highlights
+        {0.0f, 0.0f},     // global: off
+        {12.0f, 1.0f},    // shadows: red
+        {15.0f, 1.0f},    // darks
+        {26.0f, 1.0f},    // lights: orange
+        {60.0f, 1.0f},    // highlights: yellow, up to white
     },
     {},              // coating: off
 };

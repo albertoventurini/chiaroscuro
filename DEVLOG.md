@@ -1,5 +1,33 @@
 # Development Log
 
+## 2026-12-24 — Color Tint: smooth transitions between zones
+
+With blue Darks and yellow Lights, the tint flipped at a contour line with a
+green fringe.
+
+- **Cause:** zone hues were averaged as angles, and the length of the average,
+  which says how far they agree, was dropped. Between near-opposite hues the
+  hue swung about 170 degrees within some 3 of 255 tone levels, at full
+  saturation.
+- **Colour mix:** the zones' tinted RGB colours are now mixed by weight, so
+  opposite hues cancel to a neutral. The largest OKLab step between two tone
+  levels in the reported edit falls from 0.26 to 0.008.
+- **Zone weights:** neighbours now crossfade and add up to 1 at every tone.
+  They added up to 1.31 between Shadows and Darks, 0.69 between Darks and
+  Lights and 0.35 at white, so equal zones gave an uneven tint. Shadows now
+  hold to black and Highlights to white.
+- **Existing edits** with zone tints look different; Highlights most, as they
+  now colour white fully. Global alone is unchanged.
+- **Presets:** Cyanotype and Platinum-Palladium Highlights are halved, which
+  keeps their paper white about as it was. Redscale no longer needs its yellow
+  Global tint; its zone hues are now the ones the old mix produced.
+- **Not chosen:** tinting at constant luminance. It cannot colour white, so
+  paper tones and Redscale's yellow would be lost.
+- **Tests:** `test_split_tone` (no jumps for opposite hues, equal zones match
+  Global), and a GPU/CPU tint comparison in `test_display_pipeline`. Golden
+  hashes re-recorded for the two presets and for `raw_jpg_sc_masks`, whose
+  Global-only mask tint changed by float rounding.
+
 ## 2026-12-24 — Denoising and exports run in the background, with progress
 
 GNOME offered to kill the app during denoising, because the slow work ran on
