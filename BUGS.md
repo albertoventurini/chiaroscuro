@@ -311,3 +311,27 @@ it and the sidecar did not save it, unless another edit followed.
 
 **Fix:** they are compared. `test_sidecar` changes every saved setting on its
 own and checks that the history records it.
+
+
+## Bug 18: A mask's Tonal Shift is missing from the export
+
+**Status:** Fixed (2026-12-25)
+**Severity:** Medium
+**Location:** `src/mask_composite.cpp`
+
+The GPU preview applied it, but both CPU compositors, which exports use, left it
+out when adding a mask's settings to the global ones.
+
+**Fix:** both use one function, `with_mask_deltas()`, which includes it.
+
+
+## Bug 19: Mask blur and feathering differ between preview and export
+
+**Status:** Fixed (2026-12-25)
+**Severity:** Medium
+**Location:** `src/mask.cpp`
+
+Both were applied in pixels of the mask's own grid, which is about window size
+in the preview and full size on export. Edges were much harder in the file.
+
+**Fix:** they are in full-image pixels and scaled to the grid in use.

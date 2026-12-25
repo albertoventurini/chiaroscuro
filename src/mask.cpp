@@ -357,11 +357,23 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
         }
     }
 
+    // Blur and feathering are in pixels of the full image; convert them to
+    // this grid, so preview and export give the same edge. The mean of both
+    // axes matters only for the coarse overlay grid, whose cells aren't square.
+    float grid_scale = 1.0f;
+    if (vp)
+        grid_scale = std::sqrt(static_cast<float>(w) / vp->viewport_src_w
+                             * static_cast<float>(h) / vp->viewport_src_h);
+    else if (scene && scene->width > 0 && scene->height > 0)
+        grid_scale = std::sqrt(static_cast<float>(w) / scene->width
+                             * static_cast<float>(h) / scene->height);
+    const int feather_radius =
+        static_cast<int>(std::lround(mask.feathering * grid_scale));
+    const float blur_sigma = mask.blur * grid_scale;
+
     // Feathering: guided filter snaps mask edges to scene edges.
     // Applied before blur (matches darktable's default order).
-    if (mask.feathering > 0.0f && scene && scene->data && scene->width > 0 && scene->height > 0) {
-        int radius = std::max(1, static_cast<int>(mask.feathering));
-
+    if (feather_radius > 0 && scene && scene->data && scene->width > 0 && scene->height > 0) {
         // Resample scene luminance to alpha grid resolution
         std::vector<float> guide(w * h);
         float inv_wl = (scene->white_level > 0.0f) ? 1.0f / scene->white_level : 1.0f;
@@ -375,14 +387,14 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
 
         std::vector<float> tmp(w * h);
         guided_filter(guide.data(), mask.alpha.data(), tmp.data(),
-                      w, h, radius, 0.001f);
+                      w, h, feather_radius, 0.001f);
         mask.alpha.swap(tmp);
     }
 
     // Blur: gentle Gaussian smoothing of mask edges.
-    if (mask.blur > 0.0f) {
+    if (blur_sigma > 0.0f) {
         std::vector<float> tmp(w * h);
-        gaussian_blur(mask.alpha.data(), tmp.data(), w, h, mask.blur);
+        gaussian_blur(mask.alpha.data(), tmp.data(), w, h, blur_sigma);
         mask.alpha.swap(tmp);
     }
 

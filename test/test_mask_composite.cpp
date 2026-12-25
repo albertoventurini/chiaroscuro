@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -382,6 +383,46 @@ static void test_broad_mask_does_not_override_earlier_masks()
     ASSERT(m2_change < 0.05f);
 }
 
+// Every tone slider of a mask must reach the export. A mask that covers the
+// whole image has to give the same result as the same setting made globally.
+static void test_mask_tonal_shift_matches_global()
+{
+    const int W = 64, H = 16;
+    auto scene = make_scene(W, H, 0.0f);
+    for (int i = 0; i < W * H; ++i)
+        scene.data[i] = static_cast<float>(i % W) / (W - 1);
+    auto dp = make_dp();
+
+    raw_mono::MaskList masks;
+    raw_mono::Mask m;
+    m.name = "Mask 01";
+    raw_mono::RadialGradientParams rg;
+    rg.radius = 2.0f;  // covers everything
+    rg.feather = 0.0f;
+    m.shapes.push_back(raw_mono::Shape{rg});
+    m.adjustments.tonal_shift = -0.6f;
+    masks.masks.push_back(std::move(m));
+
+    raw_mono::MonoImage neutral = scene, expected = scene;
+    raw_mono::apply_display_chain(neutral, dp);
+    auto dp_global = dp;
+    dp_global.user.tonal_shift = -0.6f;
+    raw_mono::apply_display_chain(expected, dp_global);
+
+    raw_mono::MonoImage mono;
+    raw_mono::apply_display_chain_masked(scene, mono, dp, masks);
+    raw_mono::RgbImage rgb =
+        raw_mono::apply_display_chain_masked_rgb(scene, dp, masks);
+
+    float effect = 0.0f;
+    for (int i = 0; i < W * H; ++i) {
+        effect = std::max(effect, std::fabs(expected.data[i] - neutral.data[i]));
+        ASSERT_NEAR(mono.data[i], expected.data[i], 1e-5f);
+        ASSERT_NEAR(rgb.data[i * 3], expected.data[i], 1e-5f);
+    }
+    ASSERT(effect > 0.02f);
+}
+
 // =========================================================================
 // Main
 // =========================================================================
@@ -394,6 +435,7 @@ int main()
     RUN_TEST(test_two_masks_both_applied);
     RUN_TEST(test_second_mask_activation_preserves_first);
     RUN_TEST(test_broad_mask_does_not_override_earlier_masks);
+    RUN_TEST(test_mask_tonal_shift_matches_global);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

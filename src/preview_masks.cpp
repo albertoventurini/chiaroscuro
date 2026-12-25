@@ -185,8 +185,10 @@ void draw_mask_panel(DrawState& s)
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
             s.render_dirty = true;
 
+        // Both are in pixels of the full image, whatever the zoom. The upper
+        // limits are a judgement call: about 6 % and 2 % of a 5000 px width.
         // Feathering (guided filter — snaps mask edges to scene edges)
-        if (StyledSlider("Feathering", &mask.feathering, 0.0f, 100.0f, 0.0f, "%.1f px")) {
+        if (StyledSlider("Feathering", &mask.feathering, 0.0f, 300.0f, 0.0f, "%.1f px")) {
             mask.alpha_dirty = true;
             s.dirty = true;
         }
@@ -194,7 +196,7 @@ void draw_mask_panel(DrawState& s)
         s.interacting |= ImGui::IsItemActive();
 
         // Spatial blur (Gaussian — gentle smoothing)
-        if (StyledSlider("Blur", &mask.blur, 0.0f, 30.0f, 0.0f, "%.1f px")) {
+        if (StyledSlider("Blur", &mask.blur, 0.0f, 100.0f, 0.0f, "%.1f px")) {
             mask.alpha_dirty = true;
             s.dirty = true;
         }

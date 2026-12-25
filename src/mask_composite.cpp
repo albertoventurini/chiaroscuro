@@ -42,6 +42,40 @@ private:
     int runs_ = 1, run_ = 0;
 };
 
+// The global settings with a mask's adjustments added. Both compositors use
+// it, so a slider cannot reach one and miss the other. Split toning is not a
+// delta; the RGB compositor picks it per mask.
+DisplayParams with_mask_deltas(const DisplayParams& dp, const MaskAdjustments& a)
+{
+    DisplayParams out = dp;
+    UserParams& u = out.user;
+
+    u.ev += a.ev_offset;
+    for (int r = 0; r < NUM_REGIONS; ++r)
+        u.parametric[r] += a.parametric[r];
+    u.contrast      += a.contrast;
+    u.soft_contrast += a.soft_contrast;
+    u.tonal_shift   += a.tonal_shift;
+    u.lift_whites   += a.lift_whites;
+    u.deepen_blacks += a.deepen_blacks;
+
+    u.clarity += a.clarity;
+    if (a.clarity_radius != 60.0f)
+        u.clarity_radius = a.clarity_radius;
+
+    u.structure.global      += a.structure.global;
+    u.fine_details.global   += a.fine_details.global;
+    u.local_contrast.global += a.local_contrast.global;
+    for (int z = 0; z < 4; ++z) {
+        u.structure[z]      += a.structure[z];
+        u.fine_details[z]   += a.fine_details[z];
+        u.local_contrast[z] += a.local_contrast[z];
+    }
+    if (a.structure.radius != 10.0f)
+        u.structure.radius = a.structure.radius;
+    return out;
+}
+
 } // namespace
 
 void apply_display_chain_masked(const MonoImage& scene,
@@ -78,37 +112,7 @@ void apply_display_chain_masked(const MonoImage& scene,
                      scene.white_level};
         generate_mask_alpha(mask, scene.width, scene.height, &ref, vp);
 
-        // Build per-mask display params by adding deltas
-        DisplayParams mask_dp = dp_clean;
-        mask_dp.user.ev += mask.adjustments.ev_offset;
-
-        for (int r = 0; r < NUM_REGIONS; ++r)
-            mask_dp.user.parametric[r] += mask.adjustments.parametric[r];
-
-        mask_dp.user.contrast      += mask.adjustments.contrast;
-        mask_dp.user.soft_contrast += mask.adjustments.soft_contrast;
-        mask_dp.user.lift_whites   += mask.adjustments.lift_whites;
-        mask_dp.user.deepen_blacks += mask.adjustments.deepen_blacks;
-        mask_dp.user.clarity       += mask.adjustments.clarity;
-        if (mask.adjustments.clarity_radius != 60.0f)
-            mask_dp.user.clarity_radius = mask.adjustments.clarity_radius;
-
-        // Merge structure: additive deltas for global and per-zone
-        mask_dp.user.structure.global += mask.adjustments.structure.global;
-        for (int z = 0; z < 4; ++z)
-            mask_dp.user.structure[z] += mask.adjustments.structure[z];
-        if (mask.adjustments.structure.radius != 10.0f)
-            mask_dp.user.structure.radius = mask.adjustments.structure.radius;
-
-        // Merge fine details
-        mask_dp.user.fine_details.global += mask.adjustments.fine_details.global;
-        for (int z = 0; z < 4; ++z)
-            mask_dp.user.fine_details[z] += mask.adjustments.fine_details[z];
-
-        // Merge local contrast
-        mask_dp.user.local_contrast.global += mask.adjustments.local_contrast.global;
-        for (int z = 0; z < 4; ++z)
-            mask_dp.user.local_contrast[z] += mask.adjustments.local_contrast[z];
+        const DisplayParams mask_dp = with_mask_deltas(dp_clean, mask.adjustments);
 
         // Process mask result
         MonoImage mask_result = scene;
@@ -173,33 +177,7 @@ RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
                      scene.white_level};
         generate_mask_alpha(mask, scene.width, scene.height, &ref);
 
-        // Build per-mask display params
-        DisplayParams mask_dp = dp;
-        mask_dp.user.ev += mask.adjustments.ev_offset;
-        for (int r = 0; r < NUM_REGIONS; ++r)
-            mask_dp.user.parametric[r] += mask.adjustments.parametric[r];
-        mask_dp.user.contrast      += mask.adjustments.contrast;
-        mask_dp.user.soft_contrast += mask.adjustments.soft_contrast;
-        mask_dp.user.lift_whites   += mask.adjustments.lift_whites;
-        mask_dp.user.deepen_blacks += mask.adjustments.deepen_blacks;
-        mask_dp.user.clarity       += mask.adjustments.clarity;
-        if (mask.adjustments.clarity_radius != 60.0f)
-            mask_dp.user.clarity_radius = mask.adjustments.clarity_radius;
-        mask_dp.user.structure.global += mask.adjustments.structure.global;
-        for (int z = 0; z < 4; ++z)
-            mask_dp.user.structure[z] += mask.adjustments.structure[z];
-        if (mask.adjustments.structure.radius != 10.0f)
-            mask_dp.user.structure.radius = mask.adjustments.structure.radius;
-
-        // Merge fine details
-        mask_dp.user.fine_details.global += mask.adjustments.fine_details.global;
-        for (int z = 0; z < 4; ++z)
-            mask_dp.user.fine_details[z] += mask.adjustments.fine_details[z];
-
-        // Merge local contrast
-        mask_dp.user.local_contrast.global += mask.adjustments.local_contrast.global;
-        for (int z = 0; z < 4; ++z)
-            mask_dp.user.local_contrast[z] += mask.adjustments.local_contrast[z];
+        const DisplayParams mask_dp = with_mask_deltas(dp, mask.adjustments);
 
         // Process mask mono
         MonoImage mask_result = scene;

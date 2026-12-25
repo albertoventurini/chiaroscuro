@@ -1,5 +1,24 @@
 # Development Log
 
+## 2026-12-25 — Masks: export now matches the preview
+
+Two ways a mask looked different in the exported file (Bugs 18 and 19), found
+while matching a darktable edit of IMG_2722.
+
+- **Tonal Shift** of a mask was left out on export. The code that adds a mask's
+  settings to the global ones existed twice, and both copies missed it. There
+  is now one copy, `with_mask_deltas()`, for the mono and the split-toned path.
+- **Blur and Feathering** were in pixels of whatever grid the mask was made on.
+  The preview makes masks at about window size, so the same setting gave softer
+  edges there than in the file: about 3x wider for a 5200 px photo in a 1560 px
+  view. They are now pixels of the full image everywhere.
+- **Slider ranges** went up to keep the reach the preview had: Blur 30 → 100 px,
+  Feathering 100 → 300 px.
+- **Effect:** exports with blur or feathering are unchanged (same hash on
+  IMG_2722); the preview is what changes. Masks set by eye need higher values.
+- **Tests:** `test_mask_tonal_shift_matches_global` and
+  `test_soft_edges_do_not_depend_on_grid_size` fail with the old code.
+
 ## 2026-12-25 — Shake removal: no more black bands beside blown-out lights
 
 DSCF3371 had black bands left of its lanterns and LED strip (Bug 16). The 24

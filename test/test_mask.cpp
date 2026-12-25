@@ -440,6 +440,58 @@ static void test_path_too_few_vertices()
         ASSERT_NEAR(alpha[i], 0.0f, 1e-6f);
 }
 
+// Blur and feathering are given in pixels of the full image, so a mask made
+// on a smaller grid (the preview) must look like the full-size one (export).
+static void test_soft_edges_do_not_depend_on_grid_size()
+{
+    const int W = 1200, H = 800, K = 4;
+    // Two tones with a soft vertical border, for the guided filter to follow
+    std::vector<float> scene(W * H);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            scene[y * W + x] = 0.2f + 0.5f / (1.0f + std::exp(-(x - 780) / 12.0f));
+    raw_mono::SceneRef ref{scene.data(), W, H, 1.0f};
+
+    for (int which = 0; which < 2; ++which) {
+        raw_mono::Mask full;
+        raw_mono::RadialGradientParams rg;  // centred, radius 361 px
+        rg.feather = 0.0f;
+        full.shapes.push_back(raw_mono::Shape{rg});
+        (which == 0 ? full.blur : full.feathering) = 40.0f;
+        raw_mono::Mask small = full, region = full;
+
+        raw_mono::generate_mask_alpha(full, W, H, &ref);
+        raw_mono::generate_mask_alpha(small, W / K, H / K, &ref);
+
+        float worst = 0.0f;
+        int soft = 0;
+        for (int y = 0; y < H / K; ++y)
+            for (int x = 0; x < W / K; ++x) {
+                float a = full.alpha[y * K * W + x * K];
+                soft += a > 0.1f && a < 0.9f;
+                worst = std::max(worst, std::fabs(a - small.alpha[y * (W / K) + x]));
+            }
+        ASSERT(soft > 500);
+        ASSERT(worst < 0.1f);
+
+        // A zoomed-in part of the photo, shown at half size
+        const int X0 = 600, Y0 = 200, SW = 500, SH = 400;
+        std::vector<float> part((SW / 2) * (SH / 2));
+        for (int y = 0; y < SH / 2; ++y)
+            for (int x = 0; x < SW / 2; ++x)
+                part[y * (SW / 2) + x] = scene[(Y0 + 2 * y) * W + X0 + 2 * x];
+        raw_mono::SceneRef part_ref{part.data(), SW / 2, SH / 2, 1.0f};
+        raw_mono::AlphaViewportInfo vp{W, H, X0, Y0, SW, SH};
+        raw_mono::generate_mask_alpha(region, SW / 2, SH / 2, &part_ref, &vp);
+        worst = 0.0f;
+        for (int y = 60; y < SH / 2 - 60; ++y)  // away from the cut edges
+            for (int x = 60; x < SW / 2 - 60; ++x)
+                worst = std::max(worst, std::fabs(region.alpha[y * (SW / 2) + x]
+                    - full.alpha[(Y0 + 2 * y) * W + X0 + 2 * x]));
+        ASSERT(worst < 0.1f);
+    }
+}
+
 // =========================================================================
 // Main
 // =========================================================================
@@ -461,6 +513,7 @@ int main()
     RUN_TEST(test_path_mixed_sharp_smooth);
     RUN_TEST(test_path_incomplete);
     RUN_TEST(test_path_too_few_vertices);
+    RUN_TEST(test_soft_edges_do_not_depend_on_grid_size);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
