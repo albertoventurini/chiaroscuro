@@ -13,6 +13,7 @@
 //   * the same model, measured in blocks chosen for their lack of coarser
 //     detail (measure_flat_noise).
 
+#include "raw_mono/progress.h"
 #include "raw_mono/bayer_to_mono.h"  // MonoImage
 #include "raw_mono/demosaic_common.h" // DemosaicRgbImage
 
@@ -87,8 +88,10 @@ struct FlatNoise : NoiseModel {
 // clipped.
 //
 // Not valid() when no block is usable (tiny, clipped or synthetic images).
+// Reports progress and stops on a cancel request.
 FlatNoise measure_flat_noise(const MonoImage& img,
-                             const DemosaicRgbImage* rgb = nullptr);
+                             const DemosaicRgbImage* rgb = nullptr,
+                             const Progress& progress = {});
 
 // Generalised Anscombe transform: var(f(Y)) ≈ 1.
 inline float vst_fwd(float y, const NoiseModel& nm)

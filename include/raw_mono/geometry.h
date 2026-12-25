@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_GEOMETRY_H
 #define RAW_MONO_GEOMETRY_H
 
+#include "raw_mono/progress.h"
 #include "raw_mono/bayer_to_mono.h"
 
 namespace raw_mono {
@@ -34,7 +35,8 @@ void build_inverse_homography(const GeometryParams& params,
 
 // Apply geometry transform to a mono image in-place (CPU, Lanczos-3).
 // No-op if params.is_identity().
-void apply_geometry(MonoImage& mono, const GeometryParams& params);
+void apply_geometry(MonoImage& mono, const GeometryParams& params,
+                    const Progress& progress = {});
 
 // Apply geometry transform to a mono image in-place (CPU, bilinear).
 // Faster than Lanczos-3; suitable for interactive preview during drag.

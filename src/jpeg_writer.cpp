@@ -13,8 +13,31 @@
 
 namespace raw_mono {
 
+namespace {
+
+// libjpeg's own progress: it makes a second pass over the image, inside
+// jpeg_finish_compress().  It only reports: an exception must not cross C.
+struct JpegProgress {
+    jpeg_progress_mgr mgr = {};   // first, so that &mgr is also this object
+    Progress progress;
+
+    explicit JpegProgress(const Progress& p) : progress(p)
+    {
+        mgr.progress_monitor = [](j_common_ptr c) {
+            const auto* self = reinterpret_cast<const JpegProgress*>(c->progress);
+            const auto& m = self->mgr;
+            const float pass = m.pass_limit > 0
+                ? static_cast<float>(m.pass_counter) / m.pass_limit : 0.0f;
+            self->progress.set((m.completed_passes + pass)
+                               / std::max(m.total_passes, 1));
+        };
+    }
+};
+
+} // namespace
+
 void write_jpeg(const char* path, const MonoImage& img, int quality,
-                const SplitToneParams* split_tone)
+                const SplitToneParams* split_tone, const Progress& progress)
 {
     bool rgb_mode = split_tone && split_tone->is_active();
 
@@ -45,6 +68,8 @@ void write_jpeg(const char* path, const MonoImage& img, int quality,
     jpeg_set_quality(&cinfo, quality, TRUE);
     cinfo.optimize_coding = TRUE;
 
+    JpegProgress monitor(progress);
+    cinfo.progress = &monitor.mgr;
     jpeg_start_compress(&cinfo, TRUE);
 
     if (rgb_mode) {
@@ -80,7 +105,8 @@ void write_jpeg(const char* path, const MonoImage& img, int quality,
     std::fclose(fp);
 }
 
-void write_jpeg_rgb(const char* path, const RgbImage& img, int quality)
+void write_jpeg_rgb(const char* path, const RgbImage& img, int quality,
+                    const Progress& progress)
 {
     FILE* fp = std::fopen(path, "wb");
     if (!fp)
@@ -103,6 +129,8 @@ void write_jpeg_rgb(const char* path, const RgbImage& img, int quality)
     jpeg_set_quality(&cinfo, quality, TRUE);
     cinfo.optimize_coding = TRUE;
 
+    JpegProgress monitor(progress);
+    cinfo.progress = &monitor.mgr;
     jpeg_start_compress(&cinfo, TRUE);
 
     std::vector<uint8_t> row(img.width * 3);

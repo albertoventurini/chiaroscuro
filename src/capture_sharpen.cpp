@@ -10,7 +10,8 @@
 
 namespace raw_mono {
 
-void capture_sharpen(MonoImage& img, const CaptureSharpParams& params)
+void capture_sharpen(MonoImage& img, const CaptureSharpParams& params,
+                     const Progress& progress)
 {
     if (params.sigma <= 0.0f || params.iterations <= 0)
         return;
@@ -27,10 +28,15 @@ void capture_sharpen(MonoImage& img, const CaptureSharpParams& params)
     // observed is a const copy of the original
     std::vector<float> observed(img.data.begin(), img.data.end());
 
+    // Share of the time the mask takes, measured; only the progress uses it.
+    constexpr float kMaskPart = 0.35f;
+    const Progress rounds = progress.part(params.noise_mask ? kMaskPart : 0.0f, 1.0f);
+
     // Noise-adaptive mask, computed once on the input
     std::vector<float> blend;
     if (params.noise_mask) {
-        blend = detail_mask(img);
+        blend = detail_mask(img, estimate_detail_noise(img, progress.part(0.0f, kMaskPart)));
+        progress.update(kMaskPart);
         if (params.verbose && !blend.empty()) {
             double bsum = 0.0;
             for (float b : blend) bsum += b;
@@ -44,6 +50,7 @@ void capture_sharpen(MonoImage& img, const CaptureSharpParams& params)
     float abs_range_sigma = params.range_sigma * wl;
 
     for (int iter = 0; iter < params.iterations; ++iter) {
+        rounds.update(static_cast<float>(iter) / params.iterations);
         // blurred = convolve(estimate, PSF)
         gaussian_blur(img.data.data(), blurred.data(),
                       img.width, img.height, params.sigma, blur_tmp.data());

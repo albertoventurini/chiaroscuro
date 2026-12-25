@@ -32,23 +32,27 @@
 // The slow steps, in the order they run.
 enum class WorkStep {
     lens_correction, adaptive_denoise, denoise, dehaze, colour_filter,
-    hue_mixer, sharpen, write_file
+    hue_mixer, capture_sharpen, pixel_sharpen,
+    measure_noise,                      // for Structure and Clarity
+    geometry, effects, write_file       // export only
 };
 
 struct UpstreamHooks {
     // Optional GPU twins.  wavelet_denoise returns an empty image when the
     // GPU is unavailable, and the CPU path runs instead.
     std::function<raw_mono::MonoImage(const raw_mono::MonoImage&, float sigma,
-                                      const raw_mono::WaveletDenoiseParams&)>
+                                      const raw_mono::WaveletDenoiseParams&,
+                                      const raw_mono::Progress&)>
         wavelet_denoise;
-    std::function<void(raw_mono::DemosaicRgbImage&, float strength)>
+    std::function<void(raw_mono::DemosaicRgbImage&, float strength,
+                       const raw_mono::Progress&)>
         chroma_denoise;
 
     // Called before each slow step.
     std::function<void(WorkStep)> step;
-    // Passed to the denoisers, and checked for a cancel request before each
-    // step.  A cancelled update throws raw_mono::OperationCancelled; the
-    // state stays usable and the next update redoes what was lost.
+    // Every step reports to it, from 0 to 1, and stops on a cancel request.
+    // A cancelled update throws raw_mono::OperationCancelled; the state stays
+    // usable and the next update redoes what was lost.
     raw_mono::Progress progress;
 
     bool debug_masks = false;   // keep the denoise and sharpen masks

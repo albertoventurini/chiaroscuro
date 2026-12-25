@@ -169,6 +169,7 @@ MonoImage denoise_wavelet(const MonoImage& input, float sigma,
                 }
             }
         }
+        progress.update(0.9f + 0.1f * (s + 1) / num_scales);
     }
 
     // Reconstruct: sum thresholded details + lowpass residual
