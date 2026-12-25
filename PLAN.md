@@ -37,6 +37,7 @@ RAW (LibRaw) or TIFF
   ├─ adaptive denoise     noise-relative, pixel-tight detail mask; luma and chroma both edge-avoiding
   ├─ denoise              on Rec.709 luminance, put back into R, G, B by adding the difference;
   │                       wavelet (default) | NLM | BM3D (CPU or GPU)
+  ├─ shake removal        on the same luminance, optional; camera path measured from the photo
   ├─ dehaze
   │
   │  RGB → mono
@@ -83,7 +84,7 @@ In the editor, the slow steps and exports run on a background thread
 (`src/background_job.cpp`), one job at a time; the window keeps showing the
 last finished photo and tone edits stay live. The toolbar shows the running
 step with a progress bar. A changed setting cancels a step whose result is no
-longer wanted; the denoisers check for this as they report progress. Exports
+longer wanted; the denoisers and shake removal check for this as they report progress. Exports
 work on a copy of the settings, queue up, and are finished before the window
 closes. The main loop must never wait without a limit: GNOME reports a window
 that does not answer for 5 s as stuck.
@@ -143,6 +144,29 @@ that does not answer for 5 s as stuck.
 - **Lens correction stays before denoise.** Its resampling makes the noise
   slightly uneven, but denoising first gained only 0.3 dB for wavelet with a
   profile and nothing for BM3D.
+- **Shake removal is geometry and statistics, not a trained model**
+  (`src/shake.cpp`, `src/shake_solver.cpp`). During a short exposure the camera
+  turns smoothly, so six numbers (yaw, pitch and roll, each linear and
+  quadratic in time) and the focal length give the blur at every point of the
+  frame. Nothing is invented: detail comes back only where the photo holds it.
+  - *Is there shake?* The photo is changed only if a straight path predicts
+    tiles it was not fitted to better than round softness does (signed-rank
+    test, p < 0.001), and is longer than twice the path's uncertainty.
+  - *Path:* measured on the source, before any denoise, and kept until the
+    source changes. It is typically good to 0.1-0.4 px, but on a real photo it
+    depended on the choice of tiles (0.3 to 0.7 px, DEVLOG 2026-12-24).
+  - *Restoration:* every pixel is weighed by its noise plus the error that a
+    path 0.3 px off would cause. Clipped pixels only say "at least this
+    bright". A pixel gets darker only by more than that error explains, which
+    limits black lines beside lights and brightens edges a little (at most
+    0.02 EV over 250 px in the sample).
+  - *Place:* after denoise, whose noise model describes the photo as shot, and
+    before dehaze, which makes noise uneven.
+  - *Controls:* strength, and how much of the removed noise to put back (taste).
+    The result is kept, so both follow at once. The smoothing strength (0.3 of
+    the noise) and the tile sizes are judgement calls.
+  - *Limits:* moving subjects, missed focus and photos too small for 10 tiles of
+    512 px are not handled.
 - **Denoise takes its noise level from the profile when there is one.** The
   level then follows brightness, which a single number cannot. In flat
   areas of real photos the profile formula gives about 0.7–0.95× the measured

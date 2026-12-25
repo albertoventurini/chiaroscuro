@@ -3,12 +3,14 @@
 // The upstream steps, shared by export and the preview so that both apply
 // the same steps, in the same order, with the same parameters:
 //
-//   adaptive denoise → desaturate → denoise → denoised luminance back into
-//   the RGB → dehaze → desaturate → chroma denoise → filter gain →
+//   adaptive denoise → desaturate → denoise → shake removal → resulting
+//   luminance back into the RGB → dehaze → desaturate → chroma denoise → filter gain →
 //   hue field → hue mixer gain → apply gain → capture sharpen →
 //   pixel sharpen
 //
-// Both denoisers come before dehaze, which amplifies noise unevenly.
+// Both denoisers come before dehaze, which amplifies noise unevenly.  Shake
+// removal weighs the photo against its noise, so it too comes before dehaze;
+// it comes after denoise, whose noise model describes the photo as shot.
 //
 // Geometry comes after these, in the caller: render_mono() warps on the
 // CPU, the preview on the GPU.  Running denoise and capture sharpen before
@@ -31,7 +33,7 @@
 
 // The slow steps, in the order they run.
 enum class WorkStep {
-    lens_correction, adaptive_denoise, denoise, dehaze, colour_filter,
+    lens_correction, adaptive_denoise, denoise, shake, dehaze, colour_filter,
     hue_mixer, sharpen, write_file
 };
 
@@ -62,6 +64,7 @@ struct UpstreamState {
     // Intermediates, kept for incremental updates and the debug views
     raw_mono::DemosaicRgbImage adapted;  // after adaptive denoise; empty = off
     raw_mono::MonoImage denoised;     // before dehaze; empty when denoise is off
+    raw_mono::ShakeRemoval shake;     // kept while switched off, to compare
     std::vector<float> gain;          // strength-1 gain map; empty = neutral
     std::vector<float> mix;           // hue mixer gain; empty = off
     raw_mono::HueField hue_field;     // hue and colour strength of base_rgb
@@ -73,13 +76,13 @@ struct UpstreamState {
 
     // base_rgb and filter_neutral already hold dehaze for u
     // (load_and_process() applies it), so don't redo it.  No effect if u uses
-    // a denoise, which comes before dehaze.
+    // a denoise or shake removal, which come before dehaze.
     void mark_rgb_current(const raw_mono::UserParams& u);
 
     // Inputs each step last ran with; empty = never ran.
-    std::vector<double> adapt_key, rgb_key, denoise_key, chroma_key, gain_key,
+    std::vector<double> adapt_key, rgb_key, denoise_key, shake_key, chroma_key, gain_key,
                         field_key, mix_key, filter_key, sharpen_key;
-    double adapt_gen = 0, rgb_gen = 0, denoise_gen = 0, chroma_gen = 0, gain_gen = 0,
+    double adapt_gen = 0, rgb_gen = 0, denoise_gen = 0, shake_gen = 0, chroma_gen = 0, gain_gen = 0,
            field_gen = 0, mix_gen = 0;
 };
 

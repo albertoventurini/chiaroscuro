@@ -602,6 +602,7 @@ static void collect_edit_job(EngineState& es)
         show_status(es, "Processing failed: " + j->job.error());
         es.failed_edit = j->user;
     }
+    es.ds->no_shake_found = es.image->shake_measured && !es.image->shake_path.found;
     // Look again: settings may have changed meanwhile, or slow steps remain.
     es.ds->dirty = true;
     es.needs_render = true;

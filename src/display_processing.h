@@ -59,6 +59,9 @@ struct UserParams {
     bool  pixel_sharpen_enabled = true;  // 3x3 pixel-scale sharpen (after capture sharpen)
     float pixel_sharpen_amount  = PIXEL_SHARPEN_DEFAULT;  // range 0.0–0.4
     float chroma_denoise      = 0.0f;   // gain-map smoothing, range 0.0–3.0
+    bool  shake_enabled       = false;   // undo camera shake
+    float shake_strength      = 1.0f;    // 0.0–1.0 (0 = as shot)
+    float shake_grain         = 0.5f;    // 0.0–1.0, share of the noise put back
     float dehaze_strength     = 0.0f;    // 0.0–1.0 (0 = off)
     float dehaze_distance     = 0.2f;    // 0.0–1.0 (depth limit)
     bool  lens_correction     = false;   // LensFun profiled correction (default off)

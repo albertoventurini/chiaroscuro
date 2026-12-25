@@ -6,6 +6,7 @@
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/raw_image.h"
+#include "raw_mono/shake.h"
 
 #include <string>
 
@@ -38,6 +39,15 @@ struct ProcessedImage {
     bool  noise_profile_loaded = false;     // noise_aware is valid
     raw_mono::NoiseAwareParams noise_aware;
     float raw_white_level = 0.0f;
+
+    // Level at which each channel of the source clips, in its units (a
+    // grayscale source uses the first).  0 = unknown.
+    float clip_level[3] = {0.0f, 0.0f, 0.0f};
+
+    // Camera shake, measured on the source the first time it is needed and
+    // kept until the source changes.
+    raw_mono::ShakePath shake_path;
+    bool shake_measured = false;
 
     // Lens correction status
     bool lens_correction_applied = false;

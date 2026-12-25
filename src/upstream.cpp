@@ -8,6 +8,7 @@
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/pixel_sharpen.h"
+#include "raw_mono/shake.h"
 
 #include <algorithm>
 #include <chrono>
@@ -32,11 +33,19 @@ Key make_adapt_key(const UserParams& u)
             a.detail_protect, a.structure_radius, a.detail_threshold};
 }
 
-Key make_rgb_key(const UserParams& u, double adapt_gen, double denoise_gen)
+bool shake_active(const UserParams& u)
 {
-    if (u.dehaze_strength > 0.0f)
-        return {adapt_gen, denoise_gen, u.dehaze_strength, u.dehaze_distance};
-    return {adapt_gen, denoise_gen, 0.0, 0.0};
+    return u.shake_enabled && u.shake_strength > 0.0f;
+}
+
+// shake_gen: 0 when no shake was removed.
+Key make_rgb_key(const UserParams& u, double adapt_gen, double denoise_gen,
+                 double shake_gen)
+{
+    const bool haze = u.dehaze_strength > 0.0f, shake = shake_gen > 0;
+    return {adapt_gen, denoise_gen, shake_gen,
+            shake ? u.shake_strength : 0.0f, shake ? u.shake_grain : 0.0f,
+            haze ? u.dehaze_strength : 0.0f, haze ? u.dehaze_distance : 0.0f};
 }
 
 bool denoise_active(const UserParams& u)
@@ -136,6 +145,7 @@ void UpstreamState::invalidate()
     adapt_key.clear();
     rgb_key.clear();
     denoise_key.clear();
+    shake_key.clear();
     chroma_key.clear();
     gain_key.clear();
     field_key.clear();
@@ -148,13 +158,13 @@ void UpstreamState::invalidate()
 void UpstreamState::mark_rgb_current(const raw_mono::UserParams& u)
 {
     // base_rgb depends on both; leave them to the first update.
-    if (denoise_active(u) || u.adaptive_denoise.is_active())
+    if (denoise_active(u) || shake_active(u) || u.adaptive_denoise.is_active())
         return;
     adapt_key = make_adapt_key(u);
     adapt_gen += 1;
     denoise_key = make_denoise_key(u, adapt_gen);
     denoise_gen += 1;
-    rgb_key = make_rgb_key(u, adapt_gen, denoise_gen);
+    rgb_key = make_rgb_key(u, adapt_gen, denoise_gen, 0);
     rgb_gen += 1;
 }
 
@@ -294,11 +304,60 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
         }
     }
 
-    // ── Denoised luminance → RGB, dehaze, desaturate (RGB sources) ──
-    // base_rgb feeds the filter and the hue mixer, so they see the denoised
+    // ── Shake removal (on the neutral mono) ──
+    // The path is measured on the source, so that it does not depend on the
+    // denoise settings.  Strength and grain only mix the results.
+    const Key shake_key = {st.adapt_gen, st.denoise_gen};
+    if (shake_key != st.shake_key) {
+        if (!shake_active(u)) {
+            if (!interacting) {
+                st.shake = {};
+                st.shake_key.clear();
+            }
+        } else if (interacting) {
+            r.pending = true;
+        } else {
+            begin(WorkStep::shake);
+            st.shake_key.clear();
+            st.shake = {};
+            StepTimer t{"Shake removal", h.log_timing};
+            const raw_mono::MonoImage as_shot =
+                rgb_source ? raw_mono::desaturate_rgb(pi.pre_dehaze_rgb)
+                           : pi.filter_neutral;
+            const std::vector<uint8_t> clipped = raw_mono::shake_clip_mask(
+                rgb_source ? pi.pre_dehaze_rgb.data.data() : as_shot.data.data(),
+                rgb_source ? 3 : 1, as_shot.width, as_shot.height, pi.clip_level);
+            const bool measure = !pi.shake_measured;
+            if (measure) {
+                // Diagonal of a 35 mm frame: 43.27 mm.
+                const double focal = pi.metadata.focal_length_35 / 43.27
+                                   * std::hypot(as_shot.width, as_shot.height);
+                pi.shake_path = raw_mono::find_shake(as_shot, clipped, focal,
+                                                     h.progress.part(0.0f, 0.3f),
+                                                     pi.opts.verbose);
+                pi.shake_measured = true;
+                if (!pi.opts.quiet && !pi.shake_path.found)
+                    std::printf("  Shake:      none found, photo left as it is\n");
+            }
+            if (pi.shake_path.found) {
+                const raw_mono::MonoImage in = !st.denoised.data.empty() ? st.denoised
+                    : rgb_source ? raw_mono::desaturate_rgb(source) : as_shot;
+                st.shake = raw_mono::remove_shake(in, pi.shake_path, clipped,
+                                                  h.progress.part(measure ? 0.3f : 0.0f, 1.0f));
+            }
+            st.shake_key = shake_key;
+            st.shake_gen += 1;
+        }
+    }
+    const bool use_shake = shake_active(u) && shake_key == st.shake_key
+                        && !st.shake.sharp.data.empty();
+
+    // ── New luminance → RGB, dehaze, desaturate (RGB sources) ──
+    // base_rgb feeds the filter and the hue mixer, so they see the new
     // luminance too, with or without dehaze.
     if (rgb_source) {
-        Key k = make_rgb_key(u, st.adapt_gen, st.denoise_gen);
+        Key k = make_rgb_key(u, st.adapt_gen, st.denoise_gen,
+                             use_shake ? st.shake_gen : 0);
         if (k != st.rgb_key) {
             if (interacting) {
                 r.pending = true;
@@ -307,9 +366,14 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
                 st.rgb_key.clear();
                 pi.base_rgb = source;
                 pi.filter_neutral = raw_mono::desaturate_rgb(source);
-                if (!st.denoised.data.empty()) {
-                    replace_luminance(pi.base_rgb, pi.filter_neutral, st.denoised);
-                    pi.filter_neutral = st.denoised;
+                if (use_shake || !st.denoised.data.empty()) {
+                    raw_mono::MonoImage lum =
+                        st.denoised.data.empty() ? pi.filter_neutral : st.denoised;
+                    if (use_shake)
+                        lum = raw_mono::apply_shake_removal(lum, st.shake, u.shake_strength,
+                                                            u.shake_grain);
+                    replace_luminance(pi.base_rgb, pi.filter_neutral, lum);
+                    pi.filter_neutral = std::move(lum);
                 }
                 if (u.dehaze_strength > 0.0f) {
                     StepTimer t{"Dehaze", h.log_timing};
@@ -409,6 +473,10 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
     Key fk = {st.rgb_gen, rgb_source ? 0.0 : st.denoise_gen, st.gain_gen, st.mix_gen,
               use_filter ? u.filter_strength : 0.0f,
               use_gain ? u.gain_ceiling : 0.0f};
+    const bool gray_shake = !rgb_source && use_shake;
+    fk.insert(fk.end(), {gray_shake ? st.shake_gen : 0.0,
+                         gray_shake ? u.shake_strength : 0.0f,
+                         gray_shake ? u.shake_grain : 0.0f});
     Key sk = sharpen_key(u, pi);
     const bool filter_redo = (fk != st.filter_key);
     const bool sharpen_redo = filter_redo || sk != st.sharpen_key;
@@ -420,8 +488,13 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
         return r;
     }
 
-    const raw_mono::MonoImage& neutral =
+    const raw_mono::MonoImage& luminance =
         rgb_source || st.denoised.data.empty() ? pi.filter_neutral : st.denoised;
+    raw_mono::MonoImage steady;
+    if (gray_shake)
+        steady = raw_mono::apply_shake_removal(luminance, st.shake, u.shake_strength,
+                                               u.shake_grain);
+    const raw_mono::MonoImage& neutral = gray_shake ? steady : luminance;
     if (use_gain) {
         StepTimer t{"Apply gain", h.log_timing};
         raw_mono::apply_gain_map(st.scene, neutral,
@@ -489,7 +562,9 @@ bool step_still_wanted(WorkStep step, const UserParams& a, const UserParams& b,
     if (step == WorkStep::adaptive_denoise) return true;
     if (make_denoise_key(a, 0) != make_denoise_key(b, 0)) return false;
     if (step == WorkStep::denoise) return true;
-    if (make_rgb_key(a, 0, 0) != make_rgb_key(b, 0, 0)) return false;
+    if (step == WorkStep::shake) return shake_active(b);
+    if (make_rgb_key(a, 0, 0, shake_active(a)) != make_rgb_key(b, 0, 0, shake_active(b)))
+        return false;
     if (step == WorkStep::dehaze || step == WorkStep::hue_mixer) return true;
     if (a.chroma_denoise != b.chroma_denoise
         || filter_active(a) != filter_active(b)) return false;

@@ -170,6 +170,9 @@ RawImage load_raw(const char* path)
     img.shutter      = other.shutter;
     img.aperture     = other.aperture;
     img.focal_length = other.focal_len;
+    img.focal_length_35 = raw.imgdata.lens.FocalLengthIn35mmFormat > 0
+        ? static_cast<float>(raw.imgdata.lens.FocalLengthIn35mmFormat)
+        : raw.imgdata.lens.makernotes.FocalLengthIn35mmFormat;
     img.timestamp    = other.timestamp;
 
     // Convert LibRaw's flip encoding to EXIF Orientation tag values.

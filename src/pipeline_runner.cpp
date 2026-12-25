@@ -889,6 +889,13 @@ ProcessedImage load_and_process(const char* path, const Options& base_opts)
                 eff[c] = wb[c] / divisor;
         }
 
+        // LibRaw's own demosaic returns finished sRGB; the others keep the
+        // white-balanced sensor values.
+        const bool finished = opts.fusion == Options::FusionMode::libraw;
+        for (int c = 0; c < 3; ++c)
+            out.clip_level[c] = finished ? result.rgb.white_level
+                                         : raw_white_level * eff[c];
+
         float max_g = *std::max_element(eff, eff + 4);
         float avg_g = 0.2126f * eff[0]
                     + 0.7152f * 0.5f * (eff[1] + eff[3])
@@ -1001,6 +1008,9 @@ ProcessedImage load_and_process_tiff(const char* path, const Options& base_opts)
         out.filter_neutral = raw_mono::desaturate_rgb(out.base_rgb);
     else
         out.filter_neutral = std::move(result.mono);
+
+    for (float& c : out.clip_level)
+        c = out.has_rgb ? result.rgb.white_level : out.filter_neutral.white_level;
 
     // Baseline exposure — no WB gain computation for TIFF
     out.baseline_exposure = opts.baseline_exposure;

@@ -1,5 +1,53 @@
 # Development Log
 
+## 2026-12-24 — Shake removal
+
+Undoes the blur of a camera that moved during the exposure. Off by default:
+"Shake Removal" in the editor, `--shake-removal [strength]` and `--shake-grain`
+on the command line. How it works and why is in PLAN.md.
+
+- **No trained model**, so there are no weights to ship and no new library. It
+  brings its own small FFT (`src/fft2d.cpp`).
+- **Measured** on photos blurred by a known path (path error; PSNR before →
+  after, with half of the noise put back):
+
+  | Case | Path error | PSNR |
+  |------|-----------|------|
+  | E-M10 short | 0.34 px | 38.4 → 41.0 dB |
+  | E-M10 7 px | 0.10 px | 33.1 → 37.5 dB |
+  | E-M10 curved | 0.30 px | 31.8 → 38.1 dB |
+  | E-M10 with roll | 0.27 px | 35.1 → 37.0 dB |
+  | E-M10 long | 0.31 px | 29.7 → 35.0 dB |
+  | PC160670 short | 0.27 px | 34.6 → 35.8 dB |
+  | PC160670 7 px | 0.42 px | 28.8 → 31.3 dB |
+  | three without shake | - | left as they are |
+
+  That is seven shakes on two scenes from one camera: evidence that it works,
+  not that it works on every photo.
+
+- **Real photo** (DSCF3371, 24 MP, about 7 px of shake): the path agrees with
+  the trails of point lights in the frame to 0.27 px. Takes about 45 s, 10 of
+  them to measure the path; after that the sliders and the on/off switch
+  answer at once.
+- **Against the Python prototype:** the solver gives the same pixels. Whether
+  there is shake is now judged on up to 30 tiles that hardly overlap; the
+  prototype's 15 could count the same edges twice.
+- **Black lines beside lights:** the prototype drew a black band next to an LED
+  strip in DSCF3371. Pixels now get darker only by more than the path's
+  uncertainty explains. That leaves a thin dark line (Bug 16) and costs at most
+  0.06 dB on the known paths; unclipped areas get 0.18 % brighter.
+- **Tried and dropped**, for no consistent gain on the known paths: a separate
+  softness for each tile, weighting tiles by how well they fit, and leaving out
+  tiles that move on their own. Fitting the path on 30 tiles instead of the 15
+  richest was worse on DSCF3371 (0.72 px).
+- **Tests:** `test_shake`, every shake setting in `test_upstream` (the preview
+  matches the export bit for bit), and five golden exports on a new shaken
+  input. The 86 earlier golden
+  exports keep their hashes.
+- **Edits lost from history (Bug 17), found on the way:** changing only Dehaze
+  or a denoise detail setting was not recorded for undo or the sidecar. Fixed;
+  `test_sidecar` now checks every saved setting.
+
 ## 2026-12-24 — Color Tint: smooth transitions between zones
 
 With blue Darks and yellow Lights, the tint flipped at a contour line with a

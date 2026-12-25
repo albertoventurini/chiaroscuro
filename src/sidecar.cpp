@@ -376,6 +376,9 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"pixel_sharpen_enabled", up.pixel_sharpen_enabled},
         {"pixel_sharpen_amount",  up.pixel_sharpen_amount},
         {"chroma_denoise",     up.chroma_denoise},
+        {"shake_enabled",      up.shake_enabled},
+        {"shake_strength",     up.shake_strength},
+        {"shake_grain",        up.shake_grain},
         {"dehaze_strength",    up.dehaze_strength},
         {"dehaze_distance",    up.dehaze_distance},
         {"lens_correction",    up.lens_correction}
@@ -485,6 +488,9 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("pixel_sharpen_enabled")) up.pixel_sharpen_enabled = j["pixel_sharpen_enabled"].get<bool>();
     if (j.contains("pixel_sharpen_amount"))  up.pixel_sharpen_amount  = j["pixel_sharpen_amount"].get<float>();
     if (j.contains("chroma_denoise"))     up.chroma_denoise     = j["chroma_denoise"].get<float>();
+    if (j.contains("shake_enabled"))     up.shake_enabled      = j["shake_enabled"].get<bool>();
+    if (j.contains("shake_strength"))    up.shake_strength     = j["shake_strength"].get<float>();
+    if (j.contains("shake_grain"))       up.shake_grain        = j["shake_grain"].get<float>();
     if (j.contains("dehaze_strength"))   up.dehaze_strength    = j["dehaze_strength"].get<float>();
     if (j.contains("dehaze_distance"))   up.dehaze_distance    = j["dehaze_distance"].get<float>();
     if (j.contains("lens_correction"))   up.lens_correction    = j["lens_correction"].get<bool>();

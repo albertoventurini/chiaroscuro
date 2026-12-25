@@ -81,6 +81,7 @@ const char* work_step_label(WorkStep s)
     case WorkStep::lens_correction:  return "Lens correction";
     case WorkStep::adaptive_denoise: return "Adaptive denoise";
     case WorkStep::denoise:          return "Denoise";
+    case WorkStep::shake:            return "Shake removal";
     case WorkStep::dehaze:           return "Dehaze";
     case WorkStep::colour_filter:    return "Color filter";
     case WorkStep::hue_mixer:        return "Hue mixer";
@@ -118,6 +119,7 @@ std::unique_ptr<EditJob> start_edit_job(ProcessedImage& pi, UpstreamState& st,
         if (p->redo_lens) {
             p->image.pre_dehaze_rgb = lens_source(p->image, p->user.lens_correction);
             p->upstream.invalidate();
+            p->image.shake_measured = false;
             p->lens_done = true;
         }
         p->result = update_upstream(p->upstream, p->image, p->user,
@@ -132,6 +134,8 @@ bool finish_edit_job(EditJob& j, ProcessedImage& pi, UpstreamState& st)
 {
     j.job.wait();
     swap_rgb_buffers(pi, j.image);
+    pi.shake_path = j.image.shake_path;
+    pi.shake_measured = j.image.shake_measured;
     raw_mono::MonoImage shown = std::move(st.scene);
     st = std::move(j.upstream);
     const bool new_scene = j.job.succeeded() && j.result.scene_changed;
@@ -170,6 +174,7 @@ std::unique_ptr<ExportJob> start_export_job(ProcessedImage& pi,
         if (redo_lens) {
             im.pre_dehaze_rgb = lens_source(im, r.display_params.user.lens_correction);
             im.raw_demosaic_rgb = {};
+            im.shake_measured = false;
         }
         export_image(im, p->request.masks, r.out_path.c_str(), r.src_path.c_str(),
                      /*jpeg=*/true, r.quality, r.scale,
