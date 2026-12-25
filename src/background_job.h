@@ -41,7 +41,7 @@ public:
     }
 
     WorkStep step() const { return step_; }
-    float fraction() const { return progress_.fraction; }   // of the step; < 0: not known
+    float fraction() const { return progress_.fraction; }   // of the step, 0 to 1
     std::chrono::duration<double> age() const
     {
         return std::chrono::steady_clock::now() - started_;

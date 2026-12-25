@@ -84,7 +84,7 @@ In the editor, the slow steps and exports run on a background thread
 (`src/background_job.cpp`), one job at a time; the window keeps showing the
 last finished photo and tone edits stay live. The toolbar shows the running
 step with a progress bar. A changed setting cancels a step whose result is no
-longer wanted; the denoisers and shake removal check for this as they report progress. Exports
+longer wanted; every step checks for this as it reports progress. Exports
 work on a copy of the settings, queue up, and are finished before the window
 closes. The main loop must never wait without a limit: GNOME reports a window
 that does not answer for 5 s as stuck.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "raw_mono/progress.h"
 #include "raw_mono/demosaic_common.h"
 #include "raw_mono/denoise_wavelet.h"
 
@@ -10,7 +11,8 @@ namespace raw_mono {
 
 // GPU-accelerated chroma denoise in YCbCr space.
 // Falls back to CPU chroma_denoise_rgb() if GPU is unavailable.
-void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength = 1.5f);
+void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength = 1.5f,
+                            const Progress& progress = {});
 
 // Check if GPU wavelet denoise is available.
 bool wavelet_gpu_available();

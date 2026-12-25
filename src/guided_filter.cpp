@@ -70,7 +70,8 @@ static void box_filter(const float* src, float* dst, float* tmp,
 } // anonymous namespace
 
 void guided_filter(const float* guide, const float* input, float* output,
-                   int w, int h, int radius, float epsilon)
+                   int w, int h, int radius, float epsilon,
+                   const Progress& progress)
 {
     const size_t N = static_cast<size_t>(w) * h;
 
@@ -83,22 +84,26 @@ void guided_filter(const float* guide, const float* input, float* output,
 
     // mean_I = box(guide)
     box_filter(guide, buf_a.data(), tmp.data(), w, h, radius);
+    progress.update(1 / 6.0f);
     // buf_a = mean_I
 
     // mean_p = box(input)
     box_filter(input, buf_b.data(), tmp.data(), w, h, radius);
+    progress.update(2 / 6.0f);
     // buf_b = mean_p
 
     // corr_Ip = box(guide * input) — compute product into buf_c, then box filter
     for (size_t i = 0; i < N; ++i)
         buf_c[i] = guide[i] * input[i];
     box_filter(buf_c.data(), buf_d.data(), tmp.data(), w, h, radius);
+    progress.update(3 / 6.0f);
     // buf_d = corr_Ip
 
     // corr_II = box(guide * guide) — compute product into buf_c, then box filter
     for (size_t i = 0; i < N; ++i)
         buf_c[i] = guide[i] * guide[i];
     box_filter(buf_c.data(), buf_c.data(), tmp.data(), w, h, radius);
+    progress.update(4 / 6.0f);
     // buf_c = corr_II (in-place safe: box_filter reads src fully before writing dst via tmp)
 
     // a = (corr_Ip - mean_I * mean_p) / (corr_II - mean_I^2 + epsilon)
@@ -117,8 +122,10 @@ void guided_filter(const float* guide, const float* input, float* output,
 
     // mean_a = box(a), mean_b = box(b)
     box_filter(buf_c.data(), buf_a.data(), tmp.data(), w, h, radius);
+    progress.update(5 / 6.0f);
     // buf_a = mean_a
     box_filter(buf_d.data(), buf_b.data(), tmp.data(), w, h, radius);
+    progress.update(6 / 6.0f);
     // buf_b = mean_b
 
     // output = mean_a * guide + mean_b

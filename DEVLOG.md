@@ -42,11 +42,33 @@ on the command line. How it works and why is in PLAN.md.
   richest was worse on DSCF3371 (0.72 px).
 - **Tests:** `test_shake`, every shake setting in `test_upstream` (the preview
   matches the export bit for bit), and five golden exports on a new shaken
-  input. The 86 earlier golden
-  exports keep their hashes.
+  input. The 86 earlier golden exports keep their hashes.
 - **Edits lost from history (Bug 17), found on the way:** changing only Dehaze
   or a denoise detail setting was not recorded for undo or the sidecar. Fixed;
   `test_sidecar` now checks every saved setting.
+
+## 2026-12-24 — Every slow step has its own name and a real percentage
+
+The toolbar called both sharpeners "Sharpen", and only some denoisers reported
+how far they were; the other steps showed a bar that just moved. The default
+denoise, wavelet on the GPU, was one of them: its progress was never passed on.
+
+- **Names:** "Capture sharpen" and "Pixel sharpen". Exports also show
+  "Geometry", "Tones and effects" and "Writing file".
+- **Percentages:** all steps now report, so the moving bar is gone. Most
+  report after each pass over the photo, so the bar moves in jumps; geometry,
+  lens correction and the JPEG report by the row. Where the passes differ in
+  cost, their shares are measured on the E-M10 sample.
+- **Cancelling:** these steps now stop partway when a setting changes, instead
+  of at the next step.
+- **Dehaze** is no longer named when it is off.
+- **Checked** by comparing the reported fraction with the elapsed time in real
+  edit and export jobs. The longest the bar stood still in an edit was about
+  1 s, in the noise estimate before chroma denoise. In an export, wavelet and
+  chroma denoise run on the CPU and pause for up to 2.5 s.
+- **Found on the way:** copying a 16 MP result back from the GPU takes 0.5 to
+  1 s, up to twice as long as the wavelet denoise itself. Not changed here.
+- **Unchanged:** all golden exports have the same hashes.
 
 ## 2026-12-24 — Color Tint: smooth transitions between zones
 

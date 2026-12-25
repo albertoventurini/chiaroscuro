@@ -1,5 +1,6 @@
 #pragma once
 
+#include "raw_mono/progress.h"
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/denoise.h"
 #include "raw_mono/geometry.h"
@@ -106,7 +107,7 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp);
 // Cached overload: reuses intermediate results when only downstream params change.
 struct PipelineCache;
 void apply_display_chain(MonoImage& working, const DisplayParams& dp,
-                         PipelineCache* cache);
+                         PipelineCache* cache, const Progress& progress = {});
 
 // Width in pixels of the output (cropped) frame, for an image of
 // image_width pixels on which the display chain runs uncropped. Grain size

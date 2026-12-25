@@ -154,7 +154,7 @@ struct DrawState {
     SDL_GPUTexture* logo_texture = nullptr;  // branding logo for empty state
     bool is_loading = false;   // true while async file load is in progress
     std::string job_label;      // background work in progress; empty = none
-    float job_fraction = -1.0f; // 0..1; negative = not known
+    float job_fraction = 0.0f; // of the step, 0..1
     std::string status_text;    // result of the last export, shown for a while
     bool dirty = true;
     bool curve_lut_dirty = true;

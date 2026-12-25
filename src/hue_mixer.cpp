@@ -72,7 +72,7 @@ void hue_band_weights(float hue_deg, float w[kHueBands])
 
 HueField compute_hue_field(const DemosaicRgbImage& rgb,
                            const float rgb_to_srgb[3][3],
-                           const HueFieldParams& p)
+                           const HueFieldParams& p, const Progress& progress)
 {
     HueField f;
     f.width = rgb.width;
@@ -94,11 +94,15 @@ HueField compute_hue_field(const DemosaicRgbImage& rgb,
     }
     if (p.blur_sigma > 0.0f) {
         std::vector<float> out(n), tmp(n);
+        float done = 0.1f;   // about equal in cost: the blurs and the rest
         for (auto& plane : c) {
+            progress.update(done);
             gaussian_blur(plane.data(), out.data(), f.width, f.height,
                           p.blur_sigma, tmp.data());
             plane.swap(out);
+            done += 0.25f;
         }
+        progress.update(done);
     }
 
     f.hue.resize(n);

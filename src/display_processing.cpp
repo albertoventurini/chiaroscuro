@@ -330,7 +330,7 @@ static void apply_module_timed(const Module& mod, MonoImage& working,
 }
 
 void apply_display_chain(MonoImage& working, const DisplayParams& dp,
-                         PipelineCache* cache)
+                         PipelineCache* cache, const Progress& progress)
 {
     // Taken from the scene, before exposure and tone curve: the noise model
     // holds for linear data only.
@@ -340,8 +340,21 @@ void apply_display_chain(MonoImage& working, const DisplayParams& dp,
 
     if (!cache) {
         std::printf("  ── display chain (%dx%d) ──\n", working.width, working.height);
+        // Relative times, measured; only the progress uses them.
+        auto cost = [&](const Module& m) {
+            if (!m.is_active(dp)) return 0.0f;
+            if (m.name == "Exposure" || m.name == "Tone Curve"
+                || m.name == "sRGB Gamma") return 1.0f;
+            return m.needs_cpu || m.name == "Grain" ? 25.0f : 12.0f;
+        };
+        float total = 0.0f, done = 0.0f;
         for (size_t i = 0; i < num_display_modules; ++i)
+            total += cost(display_chain_modules[i]);
+        for (size_t i = 0; i < num_display_modules; ++i) {
             apply_module_timed(display_chain_modules[i], working, dp, &detail);
+            done += cost(display_chain_modules[i]);
+            progress.update(done / total);
+        }
         std::printf("  ──────────────────────────\n");
         return;
     }

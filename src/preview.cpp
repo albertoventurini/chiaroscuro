@@ -692,11 +692,13 @@ static void update_scene(EngineState& es)
 
     UpstreamHooks hooks;
     hooks.wavelet_denoise = [](const MonoImage& in, float sigma,
-                               const raw_mono::WaveletDenoiseParams& wp) {
-        return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+                               const raw_mono::WaveletDenoiseParams& wp,
+                               const raw_mono::Progress& progress) {
+        return raw_mono::denoise_wavelet_gpu(in, sigma, wp, progress);
     };
-    hooks.chroma_denoise = [](DemosaicRgbImage& rgb, float strength) {
-        raw_mono::chroma_denoise_rgb_gpu(rgb, strength);
+    hooks.chroma_denoise = [](DemosaicRgbImage& rgb, float strength,
+                              const raw_mono::Progress& progress) {
+        raw_mono::chroma_denoise_rgb_gpu(rgb, strength, progress);
     };
     hooks.debug_masks = true;
     hooks.need_hue_field = es.ds->hue_pick_mode || es.ds->hue_overlay_band >= 0;
@@ -704,7 +706,7 @@ static void update_scene(EngineState& es)
 
     const bool interacting = es.ds->interacting;
     const bool can_start = !es.exporting() && es.running
-        && !(es.failed_edit && step_still_wanted(WorkStep::sharpen,
+        && !(es.failed_edit && step_still_wanted(WorkStep::pixel_sharpen,
                                                  *es.failed_edit, u, pi));
     auto start = [&](EditJobOptions o) {
         o.keep_hue_field = hooks.need_hue_field;

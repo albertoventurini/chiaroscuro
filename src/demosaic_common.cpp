@@ -37,7 +37,8 @@ DemosaicResult amaze_demosaic_native(const ProcessingBuffer& buf)
     return {std::move(mono), std::move(rgb)};
 }
 
-void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength)
+void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength,
+                        const Progress& progress)
 {
     if (strength <= 0.0f) return;
 
@@ -84,9 +85,9 @@ void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength)
     // this smooths for the gain map rather than to remove only noise.
     dp.layer_noise = LayerNoise::slow_decay;
 
-    y_img = denoise(y_img, dp);
-    cb = denoise(cb, dp);
-    cr = denoise(cr, dp);
+    y_img = denoise(y_img, dp, progress.part(0.0f, 1.0f / 3));
+    cb = denoise(cb, dp, progress.part(1.0f / 3, 2.0f / 3));
+    cr = denoise(cr, dp, progress.part(2.0f / 3, 1.0f));
 
     // Reconstruct RGB from denoised Y + denoised Cb/Cr
     #pragma omp parallel for schedule(static)

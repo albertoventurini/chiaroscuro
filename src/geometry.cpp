@@ -103,7 +103,8 @@ void build_inverse_homography(const GeometryParams& params,
     }
 }
 
-void apply_geometry(MonoImage& mono, const GeometryParams& params)
+void apply_geometry(MonoImage& mono, const GeometryParams& params,
+                    const Progress& progress)
 {
     if (params.is_identity()) return;
 
@@ -116,8 +117,10 @@ void apply_geometry(MonoImage& mono, const GeometryParams& params)
 
     std::vector<float> dst(static_cast<size_t>(w) * h);
 
+    RowProgress rows(progress, h);
     #pragma omp parallel for schedule(dynamic, 16)
     for (int oy = 0; oy < h; ++oy) {
+        if (rows.cancelled()) continue;
         for (int ox = 0; ox < w; ++ox) {
             // Output pixel in normalised UV
             float ou = (static_cast<float>(ox) + 0.5f) / w;
@@ -163,7 +166,9 @@ void apply_geometry(MonoImage& mono, const GeometryParams& params)
                 ? clamp_to_footprint(sum / wsum, mono.data.data(), w, 1, w, h, ix, iy)
                 : 0.0f;
         }
+        rows.row_done();
     }
+    progress.check();
 
     mono.data = std::move(dst);
 }

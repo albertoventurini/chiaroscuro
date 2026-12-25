@@ -33,6 +33,7 @@
 #include <functional>
 #include <string>
 #include <random>
+#include <set>
 #include <vector>
 
 #define RUN_TEST(name) do { \
@@ -850,11 +851,13 @@ static void test_gpu_twins_match_cpu()
     }
     UpstreamHooks gpu;
     gpu.wavelet_denoise = [](const raw_mono::MonoImage& in, float sigma,
-                             const raw_mono::WaveletDenoiseParams& wp) {
-        return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+                             const raw_mono::WaveletDenoiseParams& wp,
+                             const raw_mono::Progress& p) {
+        return raw_mono::denoise_wavelet_gpu(in, sigma, wp, p);
     };
-    gpu.chroma_denoise = [](raw_mono::DemosaicRgbImage& rgb, float strength) {
-        raw_mono::chroma_denoise_rgb_gpu(rgb, strength);
+    gpu.chroma_denoise = [](raw_mono::DemosaicRgbImage& rgb, float strength,
+                            const raw_mono::Progress& p) {
+        raw_mono::chroma_denoise_rgb_gpu(rgb, strength, p);
     };
 
     const ProcessedImage src = make_rgb_image();
@@ -897,9 +900,10 @@ static void test_gpu_twins_match_cpu()
     int gpu_calls = 0;
     UpstreamHooks counted = gpu;
     counted.wavelet_denoise = [&](const raw_mono::MonoImage& in, float sigma,
-                                  const raw_mono::WaveletDenoiseParams& wp) {
+                                  const raw_mono::WaveletDenoiseParams& wp,
+                                  const raw_mono::Progress& p) {
         ++gpu_calls;
-        return raw_mono::denoise_wavelet_gpu(in, sigma, wp);
+        return raw_mono::denoise_wavelet_gpu(in, sigma, wp, p);
     };
     ProcessedImage pi4 = prof;
     UpstreamState st4;
@@ -1074,21 +1078,61 @@ static void test_shake_removal()
     }
 }
 
+// Every slow step has a name of its own and reports how far it is: first
+// something below the end, then (nearly) the end.  Capture sharpen may stop
+// early, when it has converged.
+static void test_every_step_reports_progress()
+{
+    ProcessedImage pi = make_rgb_image();
+    UserParams u = busy_edit();
+    u.adaptive_denoise.enabled = true;
+    u.shake_enabled = true;
+    u.hue_mix.ev[5] = -1.0f;
+    UpstreamState st;
+    raw_mono::ProgressState ps;
+    std::vector<WorkStep> steps;
+    std::vector<float> ends;
+    UpstreamHooks h;
+    h.progress = raw_mono::Progress(&ps);
+    h.step = [&](WorkStep s) {
+        if (!steps.empty()) ends.push_back(ps.fraction);
+        steps.push_back(s);
+        ps.fraction = 0.0f;
+    };
+    update_upstream(st, pi, u, false, h);
+    ends.push_back(ps.fraction);
+
+    const std::vector<WorkStep> want = {
+        WorkStep::adaptive_denoise, WorkStep::denoise, WorkStep::shake,
+        WorkStep::dehaze, WorkStep::colour_filter, WorkStep::hue_mixer,
+        WorkStep::capture_sharpen, WorkStep::pixel_sharpen};
+    assert(steps == want);
+    std::set<std::string> names;
+    for (size_t i = 0; i < steps.size(); ++i) {
+        const char* name = work_step_label(steps[i]);
+        names.insert(name);
+        std::printf(" [%s %.0f%%]", name, 100.0f * ends[i]);
+        assert(ends[i] >= (steps[i] == WorkStep::capture_sharpen ? 0.3f : 0.8f));
+        assert(ends[i] <= 1.0f);
+    }
+    assert(names.size() == steps.size());
+}
+
 static void test_step_still_wanted()
 {
     const ProcessedImage pi = make_rgb_image();
     const UserParams a = busy_edit();
     UserParams b = a;
     b.ev = 1.0f;                       // not an upstream setting
-    assert(step_still_wanted(WorkStep::sharpen, a, b, pi));
+    assert(step_still_wanted(WorkStep::pixel_sharpen, a, b, pi));
     b.filter_strength = 0.4f;          // read after the denoise
     assert(step_still_wanted(WorkStep::denoise, a, b, pi));
-    assert(!step_still_wanted(WorkStep::sharpen, a, b, pi));
+    assert(!step_still_wanted(WorkStep::pixel_sharpen, a, b, pi));
     b = a;
     b.denoise_strength = 0.3f;
     assert(step_still_wanted(WorkStep::adaptive_denoise, a, b, pi));
     assert(!step_still_wanted(WorkStep::denoise, a, b, pi));
-    assert(!step_still_wanted(WorkStep::sharpen, a, b, pi));
+    assert(!step_still_wanted(WorkStep::pixel_sharpen, a, b, pi));
     b = a;
     b.shake_enabled = true;            // read after the denoise
     assert(step_still_wanted(WorkStep::denoise, a, b, pi));
@@ -1186,6 +1230,7 @@ int main(int argc, char** argv)
         RUN_TEST(test_edit_sequence_matches_fresh_render);
         RUN_TEST(test_hue_mix_drag_then_release);
         RUN_TEST(test_denoisers_report_progress);
+        RUN_TEST(test_every_step_reports_progress);
         RUN_TEST(test_step_still_wanted);
         RUN_TEST(test_edit_job);
         RUN_TEST(test_export_job_leaves_photo_alone);

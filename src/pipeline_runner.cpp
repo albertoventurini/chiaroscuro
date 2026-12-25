@@ -267,17 +267,23 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
                            const char* src_path,
                            int jpeg_quality,
                            int orientation,
-                           float scale)
+                           float scale,
+                           const UpstreamHooks* hooks)
 {
+    const raw_mono::Progress progress = hooks ? hooks->progress : raw_mono::Progress{};
+    auto begin = [&](WorkStep s) { if (hooks && hooks->step) hooks->step(s); };
+
+    begin(WorkStep::effects);
     // Per-mask split tone → use RGB compositing path
     if (masks.has_active_masks() && any_mask_has_split_tone(masks)) {
-        auto rgb = raw_mono::apply_display_chain_masked_rgb(mono, dp, masks);
+        auto rgb = raw_mono::apply_display_chain_masked_rgb(mono, dp, masks, progress);
+        begin(WorkStep::write_file);
         if (!dp.user.crop.is_full())
             rgb = crop_rgb_image(rgb, dp.user.crop);
         rgb = rotate_rgb_to_orientation(std::move(rgb), orientation);
         if (scale < 1.0f)
             rgb = scale_rgb_image(std::move(rgb), scale);
-        raw_mono::write_jpeg_rgb(out_path, rgb, jpeg_quality);
+        raw_mono::write_jpeg_rgb(out_path, rgb, jpeg_quality, progress);
         raw_mono::copy_exif_jpeg(src_path, out_path);
         return;
     }
@@ -289,11 +295,12 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
         output.height = mono.height;
         output.white_level = mono.white_level;
         output.data.resize(mono.data.size());
-        raw_mono::apply_display_chain_masked(mono, output, dp, masks);
+        raw_mono::apply_display_chain_masked(mono, output, dp, masks, nullptr, progress);
         mono = std::move(output);
     } else {
-        raw_mono::apply_display_chain(mono, dp);
+        raw_mono::apply_display_chain(mono, dp, nullptr, progress);
     }
+    begin(WorkStep::write_file);
     if (!dp.user.crop.is_full())
         mono = raw_mono::crop_image(mono, dp.user.crop);
     mono = rotate_to_orientation(std::move(mono), orientation);
@@ -301,7 +308,7 @@ void write_jpeg_with_masks(raw_mono::MonoImage& mono,
         mono = scale_mono_image(std::move(mono), scale);
     const auto& st = dp.user.split_tone;
     raw_mono::write_jpeg(out_path, mono, jpeg_quality,
-                         st.is_active() ? &st : nullptr);
+                         st.is_active() ? &st : nullptr, progress);
     raw_mono::copy_exif_jpeg(src_path, out_path);
 }
 
@@ -323,13 +330,17 @@ void render_mono(ProcessedImage& pi, bool measure_noise,
     hooks.log_timing = pi.opts.verbose;
     update_upstream(st, pi, u, /*interacting=*/false, hooks);
     pi.mono = std::move(st.scene);
-    if (measure_noise)
-        pi.display_params.detail_noise = raw_mono::estimate_detail_noise(pi.mono);
+    if (measure_noise) {
+        if (hooks.step) hooks.step(WorkStep::measure_noise);
+        pi.display_params.detail_noise =
+            raw_mono::estimate_detail_noise(pi.mono, hooks.progress);
+    }
 
     // Geometry after the sensor-space steps, as in the preview.
     if (!u.geometry.is_identity()) {
+        if (hooks.step) hooks.step(WorkStep::geometry);
         auto t0 = std::chrono::steady_clock::now();
-        raw_mono::apply_geometry(pi.mono, u.geometry);
+        raw_mono::apply_geometry(pi.mono, u.geometry, hooks.progress);
         if (pi.opts.verbose)
             std::printf("  [timing] %-22s %7.1f ms\n", "Geometry",
                         std::chrono::duration<double, std::milli>(
@@ -354,12 +365,11 @@ void export_image(ProcessedImage& pi,
 {
     render_mono(pi, jpeg && raw_mono::uses_detail_noise(pi.display_params.user, masks),
                 hooks);
-    if (hooks && hooks->step) hooks->step(WorkStep::write_file);
 
     const auto t_write = std::chrono::steady_clock::now();
     if (jpeg) {
         write_jpeg_with_masks(pi.mono, pi.display_params, masks, out_path,
-                              src_path, jpeg_quality, pi.orientation(), scale);
+                              src_path, jpeg_quality, pi.orientation(), scale, hooks);
     } else {
         if (!pi.display_params.user.crop.is_full())
             pi.mono = raw_mono::crop_image(pi.mono, pi.display_params.user.crop);

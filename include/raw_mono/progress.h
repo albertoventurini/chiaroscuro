@@ -13,7 +13,7 @@ struct OperationCancelled : std::exception {
 
 // Shared between a running operation and the thread that watches it.
 struct ProgressState {
-    std::atomic<float> fraction{-1.0f};   // 0..1; negative = not known
+    std::atomic<float> fraction{0.0f};   // 0..1
     std::atomic<bool>  cancel{false};
 };
 
@@ -54,6 +54,20 @@ public:
 private:
     ProgressState* s_ = nullptr;
     float lo_ = 0.0f, hi_ = 1.0f;
+};
+
+// Reports the rows of an OpenMP loop as they finish, in any order.  After a
+// cancel request skip the rest of the rows, and call check() after the loop.
+class RowProgress {
+public:
+    RowProgress(const Progress& p, int rows) : p_(p), rows_(rows) {}
+    bool cancelled() const { return p_.cancelled(); }
+    void row_done() { p_.set(static_cast<float>(++done_) / rows_); }
+
+private:
+    Progress p_;
+    int rows_;
+    std::atomic<int> done_{0};
 };
 
 } // namespace raw_mono

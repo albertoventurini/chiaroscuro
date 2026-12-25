@@ -2,7 +2,6 @@
 #include "shake_solver.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -15,20 +14,6 @@ using shake::Mask;
 using shake::Plane;
 
 namespace {
-
-// Reports the tiles of an OpenMP loop as they finish.  After a cancel request
-// skip the rest, and call check() after the loop: it throws.
-class TileProgress {
-public:
-    TileProgress(const Progress& p, int tiles) : p_(p), tiles_(tiles) {}
-    bool cancelled() const { return p_.cancelled(); }
-    void tile_done() { p_.set(static_cast<float>(++done_) / tiles_); }
-
-private:
-    Progress p_;
-    int tiles_;
-    std::atomic<int> done_{0};
-};
 
 constexpr int P = kShakeParams;
 constexpr int T = kShakeSteps;
@@ -644,7 +629,7 @@ Evidence shake_evidence(const Source& src, double sc, const Progress& progress)
 {
     std::vector<Tile> tiles = src.at_scale(sc);
     std::vector<Form> all(tiles.size()), q;
-    TileProgress done(progress.part(0.0f, 0.6f), static_cast<int>(tiles.size()));
+    RowProgress done(progress.part(0.0f, 0.6f), static_cast<int>(tiles.size()));
     #pragma omp parallel for schedule(dynamic)
     for (size_t i = 0; i < tiles.size(); ++i) {
         if (done.cancelled()) continue;
@@ -652,7 +637,7 @@ Evidence shake_evidence(const Source& src, double sc, const Progress& progress)
         const Plane s = sigma_map(t.y, measure_noise({&t.y}, {&t.ok}));
         all[i] = normal_equations(shock(t.y, 20), t.y, s, t.ok, 9);
         all[i].J = t.J;
-        done.tile_done();
+        done.row_done();
     }
     progress.check();
     for (Form& f : all) if (f.ok) q.push_back(std::move(f));
@@ -768,7 +753,7 @@ std::array<double, P> refine(const Source& src, std::array<double, P> c,
         for (int round = 0; round < rounds(sc); ++round) {
             const float p0 = static_cast<float>(spent / total);
             spent += sc * sc;
-            TileProgress done(progress.part(p0, static_cast<float>(spent / total)),
+            RowProgress done(progress.part(p0, static_cast<float>(spent / total)),
                              static_cast<int>(tiles.size()));
             std::vector<Form> all(tiles.size()), q;
             #pragma omp parallel for schedule(dynamic)
@@ -792,7 +777,7 @@ std::array<double, P> refine(const Source& src, std::array<double, P> c,
                 all[i] = normal_equations(shock(shake::solve(t.y, dx, dy, s, bad, sp), 12),
                                           t.y, s, t.ok, r);
                 all[i].J = t.J;
-                done.tile_done();
+                done.row_done();
             }
             progress.check();
             for (Form& f : all) if (f.ok) q.push_back(std::move(f));
@@ -964,7 +949,7 @@ ShakeRemoval remove_shake(const MonoImage& img, const ShakePath& path,
         for (int i = 0; i < std::max(1, w - kOverlap); i += kSize - kOverlap)
             jobs.push_back({i, j, std::min(i + kSize, w), std::min(j + kSize, h)});
     std::vector<Plane> tile(jobs.size()), rest(jobs.size());
-    TileProgress done(progress.part(0.02f, 0.98f), static_cast<int>(jobs.size()));
+    RowProgress done(progress.part(0.02f, 0.98f), static_cast<int>(jobs.size()));
     #pragma omp parallel for schedule(dynamic)
     for (size_t n = 0; n < jobs.size(); ++n) {
         if (done.cancelled()) continue;
@@ -981,7 +966,7 @@ ShakeRemoval remove_shake(const MonoImage& img, const ShakePath& path,
         }
         tile[n] = shake::solve(crop(y, b.x0, b.y0, tw, th), dx, dy,
                                crop(s, b.x0, b.y0, tw, th), m, {}, &rest[n]);
-        done.tile_done();
+        done.row_done();
     }
     progress.check();
 

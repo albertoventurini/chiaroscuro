@@ -20,12 +20,39 @@ bool uses_detail_noise(const UserParams& u, const MaskList& masks)
     return false;
 }
 
+namespace {
+
+// Shares the progress equally between the runs of the display chain: one for
+// the whole image and one per mask in use.
+class ChainProgress {
+public:
+    ChainProgress(const Progress& p, const MaskList& masks) : p_(p)
+    {
+        for (const auto& m : masks.masks)
+            runs_ += m.enabled && !m.shapes.empty() && !m.adjustments.is_zero();
+    }
+    Progress next()
+    {
+        const float from = static_cast<float>(run_++) / runs_;
+        return p_.part(from, static_cast<float>(run_) / runs_);
+    }
+
+private:
+    Progress p_;
+    int runs_ = 1, run_ = 0;
+};
+
+} // namespace
+
 void apply_display_chain_masked(const MonoImage& scene,
                                 MonoImage& output,
                                 const DisplayParams& dp,
                                 MaskList& masks,
-                                const AlphaViewportInfo* vp)
+                                const AlphaViewportInfo* vp,
+                                const Progress& progress)
 {
+    ChainProgress runs(progress, masks);
+
     // Grain is applied once, after mask blending (as display_chain.comp
     // does), so masks blend clean images and the grain stays a single layer.
     DisplayParams dp_clean = dp;
@@ -33,7 +60,7 @@ void apply_display_chain_masked(const MonoImage& scene,
 
     // Global result
     output = scene;
-    apply_display_chain(output, dp_clean);
+    apply_display_chain(output, dp_clean, nullptr, runs.next());
 
     int npx = output.width * output.height;
 
@@ -85,7 +112,7 @@ void apply_display_chain_masked(const MonoImage& scene,
 
         // Process mask result
         MonoImage mask_result = scene;
-        apply_display_chain(mask_result, mask_dp);
+        apply_display_chain(mask_result, mask_dp, nullptr, runs.next());
 
         // Additive delta blend: each mask contributes its difference from global
         const float* alpha = mask.alpha.data();
@@ -107,11 +134,14 @@ void apply_display_chain_masked(const MonoImage& scene,
 
 RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
                                         const DisplayParams& dp,
-                                        MaskList& masks)
+                                        MaskList& masks,
+                                        const Progress& progress)
 {
+    ChainProgress runs(progress, masks);
+
     // Global mono result
     MonoImage global_mono = scene;
-    apply_display_chain(global_mono, dp);
+    apply_display_chain(global_mono, dp, nullptr, runs.next());
 
     int npx = global_mono.width * global_mono.height;
 
@@ -173,7 +203,7 @@ RgbImage apply_display_chain_masked_rgb(const MonoImage& scene,
 
         // Process mask mono
         MonoImage mask_result = scene;
-        apply_display_chain(mask_result, mask_dp);
+        apply_display_chain(mask_result, mask_dp, nullptr, runs.next());
 
         // Choose split tone: per-mask if active, else global
         const auto& mask_st = mask.adjustments.split_tone.is_active()

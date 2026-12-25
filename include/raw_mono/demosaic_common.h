@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_DEMOSAIC_COMMON_H
 #define RAW_MONO_DEMOSAIC_COMMON_H
 
+#include "raw_mono/progress.h"
 #include <atomic>
 #include <cstdint>
 #include <vector>
@@ -29,7 +30,8 @@ MonoImage desaturate_rgb(const DemosaicRgbImage& rgb,
 // Converts to YCbCr, denoises all three channels, reconstructs RGB.
 // Used to produce clean gain maps for the colour filter — the denoised RGB
 // is NOT used for the base mono image (which comes from bayer_to_mono).
-void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength = 1.5f);
+void chroma_denoise_rgb(DemosaicRgbImage& rgb, float strength = 1.5f,
+                        const Progress& progress = {});
 
 // AMaZE demosaic from ProcessingBuffer (no file re-read, no LibRaw).
 // Uses clean-room AMaZE operating on the in-memory buffer, so virtual
