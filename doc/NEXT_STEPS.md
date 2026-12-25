@@ -10,8 +10,7 @@ that are accepted move into the `PLAN.md` roadmap.
    highlight recovery — upstream image quality first.
 2. Brush masks (the hue mixer is done).
 3. Glow / halation.
-4. ONNX infrastructure with AI masks, then depth-of-field enhancement on
-   top of a depth model.
+4. Object masks (click to select, ONNX Runtime), then background blur.
 5. Tune existing presets against film scans, then add new ones.
 
 ## Image quality (upstream)
@@ -101,33 +100,16 @@ Unchanged from `PLAN.md`.
 
 ## ML features
 
-### AI masks
+### Object masks
 
-Spec exists: `doc/TASK_ML_SEGMENTATION_MASKS.md` (ONNX Runtime, optional
-dependency; U2-Net-P for subject, DeepLabV3-MobileNetV3 for sky,
-vegetation, people, water…). Run inference on the RGB image, so colour
-helps segmentation, then use the result as a mask in the mono display
-chain.
+Click a thing to select it, with SAM 2.1. Spec: `doc/TASK_OBJECT_MASKS.md`.
+Comes first, and brings in ONNX Runtime.
 
-### Depth-of-field enhancement
+### Background blur
 
-Detect slightly out-of-focus regions and blur them further, smoothly, to
-accentuate bokeh. Two signals:
-
-- **Defocus estimation** from the image (re-blur gradient ratio, Zhuo &
-  Sim 2011). Local and precise at edges, but ambiguous in textureless
-  areas (flat sky reads as "blurred") and needs edge-aware propagation.
-- **Monocular depth** (e.g. Depth Anything V2-small via ONNX). Smooth and
-  coherent, but relative depth only, and unaware of where the focal plane
-  actually is.
-
-Combine them: the focal plane from the sharpest regions' depth, the blur
-radius growing with depth distance from it, defocus estimates as a check.
-Blur with a disc-shaped kernel (not Gaussian), on linear data so
-highlights bloom into proper bokeh discs, with occlusion handling at
-depth edges to avoid sharp foreground halos. Depends on the ONNX work for
-AI masks; the depth map also gives near/far masks and an "atmospheric
-perspective" control.
+Exaggerate the blur the photo already has, with one slider in stops. Spec:
+`doc/TASK_BACKGROUND_BLUR.md`. Whether it needs a depth model is for its
+prototype to find out.
 
 ## Presets
 
