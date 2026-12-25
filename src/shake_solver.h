@@ -36,7 +36,8 @@ struct SolveParams {
 // K: blur by the path; s: noise per pixel; s'^2 = s^2 + the error that an
 // uncertain path causes; phi: quadratic up to huber, linear beyond.  Where
 // clipped, Kx >= y is all that is known.  Pixels get darker than the photo
-// only by more than the path's uncertainty explains.
+// only by more than the path's uncertainty and the unknown spill of clipped
+// lights explain.
 // grain, if given, receives the noise that the solution leaves out.
 Plane solve(const Plane& y, const double dx[kShakeSteps], const double dy[kShakeSteps],
             const Plane& s, const Mask& clipped, const SolveParams& p,

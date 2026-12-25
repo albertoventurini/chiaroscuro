@@ -87,6 +87,29 @@ Plane padded(const Plane& a, int w, int h, float scale)
     return o;
 }
 
+// out = in smeared along the path (sign 1), or averaged over the pixels that
+// each pixel is smeared across (sign -1).  Unlike the product with K in the
+// Fourier domain it has no ripples, which beside a light many times brighter
+// than the rest would reach far into the photo.
+void smear(const std::vector<float>& in, std::vector<float>& out, int w, int h,
+           const double dx[kShakeSteps], const double dy[kShakeSteps], double sign)
+{
+    std::fill(out.begin(), out.end(), 0.0f);
+    for (int t = 0; t < kShakeSteps; ++t) {
+        const double sx = -sign * dx[t], sy = -sign * dy[t];
+        const int ix = static_cast<int>(std::floor(sx)), iy = static_cast<int>(std::floor(sy));
+        const float fx = static_cast<float>(sx - ix), fy = static_cast<float>(sy - iy);
+        const float w00 = (1 - fx) * (1 - fy) / kShakeSteps, w10 = fx * (1 - fy) / kShakeSteps;
+        const float w01 = (1 - fx) * fy / kShakeSteps, w11 = fx * fy / kShakeSteps;
+        for (int j = std::max(0, -iy); j < std::min(h, h - 1 - iy); ++j) {
+            const float* r = in.data() + static_cast<size_t>(j + iy) * w + ix;
+            float* o = out.data() + static_cast<size_t>(j) * w;
+            for (int i = std::max(0, -ix); i < std::min(w, w - 1 - ix); ++i)
+                o[i] += w00 * r[i] + w10 * r[i + 1] + w01 * r[i + w] + w11 * r[i + w + 1];
+        }
+    }
+}
+
 } // namespace
 
 Plane solve(const Plane& y0, const double dx[kShakeSteps], const double dy[kShakeSteps],
@@ -270,6 +293,16 @@ Plane solve(const Plane& y0, const double dx[kShakeSteps], const double dy[kShak
             b[k] = kr[k] * vi - ki[k] * vr;
         }
         fft.inverse(var.data(), b.data());
+
+        // A clipped light is only known to be "at least this bright", so what
+        // it spills is uncertain by about its own amount.
+        if (std::find(kind.begin(), kind.end(), 2) != kind.end()) {
+            for (size_t k = 0; k < n; ++k) a[k] = kind[k] == 2 ? std::max(x[k], 0.0f) : 0.0f;
+            smear(a, b, w, h, dx, dy, 1.0);
+            for (float& v : b) v *= v;
+            smear(b, a, w, h, dx, dy, -1.0);
+            for (size_t k = 0; k < n; ++k) var[k] = std::max(var[k], 0.0f) + a[k];
+        }
         for (size_t k = 0; k < n; ++k)
             if (x[k] < y.v[k])
                 x[k] = std::min(x[k] + std::sqrt(std::max(var[k], 0.0f)), y.v[k]);

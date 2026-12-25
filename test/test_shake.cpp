@@ -211,6 +211,50 @@ static void test_clipped_light()
     assert(with[100 * w + 100] > 990.0f);
 }
 
+// How much light a clipped lamp spilt is unknown, so its surroundings must not
+// be darkened as if it were known: that draws a black band beside the lamp.
+// Detail out of its reach is restored all the same.
+static void test_no_band_beside_clipped_lamp()
+{
+    const int w = 240, h = 200;
+    std::vector<float> hard(static_cast<size_t>(w) * h, 0.024f);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (std::hypot(x - 90, y - 100) < 45) hard[y * w + x] = 1.5f;
+            if (x >= 200 && x < 204) hard[y * w + x] = 0.006f;
+        }
+    std::vector<float> scene = hard;
+    for (int y = 1; y < h - 1; ++y)
+        for (int x = 1; x < w - 1; ++x) {
+            const float* q = &hard[y * w + x];
+            scene[y * w + x] = (4 * q[0] + 2 * (q[-1] + q[1] + q[-w] + q[w])
+                + q[-w - 1] + q[-w + 1] + q[w - 1] + q[w + 1]) / 16;
+        }
+    const ShakePath p = make_path(w, h, {-3.5, -1.5, 0.6, 0.3, 0, 0});
+    // The path is never known exactly: 0.3 px too long.
+    const ShakePath longer = make_path(w, h, {-3.5 * 1.14, -1.5 * 1.14, 0.6, 0.3, 0, 0});
+    MonoImage shot = shoot(scene, p, 0.0005f);
+    const float level = 1000.0f;
+    for (float& v : shot.data) v = std::min(v, level);
+    const auto mask = shake_clip_mask(shot.data.data(), 1, w, h, &level);
+    for (const ShakePath& path : {p, longer}) {
+        const auto out = remove_shake(shot, path, mask).sharp.data;
+        float darkest = 1e9f, bar = 0.0f, bar_shot = 0.0f;
+        for (int x = 20; x < 180; ++x) {      // columns, averaged over 11 rows
+            float s = 0.0f;
+            for (int y = 95; y <= 105; ++y) s += out[y * w + x] / 11.0f;
+            darkest = std::min(darkest, s);
+        }
+        for (int y = 60; y < 140; ++y) {
+            bar += out[y * w + 201] / 80.0f;
+            bar_shot += shot.data[y * w + 201] / 80.0f;
+        }
+        std::printf(" [wall 24, darkest %.1f; bar 6, shot %.1f, restored %.1f]", darkest, bar_shot, bar);
+        assert(darkest > 0.85f * 24.0f);
+        assert(bar < 0.5f * (bar_shot + 6.0f));
+    }
+}
+
 static void test_cancel_and_progress()
 {
     const int w = 300, h = 200;
@@ -292,6 +336,7 @@ int main(int argc, char** argv)
         RUN_TEST(test_path_geometry);
         RUN_TEST(test_restores_known_shake);
         RUN_TEST(test_clipped_light);
+        RUN_TEST(test_no_band_beside_clipped_lamp);
         RUN_TEST(test_cancel_and_progress);
     }
     std::printf("All tests passed\n");

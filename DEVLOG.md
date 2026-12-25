@@ -1,5 +1,32 @@
 # Development Log
 
+## 2026-12-25 — Shake removal: no more black bands beside blown-out lights
+
+DSCF3371 had black bands left of its lanterns and LED strip (Bug 16). The 24
+December entry blamed the camera path; clipping turned out to matter as much.
+On a made-up lamp 1.5x over the clipping level, the wall beside it came out at
+64 % of its true brightness even with the exact path, against 98 % when the
+lamp was not clipped.
+
+- **Cause:** a clipped light is only known to be "at least this bright", so the
+  light it spilt on its surroundings is uncertain by about its own amount. The
+  limit on darkening allowed for the path's error only.
+- **Fix:** the limit now adds that spill to the uncertainty. It is computed in
+  pixels, not with the Fourier transform, whose ripples reached across the tile.
+- **Made-up lamp:** darkest part of the wall 64 → 96 % with the exact path,
+  48 → 92 % with one 0.3 px too long.
+- **DSCF3371,** share of the pixels beside lights that end up less than half as
+  bright as in the photo: 11 → 0.06 % at the LED strip, 0.57 → 0.21 % at the
+  lanterns, 0.37 → 0.08 % at the fairy lights.
+- **Cost:** some blur stays right beside clipped lights (about the length of
+  the shake). In the lantern tile 2 % of the pixels changed.
+- **Highlight recovery instead?** Tried roughly, by rebuilding clipped channels
+  from the others. It helped the made-up lamp but made the lanterns worse:
+  errors in the rebuilt pixels are amplified. A third of the clipped pixels
+  there have no channel left to rebuild from.
+- **Tests:** `test_no_band_beside_clipped_lamp` in `test_shake` fails with the
+  old limit. All golden exports have the same hashes.
+
 ## 2026-12-24 — Shake removal
 
 Undoes the blur of a camera that moved during the exposure. Off by default:

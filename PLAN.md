@@ -157,9 +157,11 @@ that does not answer for 5 s as stuck.
     depended on the choice of tiles (0.3 to 0.7 px, DEVLOG 2026-12-24).
   - *Restoration:* every pixel is weighed by its noise plus the error that a
     path 0.3 px off would cause. Clipped pixels only say "at least this
-    bright". A pixel gets darker only by more than that error explains, which
-    limits black lines beside lights and brightens edges a little (at most
-    0.02 EV over 250 px in the sample).
+    bright". A pixel gets darker only by more than two uncertainties explain:
+    that error, and the unknown amount of light that clipped areas spill. This
+    keeps black bands away from lights. It brightens edges a little (at most
+    0.02 EV over 250 px in the sample) and leaves some blur right beside
+    clipped lights.
   - *Place:* after denoise, whose noise model describes the photo as shot, and
     before dehaze, which makes noise uneven.
   - *Controls:* strength, and how much of the removed noise to put back (taste).
