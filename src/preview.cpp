@@ -1378,10 +1378,42 @@ static void handle_events(EngineState& es)
             es.needs_render = true;
             break;
 
+        case SDL_EVENT_KEY_UP:
+            es.needs_render = true;  // the brush cursor shows Ctrl
+            break;
+
         case SDL_EVENT_KEY_DOWN:
             es.needs_render = true;
+            if (es.ds->brush_painting && ev.key.key != SDLK_ESCAPE)
+                break;  // finish the stroke first
+            // Undo / redo: also after a click on a slider, but not while
+            // typing, where the text field has its own undo.
+            if (es.image && !io.WantTextInput && ev.key.key == SDLK_Z
+                && (ev.key.mod & SDL_KMOD_CTRL)) {
+                if (!es.ds->interacting) {
+                    if (ev.key.mod & SDL_KMOD_SHIFT) redo(*es.ds);
+                    else undo(*es.ds);
+                }
+                break;
+            }
+            if (!io.WantTextInput && (ev.key.scancode == SDL_SCANCODE_LEFTBRACKET
+                                      || ev.key.scancode == SDL_SCANCODE_RIGHTBRACKET)
+                && active_brush(*es.ds)) {
+                const float dir =
+                    ev.key.scancode == SDL_SCANCODE_RIGHTBRACKET ? 1.0f : -1.0f;
+                if (ev.key.mod & SDL_KMOD_SHIFT)
+                    es.ds->brush_softness = std::clamp(
+                        es.ds->brush_softness + 0.1f * dir, 0.0f, 1.0f);
+                else
+                    es.ds->brush_size = std::clamp(
+                        es.ds->brush_size * std::pow(1.15f, dir),
+                        BRUSH_SIZE_MIN, BRUSH_SIZE_MAX);
+                break;
+            }
             if (!io.WantCaptureKeyboard) {
-                if (ev.key.key == SDLK_ESCAPE) {
+                if (ev.key.key == SDLK_ESCAPE && es.ds->brush_painting) {
+                    brush_cancel(*es.ds);
+                } else if (ev.key.key == SDLK_ESCAPE) {
                     if (es.ds->polygon_drawing && es.ds->masks.selected >= 0) {
                         // Cancel path drawing — remove incomplete shape
                         auto& mask = es.ds->masks.masks[es.ds->masks.selected];
@@ -1462,7 +1494,21 @@ static void handle_events(EngineState& es)
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             es.needs_render = true;
             if (es.image) {
-                if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
+                const bool space_held =
+                    SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_SPACE];
+                if (es.ds->brush_painting) {
+                    // Finish the stroke first
+                } else if (!io.WantCaptureMouse
+                           && (ev.button.button == SDL_BUTTON_MIDDLE
+                               || (ev.button.button == SDL_BUTTON_LEFT && space_held))) {
+                    es.panning = true;
+                } else if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
+                           && active_brush(*es.ds)) {
+                    const bool ctrl_held = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+                    brush_begin(*es.ds, es.view, ev.button.x - es.ds->viewport.x,
+                                ev.button.y - es.ds->viewport.y,
+                                ctrl_held || es.ds->brush_erase);
+                } else if (!io.WantCaptureMouse && ev.button.button == SDL_BUTTON_LEFT
                     && es.ds->crop_mode) {
                     float btn_x = ev.button.x;
                     float btn_y = ev.button.y;
@@ -1687,7 +1733,11 @@ static void handle_events(EngineState& es)
         case SDL_EVENT_MOUSE_BUTTON_UP:
             es.needs_render = true;
             if (es.image) {
+                if (ev.button.button == SDL_BUTTON_MIDDLE)
+                    es.panning = false;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (es.ds->brush_painting)
+                        brush_finish(*es.ds, es.view);
                     if (es.ds->crop_drag_edge >= 0 || es.ds->crop_drag_interior) {
                         es.ds->crop_drag_edge = -1;
                         es.ds->crop_drag_interior = false;
@@ -1726,7 +1776,10 @@ static void handle_events(EngineState& es)
                 prev_my = imy;
             }
             if (es.image) {
-                if (es.ds->hue_pick_dragging) {
+                if (es.ds->brush_painting) {
+                    brush_extend(*es.ds, es.view, ev.motion.x - es.ds->viewport.x,
+                                 ev.motion.y - es.ds->viewport.y);
+                } else if (es.ds->hue_pick_dragging) {
                     hue_pick_drag(*es.ds, ev.motion.y);
                 } else if ((es.ds->crop_drag_edge >= 0 || es.ds->crop_drag_interior)
                     && !io.WantCaptureMouse) {

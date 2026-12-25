@@ -16,6 +16,7 @@
 #include <cassert>
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -128,7 +129,6 @@ static std::vector<MaskSnapshot> all_shape_masks() {
     m.name = "all shapes";
     m.enabled = true;
     m.inverted = true;
-    m.combine = CombineMode::Subtract;
     m.blur = 2.5f;
     m.feathering = 0.3f;
     m.shapes.push_back({LinearGradientParams{0.1f, 0.2f, 0.8f, 0.9f, 0.4f}});
@@ -139,6 +139,19 @@ static std::vector<MaskSnapshot> all_shape_masks() {
     path.vertices = {{0.1f, 0.1f, true}, {0.9f, 0.2f, false},
                      {0.5f, 0.8f, false}};
     m.shapes.push_back({path});
+    BrushParams brush;
+    BrushStroke stroke;
+    stroke.points = {{0.1f, 0.2f}, {1.0f / 3.0f, 0.7f}, {-0.05f, 1.02f}};
+    stroke.size = 0.08f;
+    stroke.softness = 0.3f;
+    stroke.strength = 0.6f;
+    brush.strokes.push_back(std::make_shared<BrushStroke>(stroke));
+    stroke.points = {{0.123456789f, 1e-7f}};
+    stroke.erase = true;
+    brush.strokes.push_back(std::make_shared<BrushStroke>(stroke));
+    m.shapes.push_back({brush, CombineMode::Intersect, true});
+    m.shapes[1].combine = CombineMode::Subtract;
+    m.shapes[2].inverted = true;
     MaskAdjustments& a = m.adjustments;
     a.ev_offset = -0.6f;
     a.parametric[0] = 0.1f; a.parametric[3] = -0.1f;
@@ -158,7 +171,6 @@ static std::vector<MaskSnapshot> all_shape_masks() {
     other.name = "second";
     other.enabled = false;
     other.inverted = false;
-    other.combine = CombineMode::Intersect;
     other.shapes.push_back({RadialGradientParams{}});
     return {m, other};
 }
@@ -197,6 +209,10 @@ static void test_round_trip_is_lossless() {
     if (!sd.preset_name_storage.empty())
         loaded_opts.preset_name = sd.preset_name_storage.c_str();
     save_sidecar(b.c_str(), loaded_opts, sd.history);
+
+    // The files being equal does not show that the loader read the shapes
+    assert(sd.history.entries[1].snapshot.masks[0].shapes
+           == all_shape_masks()[0].shapes);
 
     std::string ta = read_file(sidecar_path(a.c_str()));
     std::string tb = read_file(sidecar_path(b.c_str()));
@@ -323,12 +339,79 @@ static void test_pipeline_section_round_trip() {
     std::remove(sidecar_path(b.c_str()).c_str());
 }
 
+// Every history entry holds all strokes so far; the file must hold each once.
+static void test_strokes_are_written_once() {
+    std::string a = tmp_base();
+    EditHistory h;
+    MaskSnapshot m;
+    m.name = "brush";
+    m.enabled = true;
+    m.inverted = false;
+    m.shapes.push_back({BrushParams{}});
+    EditSnapshot snap;
+    snap.masks.push_back(m);
+    const int N = 30;
+    for (int i = 0; i < N; ++i) {
+        auto s = std::make_shared<BrushStroke>();
+        s->points = {{0.01f * i, 0.5f}, {0.6f, 0.02f * i}};
+        std::get<BrushParams>(snap.masks[0].shapes[0].params).strokes.push_back(s);
+        h.push_step(snap, "stroke");  // same name: still one step each
+    }
+    assert(h.entries.size() == static_cast<size_t>(N));
+    h.save_snapshot("saved");
+    Options opts;
+    save_sidecar(a.c_str(), opts, h);
+
+    const std::string file = sidecar_path(a.c_str());
+    assert(json::parse(read_file(file))["strokes"].size() == static_cast<size_t>(N));
+
+    const EditHistory back = load_sidecar(a.c_str(), opts).history;
+    for (int i = 0; i < N; ++i) {
+        assert(back.entries[i].snapshot == h.entries[i].snapshot);
+        assert(back.snapshots[0].history_entries[i].snapshot == h.entries[i].snapshot);
+    }
+    std::remove(file.c_str());
+}
+
+// Before modes were per shape, a mask had one for all shapes, and its Invert
+// flipped each shape before combining.
+static void test_old_mask_mode_is_converted() {
+    std::string a = tmp_base();
+    Options opts;
+    MaskSnapshot m;
+    m.name = "old";
+    m.enabled = true;
+    m.inverted = true;
+    for (int i = 0; i < 3; ++i) m.shapes.push_back({RadialGradientParams{}});
+    MaskSnapshot one = m;
+    one.shapes.resize(1);
+    save_sidecar(a.c_str(), opts, history_with(UserParams{}, {m, one}));
+
+    const std::string file = sidecar_path(a.c_str());
+    json j = json::parse(read_file(file));
+    for (json& mask : j["history"]["entries"][1]["masks"]) {
+        mask["combine"] = "subtract";
+        for (json& s : mask["shapes"]) { s.erase("combine"); s.erase("inverted"); }
+    }
+    std::ofstream(file) << j.dump();
+
+    const auto masks = load_sidecar(a.c_str(), opts).history.entries[1].snapshot.masks;
+    assert(!masks[0].inverted);
+    for (const Shape& s : masks[0].shapes) assert(s.inverted);
+    assert(masks[0].shapes[1].combine == CombineMode::Subtract);
+    assert(masks[0].shapes[2].combine == CombineMode::Subtract);
+    assert(masks[1].inverted && !masks[1].shapes[0].inverted);
+    std::remove(file.c_str());
+}
+
 int main() {
     std::printf("test_sidecar\n");
     RUN_TEST(test_round_trip_is_lossless);
     RUN_TEST(test_every_saved_field_is_exercised);
     RUN_TEST(test_every_saved_field_makes_history);
     RUN_TEST(test_pipeline_section_round_trip);
+    RUN_TEST(test_strokes_are_written_once);
+    RUN_TEST(test_old_mask_mode_is_converted);
     std::printf("All sidecar tests passed.\n");
     return 0;
 }

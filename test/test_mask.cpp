@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -492,6 +493,209 @@ static void test_soft_edges_do_not_depend_on_grid_size()
     }
 }
 
+// ── Brush ───────────────────────────────────────────────────────────────
+
+static raw_mono::BrushStrokePtr make_stroke(std::vector<raw_mono::BrushPoint> pts,
+                                            float size, float softness,
+                                            float strength = 1.0f, bool erase = false)
+{
+    auto s = std::make_shared<raw_mono::BrushStroke>();
+    s->points = std::move(pts);
+    s->size = size;
+    s->softness = softness;
+    s->strength = strength;
+    s->erase = erase;
+    return s;
+}
+
+static raw_mono::Mask brush_mask(std::vector<raw_mono::BrushStrokePtr> strokes)
+{
+    raw_mono::Mask m;
+    m.shapes.push_back(raw_mono::Shape{raw_mono::BrushParams{std::move(strokes)}});
+    return m;
+}
+
+static void test_brush_profile()
+{
+    const int W = 400, H = 300;  // diagonal 500
+    // Horizontal line through the middle: radius 50 px, solid core 25 px
+    auto m = brush_mask({make_stroke({{0.25f, 0.5f}, {0.75f, 0.5f}}, 0.1f, 0.5f, 0.8f)});
+    raw_mono::generate_mask_alpha(m, W, H);
+    auto at = [&](int x, int y) { return m.alpha[y * W + x]; };
+    ASSERT_NEAR(at(200, 150), 0.8f, 1e-5f);
+    ASSERT_NEAR(at(200, 173), 0.8f, 1e-5f);
+    ASSERT_NEAR(at(200, 187), 0.4f, 0.02f);   // halfway through the falloff
+    ASSERT_NEAR(at(200, 201), 0.0f, 1e-5f);
+    ASSERT_NEAR(at(200, 187), at(200, 112), 1e-4f);
+    ASSERT(at(52, 150) > 0.0f && at(48, 150) == 0.0f);  // round end
+}
+
+static void test_brush_build_up_and_erase()
+{
+    const int W = 200, H = 200, C = 100 * W + 100;
+    auto dab = [](float strength, bool erase) {
+        return make_stroke({{0.5f, 0.5f}}, 0.2f, 0.5f, strength, erase);
+    };
+    auto value = [&](std::vector<raw_mono::BrushStrokePtr> s) {
+        auto m = brush_mask(std::move(s));
+        raw_mono::generate_mask_alpha(m, W, H);
+        return m.alpha[C];
+    };
+    ASSERT_NEAR(value({dab(0.5f, false)}), 0.5f, 1e-5f);
+    ASSERT_NEAR(value({dab(0.5f, false), dab(0.5f, false)}), 0.75f, 1e-5f);
+    ASSERT_NEAR(value({dab(1.0f, false), dab(0.4f, true)}), 0.6f, 1e-5f);
+    ASSERT_NEAR(value({dab(1.0f, true), dab(0.5f, false)}), 0.5f, 1e-5f);
+    ASSERT_NEAR(value({}), 0.0f, 0.0f);
+    // Back and forth within one stroke does not build up
+    ASSERT_NEAR(value({make_stroke({{0.4f, 0.5f}, {0.6f, 0.5f}, {0.4f, 0.5f}},
+                                   0.2f, 0.5f, 0.5f)}), 0.5f, 1e-5f);
+}
+
+// Export, preview and a zoomed-in part of the photo must agree.
+static void test_brush_does_not_depend_on_grid_size()
+{
+    const int W = 1200, H = 800, K = 4;
+    std::vector<float> scene(W * H, 0.3f);
+    raw_mono::SceneRef ref{scene.data(), W, H, 1.0f};
+    const auto full0 = brush_mask({
+        make_stroke({{0.2f, 0.3f}, {0.5f, 0.45f}, {0.8f, 0.3f}}, 0.1f, 0.8f),
+        make_stroke({{0.6f, 0.2f}, {0.6f, 0.9f}}, 0.06f, 0.7f, 0.6f),
+        make_stroke({{0.4f, 0.4f}, {0.7f, 0.5f}}, 0.05f, 1.0f, 0.9f, true)});
+    raw_mono::Mask full = full0, small = full0, region = full0;
+    raw_mono::generate_mask_alpha(full, W, H, &ref);
+    raw_mono::generate_mask_alpha(small, W / K, H / K, &ref);
+
+    // A cell of the small grid covers K x K pixels; its centre lies between four
+    auto centre = [&](int x, int y) {
+        return 0.25f * (full.alpha[(y - 1) * W + x - 1] + full.alpha[(y - 1) * W + x]
+                      + full.alpha[y * W + x - 1] + full.alpha[y * W + x]);
+    };
+    float worst = 0.0f;
+    int soft = 0;
+    for (int y = 0; y < H / K; ++y)
+        for (int x = 0; x < W / K; ++x) {
+            const float a = centre(x * K + K / 2, y * K + K / 2);
+            soft += a > 0.1f && a < 0.9f;
+            worst = std::max(worst, std::fabs(a - small.alpha[y * (W / K) + x]));
+        }
+    ASSERT(soft > 2000);
+    ASSERT(worst < 0.01f);
+
+    const int X0 = 500, Y0 = 200, SW = 500, SH = 400;
+    std::vector<float> part((SW / 2) * (SH / 2), 0.3f);
+    raw_mono::SceneRef part_ref{part.data(), SW / 2, SH / 2, 1.0f};
+    raw_mono::AlphaViewportInfo vp{W, H, X0, Y0, SW, SH};
+    auto check_region = [&] {
+        raw_mono::generate_mask_alpha(region, SW / 2, SH / 2, &part_ref, &vp);
+        float w = 0.0f;
+        for (int y = 0; y < SH / 2; ++y)
+            for (int x = 0; x < SW / 2; ++x)
+                w = std::max(w, std::fabs(region.alpha[y * (SW / 2) + x]
+                    - centre(vp.viewport_x0 + 2 * x + 1, vp.viewport_y0 + 2 * y + 1)));
+        return w;
+    };
+    ASSERT(check_region() < 0.01f);
+    // Panning keeps the grid size, but the cached mask is of another part
+    vp.viewport_x0 = 300;
+    ASSERT(check_region() < 0.01f);
+}
+
+// A hard edge keeps its area on a coarse grid
+static void test_brush_hard_edge_area()
+{
+    std::vector<float> scene(1200 * 800, 0.3f);
+    raw_mono::SceneRef ref{scene.data(), 1200, 800, 1.0f};
+    float area[2];
+    const int scale[2] = {1, 8};
+    for (int i = 0; i < 2; ++i) {
+        auto m = brush_mask({make_stroke({{0.3f, 0.4f}, {0.7f, 0.6f}}, 0.03f, 0.0f)});
+        raw_mono::generate_mask_alpha(m, 1200 / scale[i], 800 / scale[i], &ref);
+        area[i] = 0.0f;
+        for (float a : m.alpha) area[i] += a * scale[i] * scale[i];
+    }
+    ASSERT(std::fabs(area[0] / area[1] - 1.0f) < 0.02f);
+}
+
+// Painting reuses the earlier strokes; the result must be as from scratch.
+static void test_brush_cache_matches_fresh()
+{
+    const int W = 300, H = 200;
+    std::vector<raw_mono::BrushStrokePtr> strokes;
+    auto m = brush_mask({});
+    auto check = [&] {
+        m.shapes[0].params = raw_mono::BrushParams{strokes};
+        m.alpha_dirty = true;
+        raw_mono::generate_mask_alpha(m, W, H);
+        auto fresh = brush_mask(strokes);
+        raw_mono::generate_mask_alpha(fresh, W, H);
+        ASSERT(m.alpha == fresh.alpha);
+    };
+    for (int i = 0; i < 6; ++i) {
+        const float x = 0.1f + 0.12f * i;
+        strokes.push_back(make_stroke({{x, 0.3f}}, 0.1f, 0.6f, 0.7f, i % 3 == 2));
+        check();
+        strokes.back() = make_stroke({{x, 0.3f}, {0.5f, 0.8f}}, 0.1f, 0.6f, 0.7f, i % 3 == 2);
+        check();  // the same stroke, longer
+    }
+    strokes.pop_back(); strokes.pop_back();   // undo
+    check();
+    strokes[1] = make_stroke({{0.9f, 0.9f}}, 0.2f, 0.5f);
+    check();
+    strokes.clear();
+    check();
+}
+
+static void test_simplify_stroke()
+{
+    std::vector<raw_mono::BrushPoint> line, arc;
+    for (int i = 0; i <= 100; ++i) {
+        line.push_back({0.1f + 0.008f * i, 0.5f});
+        arc.push_back({0.5f + 0.3f * std::cos(0.03f * i), 0.5f + 0.3f * std::sin(0.03f * i)});
+    }
+    ASSERT(raw_mono::simplify_stroke(line, 1000, 1000, 0.5f).size() == 2);
+    const auto s = raw_mono::simplify_stroke(arc, 1000, 1000, 0.5f);
+    ASSERT(s.size() > 5 && s.size() < 40);
+    for (const auto& p : arc) {   // no point is further away than the tolerance
+        float best = 1e9f;
+        for (size_t i = 0; i + 1 < s.size(); ++i) {
+            const float dx = s[i + 1].x - s[i].x, dy = s[i + 1].y - s[i].y;
+            const float t = std::fmin(1.0f, std::fmax(0.0f,
+                ((p.x - s[i].x) * dx + (p.y - s[i].y) * dy) / (dx * dx + dy * dy)));
+            best = std::fmin(best, std::hypot(p.x - s[i].x - t * dx, p.y - s[i].y - t * dy));
+        }
+        ASSERT(best * 1000.0f < 0.51f);
+    }
+}
+
+// "Strokes, but only inside the sky, except here"
+static void test_modes_per_shape()
+{
+    const int W = 200, H = 200;
+    auto m = brush_mask({make_stroke({{0.0f, 0.5f}, {1.0f, 0.5f}}, 0.1f, 0.0f)});
+    raw_mono::PathParams left;   // left half
+    left.closed = true;
+    left.vertices = {{-0.1f, -0.1f, true}, {0.5f, -0.1f, true},
+                     {0.5f, 1.1f, true}, {-0.1f, 1.1f, true}};
+    m.shapes.push_back({left, raw_mono::CombineMode::Intersect});
+    raw_mono::RadialGradientParams hole{0.2f, 0.5f, 0.03f, 0.0f};
+    m.shapes.push_back({hole, raw_mono::CombineMode::Subtract});
+    auto at = [&](float x, float y) {
+        m.alpha_dirty = true;
+        raw_mono::generate_mask_alpha(m, W, H);
+        return m.alpha[static_cast<int>(y * H) * W + static_cast<int>(x * W)];
+    };
+    ASSERT_NEAR(at(0.4f, 0.5f), 1.0f, 1e-4f);
+    ASSERT_NEAR(at(0.8f, 0.5f), 0.0f, 1e-4f);  // outside the path
+    ASSERT_NEAR(at(0.2f, 0.5f), 0.0f, 1e-4f);  // the hole
+    ASSERT_NEAR(at(0.4f, 0.1f), 0.0f, 1e-4f);  // no stroke there
+    m.shapes[1].inverted = true;               // now the right half
+    ASSERT_NEAR(at(0.4f, 0.5f), 0.0f, 1e-4f);
+    ASSERT_NEAR(at(0.8f, 0.5f), 1.0f, 1e-4f);
+    m.inverted = true;                         // flips the final result
+    ASSERT_NEAR(at(0.4f, 0.5f), 1.0f, 1e-4f);
+    ASSERT_NEAR(at(0.8f, 0.5f), 0.0f, 1e-4f);
+}
+
 // =========================================================================
 // Main
 // =========================================================================
@@ -514,6 +718,13 @@ int main()
     RUN_TEST(test_path_incomplete);
     RUN_TEST(test_path_too_few_vertices);
     RUN_TEST(test_soft_edges_do_not_depend_on_grid_size);
+    RUN_TEST(test_brush_profile);
+    RUN_TEST(test_brush_build_up_and_erase);
+    RUN_TEST(test_brush_does_not_depend_on_grid_size);
+    RUN_TEST(test_brush_hard_edge_area);
+    RUN_TEST(test_brush_cache_matches_fresh);
+    RUN_TEST(test_simplify_stroke);
+    RUN_TEST(test_modes_per_shape);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

@@ -5,11 +5,113 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <variant>
 
 namespace raw_mono {
+
+// --- Brush tool ---
+
+static Mask* selected_mask(DrawState& s)
+{
+    const int i = s.masks.selected;
+    return i >= 0 && i < static_cast<int>(s.masks.masks.size())
+        ? &s.masks.masks[i] : nullptr;
+}
+
+BrushParams* active_brush(DrawState& s)
+{
+    Mask* mask = selected_mask(s);
+    if (!mask || !s.mask_mode || s.crop_mode) return nullptr;
+    const int si = mask->selected_shape;
+    if (si < 0 || si >= static_cast<int>(mask->shapes.size())) return nullptr;
+    return std::get_if<BrushParams>(&mask->shapes[si].params);
+}
+
+static BrushPoint brush_point(const ViewState& view, float mx, float my)
+{
+    float x, y;
+    screen_to_image_point(view, mx, my, x, y);
+    return {x / view.img_w, y / view.img_h};
+}
+
+static void brush_changed(DrawState& s)
+{
+    selected_mask(s)->alpha_dirty = true;
+    s.dirty = true;
+}
+
+void brush_begin(DrawState& s, const ViewState& view, float mx, float my, bool erase)
+{
+    BrushParams* brush = active_brush(s);
+    if (!brush) return;
+    auto stroke = std::make_shared<BrushStroke>();
+    stroke->points.push_back(brush_point(view, mx, my));
+    stroke->size = s.brush_size;
+    stroke->softness = s.brush_softness;
+    stroke->strength = s.brush_strength;
+    stroke->erase = erase;
+    brush->strokes.push_back(std::move(stroke));
+    s.brush_painting = true;
+    brush_changed(s);
+}
+
+void brush_extend(DrawState& s, const ViewState& view, float mx, float my)
+{
+    BrushParams* brush = active_brush(s);
+    if (!s.brush_painting || !brush || brush->strokes.empty()) return;
+    const BrushPoint p = brush_point(view, mx, my);
+    const BrushPoint& last = brush->strokes.back()->points.back();
+    const float dx = (p.x - last.x) * view.img_w * view.zoom;
+    const float dy = (p.y - last.y) * view.img_h * view.zoom;
+    if (dx * dx + dy * dy < 1.0f) return;  // less than a screen pixel
+    // Strokes may be shared, so replace this one instead of changing it
+    auto longer = std::make_shared<BrushStroke>(*brush->strokes.back());
+    longer->points.push_back(p);
+    brush->strokes.back() = std::move(longer);
+    brush_changed(s);
+}
+
+void brush_finish(DrawState& s, const ViewState& view)
+{
+    BrushParams* brush = active_brush(s);
+    if (!s.brush_painting) return;
+    s.brush_painting = false;
+    if (!brush || brush->strokes.empty()) return;
+    // Half a screen pixel: a difference that was not visible while painting
+    auto done = std::make_shared<BrushStroke>(*brush->strokes.back());
+    done->points = simplify_stroke(done->points, view.img_w, view.img_h,
+                                   0.5f / view.zoom);
+    const bool erase = done->erase;
+    brush->strokes.back() = std::move(done);
+    brush_changed(s);
+    s.history.push_step(capture_snapshot(s), selected_mask(s)->name
+                        + (erase ? ": erase " : ": stroke ")
+                        + std::to_string(brush->strokes.size()));
+    s.sidecar_save_pending = true;
+}
+
+void brush_cancel(DrawState& s)
+{
+    BrushParams* brush = active_brush(s);
+    if (s.brush_painting && brush && !brush->strokes.empty()) {
+        brush->strokes.pop_back();
+        brush_changed(s);
+    }
+    s.brush_painting = false;
+}
+
+// A change of a mask's structure: always an undo step of its own.
+static void mask_step(DrawState& s, Mask& mask)
+{
+    mask.alpha_dirty = true;
+    s.dirty = true;
+    s.history.push_step(capture_snapshot(s), mask.name);
+    s.sidecar_save_pending = true;
+}
 
 void draw_mask_panel(DrawState& s)
 {
@@ -26,8 +128,8 @@ void draw_mask_panel(DrawState& s)
         s.masks.masks.push_back(std::move(m));
         s.masks.selected = static_cast<int>(s.masks.masks.size()) - 1;
         s.mask_mode = true;
-        s.history.push(capture_snapshot(s),
-                       s.masks.masks.back().name);
+        s.history.push_step(capture_snapshot(s),
+                            s.masks.masks.back().name);
         s.sidecar_save_pending = true;
     }
 
@@ -64,7 +166,7 @@ void draw_mask_panel(DrawState& s)
             s.masks.masks.erase(s.masks.masks.begin() + i);
             if (s.masks.masks.empty()) s.mask_mode = false;
             s.dirty = true;
-            s.history.push(capture_snapshot(s), deleted_name);
+            s.history.push_step(capture_snapshot(s), deleted_name);
             s.sidecar_save_pending = true;
             ImGui::PopID();
             break;  // list changed, stop iterating
@@ -88,26 +190,17 @@ void draw_mask_panel(DrawState& s)
             if (ImGui::MenuItem("Linear Gradient")) {
                 mask.shapes.push_back(Shape{LinearGradientParams{}});
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
-                mask.alpha_dirty = true;
-                s.dirty = true;
-                s.history.push(capture_snapshot(s), mask.name);
-                s.sidecar_save_pending = true;
+                mask_step(s, mask);
             }
             if (ImGui::MenuItem("Radial Gradient")) {
                 mask.shapes.push_back(Shape{RadialGradientParams{}});
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
-                mask.alpha_dirty = true;
-                s.dirty = true;
-                s.history.push(capture_snapshot(s), mask.name);
-                s.sidecar_save_pending = true;
+                mask_step(s, mask);
             }
             if (ImGui::MenuItem("Luminance Selection")) {
                 mask.shapes.push_back(Shape{LuminanceSelectionParams{}});
                 mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
-                mask.alpha_dirty = true;
-                s.dirty = true;
-                s.history.push(capture_snapshot(s), mask.name);
-                s.sidecar_save_pending = true;
+                mask_step(s, mask);
             }
             if (ImGui::MenuItem("Path")) {
                 PathParams pp;
@@ -119,24 +212,18 @@ void draw_mask_panel(DrawState& s)
                 s.polygon_draw_shape = mask.selected_shape;
                 // Don't push history yet — path is incomplete
             }
+            if (ImGui::MenuItem("Brush")) {
+                mask.shapes.push_back(Shape{BrushParams{}});
+                mask.selected_shape = static_cast<int>(mask.shapes.size()) - 1;
+                // Without adjustments, strokes would leave no trace on screen
+                if (mask.adjustments.is_zero()) mask.show_overlay = true;
+                mask_step(s, mask);
+            }
             ImGui::EndPopup();
         }
 
-        // Combine mode (when 2+ shapes)
-        if (mask.shapes.size() >= 2) {
-            const char* combine_labels[] = { "Union", "Subtract", "Intersect" };
-            int combine_idx = static_cast<int>(mask.combine);
-            ImGui::SetNextItemWidth(100);
-            if (ImGui::Combo("Combine", &combine_idx, combine_labels, 3)) {
-                mask.combine = static_cast<CombineMode>(combine_idx);
-                mask.alpha_dirty = true;
-                s.dirty = true;
-                s.history.push(capture_snapshot(s), mask.name);
-                s.sidecar_save_pending = true;
-            }
-        }
-
-        // Per-shape list
+        // Shape list, applied from top to bottom.  Every shape but the first
+        // has a mode: how it acts on the result of the shapes above it.
         for (int si = 0; si < static_cast<int>(mask.shapes.size()); ++si) {
             ImGui::PushID(si + 1000);  // offset to avoid ID collision with mask list
             bool shape_selected = (mask.selected_shape == si);
@@ -148,14 +235,30 @@ void draw_mask_panel(DrawState& s)
                 std::snprintf(label, sizeof(label), "Luminance %d", si + 1);
             else if (std::holds_alternative<PathParams>(mask.shapes[si].params))
                 std::snprintf(label, sizeof(label), "Path %d", si + 1);
+            else if (std::holds_alternative<BrushParams>(mask.shapes[si].params))
+                std::snprintf(label, sizeof(label), "Brush %d", si + 1);
             else
                 std::snprintf(label, sizeof(label), "Gradient %d", si + 1);
 
+            const float mode_w = si > 0 ? 95.0f : 0.0f;
             if (ImGui::Selectable(label, shape_selected,
                                   ImGuiSelectableFlags_None,
-                                  ImVec2(ImGui::GetContentRegionAvail().x - 25, 0))) {
+                                  ImVec2(ImGui::GetContentRegionAvail().x - 25 - mode_w, 0))) {
                 mask.selected_shape = shape_selected ? -1 : si;
                 s.render_dirty = true;
+            }
+            if (si > 0) {
+                const char* modes[] = { "Add", "Subtract", "Intersect" };
+                int mode = static_cast<int>(mask.shapes[si].combine);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(mode_w - 8.0f);
+                if (ImGui::Combo("##mode", &mode, modes, 3)) {
+                    mask.shapes[si].combine = static_cast<CombineMode>(mode);
+                    mask_step(s, mask);
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("How this shape acts on the shapes above it.\n"
+                                      "Intersect keeps only what lies inside this shape.");
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("X")) {
@@ -164,10 +267,7 @@ void draw_mask_panel(DrawState& s)
                     mask.selected_shape = -1;
                 else if (mask.selected_shape > si)
                     mask.selected_shape--;
-                mask.alpha_dirty = true;
-                s.dirty = true;
-                s.history.push(capture_snapshot(s), mask.name);
-                s.sidecar_save_pending = true;
+                mask_step(s, mask);
                 ImGui::PopID();
                 break;
             }
@@ -175,12 +275,8 @@ void draw_mask_panel(DrawState& s)
         }
 
         // Invert / Show Overlay
-        if (ImGui::Checkbox("Invert", &mask.inverted)) {
-            mask.alpha_dirty = true;
-            s.dirty = true;
-            s.history.push(capture_snapshot(s), mask.name);
-            s.sidecar_save_pending = true;
-        }
+        if (ImGui::Checkbox("Invert Mask", &mask.inverted))
+            mask_step(s, mask);
         ImGui::SameLine();
         if (ImGui::Checkbox("Show Overlay", &mask.show_overlay))
             s.render_dirty = true;
@@ -208,6 +304,41 @@ void draw_mask_panel(DrawState& s)
             && mask.selected_shape < static_cast<int>(mask.shapes.size())) {
             auto& shape = mask.shapes[mask.selected_shape];
             std::string shape_ctrl = mask.name;
+
+            if (mask.shapes.size() >= 2
+                && ImGui::Checkbox("Invert Shape", &shape.inverted))
+                mask_step(s, mask);
+
+            if (auto* brush = std::get_if<BrushParams>(&shape.params)) {
+                ImGui::Text("Brush, strokes: %d", static_cast<int>(brush->strokes.size()));
+                int erase = s.brush_erase ? 1 : 0;
+                ImGui::RadioButton("Paint", &erase, 0);
+                ImGui::SameLine();
+                ImGui::RadioButton("Erase", &erase, 1);
+                s.brush_erase = erase == 1;
+
+                // Settings of the next stroke, not an edit: no history
+                float size_pct = s.brush_size * 100.0f;
+                if (StyledSlider("Size", &size_pct, BRUSH_SIZE_MIN * 100.0f,
+                                 BRUSH_SIZE_MAX * 100.0f, 5.0f, "%.1f %%",
+                                 "Radius, as a part of the photo's diagonal.\n"
+                                 "Keys: [ and ]"))
+                    s.brush_size = size_pct / 100.0f;
+                StyledSlider("Softness", &s.brush_softness, 0.0f, 1.0f, 0.5f, "%.2f",
+                             "0 = hard edge, 1 = fades from the centre.\n"
+                             "Keys: Shift+[ and Shift+]");
+                StyledSlider("Strength", &s.brush_strength, 0.01f, 1.0f, 1.0f, "%.2f",
+                             "How much one stroke covers. Strokes build up.");
+
+                ImGui::BeginDisabled(brush->strokes.empty());
+                if (ImGui::Button("Clear Strokes")) {
+                    brush->strokes.clear();
+                    mask_step(s, mask);
+                }
+                ImGui::EndDisabled();
+                ImGui::TextDisabled("Drag: paint    Ctrl+drag: erase");
+                ImGui::TextDisabled("Space+drag or middle-drag: pan");
+            }
 
             if (auto* geo = std::get_if<LinearGradientParams>(&shape.params)) {
                 ImGui::Text("Gradient (Alt+drag on image to set)");
@@ -454,10 +585,12 @@ void draw_mask_overlays(DrawState& s, const ViewState& view,
             int grid_h = std::min(OVERLAY_MAX, view.img_h);
 
             // Generate combined alpha at the overlay grid resolution
-            // Use a temporary Mask copy to avoid clobbering the cached alpha
-            Mask overlay_mask = mask;
-            overlay_mask.alpha.clear();
-            overlay_mask.alpha_dirty = true;
+            // Use a temporary Mask to avoid clobbering the cached alpha
+            Mask overlay_mask;
+            overlay_mask.shapes = mask.shapes;
+            overlay_mask.inverted = mask.inverted;
+            overlay_mask.blur = mask.blur;
+            overlay_mask.feathering = mask.feathering;
             if (scene) {
                 SceneRef ref{scene->data.data(), scene->width, scene->height,
                              scene->white_level};
@@ -490,6 +623,28 @@ void draw_mask_overlays(DrawState& s, const ViewState& view,
                                              IM_COL32(255, 50, 50, alpha_byte));
                 }
             }
+        }
+    }
+
+    // Brush cursor: full size and solid core
+    ImGuiIO& io = ImGui::GetIO();
+    if (active_brush(s) && (s.brush_painting || !io.WantCaptureMouse)) {
+        const ImVec2 m = io.MousePos;
+        const bool inside = m.x >= vp_ox && m.x < vp_ox + s.viewport.w
+                         && m.y >= vp_oy && m.y < vp_oy + s.viewport.h;
+        if (inside) {
+            const float diag = std::sqrt(static_cast<float>(view.img_w) * view.img_w
+                                       + static_cast<float>(view.img_h) * view.img_h);
+            const float r = std::max(s.brush_size * diag * view.zoom, 1.0f);
+            const float core = r * (1.0f - s.brush_softness);
+            const bool erase = s.brush_erase || io.KeyCtrl;
+            const ImU32 col = erase ? IM_COL32(255, 100, 50, 230)
+                                    : IM_COL32(255, 200, 50, 230);
+            // Dark line under the light one: visible on any tone
+            draw_list->AddCircle(m, r, IM_COL32(0, 0, 0, 150), 0, 3.0f);
+            draw_list->AddCircle(m, r, col, 0, 1.5f);
+            if (core > 2.0f && core < r - 2.0f)
+                draw_list->AddCircle(m, core, col, 0, 1.0f);
         }
     }
 }

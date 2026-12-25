@@ -92,7 +92,6 @@ static bool operator==(const MaskSnapshot& a, const MaskSnapshot& b) {
     return a.name == b.name
         && a.enabled == b.enabled
         && a.inverted == b.inverted
-        && a.combine == b.combine
         && a.shapes == b.shapes
         && a.adjustments == b.adjustments
         && a.blur == b.blur
@@ -190,6 +189,14 @@ void EditHistory::push(EditSnapshot snap, std::string control_name) {
         return;
     }
 
+    push_step(std::move(snap), std::move(control_name));
+}
+
+void EditHistory::push_step(EditSnapshot snap, std::string control_name) {
+    if (current >= 0 && current < static_cast<int>(entries.size())
+        && snap == entries[current].snapshot)
+        return;
+
     // Truncate forward history
     if (current + 1 < static_cast<int>(entries.size()))
         entries.erase(entries.begin() + current + 1, entries.end());
@@ -234,7 +241,6 @@ EditSnapshot capture_snapshot(const DrawState& s) {
         ms.name = m.name;
         ms.enabled = m.enabled;
         ms.inverted = m.inverted;
-        ms.combine = m.combine;
         ms.shapes = m.shapes;
         ms.adjustments = m.adjustments;
         ms.blur = m.blur;
@@ -252,18 +258,26 @@ void restore_snapshot(DrawState& s, const EditSnapshot& snap) {
     // Rebuild mask list from snapshot
     // Preserve selected/selected_shape where possible
     int old_selected = s.masks.selected;
+    const std::vector<Mask> old_masks = std::move(s.masks.masks);
     s.masks.masks.clear();
+    s.polygon_drawing = false;
+    s.polygon_draw_shape = -1;
     for (auto& ms : snap.masks) {
         Mask m;
         m.name = ms.name;
         m.enabled = ms.enabled;
         m.inverted = ms.inverted;
-        m.combine = ms.combine;
         m.shapes = ms.shapes;
         m.adjustments = ms.adjustments;
         m.blur = ms.blur;
         m.feathering = ms.feathering;
         m.alpha_dirty = true;
+        const size_t idx = s.masks.masks.size();
+        if (idx < old_masks.size() && old_masks[idx].name == m.name) {
+            m.show_overlay = old_masks[idx].show_overlay;
+            if (old_masks[idx].selected_shape < static_cast<int>(m.shapes.size()))
+                m.selected_shape = old_masks[idx].selected_shape;
+        }
         s.masks.masks.push_back(std::move(m));
     }
     if (old_selected >= static_cast<int>(s.masks.masks.size()))
@@ -273,5 +287,17 @@ void restore_snapshot(DrawState& s, const EditSnapshot& snap) {
     s.curve_lut_dirty = true;
     s.hist_dirty = true;
 }
+
+static bool step_history(DrawState& s, int delta) {
+    const int target = s.history.current + delta;
+    if (target < 0 || target >= static_cast<int>(s.history.entries.size()))
+        return false;
+    restore_snapshot(s, s.history.jump_to(target));
+    s.sidecar_save_pending = true;
+    return true;
+}
+
+bool undo(DrawState& s) { return step_history(s, -1); }
+bool redo(DrawState& s) { return step_history(s, +1); }
 
 } // namespace raw_mono

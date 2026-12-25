@@ -217,6 +217,19 @@ SC_MASKS = sidecar({"contrast": 0.1}, masks=[
      "blur": 0.0, "feathering": 0.0},
 ])
 
+SC_BRUSH = sidecar({}, masks=[
+    {"name": "brush", "enabled": True, "inverted": False,
+     "shapes": [{"type": "brush", "strokes": [0, 1], "combine": "union",
+                 "inverted": False},
+                {"type": "linear", "x0": 0.5, "y0": 0.8, "x1": 0.5, "y1": 0.2,
+                 "feather": 0.5, "combine": "intersect", "inverted": False}],
+     "adjustments": {"ev_offset": -1.0}, "blur": 0.0, "feathering": 0.0}])
+SC_BRUSH["strokes"] = [
+    {"size": 0.12, "softness": 0.7, "strength": 0.8, "erase": False,
+     "points": "0.2,0.4 0.5,0.3 0.9,0.5"},
+    {"size": 0.05, "softness": 0.3, "strength": 1.0, "erase": True,
+     "points": "0.5,0.1 0.5,0.9"}]
+
 SC_FILTER = sidecar({"filter_name": "custom",
                     "filter_weights": [1.5, 1.0, 0.4]})
 
@@ -334,6 +347,7 @@ def build_cases():
     add("raw_dng_sc_display", "raw", "dng", sc=SC_DISPLAY)
     add("raw_dng_sc_upstream", "raw", "dng", sc=SC_UPSTREAM)
     add("raw_jpg_sc_masks", "raw", "jpg", sc=SC_MASKS)
+    add("raw_jpg_sc_brush", "raw", "jpg", sc=SC_BRUSH)
     add("raw_jpg_sc_pipeline", "raw", "jpg", sc=SC_PIPELINE)
     add("raw_jpg_sc_cli_override", "raw", "jpg", ["--contrast", "0.8"],
         sc=SC_DISPLAY, base="raw_jpg_sc_display")

@@ -1,5 +1,36 @@
 # Development Log
 
+## 2026-12-25 — Brush masks, and a mode for each mask shape
+
+The sky of a darktable edit of IMG_2722 was made with about 26 brush strokes.
+Soft radials came close, but are slow to place and cannot follow clouds.
+
+- **Brush:** a new mask shape. Drag paints, Ctrl+drag erases, `[` `]` change the
+  size and Shift+`[` `]` the softness. While a brush is selected, Space+drag
+  pans; middle-drag pans at any time. How strokes are stored and combined is in
+  PLAN.md. Adding a brush to a mask without adjustments turns on its overlay,
+  as strokes would otherwise not show.
+- **Add / Subtract / Intersect per shape** replaces one mode for the whole mask,
+  so "strokes, but only inside the sky" is possible. Shapes can be inverted one
+  by one; the mask's Invert now flips the result. Old sidecars are converted on
+  load to give the same mask.
+- **Undo:** Ctrl+Z and Ctrl+Shift+Z, for all edits. Each stroke is a step.
+  Adding, removing or inverting a shape is now one too; before, it was merged
+  with the previous step of the same mask. Undo keeps the shape selected.
+- **Fixed on the way:** in the CPU preview (masks with clarity, structure, fine
+  details or local contrast), the mask could stay where it was before panning,
+  because its cache looked only at the grid size.
+- **Speed:** while painting only the last stroke is drawn, 3-5 ms at 1500x1000
+  even after 200 strokes. At 6000x4000, all strokes take 0.9 s for 26 and 5 s
+  for 200 (measured with other work running).
+- **Preview against export** on the Olympus sample with four strokes at -2.5 EV:
+  0.6 of 255 levels apart on average, after smoothing away the difference in
+  downscaling.
+- **Limit:** the preview makes masks at about window size, so a small hard brush
+  looks softer at 100 % than in the file.
+- **Tests:** seven new ones in `test_mask`, two in `test_sidecar`, one in
+  `test_crop`, and the golden case `raw_jpg_sc_brush`.
+
 ## 2026-12-25 — Masks: export now matches the preview
 
 Two ways a mask looked different in the exported file (Bugs 18 and 19), found

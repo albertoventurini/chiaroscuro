@@ -398,7 +398,6 @@ static raw_mono::MaskList masks_from_snapshot(
         m.name = ms.name;
         m.enabled = ms.enabled;
         m.inverted = ms.inverted;
-        m.combine = ms.combine;
         m.shapes = ms.shapes;
         m.adjustments = ms.adjustments;
         m.blur = ms.blur;

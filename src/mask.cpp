@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <queue>
+#include <utility>
 #include <vector>
 
 namespace raw_mono {
@@ -295,9 +297,199 @@ void generate_path(float* alpha, int w, int h, const PathParams& params,
     }
 }
 
+namespace {
+
+// Where the grid cells lie in the full image, in image pixels.
+struct GridMap {
+    float x0, y0;          // left/top edge of the grid
+    float step_x, step_y;  // cell size
+};
+
+GridMap make_grid_map(int w, int h, int full_w, int full_h,
+                      const AlphaViewportInfo* vp)
+{
+    if (vp)
+        return {static_cast<float>(vp->viewport_x0), static_cast<float>(vp->viewport_y0),
+                static_cast<float>(vp->viewport_src_w) / w,
+                static_cast<float>(vp->viewport_src_h) / h};
+    return {0.0f, 0.0f, static_cast<float>(full_w) / w, static_cast<float>(full_h) / h};
+}
+
+// Paint or erase one stroke.  Coverage depends only on the distance to the
+// line, so going over the same spot twice within a stroke, or moving slowly,
+// changes nothing.  Strokes build on each other: painting covers a fraction
+// of what is still uncovered, erasing removes a fraction of what is covered.
+void composite_stroke(float* alpha, int w, int h, const BrushStroke& stroke,
+                      int full_w, int full_h, const GridMap& g)
+{
+    const size_t n = stroke.points.size();
+    if (n == 0 || stroke.size <= 0.0f) return;
+
+    const float fw = static_cast<float>(full_w), fh = static_cast<float>(full_h);
+    const float radius = stroke.size * std::sqrt(fw * fw + fh * fh);
+    float inner = radius * (1.0f - std::clamp(stroke.softness, 0.0f, 1.0f));
+    float outer = radius;
+    // A step narrower than a cell would alias: widen it to one cell, about
+    // the same centre so the stroke keeps its width.
+    const float cell = std::sqrt(g.step_x * g.step_y);
+    if (outer - inner < cell) {
+        const float mid = 0.5f * (inner + outer);
+        inner = mid - 0.5f * cell;
+        outer = mid + 0.5f * cell;
+    }
+    const float inv_range = 1.0f / (outer - inner);
+
+    struct Segment { float ax, ay, dx, dy, inv_len2, x_lo, x_hi, y_lo, y_hi; };
+    std::vector<Segment> segs;
+    segs.reserve(n);
+    float y_lo = std::numeric_limits<float>::max(), y_hi = -y_lo;
+    for (size_t i = 0; i < std::max<size_t>(n - 1, 1); ++i) {
+        const BrushPoint& a = stroke.points[i];
+        const BrushPoint& b = stroke.points[std::min(i + 1, n - 1)];
+        Segment s;
+        s.ax = a.x * fw; s.ay = a.y * fh;
+        const float bx = b.x * fw, by = b.y * fh;
+        s.dx = bx - s.ax; s.dy = by - s.ay;
+        const float len2 = s.dx * s.dx + s.dy * s.dy;
+        s.inv_len2 = len2 > 1e-12f ? 1.0f / len2 : 0.0f;
+        s.x_lo = std::min(s.ax, bx) - outer; s.x_hi = std::max(s.ax, bx) + outer;
+        s.y_lo = std::min(s.ay, by) - outer; s.y_hi = std::max(s.ay, by) + outer;
+        y_lo = std::min(y_lo, s.y_lo); y_hi = std::max(y_hi, s.y_hi);
+        segs.push_back(s);
+    }
+
+    // First and one-past-last cell whose centre may lie in [lo, hi]
+    auto cells = [](float lo, float hi, float origin, float step, int count) {
+        const float a = std::floor((lo - origin) / step - 0.5f);
+        const float b = std::ceil((hi - origin) / step - 0.5f) + 1.0f;
+        const float c = static_cast<float>(count);
+        return std::pair<int, int>(static_cast<int>(std::clamp(a, 0.0f, c)),
+                                   static_cast<int>(std::clamp(b, 0.0f, c)));
+    };
+    const auto rows = cells(y_lo, y_hi, g.y0, g.step_y, h);
+
+    #pragma omp parallel
+    {
+        std::vector<float> dist2(w);
+        #pragma omp for schedule(dynamic, 16)
+        for (int y = rows.first; y < rows.second; ++y) {
+            const float py = g.y0 + (y + 0.5f) * g.step_y;
+            constexpr float FAR = std::numeric_limits<float>::max();
+            std::fill(dist2.begin(), dist2.end(), FAR);
+            int x_first = w, x_last = 0;
+            for (const Segment& s : segs) {
+                if (py < s.y_lo || py > s.y_hi) continue;
+                const auto cols = cells(s.x_lo, s.x_hi, g.x0, g.step_x, w);
+                x_first = std::min(x_first, cols.first);
+                x_last = std::max(x_last, cols.second);
+                const float ry = py - s.ay;
+                float* d = dist2.data();
+                #pragma omp simd
+                for (int x = cols.first; x < cols.second; ++x) {
+                    const float rx = g.x0 + (x + 0.5f) * g.step_x - s.ax;
+                    float t = (rx * s.dx + ry * s.dy) * s.inv_len2;
+                    t = std::min(std::max(t, 0.0f), 1.0f);
+                    const float ex = rx - t * s.dx, ey = ry - t * s.dy;
+                    d[x] = std::min(d[x], ex * ex + ey * ey);
+                }
+            }
+            float* row = alpha + static_cast<size_t>(y) * w;
+            for (int x = x_first; x < x_last; ++x) {
+                if (dist2[x] >= outer * outer) continue;
+                const float t = std::clamp((std::sqrt(dist2[x]) - inner) * inv_range,
+                                           0.0f, 1.0f);
+                const float c = stroke.strength * (1.0f - t * t * (3.0f - 2.0f * t));
+                row[x] = stroke.erase ? row[x] * (1.0f - c)
+                                      : row[x] + c * (1.0f - row[x]);
+            }
+        }
+    }
+}
+
+} // namespace
+
+void generate_brush(float* alpha, int w, int h, const BrushParams& params,
+                    int full_w, int full_h, const AlphaViewportInfo* vp,
+                    BrushCache* cache)
+{
+    const size_t npx = static_cast<size_t>(w) * h;
+    if (vp) { full_w = vp->full_w; full_h = vp->full_h; }
+    const GridMap g = make_grid_map(w, h, full_w, full_h, vp);
+    const auto& strokes = params.strokes;
+
+    // Only screen-sized grids are worth keeping: full-size ones are made once
+    // per edit, and a copy per brush would cost a lot of memory.
+    constexpr size_t MAX_CACHED_PIXELS = 10'000'000;
+    if (!cache || strokes.empty() || npx > MAX_CACHED_PIXELS) {
+        if (cache) *cache = {};
+        std::fill(alpha, alpha + npx, 0.0f);
+        for (const auto& s : strokes)
+            composite_stroke(alpha, w, h, *s, full_w, full_h, g);
+        return;
+    }
+
+    const size_t keep = strokes.size() - 1;
+    std::optional<AlphaViewportInfo> vp_key;
+    if (vp) vp_key = *vp;
+    const bool usable = cache->w == w && cache->h == h
+        && cache->full_w == full_w && cache->full_h == full_h
+        && cache->vp == vp_key
+        && cache->strokes.size() <= keep
+        && std::equal(cache->strokes.begin(), cache->strokes.end(), strokes.begin());
+    if (!usable) {
+        cache->w = w; cache->h = h;
+        cache->full_w = full_w; cache->full_h = full_h;
+        cache->vp = vp_key;
+        cache->strokes.clear();
+        cache->alpha.assign(npx, 0.0f);
+    }
+    while (cache->strokes.size() < keep) {
+        const auto& s = strokes[cache->strokes.size()];
+        composite_stroke(cache->alpha.data(), w, h, *s, full_w, full_h, g);
+        cache->strokes.push_back(s);
+    }
+    std::copy(cache->alpha.begin(), cache->alpha.end(), alpha);
+    composite_stroke(alpha, w, h, *strokes.back(), full_w, full_h, g);
+}
+
+std::vector<BrushPoint> simplify_stroke(const std::vector<BrushPoint>& points,
+                                        int img_w, int img_h, float tolerance_px)
+{
+    if (points.size() < 3) return points;
+    std::vector<char> keep(points.size(), 0);
+    keep.front() = keep.back() = 1;
+    std::vector<std::pair<size_t, size_t>> todo{{0, points.size() - 1}};
+    while (!todo.empty()) {
+        const auto [lo, hi] = todo.back();
+        todo.pop_back();
+        const float ax = points[lo].x * img_w, ay = points[lo].y * img_h;
+        const float dx = points[hi].x * img_w - ax, dy = points[hi].y * img_h - ay;
+        const float len2 = dx * dx + dy * dy;
+        float worst = tolerance_px * tolerance_px;
+        size_t split = 0;
+        for (size_t i = lo + 1; i < hi; ++i) {
+            const float rx = points[i].x * img_w - ax, ry = points[i].y * img_h - ay;
+            const float t = len2 > 1e-12f
+                ? std::clamp((rx * dx + ry * dy) / len2, 0.0f, 1.0f) : 0.0f;
+            const float ex = rx - t * dx, ey = ry - t * dy;
+            const float d2 = ex * ex + ey * ey;
+            if (d2 > worst) { worst = d2; split = i; }
+        }
+        if (split) {
+            keep[split] = 1;
+            todo.push_back({lo, split});
+            todo.push_back({split, hi});
+        }
+    }
+    std::vector<BrushPoint> out;
+    for (size_t i = 0; i < points.size(); ++i)
+        if (keep[i]) out.push_back(points[i]);
+    return out;
+}
+
 static void generate_shape(float* alpha, int w, int h, const Shape& shape,
                             const SceneRef* scene,
-                            const AlphaViewportInfo* vp = nullptr)
+                            const AlphaViewportInfo* vp, BrushCache* cache)
 {
     if (auto* p = std::get_if<LinearGradientParams>(&shape.params))
         generate_linear_gradient(alpha, w, h, *p, vp);
@@ -307,17 +499,30 @@ static void generate_shape(float* alpha, int w, int h, const Shape& shape,
         generate_luminance_selection(alpha, w, h, *p, scene, vp);
     else if (auto* p = std::get_if<PathParams>(&shape.params))
         generate_path(alpha, w, h, *p, vp);
+    else if (auto* p = std::get_if<BrushParams>(&shape.params)) {
+        const bool has_scene = scene && scene->width > 0 && scene->height > 0;
+        generate_brush(alpha, w, h, *p, has_scene ? scene->width : w,
+                       has_scene ? scene->height : h, vp, cache);
+    }
+
+    if (shape.inverted)
+        for (int j = 0; j < w * h; ++j)
+            alpha[j] = 1.0f - alpha[j];
 }
 
 void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
                          const AlphaViewportInfo* vp)
 {
-    if (!mask.alpha_dirty && mask.alpha_w == w && mask.alpha_h == h)
+    std::optional<AlphaViewportInfo> vp_key;
+    if (vp) vp_key = *vp;
+    if (!mask.alpha_dirty && mask.alpha_w == w && mask.alpha_h == h
+        && mask.alpha_vp == vp_key)
         return;
 
     mask.alpha.resize(w * h);
     mask.alpha_w = w;
     mask.alpha_h = h;
+    mask.alpha_vp = vp_key;
 
     if (mask.shapes.empty()) {
         std::fill(mask.alpha.begin(), mask.alpha.end(), 0.0f);
@@ -325,25 +530,19 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
         return;
     }
 
-    // Generate first shape (invert per-shape before combining)
-    generate_shape(mask.alpha.data(), w, h, mask.shapes[0], scene, vp);
-    if (mask.inverted) {
-        for (int j = 0; j < w * h; ++j)
-            mask.alpha[j] = 1.0f - mask.alpha[j];
-    }
-
-    // Combine additional shapes
+    // Start from the first shape, then apply the others in order
+    mask.brush_caches.resize(mask.shapes.size());
+    generate_shape(mask.alpha.data(), w, h, mask.shapes[0], scene, vp,
+                   &mask.brush_caches[0]);
     for (size_t i = 1; i < mask.shapes.size(); ++i) {
         std::vector<float> tmp(w * h);
-        generate_shape(tmp.data(), w, h, mask.shapes[i], scene, vp);
-        if (mask.inverted) {
-            for (int j = 0; j < w * h; ++j)
-                tmp[j] = 1.0f - tmp[j];
-        }
+        generate_shape(tmp.data(), w, h, mask.shapes[i], scene, vp,
+                       &mask.brush_caches[i]);
+        const CombineMode combine = mask.shapes[i].combine;
 
         #pragma omp parallel for schedule(static)
         for (int j = 0; j < w * h; ++j) {
-            switch (mask.combine) {
+            switch (combine) {
             case CombineMode::Union:
                 mask.alpha[j] = std::max(mask.alpha[j], tmp[j]);
                 break;
@@ -356,6 +555,10 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
             }
         }
     }
+
+    if (mask.inverted)
+        for (int j = 0; j < w * h; ++j)
+            mask.alpha[j] = 1.0f - mask.alpha[j];
 
     // Blur and feathering are in pixels of the full image; convert them to
     // this grid, so preview and export give the same edge. The mean of both

@@ -5,8 +5,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <charconv>
 #include <cstdio>
 #include <fstream>
+#include <sstream>
+#include <unordered_map>
 #include <variant>
 
 using json = nlohmann::json;
@@ -97,6 +100,7 @@ static const char* shape_type_str(const raw_mono::ShapeParams& p) {
     if (std::holds_alternative<raw_mono::RadialGradientParams>(p))    return "radial";
     if (std::holds_alternative<raw_mono::LuminanceSelectionParams>(p)) return "luminance_selection";
     if (std::holds_alternative<raw_mono::PathParams>(p))              return "path";
+    if (std::holds_alternative<raw_mono::BrushParams>(p))             return "brush";
     return "linear";
 }
 
@@ -515,7 +519,62 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     return up;
 }
 
-static json shape_to_json(const raw_mono::Shape& s) {
+// Brush strokes are written once, in the root "strokes" array; shapes refer to
+// them by index.  Every history entry holds all masks, so writing them in place
+// would make the file grow with the square of the number of strokes.
+struct StrokeWriter {
+    json strokes = json::array();
+    std::unordered_map<const raw_mono::BrushStroke*, size_t> index;
+
+    size_t add(const raw_mono::BrushStrokePtr& s) {
+        const auto [it, is_new] = index.try_emplace(s.get(), strokes.size());
+        if (is_new) {
+            // One string, not an array: the file is indented and would use a
+            // line per number.  to_chars writes the shortest text that reads
+            // back as the same float, whatever the system's decimal separator.
+            std::string points;
+            char buf[32];
+            auto add_number = [&](float v) {
+                points.append(buf, std::to_chars(buf, buf + sizeof(buf), v).ptr);
+            };
+            for (const auto& p : s->points) {
+                if (!points.empty()) points += ' ';
+                add_number(p.x);
+                points += ',';
+                add_number(p.y);
+            }
+            strokes.push_back({{"size", s->size}, {"softness", s->softness},
+                               {"strength", s->strength}, {"erase", s->erase},
+                               {"points", points}});
+        }
+        return it->second;
+    }
+};
+
+using StrokeTable = std::vector<raw_mono::BrushStrokePtr>;
+
+static StrokeTable strokes_from_json(const json& root) {
+    StrokeTable table;
+    if (!root.contains("strokes") || !root["strokes"].is_array()) return table;
+    for (auto& j : root["strokes"]) {
+        auto s = std::make_shared<raw_mono::BrushStroke>();
+        if (j.contains("size"))     s->size     = j["size"].get<float>();
+        if (j.contains("softness")) s->softness = j["softness"].get<float>();
+        if (j.contains("strength")) s->strength = j["strength"].get<float>();
+        if (j.contains("erase"))    s->erase    = j["erase"].get<bool>();
+        if (j.contains("points")) {
+            std::istringstream in(j["points"].get<std::string>());
+            raw_mono::BrushPoint p;
+            char comma;
+            while (in >> p.x >> comma >> p.y)
+                s->points.push_back(p);
+        }
+        table.push_back(std::move(s));
+    }
+    return table;
+}
+
+static json shape_to_json(const raw_mono::Shape& s, StrokeWriter& sw) {
     json j;
     j["type"] = shape_type_str(s.params);
     if (auto* p = std::get_if<raw_mono::LinearGradientParams>(&s.params)) {
@@ -544,11 +603,18 @@ static json shape_to_json(const raw_mono::Shape& s) {
             j["vertices"] = verts;
             j["closed"] = p->closed;
         }
+    } else if (auto* p = std::get_if<raw_mono::BrushParams>(&s.params)) {
+        json ids = json::array();
+        for (auto& stroke : p->strokes)
+            ids.push_back(sw.add(stroke));
+        j["strokes"] = ids;
     }
+    j["combine"]  = combine_mode_str(s.combine);
+    j["inverted"] = s.inverted;
     return j;
 }
 
-static raw_mono::Shape shape_from_json(const json& j) {
+static raw_mono::Shape shape_from_json(const json& j, const StrokeTable& table) {
     raw_mono::Shape s;
     std::string type_str = "linear";
     if (j.contains("type"))
@@ -583,6 +649,15 @@ static raw_mono::Shape shape_from_json(const json& j) {
             }
         }
         s.params = p;
+    } else if (type_str == "brush") {
+        raw_mono::BrushParams p;
+        if (j.contains("strokes") && j["strokes"].is_array()) {
+            for (auto& id : j["strokes"]) {
+                const size_t i = id.get<size_t>();
+                if (i < table.size()) p.strokes.push_back(table[i]);
+            }
+        }
+        s.params = p;
     } else {
         raw_mono::LinearGradientParams p;
         if (j.contains("x0"))      p.x0      = j["x0"].get<float>();
@@ -592,6 +667,9 @@ static raw_mono::Shape shape_from_json(const json& j) {
         if (j.contains("feather")) p.feather = j["feather"].get<float>();
         s.params = p;
     }
+    if (j.contains("combine"))
+        s.combine = parse_combine_mode(j["combine"].get<std::string>());
+    if (j.contains("inverted")) s.inverted = j["inverted"].get<bool>();
     return s;
 }
 
@@ -633,16 +711,15 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     return ma;
 }
 
-static json mask_snapshot_to_json(const raw_mono::MaskSnapshot& ms) {
+static json mask_snapshot_to_json(const raw_mono::MaskSnapshot& ms, StrokeWriter& sw) {
     json shapes = json::array();
     for (auto& s : ms.shapes)
-        shapes.push_back(shape_to_json(s));
+        shapes.push_back(shape_to_json(s, sw));
 
     return {
         {"name",        ms.name},
         {"enabled",     ms.enabled},
         {"inverted",    ms.inverted},
-        {"combine",     combine_mode_str(ms.combine)},
         {"shapes",      shapes},
         {"adjustments", mask_adjustments_to_json(ms.adjustments)},
         {"blur",        ms.blur},
@@ -650,16 +727,26 @@ static json mask_snapshot_to_json(const raw_mono::MaskSnapshot& ms) {
     };
 }
 
-static raw_mono::MaskSnapshot mask_snapshot_from_json(const json& j) {
+static raw_mono::MaskSnapshot mask_snapshot_from_json(const json& j,
+                                                      const StrokeTable& table) {
     raw_mono::MaskSnapshot ms;
     if (j.contains("name"))     ms.name     = j["name"].get<std::string>();
     if (j.contains("enabled"))  ms.enabled  = j["enabled"].get<bool>();
     if (j.contains("inverted")) ms.inverted = j["inverted"].get<bool>();
-    if (j.contains("combine"))
-        ms.combine = parse_combine_mode(j["combine"].get<std::string>());
     if (j.contains("shapes") && j["shapes"].is_array()) {
         for (auto& sj : j["shapes"])
-            ms.shapes.push_back(shape_from_json(sj));
+            ms.shapes.push_back(shape_from_json(sj, table));
+    }
+    // Before 2026-12-25 a mask had one mode for all shapes, and Invert flipped
+    // each shape before combining, not the result.
+    if (j.contains("combine")) {
+        const auto mode = parse_combine_mode(j["combine"].get<std::string>());
+        for (size_t i = 1; i < ms.shapes.size(); ++i)
+            ms.shapes[i].combine = mode;
+        if (ms.inverted && ms.shapes.size() > 1) {
+            for (auto& s : ms.shapes) s.inverted = true;
+            ms.inverted = false;
+        }
     }
     if (j.contains("adjustments"))
         ms.adjustments = mask_adjustments_from_json(j["adjustments"]);
@@ -670,10 +757,10 @@ static raw_mono::MaskSnapshot mask_snapshot_from_json(const json& j) {
     return ms;
 }
 
-static json history_entry_to_json(const raw_mono::HistoryEntry& he) {
+static json history_entry_to_json(const raw_mono::HistoryEntry& he, StrokeWriter& sw) {
     json masks = json::array();
     for (auto& m : he.snapshot.masks)
-        masks.push_back(mask_snapshot_to_json(m));
+        masks.push_back(mask_snapshot_to_json(m, sw));
 
     json j = {
         {"control", he.control_name},
@@ -685,7 +772,8 @@ static json history_entry_to_json(const raw_mono::HistoryEntry& he) {
     return j;
 }
 
-static raw_mono::HistoryEntry history_entry_from_json(const json& j) {
+static raw_mono::HistoryEntry history_entry_from_json(const json& j,
+                                                      const StrokeTable& table) {
     raw_mono::HistoryEntry he;
     if (j.contains("control"))
         he.control_name = j["control"].get<std::string>();
@@ -693,7 +781,7 @@ static raw_mono::HistoryEntry history_entry_from_json(const json& j) {
         he.snapshot.params = user_params_from_json(j["params"]);
     if (j.contains("masks") && j["masks"].is_array()) {
         for (auto& mj : j["masks"])
-            he.snapshot.masks.push_back(mask_snapshot_from_json(mj));
+            he.snapshot.masks.push_back(mask_snapshot_from_json(mj, table));
     }
     if (j.contains("preset"))
         he.snapshot.preset_name = j["preset"].get<std::string>();
@@ -784,12 +872,14 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
         });
     }
 
+    const StrokeTable strokes = strokes_from_json(root);
+
     // ── History section ──
     if (root.contains("history") && root["history"].is_object()) {
         auto& h = root["history"];
         if (h.contains("entries") && h["entries"].is_array()) {
             for (auto& ej : h["entries"])
-                sd.history.entries.push_back(history_entry_from_json(ej));
+                sd.history.entries.push_back(history_entry_from_json(ej, strokes));
         }
         if (h.contains("current"))
             sd.history.current = h["current"].get<int>();
@@ -815,7 +905,7 @@ SidecarData load_sidecar(const char* input_path, Options& opts) {
                 ns.history_current = sj["current"].get<int>();
             if (sj.contains("entries") && sj["entries"].is_array()) {
                 for (auto& ej : sj["entries"])
-                    ns.history_entries.push_back(history_entry_from_json(ej));
+                    ns.history_entries.push_back(history_entry_from_json(ej, strokes));
             }
             // Clamp
             if (!ns.history_entries.empty()) {
@@ -868,13 +958,15 @@ void save_sidecar(const char* input_path,
         root["pipeline"] = p;
     }
 
+    StrokeWriter strokes;
+
     // ── History ──
     {
         json h;
         h["current"] = history.current;
         json entries = json::array();
         for (auto& e : history.entries)
-            entries.push_back(history_entry_to_json(e));
+            entries.push_back(history_entry_to_json(e, strokes));
         h["entries"] = entries;
         root["history"] = h;
     }
@@ -888,12 +980,14 @@ void save_sidecar(const char* input_path,
             sj["current"] = ns.history_current;
             json entries = json::array();
             for (auto& e : ns.history_entries)
-                entries.push_back(history_entry_to_json(e));
+                entries.push_back(history_entry_to_json(e, strokes));
             sj["entries"] = entries;
             snaps.push_back(sj);
         }
         root["snapshots"] = snaps;
     }
+    if (!strokes.strokes.empty())
+        root["strokes"] = strokes.strokes;
 
     // Atomic write: tmp + rename
     {

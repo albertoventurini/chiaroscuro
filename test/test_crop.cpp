@@ -260,6 +260,39 @@ static void test_sidecar_crop_restore_cycle() {
     std::remove(sidecar_path(tmp_input).c_str());
 }
 
+// Undoing a brush stroke must leave the brush selected, or the next drag would
+// pan instead of paint. Strokes and shape changes are undone one at a time.
+static void test_undo_keeps_shape_selected() {
+    using namespace raw_mono;
+    DisplayParams dp;
+    DrawState s{dp};
+    s.history.push(capture_snapshot(s), "Initial");
+    Mask m;
+    m.name = "Mask 01";
+    m.shapes.push_back(Shape{BrushParams{}});
+    m.selected_shape = 0;
+    m.show_overlay = true;
+    s.masks.masks.push_back(m);
+    s.masks.selected = 0;
+    s.history.push_step(capture_snapshot(s), "Mask 01");
+    for (int i = 0; i < 2; ++i) {
+        std::get<BrushParams>(s.masks.masks[0].shapes[0].params)
+            .strokes.push_back(std::make_shared<BrushStroke>());
+        s.history.push_step(capture_snapshot(s), "Mask 01");
+    }
+    auto count = [&] {
+        return std::get<BrushParams>(s.masks.masks[0].shapes[0].params).strokes.size();
+    };
+    assert(undo(s) && count() == 1);
+    assert(s.masks.selected == 0 && s.masks.masks[0].selected_shape == 0);
+    assert(s.masks.masks[0].show_overlay && s.masks.masks[0].alpha_dirty);
+    assert(redo(s) && count() == 2);
+    assert(!redo(s));
+    assert(undo(s) && undo(s) && count() == 0);
+    assert(undo(s) && s.masks.masks.empty());
+    assert(!undo(s));
+}
+
 // Test: crop_aspect survives the full UI path: set aspect on live state →
 // capture_snapshot → save sidecar → load → restore_snapshot → verify.
 // This mirrors what actually happens: the dropdown handler modifies
@@ -443,6 +476,7 @@ int main() {
     RUN_TEST(test_sidecar_no_crop_when_full);
     RUN_TEST(test_sidecar_crop_restore_cycle);
     RUN_TEST(test_sidecar_crop_aspect_roundtrip);
+    RUN_TEST(test_undo_keeps_shape_selected);
     RUN_TEST(test_sidecar_film_grain_roundtrip);
     RUN_TEST(test_sidecar_old_grain_ignored);
     RUN_TEST(test_grain_output_width_follows_crop);

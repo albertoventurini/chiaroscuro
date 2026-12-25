@@ -2,6 +2,8 @@
 
 #include "raw_mono/presets.h"
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -74,14 +76,58 @@ struct PathParams {
     }
 };
 
+struct BrushPoint {
+    float x = 0.0f, y = 0.0f;  // normalised image coords; may lie outside 0..1
+    friend bool operator==(const BrushPoint& a, const BrushPoint& b) {
+        return a.x == b.x && a.y == b.y;
+    }
+};
+
+// One brush stroke: everything within `size` of the line through the points.
+struct BrushStroke {
+    std::vector<BrushPoint> points;
+    float size = 0.05f;      // radius, normalised to image diagonal
+    float softness = 0.5f;   // part of the radius that fades out (0 = hard edge)
+    float strength = 1.0f;   // coverage in the solid core
+    bool erase = false;
+    friend bool operator==(const BrushStroke& a, const BrushStroke& b) {
+        return a.points == b.points && a.size == b.size
+            && a.softness == b.softness && a.strength == b.strength
+            && a.erase == b.erase;
+    }
+};
+
+// Strokes never change once made, so the undo history, named snapshots and
+// export jobs share them instead of copying every point.
+using BrushStrokePtr = std::shared_ptr<const BrushStroke>;
+
+struct BrushParams {
+    std::vector<BrushStrokePtr> strokes;  // in painting order, never null
+    friend bool operator==(const BrushParams& a, const BrushParams& b) {
+        if (a.strokes.size() != b.strokes.size()) return false;
+        for (size_t i = 0; i < a.strokes.size(); ++i)
+            if (a.strokes[i] != b.strokes[i] && !(*a.strokes[i] == *b.strokes[i]))
+                return false;
+        return true;
+    }
+};
+
 using ShapeParams = std::variant<LinearGradientParams,
                                  RadialGradientParams,
                                  LuminanceSelectionParams,
-                                 PathParams>;
+                                 PathParams,
+                                 BrushParams>;
 
 struct Shape {
     ShapeParams params;
-    friend bool operator==(const Shape& a, const Shape& b) { return a.params == b.params; }
+    // How the shape acts on the result of the shapes before it.  The first
+    // shape has nothing before it: its mode is ignored.
+    CombineMode combine = CombineMode::Union;
+    bool inverted = false;  // before combining
+    friend bool operator==(const Shape& a, const Shape& b) {
+        return a.params == b.params && a.combine == b.combine
+            && a.inverted == b.inverted;
+    }
     friend bool operator!=(const Shape& a, const Shape& b) { return !(a == b); }
 };
 
@@ -122,12 +168,35 @@ struct MaskAdjustments {
     }
 };
 
+// Optional viewport info for generating mask alpha on a viewport region.
+// When provided, normalized [0,1] shape coordinates are mapped to full-image
+// pixel positions, then offset to viewport-local coordinates.
+struct AlphaViewportInfo {
+    int full_w, full_h;              // full image dimensions (sensor pixels)
+    int viewport_x0, viewport_y0;   // viewport origin in full-image sensor pixels
+    int viewport_src_w, viewport_src_h; // source viewport size before downsampling
+    friend bool operator==(const AlphaViewportInfo& a, const AlphaViewportInfo& b) {
+        return a.full_w == b.full_w && a.full_h == b.full_h
+            && a.viewport_x0 == b.viewport_x0 && a.viewport_y0 == b.viewport_y0
+            && a.viewport_src_w == b.viewport_src_w
+            && a.viewport_src_h == b.viewport_src_h;
+    }
+};
+
+// Alpha of all strokes of a brush shape but the last.  While painting only
+// the last stroke changes, so a frame costs one stroke however many there are.
+struct BrushCache {
+    int w = 0, h = 0, full_w = 0, full_h = 0;
+    std::optional<AlphaViewportInfo> vp;
+    std::vector<BrushStrokePtr> strokes;
+    std::vector<float> alpha;
+};
+
 struct Mask {
     std::string name;
     bool enabled = true;
-    bool inverted = false;
+    bool inverted = false;  // flips the combined result of all shapes
     bool show_overlay = false;
-    CombineMode combine = CombineMode::Union;
     std::vector<Shape> shapes;
     int selected_shape = -1;  // -1 = no shape selected
     MaskAdjustments adjustments;
@@ -137,7 +206,9 @@ struct Mask {
     // Cached combined alpha map
     std::vector<float> alpha;
     int alpha_w = 0, alpha_h = 0;
+    std::optional<AlphaViewportInfo> alpha_vp;
     bool alpha_dirty = true;
+    std::vector<BrushCache> brush_caches;  // by shape index
 };
 
 struct MaskList {
@@ -150,15 +221,6 @@ struct MaskList {
                 return true;
         return false;
     }
-};
-
-// Optional viewport info for generating mask alpha on a viewport region.
-// When provided, normalized [0,1] shape coordinates are mapped to full-image
-// pixel positions, then offset to viewport-local coordinates.
-struct AlphaViewportInfo {
-    int full_w, full_h;              // full image dimensions (sensor pixels)
-    int viewport_x0, viewport_y0;   // viewport origin in full-image sensor pixels
-    int viewport_src_w, viewport_src_h; // source viewport size before downsampling
 };
 
 // Alpha generation
@@ -179,6 +241,17 @@ void generate_path(float* alpha, int w, int h, const PathParams& params,
 // When vp is provided, vertex coordinates are mapped to viewport-local pixel positions.
 std::vector<std::pair<float,float>> tessellate_path(const PathParams& params, int w, int h,
                                                      const AlphaViewportInfo* vp = nullptr);
+
+// full_w, full_h: image size in pixels, for the aspect ratio (vp overrides it).
+void generate_brush(float* alpha, int w, int h, const BrushParams& params,
+                    int full_w, int full_h,
+                    const AlphaViewportInfo* vp = nullptr,
+                    BrushCache* cache = nullptr);
+
+// Drop points that lie within tolerance_px of the line through the others
+// (Ramer-Douglas-Peucker).
+std::vector<BrushPoint> simplify_stroke(const std::vector<BrushPoint>& points,
+                                        int img_w, int img_h, float tolerance_px);
 
 void generate_mask_alpha(Mask& mask, int w, int h,
                          const SceneRef* scene = nullptr,

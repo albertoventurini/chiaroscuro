@@ -59,7 +59,7 @@ RAW (LibRaw) or TIFF
   ├─ sRGB gamma
   ├─ coating unevenness   alternative-process presets
   ├─ grain                particle model
-  ├─ masks                linear, radial, luminance; local copies of the above, split toning
+  ├─ masks                linear, radial, luminance, path, brush; local copies of the above, split toning
   │
   └─→ JPEG (8-bit), with EXIF
 ```
@@ -108,6 +108,17 @@ that does not answer for 5 s as stuck.
   optical filter, without any edge treatment. The costs: a pale sky moves
   less than a deep one for the same slider, and neighbouring bands (red and
   orange, blue and purple) are not independent (`doc/TASK_HUE_MIXER.md`).
+- **Brush masks are stored as strokes, not pixels.** A stroke is a line of
+  points (0..1 of the image) with a radius (part of the diagonal), softness,
+  strength and paint/erase, and is drawn afresh on every grid, so preview and
+  export agree. Within a stroke, coverage depends only on the distance to the
+  line, not on mouse speed. Between strokes it builds up: painting covers a
+  fraction of what is still uncovered, erasing removes a fraction of what is
+  covered. Strokes never change once made; undo steps share them, and the
+  sidecar writes each once (`strokes`) and refers to it by index.
+- **Each mask shape has its own mode.** Shapes apply from top to bottom: add
+  (maximum), subtract or intersect (minimum), each optionally inverted first.
+  The mask's own Invert flips the final result. Feathering and blur come last.
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.

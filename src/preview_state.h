@@ -148,6 +148,11 @@ struct ExportSettings {
     int full_w = 0, full_h = 0;    // full image dimensions (after crop + orientation)
 };
 
+// Brush radius as a fraction of the image diagonal. The limits are a judgement
+// call: about 7 px and half the height of a 24-megapixel photo.
+constexpr float BRUSH_SIZE_MIN = 0.001f;
+constexpr float BRUSH_SIZE_MAX = 0.3f;
+
 struct DrawState {
     DisplayParams& dp;
     bool has_image = false;   // true when an image is loaded
@@ -183,6 +188,14 @@ struct DrawState {
     bool polygon_drag_whole = false;  // true while dragging entire path
     float polygon_drag_anchor_x = 0;  // normalised image coords at drag start
     float polygon_drag_anchor_y = 0;
+
+    // Brush tool: settings for the next stroke. Not part of the edit; each
+    // stroke keeps the values it was painted with.
+    float brush_size = 0.05f;        // radius, fraction of the image diagonal
+    float brush_softness = 0.5f;
+    float brush_strength = 1.0f;
+    bool brush_erase = false;        // Ctrl erases too
+    bool brush_painting = false;     // the selected brush's last stroke is being drawn
 
     // Hue mixer targeted adjust tool: while on, a left-drag on the image
     // moves the clicked colour's bands (vertical drag, up = brighter).
@@ -277,18 +290,16 @@ inline float screen_to_linear(float sx, float curve_w) {
     return std::clamp(0.18f * std::exp2(stops), 0.0f, 1.0f);
 }
 
-// Convert screen mouse position to image pixel coordinates.
-// Returns false if outside the image bounds.
-inline bool screen_to_image_pixel(const ViewState& v, float mx, float my,
-                                  int& col, int& row)
+// Convert screen mouse position to a point in the image, in pixels.
+// The point may lie outside the image.
+inline void screen_to_image_point(const ViewState& v, float mx, float my,
+                                  float& tex_x, float& tex_y)
 {
     // Screen -> display-space
     float disp_x = v.pan_x + (mx - v.win_w * 0.5f) / v.zoom;
     float disp_y = v.pan_y + (my - v.win_h * 0.5f) / v.zoom;
 
     // Display-space -> texture-space (reverse of orientation transform)
-    float tex_x, tex_y;
-
     switch (v.orientation) {
     default:
     case 1: // Normal
@@ -300,7 +311,15 @@ inline bool screen_to_image_pixel(const ViewState& v, float mx, float my,
     case 8: // 90 CCW: display (x,y) -> tex (img_w - y, x)
         tex_x = v.img_w - disp_y; tex_y = disp_x; break;
     }
+}
 
+// Convert screen mouse position to image pixel coordinates.
+// Returns false if outside the image bounds.
+inline bool screen_to_image_pixel(const ViewState& v, float mx, float my,
+                                  int& col, int& row)
+{
+    float tex_x, tex_y;
+    screen_to_image_point(v, mx, my, tex_x, tex_y);
     col = static_cast<int>(tex_x);
     row = static_cast<int>(tex_y);
     return col >= 0 && col < v.img_w && row >= 0 && row < v.img_h;
@@ -356,6 +375,15 @@ inline int value_to_region(float x)
 
 // Draw the mask panel (mask list, shape controls, create/delete).
 void draw_mask_panel(DrawState& s);
+
+// Brush tool. Positions are relative to the viewport.
+// The selected brush shape, or null when the brush is not the current tool.
+BrushParams* active_brush(DrawState& s);
+void brush_begin(DrawState& s, const ViewState& view, float mx, float my, bool erase);
+void brush_extend(DrawState& s, const ViewState& view, float mx, float my);
+void brush_finish(DrawState& s, const ViewState& view);
+void brush_cancel(DrawState& s);
+
 
 // Draw mask overlay and gradient guide lines on the image viewport.
 // When gpu_chain_active=true, alpha overlay is rendered by the GPU shader.

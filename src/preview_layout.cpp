@@ -450,7 +450,8 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
 
         // Interaction tracking: push history on release
         s.interacting |= any_active || s.curve_drag.dragging_point >= 0
-                      || s.gradient_dragging || s.hue_pick_dragging;
+                      || s.gradient_dragging || s.hue_pick_dragging
+                      || s.brush_painting;
 
         if (was_interacting && !s.interacting) {
             s.dirty = true;

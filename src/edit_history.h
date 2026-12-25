@@ -16,7 +16,6 @@ struct MaskSnapshot {
     std::string name;
     bool enabled;
     bool inverted;
-    CombineMode combine;
     std::vector<Shape> shapes;
     MaskAdjustments adjustments;
     float blur = 0.0f;
@@ -59,6 +58,10 @@ struct EditHistory {
     // Skips if snapshot == current snapshot (no-op).
     void push(EditSnapshot snap, std::string control_name);
 
+    // Same, but always a step of its own, whatever the name: for actions
+    // that must be undone one at a time (brush strokes, deletions).
+    void push_step(EditSnapshot snap, std::string control_name);
+
     // Jump to a specific entry (click in panel).
     const EditSnapshot& jump_to(int index);
 
@@ -72,5 +75,9 @@ EditSnapshot capture_snapshot(const DrawState& s);
 
 // Restore a snapshot into live state (sets all dirty flags).
 void restore_snapshot(DrawState& s, const EditSnapshot& snap);
+
+// Undo / redo one history entry. Returns false if there is none.
+bool undo(DrawState& s);
+bool redo(DrawState& s);
 
 } // namespace raw_mono
