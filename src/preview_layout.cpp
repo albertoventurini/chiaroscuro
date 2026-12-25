@@ -239,15 +239,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             ImGui::TextUnformatted(s.job_label.c_str());
             ImGui::SameLine();
             const ImVec2 size(180.0f, 0.0f);
-            if (s.job_fraction >= 0.0f) {
-                ImGui::ProgressBar(s.job_fraction, size, "");
-                ImGui::SameLine();
-                ImGui::Text("%d%%", static_cast<int>(s.job_fraction * 100.0f));
-            } else {
-                // Not known: a moving bar without a number
-                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()),
-                                   size, "");
-            }
+            ImGui::ProgressBar(s.job_fraction, size, "");
+            ImGui::SameLine();
+            ImGui::Text("%d%%", static_cast<int>(s.job_fraction * 100.0f));
         } else if (!s.status_text.empty()) {
             ImGui::SameLine();
             ImGui::TextDisabled("|");

@@ -313,7 +313,8 @@ static bool upload_channel(ChromaDnGpuState& s, const float* data)
     return true;
 }
 
-static bool download_channel(ChromaDnGpuState& s, float* data)
+static bool download_channel(ChromaDnGpuState& s, float* data,
+                             const Progress& progress)
 {
     size_t bytes = static_cast<size_t>(s.tex_w) * s.tex_h * sizeof(float);
 
@@ -358,8 +359,17 @@ static bool download_channel(ChromaDnGpuState& s, float* data)
 
     void* mapped = SDL_MapGPUTransferBuffer(s.device, s.tbuf_download, false);
     if (!mapped) return false;
-    std::memcpy(data, mapped, bytes);
+    // Reading this memory is slow: about as long as the denoise itself, on an
+    // Intel laptop GPU.  So copy in slices, and report them.
+    constexpr size_t kSlices = 32;
+    for (size_t i = 0; i < kSlices && !progress.cancelled(); ++i) {
+        const size_t from = bytes * i / kSlices, to = bytes * (i + 1) / kSlices;
+        std::memcpy(reinterpret_cast<char*>(data) + from,
+                    static_cast<const char*>(mapped) + from, to - from);
+        progress.set(static_cast<float>(i + 1) / kSlices);
+    }
     SDL_UnmapGPUTransferBuffer(s.device, s.tbuf_download);
+    progress.check();
     return true;
 }
 
@@ -624,13 +634,14 @@ bool wavelet_gpu_available()
     return ensure_gpu_device() && ensure_pipelines();
 }
 
-void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
+void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength,
+                            const Progress& progress)
 {
     if (strength <= 0.0f) return;
 
     // Try GPU init — fall back to CPU on failure
     if (!ensure_gpu_device() || !ensure_pipelines()) {
-        chroma_denoise_rgb(rgb, strength);
+        chroma_denoise_rgb(rgb, strength, progress);
         return;
     }
 
@@ -681,25 +692,30 @@ void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
 
     for (int ch = 0; ch < 3; ch++) {
         auto tc0 = std::chrono::steady_clock::now();
+        // The shares of the time are measured; only the progress uses them.
+        const float from = 0.1f + 0.3f * ch;
+        progress.update(from);
 
         // Upload channel to tex_a
         if (!upload_channel(s, channels[ch]->data.data())) {
-            chroma_denoise_rgb(rgb, strength);
+            chroma_denoise_rgb(rgb, strength, progress);
             return;
         }
         auto tc1 = std::chrono::steady_clock::now();
 
         // Denoise on GPU (raw sigma + strength)
         if (!denoise_channel_gpu(s, sigmas[ch], strength, wl, /*edge_aware=*/true,
-                                 LayerNoise::slow_decay)) {
-            chroma_denoise_rgb(rgb, strength);
+                                 LayerNoise::slow_decay, nullptr,
+                                 progress.part(from, from + 0.12f))) {
+            chroma_denoise_rgb(rgb, strength, progress);
             return;
         }
         auto tc2 = std::chrono::steady_clock::now();
 
         // Download result
-        if (!download_channel(s, channels[ch]->data.data())) {
-            chroma_denoise_rgb(rgb, strength);
+        if (!download_channel(s, channels[ch]->data.data(),
+                              progress.part(from + 0.12f, from + 0.3f))) {
+            chroma_denoise_rgb(rgb, strength, progress);
             return;
         }
         auto tc3 = std::chrono::steady_clock::now();
@@ -746,7 +762,8 @@ MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
         return {};
 
     if (!denoise_channel_gpu(s, sigma, params.strength, input.white_level,
-                             params.edge_aware, params.layer_noise, &params, progress))
+                             params.edge_aware, params.layer_noise, &params,
+                             progress.part(0.0f, 0.4f)))
         return {};
 
     MonoImage out;
@@ -755,7 +772,7 @@ MonoImage denoise_wavelet_gpu(const MonoImage& input, float sigma,
     out.white_level = input.white_level;
     out.data.resize(static_cast<size_t>(w) * h);
 
-    if (!download_channel(s, out.data.data()))
+    if (!download_channel(s, out.data.data(), progress.part(0.4f, 1.0f)))
         return {};
 
     return out;
@@ -769,9 +786,10 @@ namespace raw_mono {
 
 bool wavelet_gpu_available() { return false; }
 
-void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength)
+void chroma_denoise_rgb_gpu(DemosaicRgbImage& rgb, float strength,
+                            const Progress& progress)
 {
-    chroma_denoise_rgb(rgb, strength);
+    chroma_denoise_rgb(rgb, strength, progress);
 }
 
 MonoImage denoise_wavelet_gpu(const MonoImage&, float, const WaveletDenoiseParams&,

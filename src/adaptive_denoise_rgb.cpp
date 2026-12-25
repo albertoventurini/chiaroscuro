@@ -595,6 +595,9 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
         cr[i] = r - yy;
     }
 
+    // The shares of the time are measured; only the progress uses them.
+    constexpr float kShadowPart = 0.15f, kNoisePart = 0.35f;
+
     // Shadow map from heavily smoothed Y
     std::vector<float> shadow_map;
     if (params.shadow_denoise > 0.0f && params.shadow_threshold > 0.0f) {
@@ -606,16 +609,19 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
         shadow_map = compute_shadow_map(lum.data(), w, h, params.shadow_threshold);
     }
 
+    progress.update(kShadowPart);
+
     MonoImage y_mono;
     y_mono.width = w; y_mono.height = h; y_mono.white_level = wl;
     y_mono.data = std::move(y_in);
-    const FlatNoise nm = measure_flat_noise(y_mono, &rgb);
+    const FlatNoise nm = measure_flat_noise(y_mono, &rgb,
+                                            progress.part(kShadowPart, kNoisePart));
     y_in = std::move(y_mono.data);
 
     std::vector<float> weight = denoise_luma_adaptive(
         y, w, h, nm, params,
         shadow_map.empty() ? nullptr : shadow_map.data(),
-        progress.part(0.0f, 0.5f));
+        progress.part(kNoisePart, 0.65f));
     auto t1 = clock::now();
 
     // Chroma: smoothed, blended in by the same weight so textured areas
@@ -633,8 +639,8 @@ void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
     const bool have_chroma = sigma > 0.0f;
     std::vector<float> cb_d, cr_d;
     if (have_chroma) {
-        cb_d = smooth_chroma(cb, w, h, sigma, progress.part(0.5f, 0.75f));
-        cr_d = smooth_chroma(cr, w, h, sigma, progress.part(0.75f, 1.0f));
+        cb_d = smooth_chroma(cb, w, h, sigma, progress.part(0.65f, 0.82f));
+        cr_d = smooth_chroma(cr, w, h, sigma, progress.part(0.82f, 1.0f));
     }
     auto t2 = clock::now();
 

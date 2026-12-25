@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_CAPTURE_SHARPEN_H
 #define RAW_MONO_CAPTURE_SHARPEN_H
 
+#include "raw_mono/progress.h"
 #include "raw_mono/bayer_to_mono.h"
 
 namespace raw_mono {
@@ -26,7 +27,8 @@ struct CaptureSharpParams {
 };
 
 // Richardson-Lucy deconvolution. No-op when sigma <= 0 or iterations <= 0.
-void capture_sharpen(MonoImage& img, const CaptureSharpParams& params = {});
+void capture_sharpen(MonoImage& img, const CaptureSharpParams& params = {},
+                     const Progress& progress = {});
 
 } // namespace raw_mono
 

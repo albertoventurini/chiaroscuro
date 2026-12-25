@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_LENS_CORRECTION_H
 #define RAW_MONO_LENS_CORRECTION_H
 
+#include "raw_mono/progress.h"
 #include "raw_mono/demosaic_common.h"
 
 #include <string>
@@ -31,7 +32,8 @@ LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& rgb,
     const std::string& cam_make, const std::string& cam_model,
     const std::string& lens_make, const std::string& lens_model,
-    float focal_length, float aperture, bool tca_only = false);
+    float focal_length, float aperture, bool tca_only = false,
+    const Progress& progress = {});
 
 } // namespace raw_mono
 

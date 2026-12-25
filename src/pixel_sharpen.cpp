@@ -114,7 +114,7 @@ inline float limit_overshoot(float v, float lo, float hi)
 
 } // namespace
 
-DetailNoise estimate_detail_noise(const MonoImage& img)
+DetailNoise estimate_detail_noise(const MonoImage& img, const Progress& progress)
 {
     const int w = img.width, h = img.height;
     const size_t n = static_cast<size_t>(w) * h;
@@ -127,6 +127,7 @@ DetailNoise estimate_detail_noise(const MonoImage& img)
     }
     const noise::NoiseModel nm = noise::fit_noise_model(img.data.data(), w, h, wl);
     if (!nm.valid()) return {};
+    progress.set(0.5f);
 
     std::vector<float> f(n), a(n), b(n);
     #pragma omp parallel for schedule(static)
@@ -136,7 +137,9 @@ DetailNoise estimate_detail_noise(const MonoImage& img)
     detail::atrous_blur(f.data(), a.data(), b.data(), w, h, 1);
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) a[i] = f[i] - a[i];
+    progress.set(0.7f);
     const noise::FlatBlocks flat = noise::find_flat_blocks(a.data(), w, h);
+    progress.set(0.8f);
 
     highpass8(f.data(), a.data(), w, h);
     const float sig = noise::band_sigma(a.data(), w, h, flat);
@@ -170,7 +173,8 @@ std::vector<float> detail_mask(const MonoImage& img)
     return detail_mask(img, estimate_detail_noise(img));
 }
 
-void pixel_sharpen(MonoImage& img, float amount, std::vector<float>* mask_out)
+void pixel_sharpen(MonoImage& img, float amount, std::vector<float>* mask_out,
+                   const Progress& progress)
 {
     if (mask_out) mask_out->clear();
     if (amount <= 0.0f || img.width < 2 || img.height < 2) return;
@@ -179,7 +183,11 @@ void pixel_sharpen(MonoImage& img, float amount, std::vector<float>* mask_out)
 
     const int W = img.width;
     const int H = img.height;
-    std::vector<float> mask = detail_mask(img);
+    // The shares of the time are measured; only the progress uses them.
+    const DetailNoise noise = estimate_detail_noise(img, progress.part(0.0f, 0.7f));
+    progress.update(0.7f);
+    std::vector<float> mask = detail_mask(img, noise);
+    progress.update(0.85f);
     const bool have_mask = mask.size() == img.data.size();
     const std::vector<float> src = img.data;
 

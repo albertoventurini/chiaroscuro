@@ -114,7 +114,7 @@ LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& rgb,
     const std::string& cam_make, const std::string& cam_model,
     const std::string& lens_make, const std::string& lens_model,
-    float focal_length, float aperture, bool tca_only)
+    float focal_length, float aperture, bool tca_only, const Progress& progress)
 {
     LensCorrectionResult result;
     LensMatch match;
@@ -151,8 +151,10 @@ LensCorrectionResult apply_lens_correction(
     // Process each row: get per-pixel subpixel coordinates, Lanczos-3 interpolate
     std::vector<float> coords(static_cast<size_t>(W) * 6);
 
+    RowProgress rows(progress, H);
     #pragma omp parallel for schedule(dynamic, 16) firstprivate(coords)
     for (int y = 0; y < H; ++y) {
+        if (rows.cancelled()) continue;
         // One pixel per call: over a whole row, lensfun 0.3 steps x in
         // float and drifts by up to ~0.35 px across a 16 MP frame.
         for (int x = 0; x < W; ++x) {
@@ -216,7 +218,9 @@ LensCorrectionResult apply_lens_correction(
             rgb.data[idx + 1] = out_rgb[1];
             rgb.data[idx + 2] = out_rgb[2];
         }
+        rows.row_done();
     }
+    progress.check();
 
     return result;
 }
@@ -235,7 +239,7 @@ LensCorrectionResult apply_lens_correction(
     DemosaicRgbImage& /*rgb*/,
     const std::string& /*cam_make*/, const std::string& /*cam_model*/,
     const std::string& /*lens_make*/, const std::string& /*lens_model*/,
-    float /*focal_length*/, float /*aperture*/, bool /*tca_only*/)
+    float /*focal_length*/, float /*aperture*/, bool /*tca_only*/, const Progress& /*progress*/)
 {
     return LensCorrectionResult{};
 }

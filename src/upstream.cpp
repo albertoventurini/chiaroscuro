@@ -260,9 +260,17 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
                 // No profile and no sigma set by hand: measure the noise.
                 // Without a usable block, denoise() falls back to MAD.
                 raw_mono::NoiseCoeffs measured;
+                // Its share of the time, for the progress: measured on a
+                // 16 MP photo.  Only wavelet on the GPU is quick.
+                const float noise_part =
+                    u.denoise_mode == raw_mono::DenoiseMode::wavelet
+                    && h.wavelet_denoise ? 0.25f : 0.04f;
+                raw_mono::Progress progress = h.progress;
                 if (dp.sigma <= 0.0f && !dp.noise_coeffs) {
                     const auto nm = raw_mono::noise::measure_flat_noise(
-                        in, rgb_source ? &source : nullptr);
+                        in, rgb_source ? &source : nullptr,
+                        h.progress.part(0.0f, noise_part));
+                    progress = h.progress.part(noise_part, 1.0f);
                     if (nm.valid()) {
                         measured.a.fill(static_cast<double>(nm.a) / in.white_level);
                         measured.b.fill(static_cast<double>(nm.b)
@@ -277,11 +285,12 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
                     && h.wavelet_denoise) {
                     float sigma = raw_mono::estimate_sigma(in, dp);
                     st.denoised = h.wavelet_denoise(in, sigma,
-                                                    raw_mono::wavelet_params(dp));
+                                                    raw_mono::wavelet_params(dp),
+                                                    progress);
                     on_gpu = !st.denoised.data.empty();
                 }
                 if (st.denoised.data.empty())
-                    st.denoised = raw_mono::denoise(in, dp, h.progress);
+                    st.denoised = raw_mono::denoise(in, dp, progress);
                 if (h.log_timing) {
                     double ms = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - t0).count();
@@ -303,7 +312,8 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
             if (interacting) {
                 r.pending = true;
             } else {
-                begin(WorkStep::dehaze);
+                if (u.dehaze_strength > 0.0f) begin(WorkStep::dehaze);
+                else h.progress.check();
                 st.rgb_key.clear();
                 pi.base_rgb = source;
                 pi.filter_neutral = raw_mono::desaturate_rgb(source);
@@ -314,7 +324,7 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
                 if (u.dehaze_strength > 0.0f) {
                     StepTimer t{"Dehaze", h.log_timing};
                     raw_mono::dehaze_rgb(pi.base_rgb, u.dehaze_strength,
-                                         u.dehaze_distance);
+                                         u.dehaze_distance, h.progress);
                     pi.filter_neutral = raw_mono::desaturate_rgb(pi.base_rgb);
                 }
                 st.rgb_key = std::move(k);
@@ -338,9 +348,10 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
                 if (u.chroma_denoise > 0.0f) {
                     StepTimer t{"Chroma denoise", h.log_timing};
                     if (h.chroma_denoise)
-                        h.chroma_denoise(pi.rgb, u.chroma_denoise);
+                        h.chroma_denoise(pi.rgb, u.chroma_denoise, h.progress);
                     else
-                        raw_mono::chroma_denoise_rgb(pi.rgb, u.chroma_denoise);
+                        raw_mono::chroma_denoise_rgb(pi.rgb, u.chroma_denoise,
+                                                     h.progress);
                 }
                 st.chroma_key = std::move(ck);
                 st.chroma_gen += 1;
@@ -376,7 +387,8 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
             } else {
                 begin(WorkStep::hue_mixer);
                 StepTimer t{"Hue field", h.log_timing};
-                st.hue_field = raw_mono::compute_hue_field(pi.base_rgb, pi.rgb_to_srgb);
+                st.hue_field = raw_mono::compute_hue_field(pi.base_rgb, pi.rgb_to_srgb,
+                                                       {}, h.progress);
                 st.field_key = fk;
                 st.field_gen += 1;
             }
@@ -443,16 +455,18 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
     }
 
     if (capture_sharpen_active(u)) {
-        begin(WorkStep::sharpen);
+        begin(WorkStep::capture_sharpen);
         StepTimer t{"Capture sharpen", h.log_timing};
-        raw_mono::capture_sharpen(st.scene, capture_sharpen_params(u, pi));
+        raw_mono::capture_sharpen(st.scene, capture_sharpen_params(u, pi),
+                                  h.progress);
     }
     st.pixel_sharpen_mask.clear();
     if (pixel_sharpen_on) {
-        if (!capture_sharpen_active(u)) begin(WorkStep::sharpen);
+        begin(WorkStep::pixel_sharpen);
         StepTimer t{"Pixel sharpen", h.log_timing};
         raw_mono::pixel_sharpen(st.scene, u.pixel_sharpen_amount,
-                                h.debug_masks ? &st.pixel_sharpen_mask : nullptr);
+                                h.debug_masks ? &st.pixel_sharpen_mask : nullptr,
+                                h.progress);
     }
     st.sharpen_key = std::move(sk);
     return r;

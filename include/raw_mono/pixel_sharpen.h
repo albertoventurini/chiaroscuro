@@ -1,6 +1,7 @@
 #ifndef RAW_MONO_PIXEL_SHARPEN_H
 #define RAW_MONO_PIXEL_SHARPEN_H
 
+#include "raw_mono/progress.h"
 #include "raw_mono/bayer_to_mono.h"
 
 #include <vector>
@@ -25,7 +26,9 @@ struct DetailNoise {
 
 // Measure it.  Not valid() when no estimate is possible (image under 64 px,
 // no usable flat blocks).
-DetailNoise estimate_detail_noise(const MonoImage& img);
+// Reports progress but does not stop on a cancel request.
+DetailNoise estimate_detail_noise(const MonoImage& img,
+                                  const Progress& progress = {});
 
 // Detail mask in [0,1] for linear mono data: 0 where the pixel-scale
 // high-pass energy (5x5 mean, in the variance-stabilised image) is no more
@@ -52,7 +55,8 @@ std::vector<float> detail_mask(const MonoImage& img);
 // mask_out is non-null it receives the detail mask (all 1 when the noise
 // could not be estimated), for the preview's debug view.
 void pixel_sharpen(MonoImage& img, float amount,
-                   std::vector<float>* mask_out = nullptr);
+                   std::vector<float>* mask_out = nullptr,
+                   const Progress& progress = {});
 
 } // namespace raw_mono
 

@@ -156,7 +156,8 @@ static AtmosphericLight estimate_atmospheric_light(
 
 // ── Public API ──────────────────────────────────────────────────────
 
-void dehaze_rgb(DemosaicRgbImage& img, float strength, float distance)
+void dehaze_rgb(DemosaicRgbImage& img, float strength, float distance,
+                const Progress& progress)
 {
     if (strength <= 0.0f) return;
     strength = std::clamp(strength, 0.0f, 1.0f);
@@ -181,9 +182,13 @@ void dehaze_rgb(DemosaicRgbImage& img, float strength, float distance)
 
     std::vector<float> tmp(N);
     box_min_2d(dark.data(), dark.data(), tmp.data(), w, h, w1);
+    // The shares of the time are measured; only the progress uses them.
+    progress.update(0.15f);
 
     // ── 2. Estimate atmospheric light ───────────────────────────────
     AtmosphericLight al = estimate_atmospheric_light(rgb, dark.data(), w, h);
+
+    progress.update(0.4f);
 
     // Safety: avoid division by near-zero atmospheric light
     for (int c = 0; c < 3; ++c)
@@ -202,6 +207,7 @@ void dehaze_rgb(DemosaicRgbImage& img, float strength, float distance)
 
     // Spatial min filter to refine transmission edges
     box_min_2d(trans.data(), trans.data(), tmp.data(), w, h, w1);
+    progress.update(0.55f);
 
     // ── 4. Guided filter refinement ─────────────────────────────────
     // Use luminance of the original image as the guide, relative to that of
@@ -221,7 +227,7 @@ void dehaze_rgb(DemosaicRgbImage& img, float strength, float distance)
 
     std::vector<float> trans_refined(N);
     guided_filter(guide.data(), trans.data(), trans_refined.data(),
-                  w, h, w2, guide_eps);
+                  w, h, w2, guide_eps, progress.part(0.55f, 0.95f));
 
     // ── 5. Recover scene radiance ───────────────────────────────────
     // J_c = (I_c - A_c) / max(t, t_min) + A_c

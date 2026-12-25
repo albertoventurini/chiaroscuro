@@ -257,7 +257,8 @@ static void mark_clipped(Get get, int w, int block, int bw, int bh,
         }
 }
 
-FlatNoise measure_flat_noise(const MonoImage& img, const DemosaicRgbImage* rgb)
+FlatNoise measure_flat_noise(const MonoImage& img, const DemosaicRgbImage* rgb,
+                             const Progress& progress)
 {
     // Judgement calls, with little effect on the result (DEVLOG 2026-12-23).
     // Block: 256 samples, small enough to fit between textures.  Share: the
@@ -284,6 +285,7 @@ FlatNoise measure_flat_noise(const MonoImage& img, const DemosaicRgbImage* rgb)
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < n; ++i) layer[s][i] = cur[i] - next[i];
         cur.swap(next);
+        progress.update(0.25f * (s + 1));   // three blurs, then the blocks
     }
 
     std::vector<char> lost(static_cast<size_t>(bw) * bh, 0);

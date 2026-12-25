@@ -35,14 +35,16 @@ ProcessedImage copy_without_pixels(ProcessedImage& pi)
     return c;
 }
 
-raw_mono::DemosaicRgbImage lens_source(const ProcessedImage& pi, bool correct)
+raw_mono::DemosaicRgbImage lens_source(const ProcessedImage& pi, bool correct,
+                                       const raw_mono::Progress& progress)
 {
     raw_mono::DemosaicRgbImage rgb = pi.raw_demosaic_rgb;
     if (correct)   // does nothing without a profile
         raw_mono::apply_lens_correction(
             rgb, pi.metadata.make, pi.metadata.model,
             pi.metadata.lens_make, pi.metadata.lens_model,
-            pi.metadata.focal_length, pi.metadata.aperture);
+            pi.metadata.focal_length, pi.metadata.aperture,
+            /*tca_only=*/false, progress);
     return rgb;
 }
 
@@ -55,7 +57,7 @@ void BackgroundJob::start(WorkStep first, UpstreamHooks hooks,
     started_ = std::chrono::steady_clock::now();
     hooks.progress = raw_mono::Progress(&progress_);
     hooks.step = [this](WorkStep s) {
-        progress_.fraction = -1.0f;
+        progress_.fraction = 0.0f;
         step_ = s;
     };
     done_ = std::async(std::launch::async,
@@ -84,7 +86,11 @@ const char* work_step_label(WorkStep s)
     case WorkStep::dehaze:           return "Dehaze";
     case WorkStep::colour_filter:    return "Color filter";
     case WorkStep::hue_mixer:        return "Hue mixer";
-    case WorkStep::sharpen:          return "Sharpen";
+    case WorkStep::capture_sharpen:  return "Capture sharpen";
+    case WorkStep::pixel_sharpen:    return "Pixel sharpen";
+    case WorkStep::measure_noise:    return "Measuring noise";
+    case WorkStep::geometry:         return "Geometry";
+    case WorkStep::effects:          return "Tones and effects";
     case WorkStep::write_file:       return "Writing file";
     }
     return "Processing";
@@ -116,14 +122,19 @@ std::unique_ptr<EditJob> start_edit_job(ProcessedImage& pi, UpstreamState& st,
     j->job.start(o.redo_lens ? WorkStep::lens_correction : WorkStep::adaptive_denoise,
                  hooks, [p](const UpstreamHooks& h) {
         if (p->redo_lens) {
-            p->image.pre_dehaze_rgb = lens_source(p->image, p->user.lens_correction);
+            p->image.pre_dehaze_rgb = lens_source(p->image, p->user.lens_correction,
+                                                  h.progress);
             p->upstream.invalidate();
             p->lens_done = true;
         }
         p->result = update_upstream(p->upstream, p->image, p->user,
                                     p->interacting, h);
-        if (p->measure_noise && p->result.scene_changed)
-            p->noise = raw_mono::estimate_detail_noise(p->upstream.scene);
+        // The scene is finished: this must not throw a cancellation, or the
+        // window would go on showing the old one.
+        if (p->measure_noise && p->result.scene_changed) {
+            h.step(WorkStep::measure_noise);
+            p->noise = raw_mono::estimate_detail_noise(p->upstream.scene, h.progress);
+        }
     });
     return j;
 }
@@ -168,7 +179,8 @@ std::unique_ptr<ExportJob> start_export_job(ProcessedImage& pi,
         ProcessedImage& im = p->image;
         const ExportRequest& r = p->request;
         if (redo_lens) {
-            im.pre_dehaze_rgb = lens_source(im, r.display_params.user.lens_correction);
+            im.pre_dehaze_rgb = lens_source(im, r.display_params.user.lens_correction,
+                                            h.progress);
             im.raw_demosaic_rgb = {};
         }
         export_image(im, p->request.masks, r.out_path.c_str(), r.src_path.c_str(),

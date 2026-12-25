@@ -34,6 +34,7 @@
 // The gain multiplies the colour filter's gain map; it is independent of
 // the filter's choice and strength.
 
+#include "raw_mono/progress.h"
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -104,7 +105,8 @@ struct HueField {
 // source is already sRGB).  nullptr = identity.
 HueField compute_hue_field(const DemosaicRgbImage& rgb,
                            const float rgb_to_srgb[3][3],
-                           const HueFieldParams& p = {});
+                           const HueFieldParams& p = {},
+                           const Progress& progress = {});
 
 // Hue and s (0..1/kHueStrengthRef) of one pixel of the field (for the targeted adjust tool).
 void hue_field_at(const HueField& f, int x, int y,
