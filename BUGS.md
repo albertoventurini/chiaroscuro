@@ -280,3 +280,34 @@ for `--no-gui`. `--info` alone went to the window and printed nothing.
 
 **Fix:** `main()` takes the headless path for `--info` too, and `--info`
 without an input file is an error. Test: `test/test_info_cli.py`.
+
+
+## Bug 16: Shake removal leaves a thin dark line beside bright lights
+
+**Status:** Open (reduced 2026-12-24)
+**Severity:** Low
+**Location:** `src/shake_solver.cpp`
+
+Next to a light many times brighter than its surroundings, a camera path that
+is 0.2-0.3 px off predicts more spilt light than the photo has, and the solver
+makes up for it with pixels that are too dark. Darkening is limited to what the
+path's uncertainty does not explain, which turns a black band into a thin dark
+line. Seen in DSCF3371, left of the LED strip near the bottom left. Lowering
+Strength softens it. A real fix needs a more exact path, for example measured
+on the point lights themselves when a photo has some.
+
+
+## Bug 17: Some edits missing from undo and the sidecar
+
+**Status:** Fixed (2026-12-24)
+**Severity:** Medium
+**Location:** `src/edit_history.cpp`
+
+The history skips an entry when nothing changed, and compares the settings one
+by one. Dehaze (strength and distance), the denoise algorithm, sigma,
+edge-aware and NLM settings, and the wavelet detail levels were not in the
+comparison. Changing only one of them was taken for no change: undo did not see
+it and the sidecar did not save it, unless another edit followed.
+
+**Fix:** they are compared. `test_sidecar` changes every saved setting on its
+own and checks that the history records it.

@@ -61,6 +61,19 @@ float noise(uint32_t& s)
     return static_cast<float>(s >> 8) / static_cast<float>(1u << 23) - 1.0f;
 }
 
+// The scenes are too small to measure shake on (test_shake does that), so
+// they come with the camera's path.
+void add_known_shake(ProcessedImage& pi)
+{
+    pi.shake_measured = true;
+    pi.shake_path.found = true;
+    pi.shake_path.width = W;
+    pi.shake_path.height = H;
+    pi.shake_path.focal_px = std::hypot(W, H);
+    pi.shake_path.c = {2.0, 0.3, -1.0, 0.2, 0.5, 0.0};
+    for (float& c : pi.clip_level) c = WL;
+}
+
 // A colour scene with gradients, edges and fine texture, plus noise.
 ProcessedImage make_rgb_image()
 {
@@ -93,6 +106,7 @@ ProcessedImage make_rgb_image()
     pi.mono = pi.filter_neutral;
     pi.metadata.white_level = WL;
     pi.metadata.iso = 400.0f;
+    add_known_shake(pi);
     return pi;
 }
 
@@ -113,6 +127,7 @@ ProcessedImage make_gray_image()
     pi.filter_neutral = m;
     pi.mono = m;
     pi.metadata.white_level = WL;
+    add_known_shake(pi);
     return pi;
 }
 
@@ -164,6 +179,9 @@ struct Edit {
 std::vector<Edit> all_edits()
 {
     return {
+        {"shake_enabled",        [](UserParams& u) { u.shake_enabled = true; }},
+        {"shake_strength",       [](UserParams& u) { u.shake_enabled = true; u.shake_strength = 0.4f; }},
+        {"shake_grain",          [](UserParams& u) { u.shake_enabled = true; u.shake_grain = 0.0f; }},
         {"dehaze_strength",      [](UserParams& u) { u.dehaze_strength = 0.6f; }},
         {"dehaze_distance",      [](UserParams& u) { u.dehaze_distance = 0.6f; }},
         {"adaptive.enabled",     [](UserParams& u) { u.adaptive_denoise.enabled = false; }, true},
@@ -1014,6 +1032,52 @@ static void test_denoisers_report_progress()
     }
 }
 
+// Shake removal works on RGB and grayscale sources alike, strength and grain
+// follow without solving again, and switching it off gives the old photo back.
+static void test_shake_removal()
+{
+    for (const ProcessedImage& src : {make_rgb_image(), make_gray_image()}) {
+        UserParams off = busy_edit();
+        if (!src.has_rgb) off.filter_strength = 0.0f;
+        UserParams on = off;
+        on.shake_enabled = true;
+        ProcessedImage pi = src;
+        UpstreamState st;
+        preview_edit(st, pi, off);
+        const raw_mono::MonoImage before = st.scene;
+        preview_edit(st, pi, on);
+        assert(same(st.scene, fresh(src, on)) && !same(st.scene, before));
+
+        int solved = 0;
+        UpstreamHooks h;
+        h.step = [&](WorkStep s) { solved += s == WorkStep::shake; };
+        UserParams u = on;
+        u.shake_strength = 0.4f;
+        update_upstream(st, pi, u, false, h);
+        assert(same(st.scene, fresh(src, u)) && !same(st.scene, fresh(src, on)));
+        u.shake_grain = 0.0f;
+        update_upstream(st, pi, u, false, h);
+        assert(same(st.scene, fresh(src, u)));
+        update_upstream(st, pi, off, false, h);
+        assert(same(st.scene, before));
+        update_upstream(st, pi, on, false, h);
+        assert(same(st.scene, fresh(src, on)));
+        assert(solved == 0);
+
+        // Another denoise strength needs another solution.
+        u = on;
+        u.denoise_strength = 0.3f;
+        update_upstream(st, pi, u, false, h);
+        assert(solved == 1 && same(st.scene, fresh(src, u)));
+
+        // A photo without shake stays as it is.
+        ProcessedImage still = src;
+        still.shake_path.found = false;
+        still.opts.quiet = true;
+        assert(same(fresh(still, on), before));
+    }
+}
+
 // Every slow step has a name of its own and reports how far it is: first
 // something below the end, then (nearly) the end.  Capture sharpen may stop
 // early, when it has converged.
@@ -1022,6 +1086,7 @@ static void test_every_step_reports_progress()
     ProcessedImage pi = make_rgb_image();
     UserParams u = busy_edit();
     u.adaptive_denoise.enabled = true;
+    u.shake_enabled = true;
     u.hue_mix.ev[5] = -1.0f;
     UpstreamState st;
     raw_mono::ProgressState ps;
@@ -1038,8 +1103,8 @@ static void test_every_step_reports_progress()
     ends.push_back(ps.fraction);
 
     const std::vector<WorkStep> want = {
-        WorkStep::adaptive_denoise, WorkStep::denoise, WorkStep::dehaze,
-        WorkStep::colour_filter, WorkStep::hue_mixer,
+        WorkStep::adaptive_denoise, WorkStep::denoise, WorkStep::shake,
+        WorkStep::dehaze, WorkStep::colour_filter, WorkStep::hue_mixer,
         WorkStep::capture_sharpen, WorkStep::pixel_sharpen};
     assert(steps == want);
     std::set<std::string> names;
@@ -1068,6 +1133,15 @@ static void test_step_still_wanted()
     assert(step_still_wanted(WorkStep::adaptive_denoise, a, b, pi));
     assert(!step_still_wanted(WorkStep::denoise, a, b, pi));
     assert(!step_still_wanted(WorkStep::pixel_sharpen, a, b, pi));
+    b = a;
+    b.shake_enabled = true;            // read after the denoise
+    assert(step_still_wanted(WorkStep::denoise, a, b, pi));
+    assert(!step_still_wanted(WorkStep::dehaze, a, b, pi));
+    UserParams c = b;
+    c.shake_grain = 0.1f;
+    assert(step_still_wanted(WorkStep::shake, b, c, pi));
+    assert(!step_still_wanted(WorkStep::dehaze, b, c, pi));
+    assert(!step_still_wanted(WorkStep::shake, b, a, pi));
     b = a;
     b.lens_correction = !a.lens_correction;
     assert(!step_still_wanted(WorkStep::adaptive_denoise, a, b, pi));
@@ -1164,6 +1238,7 @@ int main(int argc, char** argv)
         RUN_TEST(test_denoise_runs_before_dehaze);
         RUN_TEST(test_filter_reads_denoised_rgb);
         RUN_TEST(test_dehaze_does_not_rerun_denoise);
+        RUN_TEST(test_shake_removal);
         RUN_TEST(test_grayscale_source);
         RUN_TEST(test_render_mono_is_upstream_then_geometry);
         RUN_TEST(test_sony_ramp_stays_monotonic);

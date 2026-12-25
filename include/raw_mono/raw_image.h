@@ -57,6 +57,7 @@ struct RawImage {
     float  shutter      = 0.0f;   // seconds
     float  aperture     = 0.0f;   // f-number
     float  focal_length = 0.0f;   // mm
+    float  focal_length_35 = 0.0f;  // 35 mm equivalent; 0 = unknown
     time_t timestamp    = 0;
     int    orientation  = 1;      // EXIF orientation tag (1 = normal)
 
@@ -83,6 +84,7 @@ struct RawImageMetadata {
     float  iso          = 0.0f;
     float  white_level  = 0.0f;
     float  focal_length = 0.0f;
+    float  focal_length_35 = 0.0f;
     float  aperture     = 0.0f;
 
     // Populate from a full RawImage.
@@ -97,6 +99,7 @@ struct RawImageMetadata {
         m.iso = img.iso;
         m.white_level = img.white_level;
         m.focal_length = img.focal_length;
+        m.focal_length_35 = img.focal_length_35;
         m.aperture = img.aperture;
         return m;
     }

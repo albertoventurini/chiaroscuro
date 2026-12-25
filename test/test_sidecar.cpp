@@ -93,6 +93,9 @@ static UserParams all_non_default_params() {
     up.pixel_sharpen_enabled = false;
     up.pixel_sharpen_amount = 0.12f;
     up.chroma_denoise = 1.1f;
+    up.shake_enabled = true;
+    up.shake_strength = 0.65f;
+    up.shake_grain = 0.35f;
     up.dehaze_strength = 0.45f;
     up.dehaze_distance = 0.6f;
     up.lens_correction = true;
@@ -244,6 +247,41 @@ static void test_every_saved_field_is_exercised() {
     std::remove(sidecar_path(d.c_str()).c_str());
 }
 
+// Changing any one saved setting must count as an edit.  Otherwise the history
+// drops it as "nothing changed", and undo and the sidecar lose it.
+static void test_every_saved_field_makes_history() {
+    std::string a = tmp_base(), d = tmp_base();
+    Options opts;
+    save_sidecar(a.c_str(), opts, history_with(all_non_default_params(), {}));
+    save_sidecar(d.c_str(), opts, history_with(UserParams{}, {}));
+    const std::string file = sidecar_path(a.c_str());
+    const json full = json::parse(read_file(file));
+    const json defaults = json::parse(read_file(sidecar_path(d.c_str())));
+    const json& pd = defaults["history"]["entries"][1]["params"];
+    const EditSnapshot before =
+        load_sidecar(a.c_str(), opts).history.entries[1].snapshot;
+
+    bool ok = true;
+    for (const auto& item : full["history"]["entries"][1]["params"].items()) {
+        json j = full;
+        json& params = j["history"]["entries"][1]["params"];
+        if (pd.contains(item.key())) params[item.key()] = pd[item.key()];
+        else params.erase(item.key());
+        std::ofstream(file) << j.dump();
+        EditHistory h;
+        h.push(before, "one");
+        h.push(load_sidecar(a.c_str(), opts).history.entries[1].snapshot, "two");
+        if (h.entries.size() != 2) {
+            std::printf("\n    a change of '%s' alone is lost; compare it in "
+                        "edit_history.cpp", item.key().c_str());
+            ok = false;
+        }
+    }
+    assert(ok);
+    std::remove(file.c_str());
+    std::remove(sidecar_path(d.c_str()).c_str());
+}
+
 // The pipeline section holds the load-time Options; it must round-trip too.
 static void test_pipeline_section_round_trip() {
     std::string a = tmp_base(), b = tmp_base();
@@ -289,6 +327,7 @@ int main() {
     std::printf("test_sidecar\n");
     RUN_TEST(test_round_trip_is_lossless);
     RUN_TEST(test_every_saved_field_is_exercised);
+    RUN_TEST(test_every_saved_field_makes_history);
     RUN_TEST(test_pipeline_section_round_trip);
     std::printf("All sidecar tests passed.\n");
     return 0;

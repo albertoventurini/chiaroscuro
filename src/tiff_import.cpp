@@ -89,6 +89,7 @@ static RawImageMetadata read_tiff_exif(const char* path)
         meta.lens_model = get_string("Exif.Photo.LensModel");
         meta.iso = get_float("Exif.Photo.ISOSpeedRatings");
         meta.focal_length = get_float("Exif.Photo.FocalLength");
+        meta.focal_length_35 = get_float("Exif.Photo.FocalLengthIn35mmFilm");
         meta.aperture = get_float("Exif.Photo.FNumber");
 
         int64_t orient = get_int("Exif.Image.Orientation");

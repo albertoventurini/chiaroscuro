@@ -211,6 +211,7 @@ struct DrawState {
 
     // Lens correction status (from pipeline)
     bool lens_correction_available = false;
+    bool no_shake_found = false;     // looked for camera shake; there is none
     float auto_sharpen_sigma = 0.0f;  // capture-sharpen PSF sigma measured at load (0 = none)
     std::string lens_profile_info;
 

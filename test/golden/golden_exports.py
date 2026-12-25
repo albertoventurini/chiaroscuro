@@ -25,9 +25,11 @@ Uses only the Python standard library.
 import argparse
 import concurrent.futures
 import hashlib
+import itertools
 import json
 import math
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -66,8 +68,35 @@ def write_test_tiff(path, width=480, height=320):
                 r = g = b = v
             row += bytes(max(0, min(255, c + n)) for c in (r, g, b))
         rows.append(bytes(row))
-    pixels = b"".join(rows)
+    save_tiff(path, width, height, b"".join(rows))
 
+
+def write_shaken_tiff(path, width=2048, height=1536, shake=9):
+    """Boxes seen by a camera that turned sideways during the exposure: each
+    pixel is the mean of `shake` neighbours in its row.  Large enough for
+    shake to be measured."""
+    rng = random.Random(5)
+    boxes = [(rng.randrange(width), rng.randrange(height), rng.randrange(8, 60),
+              rng.randrange(8, 60), rng.randrange(20, 190)) for _ in range(4000)]
+    by_row = [[] for _ in range(height)]
+    for x, y, w, h, v in boxes:
+        for j in range(y, min(y + h, height)):
+            by_row[j].append((x, min(x + w, width), v))
+    out = bytearray()
+    for y in range(height):
+        row = bytearray([90]) * width
+        for x0, x1, v in by_row[y]:
+            row[x0:x1] = bytes([v]) * (x1 - x0)
+        c = [0, *itertools.accumulate(row[:1] * (shake // 2) + row
+                                      + row[-1:] * (shake // 2))]
+        noise = rng.randbytes(width)
+        for a, b, n in zip(c, c[shake:], noise):
+            v = (b - a) // shake + n % 5
+            out += bytes((v, v, v))
+    save_tiff(path, width, height, bytes(out))
+
+
+def save_tiff(path, width, height, pixels):
     entries = [  # (tag, type, count, value)  type 3=SHORT 4=LONG 5=RATIONAL
         (256, 4, 1, width), (257, 4, 1, height), (258, 3, 3, None),
         (259, 3, 1, 1), (262, 3, 1, 2), (273, 4, 1, None), (277, 3, 1, 3),
@@ -159,6 +188,9 @@ SC_UPSTREAM = sidecar({
                          "detail_protect": 1.0, "structure_radius": 2.0,
                          "detail_threshold": 3.0},
 })
+
+SC_SHAKE = sidecar({"shake_enabled": True, "shake_strength": 0.7,
+                    "shake_grain": 0.2})
 
 SC_MASKS = sidecar({"contrast": 0.1}, masks=[
     {"name": "sky", "enabled": True, "inverted": False, "combine": "union",
@@ -336,6 +368,15 @@ def build_cases():
     add("tif_dng_sc_upstream", "tif", "dng", sc=SC_UPSTREAM)
     add("tif_jpg_sc_upstream", "tif", "jpg", sc=SC_UPSTREAM)
     add("tif_jpg_sc_masks", "tif", "jpg", sc=SC_MASKS)
+
+    # ── Camera shake: needs a photo that has some ──
+    add("shaken_dng_default", "shaken", "dng")
+    add("shaken_dng_removal", "shaken", "dng", ["--shake-removal"])
+    add("shaken_dng_removal_half", "shaken", "dng", ["--shake-removal", "0.5"],
+        base="shaken_dng_removal")
+    add("shaken_dng_removal_grain", "shaken", "dng",
+        ["--shake-removal", "--shake-grain", "1"], base="shaken_dng_removal")
+    add("shaken_dng_sc_shake", "shaken", "dng", sc=SC_SHAKE)
     return c
 
 
@@ -415,6 +456,9 @@ def main():
         tif = os.path.join(work, "test.tif")
         write_test_tiff(tif)
         inputs = {"raw": os.path.abspath(a.raw), "tif": tif}
+        if any(c[0] == "shaken" for c in selected.values()):
+            inputs["shaken"] = os.path.join(work, "shaken.tif")
+            write_shaken_tiff(inputs["shaken"])
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
             futs = [ex.submit(run_case, n, c, binary, inputs, work)
                     for n, c in selected.items()]

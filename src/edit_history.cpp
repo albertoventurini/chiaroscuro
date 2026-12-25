@@ -126,6 +126,8 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.structure == b.structure
         && a.fine_details == b.fine_details
         && a.local_contrast == b.local_contrast
+        && std::equal(std::begin(a.wavelet_cbdl.levels), std::end(a.wavelet_cbdl.levels),
+                      std::begin(b.wavelet_cbdl.levels))
         && a.split_tone == b.split_tone
         && a.filter_name == b.filter_name
         && a.filter_strength == b.filter_strength
@@ -139,6 +141,11 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.hue_mix == b.hue_mix
         && a.denoise_enabled == b.denoise_enabled
         && a.denoise_strength == b.denoise_strength
+        && a.denoise_mode == b.denoise_mode
+        && a.denoise_edge_aware == b.denoise_edge_aware
+        && a.denoise_sigma == b.denoise_sigma
+        && a.nlm_patch == b.nlm_patch
+        && a.nlm_search == b.nlm_search
         && a.sharpen_enabled == b.sharpen_enabled
         && a.sharpen_sigma == b.sharpen_sigma
         && a.sharpen_iterations == b.sharpen_iterations
@@ -148,6 +155,11 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.pixel_sharpen_enabled == b.pixel_sharpen_enabled
         && a.pixel_sharpen_amount == b.pixel_sharpen_amount
         && a.chroma_denoise == b.chroma_denoise
+        && a.shake_enabled == b.shake_enabled
+        && a.shake_strength == b.shake_strength
+        && a.shake_grain == b.shake_grain
+        && a.dehaze_strength == b.dehaze_strength
+        && a.dehaze_distance == b.dehaze_distance
         && a.lens_correction == b.lens_correction
         && a.geometry == b.geometry
         && a.adaptive_denoise == b.adaptive_denoise

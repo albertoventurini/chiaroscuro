@@ -182,6 +182,14 @@ static void print_help(const char* prog)
 "                               or adaptive denoise is used).\n"
 "  --noise-eq <strength>        Noise equalisation strength 0.0-1.0 (default: 0.5)\n"
 "\n"
+"CAMERA SHAKE:\n"
+"  --shake-removal [strength]   Measure the camera's movement during the\n"
+"                               exposure and undo its blur (optional strength\n"
+"                               0-1, default: 1).  A photo without shake is\n"
+"                               left as it is.  Not for moving subjects.\n"
+"  --shake-grain <value>        Share of the removed noise to put back, 0.0-1.0\n"
+"                               (default: 0.5)\n"
+"\n"
 "DEHAZE:\n"
 "  --dehaze [strength]          Enable haze removal (optional strength 0-1,\n"
 "                               default: 0.5)\n"
@@ -311,6 +319,7 @@ const FloatEdit float_edits[] = {
     {"--grain-size",        0.2f, 3.0f, "0.2 to 3.0",   [](U& u, float v) { u.grain.size = v * 0.001f; }},  // per mille
     {"--grain-clumpiness",  0.0f, 1.0f, "0.0 to 1.0",   [](U& u, float v) { u.grain.clumpiness = v; }},
     {"--grain-tonal-bias", -1.0f, 1.0f, "-1.0 to 1.0",  [](U& u, float v) { u.grain.tonal_bias = v; }},
+    {"--shake-grain",       0.0f, 1.0f, "0.0-1.0",      [](U& u, float v) { u.shake_grain = v; }},
     {"--dehaze-distance",   0.0f, 1.0f, "0.0-1.0",      [](U& u, float v) { u.dehaze_distance = v; }},
     {"--rotate",           -kAny, kAny, "a number",     [](U& u, float v) { u.geometry.rotation = v; }},
     {"--perspective-v",    -kAny, kAny, "a number",     [](U& u, float v) { u.geometry.perspective_v = v; }},
@@ -426,6 +435,19 @@ bool parse_args(int argc, char* argv[], Options& opts)
         }
         if (arg == "--no-sidecar") {
             opts.no_sidecar = true;
+            continue;
+        }
+        if (arg == "--shake-removal") {
+            float v = 1.0f;  // default when flag given without value
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                char* end = nullptr;
+                float x = std::strtof(argv[i + 1], &end);
+                if (end != argv[i + 1] && *end == '\0' && x >= 0.0f && x <= 1.0f) {
+                    v = x;
+                    i++;
+                }
+            }
+            opts.edit([v](U& u) { u.shake_enabled = true; u.shake_strength = v; });
             continue;
         }
         // ── Dehaze flags ──

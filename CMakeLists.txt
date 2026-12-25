@@ -41,6 +41,9 @@ add_executable(raw-mono
     src/cli_parser.cpp
     src/pipeline_runner.cpp
     src/upstream.cpp
+    src/shake.cpp
+    src/shake_solver.cpp
+    src/fft2d.cpp
     src/raw_import.cpp
     src/pipeline.cpp
     src/bayer_to_mono.cpp
@@ -489,6 +492,23 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 add_test(NAME guided_filter COMMAND test_guided_filter)
+
+add_executable(test_shake
+    test/test_shake.cpp
+    src/shake.cpp
+    src/shake_solver.cpp
+    src/fft2d.cpp
+)
+target_include_directories(test_shake PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_shake PRIVATE OpenMP::OpenMP_CXX)
+endif()
+add_test(NAME shake COMMAND test_shake)
+add_test(NAME shake_find COMMAND test_shake --find)
+set_tests_properties(shake_find PROPERTIES LABELS "slow")
 
 add_executable(test_dehaze
     test/test_dehaze.cpp
@@ -1136,6 +1156,9 @@ add_executable(test_export
     test/test_export.cpp
     src/pipeline_runner.cpp
     src/upstream.cpp
+    src/shake.cpp
+    src/shake_solver.cpp
+    src/fft2d.cpp
     src/cli_parser.cpp
     src/tiff_import.cpp
     src/raw_import.cpp
@@ -1233,6 +1256,9 @@ add_executable(test_upstream
     src/background_job.cpp
     src/pipeline_runner.cpp
     src/upstream.cpp
+    src/shake.cpp
+    src/shake_solver.cpp
+    src/fft2d.cpp
     src/cli_parser.cpp
     src/tiff_import.cpp
     src/raw_import.cpp

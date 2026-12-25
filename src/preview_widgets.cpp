@@ -1096,6 +1096,42 @@ void draw_upstream_section(DrawState& s, bool& any_active)
     }
 #endif
 
+    // Shake removal
+    if (ImGui::Checkbox("Shake Removal", &s.dp.user.shake_enabled)) {
+        if (s.dp.user.shake_enabled && s.dp.user.shake_strength <= 0.0f)
+            s.dp.user.shake_strength = 1.0f;
+        s.dirty = true;
+        s.hist_dirty = true;
+        s.history.push(capture_snapshot(s), "Shake Removal");
+        s.sidecar_save_pending = true;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Measure how the camera moved during the exposure and undo the blur.\n"
+                          "For camera shake, not for moving subjects or missed focus.\n"
+                          "Takes up to a minute; a photo without shake is left as it is.");
+    if (s.dp.user.shake_enabled && s.no_shake_found) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(no shake found)");
+    }
+    if (s.dp.user.shake_enabled && !s.no_shake_found) {
+        if (StyledSlider("Strength##shake", &s.dp.user.shake_strength, 0.0f, 1.0f, 1.0f, "%.2f",
+                         "How much of the correction to apply. 0 = as shot.")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Shake Removal Strength";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Grain##shake", &s.dp.user.shake_grain, 0.0f, 1.0f, 0.5f, "%.2f",
+                         "Share of the photo's own noise to put back.\n"
+                         "Undoing the blur removes noise too; without any, the photo can look too smooth.")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Shake Removal Grain";
+        any_active |= ImGui::IsItemActive();
+    }
+
     // Dehaze
     if (StyledSlider("Dehaze", &s.dp.user.dehaze_strength, 0.0f, 1.0f, 0.0f, "%.2f",
                      "Remove atmospheric haze using Dark Channel Prior.\n"
