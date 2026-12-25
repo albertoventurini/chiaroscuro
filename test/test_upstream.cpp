@@ -148,6 +148,7 @@ UserParams busy_edit()
     u.filter_strength = 1.0f;
     u.chroma_denoise = 1.0f;
     u.sharpen_enabled = true;
+    u.sharpen_auto = false;
     u.sharpen_sigma = 0.7f;
     u.sharpen_iterations = 5;
     u.pixel_sharpen_enabled = true;
@@ -531,6 +532,7 @@ static void test_grayscale_source()
     assert(same(st.scene, fresh(src, u)));
 
     u.sharpen_enabled = true;
+    u.sharpen_auto = false;
     u.sharpen_sigma = 0.8f;
     preview_edit(st, pi, u);
     assert(same(st.scene, fresh(src, u)));

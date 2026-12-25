@@ -3,6 +3,7 @@
 
 #if HAS_PREVIEW
 
+#include "raw_mono/auto_radius.h"
 #include "raw_mono/presets.h"
 #include "raw_mono/filters.h"
 #include "raw_mono/hue_mixer.h"
@@ -1217,8 +1218,9 @@ void draw_upstream_section(DrawState& s, bool& any_active)
         any_active |= ImGui::IsItemActive();
     };
     if (ImGui::Checkbox("Capture Sharpen", &u.sharpen_enabled)) {
-        if (u.sharpen_enabled && !u.sharpen_auto && u.sharpen_sigma <= 0.0f)
-            u.sharpen_sigma = 0.5f;
+        // Turned on with no radius: nothing would happen
+        if (u.sharpen_enabled && u.sharpen_sigma <= 0.0f)
+            u.sharpen_auto = true;
         sharpen_changed("Capture Sharpen");
     }
     WidgetTooltip("Undoes the blur added at capture (lens, anti-aliasing filter, "
@@ -1227,31 +1229,34 @@ void draw_upstream_section(DrawState& s, bool& any_active)
                   "adding contrast. Noise-adaptive like Pixel Sharpen: areas "
                   "with no detail beyond noise are left alone.");
     if (u.sharpen_enabled) {
+        // One slider for both modes: under auto it shows the measured radius,
+        // which is also its default. Moving it sets a manual radius;
+        // resetting it (right-click) goes back to auto.
         const bool have_auto = s.auto_sharpen_sigma > 0.0f;
-        char auto_label[64];
-        if (have_auto)
-            std::snprintf(auto_label, sizeof auto_label,
-                          "Auto radius (%.2f px)##sharpen", s.auto_sharpen_sigma);
-        else
-            std::snprintf(auto_label, sizeof auto_label, "Auto radius##sharpen");
-        if (ImGui::Checkbox(auto_label, &u.sharpen_auto)) {
-            // Start manual mode from the measured radius.
-            if (!u.sharpen_auto && have_auto)
-                u.sharpen_sigma = s.auto_sharpen_sigma;
-            sharpen_changed("Capture Sharpen Auto");
+        const float auto_radius = have_auto ? s.auto_sharpen_sigma
+                                            : raw_mono::AUTO_RADIUS_FALLBACK;
+        float radius = u.sharpen_auto ? auto_radius : u.sharpen_sigma;
+        const bool radius_changed = StyledSlider(
+            "Radius##sharpen", &radius, 0.2f, 1.5f, auto_radius,
+            u.sharpen_auto ? "%.2f px (auto)" : "%.2f px",
+            have_auto
+            ? "Width (Gaussian sigma) of the blur to undo. Too large a radius "
+              "gives halos and boosts noise.\nAuto is the blur measured from "
+              "the raw data, at the tick mark. Right-click the slider to go "
+              "back to it."
+            : "Width (Gaussian sigma) of the blur to undo. Too large a radius "
+              "gives halos and boosts noise.\nThe blur cannot be measured for "
+              "this image, so auto is 0.50 px, at the tick mark. Right-click "
+              "the slider to go back to it.");
+        if (radius_changed) {
+            u.sharpen_auto = (radius == auto_radius);
+            if (!u.sharpen_auto) u.sharpen_sigma = radius;
+            s.dirty = true;
+            s.hist_dirty = true;
+            // A drag is recorded on release; a reset has no release.
+            if (!ImGui::IsItemActive()) sharpen_changed("Capture Sharpen");
         }
-        WidgetTooltip(have_auto
-            ? "Measure the blur radius from the raw data (centre of the frame)."
-            : "Measure the blur radius from the raw data. Not available for "
-              "this image; 0.50 px is used.");
-
-        if (u.sharpen_auto) ImGui::BeginDisabled();
-        if (StyledSlider("Radius##sharpen", &u.sharpen_sigma, 0.2f, 1.5f, 0.5f, "%.2f px",
-                         "Width (Gaussian sigma) of the blur to undo. Too large "
-                         "a radius gives halos and boosts noise."))
-            s.dirty = true, s.hist_dirty = true;
         sharpen_slider_active();
-        if (u.sharpen_auto) ImGui::EndDisabled();
 
         if (StyledSliderInt("Iterations##sharpen", &u.sharpen_iterations, 1, 20, 5,
                             "More iterations recover more detail, with more "

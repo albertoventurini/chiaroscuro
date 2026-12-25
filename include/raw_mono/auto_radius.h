@@ -5,6 +5,9 @@ namespace raw_mono {
 
 struct ProcessingBuffer;
 
+// Radius used when none could be measured (e.g. TIFF input).
+constexpr float AUTO_RADIUS_FALLBACK = 0.5f;
+
 // Estimate optimal RL deconvolution sigma from raw Bayer CFA data.
 // Analyses green-channel pixel ratios in the centre 60% of the image.
 // Must be called BEFORE bayer-to-mono fusion (needs CFA structure).

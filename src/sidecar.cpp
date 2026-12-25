@@ -486,7 +486,12 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (!j.contains("sharpen_enabled") && up.sharpen_sigma > 0.0f)
         up.sharpen_enabled = true;
     if (j.contains("sharpen_iterations")) up.sharpen_iterations = j["sharpen_iterations"].get<int>();
-    if (j.contains("sharpen_auto"))       up.sharpen_auto       = j["sharpen_auto"].get<bool>();
+    // Backward compat: before the key existed the radius was always manual
+    up.sharpen_auto = j.contains("sharpen_auto") && j["sharpen_auto"].get<bool>();
+    // Backward compat: manual 1.0 px used to be the default. With sharpening
+    // off it was never chosen, so use today's default, auto.
+    if (!up.sharpen_enabled && !up.sharpen_auto && up.sharpen_sigma == 1.0f)
+        up.sharpen_auto = true;
     if (j.contains("sharpen_damping"))    up.sharpen_damping    = j["sharpen_damping"].get<float>();
     if (j.contains("sharpen_range_sigma")) up.sharpen_range_sigma = j["sharpen_range_sigma"].get<float>();
     if (j.contains("pixel_sharpen_enabled")) up.pixel_sharpen_enabled = j["pixel_sharpen_enabled"].get<bool>();

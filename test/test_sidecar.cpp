@@ -88,7 +88,7 @@ static UserParams all_non_default_params() {
     up.sharpen_enabled = true;
     up.sharpen_sigma = 1.3f;
     up.sharpen_iterations = 9;
-    up.sharpen_auto = true;
+    up.sharpen_auto = false;
     up.sharpen_damping = 0.15f;
     up.sharpen_range_sigma = 0.07f;
     up.pixel_sharpen_enabled = false;
@@ -404,6 +404,34 @@ static void test_old_mask_mode_is_converted() {
     std::remove(file.c_str());
 }
 
+// Manual 1.0 px was the default capture sharpen radius; now it is auto. Files
+// that never used capture sharpen get the new default, the others keep theirs.
+static void test_old_sharpen_default_becomes_auto() {
+    std::string a = tmp_base();
+    const std::string file = sidecar_path(a.c_str());
+    Options opts;
+    auto loaded = [&](bool enabled, float sigma, bool has_auto_key) {
+        UserParams up;
+        up.sharpen_enabled = enabled;
+        up.sharpen_auto = false;
+        up.sharpen_sigma = sigma;
+        save_sidecar(a.c_str(), opts, history_with(up, {}));
+        if (!has_auto_key) {
+            json j = json::parse(read_file(file));
+            j["history"]["entries"][1]["params"].erase("sharpen_auto");
+            std::ofstream(file) << j.dump();
+        }
+        return load_sidecar(a.c_str(), opts).history.entries[1].snapshot.params;
+    };
+    assert(UserParams{}.sharpen_auto);
+    assert(loaded(false, 1.0f, true).sharpen_auto);
+    assert(!loaded(true, 1.0f, true).sharpen_auto);
+    assert(!loaded(false, 0.8f, true).sharpen_auto);
+    const UserParams old = loaded(true, 1.2f, false);
+    assert(!old.sharpen_auto && old.sharpen_sigma == 1.2f);
+    std::remove(file.c_str());
+}
+
 int main() {
     std::printf("test_sidecar\n");
     RUN_TEST(test_round_trip_is_lossless);
@@ -412,6 +440,7 @@ int main() {
     RUN_TEST(test_pipeline_section_round_trip);
     RUN_TEST(test_strokes_are_written_once);
     RUN_TEST(test_old_mask_mode_is_converted);
+    RUN_TEST(test_old_sharpen_default_becomes_auto);
     std::printf("All sidecar tests passed.\n");
     return 0;
 }

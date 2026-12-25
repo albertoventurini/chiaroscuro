@@ -1,5 +1,21 @@
 # Development Log
 
+## 2026-12-25 — Capture sharpen starts on the measured radius
+
+Turning capture sharpen on used a manual 1.00 px radius, whatever had been
+measured from the raw data (0.63 px on the photo that showed it). With "Auto
+radius" ticked, the slider was greyed out and still showed the unused 1.00 px.
+
+- **Auto is the default.** It is a measurement of the photo's own blur; the
+  fixed 1.00 px had no such reason behind it.
+- **One slider, no checkbox.** Under auto the slider shows the measured radius,
+  marked "(auto)", and stays usable: moving it sets a manual radius, and
+  right-click, the reset of every slider, goes back to auto.
+- **Old sidecars:** where capture sharpen was off with the old 1.00 px default,
+  the radius becomes auto. Where it was on, or the radius had been changed, it
+  is kept.
+- **No measurement (TIFF):** auto is 0.50 px, as before.
+
 ## 2026-12-25 — Brush masks, and a mode for each mask shape
 
 The sky of a darktable edit of IMG_2722 was made with about 26 brush strokes.

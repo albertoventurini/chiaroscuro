@@ -2,6 +2,7 @@
 #include "noise_estimate.h"
 
 #include "raw_mono/adaptive_denoise_rgb.h"
+#include "raw_mono/auto_radius.h"
 #include "raw_mono/capture_sharpen.h"
 #include "raw_mono/colour_filter.h"
 #include "raw_mono/dehaze.h"
@@ -106,7 +107,7 @@ raw_mono::CaptureSharpParams capture_sharpen_params(const UserParams& u,
     raw_mono::CaptureSharpParams sp;
     sp.sigma = !u.sharpen_auto              ? u.sharpen_sigma
              : pi.auto_sharpen_sigma > 0.0f ? pi.auto_sharpen_sigma
-                                            : 0.5f;
+                                            : raw_mono::AUTO_RADIUS_FALLBACK;
     sp.iterations      = u.sharpen_iterations;
     sp.damping         = u.sharpen_damping;
     sp.range_sigma     = u.sharpen_range_sigma;

@@ -52,9 +52,9 @@ struct UserParams {
     int   nlm_patch           = 3;      // NLM patch radius
     int   nlm_search          = 10;     // NLM search radius
     bool  sharpen_enabled     = false;  // master toggle for sharpening
-    float sharpen_sigma       = 1.0f;   // range 0.0–3.0 (applied when enabled)
+    float sharpen_sigma       = 0.5f;   // manual radius, used when sharpen_auto is off
     int   sharpen_iterations  = 5;      // range 1–20
-    bool  sharpen_auto        = false;  // estimate sigma from the raw data
+    bool  sharpen_auto        = true;   // estimate sigma from the raw data
     float sharpen_damping     = 0.0f;   // 0 = full deconvolution, 1 = none
     float sharpen_range_sigma = 0.02f;  // bilateral adjoint; 0 = Gaussian
     bool  pixel_sharpen_enabled = true;  // 3x3 pixel-scale sharpen (after capture sharpen)
