@@ -358,6 +358,14 @@ target_include_directories(test_split_tone PRIVATE
 
 add_test(NAME split_tone COMMAND test_split_tone)
 
+add_executable(test_zones test/test_zones.cpp)
+
+target_include_directories(test_zones PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+add_test(NAME zones COMMAND test_zones)
+
 add_executable(test_noise_profile
     test/test_noise_profile.cpp
     src/noise_profile.cpp
