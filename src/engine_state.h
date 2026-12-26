@@ -63,6 +63,10 @@ struct EngineState {
     int overlay_spare_mask_idx = -1;
     SDL_GPUTexture* active_texture = nullptr;
 
+    // The edit whose finished picture gpu.texture holds (CPU path, after
+    // release), if any.  Rotation drags turn that picture.
+    std::optional<EditSnapshot> finished_edit;
+
     // Viewport-based interactive preview state
     bool viewport_region_active = false;
     ViewportRegion active_viewport = {};

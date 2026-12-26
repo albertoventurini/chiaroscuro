@@ -33,6 +33,13 @@ void build_inverse_homography(const GeometryParams& params,
                               int width, int height,
                               float out_mat[3][3]);
 
+// The same for an image that already has geometry `from` and should get `to`
+// instead.  The parts `from` moved out of the frame are lost.
+void build_relative_inverse_homography(const GeometryParams& from,
+                                       const GeometryParams& to,
+                                       int width, int height,
+                                       float out_mat[3][3]);
+
 enum class WarpQuality { lanczos, bilinear };
 
 // Reads single pixels of a mono image as apply_geometry() (or, with bilinear,

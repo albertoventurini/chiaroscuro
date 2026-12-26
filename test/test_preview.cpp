@@ -199,21 +199,68 @@ static void test_drag_shows_rotated_photo(EngineState& es)
     const MonoImage flat = release_frame(es);
     es.ds->dp.user.geometry = geometry(10.0f, 20.0f);
     const MonoImage released = release_frame(es);
+    es.ds->dp.user.ev += 0.01f;     // held slider: another edit than the released
     const MonoImage dragged = drag_frame(es);
+    es.ds->dp.user.ev -= 0.01f;
     assert(rms_at_size_of(dragged, released) < 0.04f);
     assert(rms_at_size_of(dragged, flat) > 0.1f);
 }
 
-static void test_rotation_drag_counts_once(EngineState& es)
+// Dragging rotation or perspective turns the finished picture: the same as
+// the released frame, but for parts that were outside the frame before.
+static void test_geometry_drag_matches_release(EngineState& es)
+{
+    const std::pair<GeometryParams, GeometryParams> drags[] = {
+        {geometry(10.0f), geometry(12.0f)},
+        {geometry(0.0f), geometry(5.0f, 40.0f)},
+        {geometry(4.0f, 50.0f), geometry(0.0f)},
+        {geometry(6.0f), geometry(6.0f)},
+    };
+    for (const auto& [from, to] : drags) {
+        reset(es);
+        es.ds->dp.user.fine_details.global = 0.4f;   // CPU path, no masks
+        es.ds->dp.user.geometry = from;
+        settle(es, false);
+        es.ds->dp.user.geometry = to;
+        settle(es, true);
+        assert(es.active_texture == es.gpu.texture && !es.viewport_region_active);
+        const int w = es.gpu.full_w, h = es.gpu.full_h;
+        const auto shown = download(es, es.gpu.warped_texture ? es.gpu.warped_texture
+                                                              : es.gpu.texture, w, h);
+        const MonoImage released = release_frame(es);
+        double sum = 0.0;
+        size_t n = 0;
+        for (size_t i = 0; i < shown.size(); ++i) {
+            if (shown[i] == 0.0f) continue;     // was outside the frame
+            const double d = shown[i] - released.data[i];
+            sum += d * d;
+            ++n;
+        }
+        const double rms = std::sqrt(sum / n);
+        std::fprintf(stderr, "    %4.0f -> %2.0f deg: rms %.4f over %.0f %%\n",
+                     from.rotation, to.rotation, rms, 100.0 * n / shown.size());
+        assert(rms < 0.04 && n > shown.size() * 0.7);
+    }
+    es.ds->dp.user.fine_details = {};
+}
+
+// Anything else changed since the finished picture: it must not be used.
+static void test_other_drags_do_not_turn(EngineState& es)
 {
     reset(es);
     es.ds->masks.masks = {feathered_mask(true)};
     es.ds->dp.user.geometry = geometry(10.0f);
     settle(es, false);
+    es.ds->masks.masks[0].adjustments.clarity = 0.2f;
+    settle(es, true);
+    assert(es.viewport_region_active);
     es.ds->dp.user.geometry = geometry(12.0f);
     const MonoImage dragged = drag_frame(es);
-    const MonoImage released = release_frame(es);
-    assert(rms_at_size_of(dragged, released) < 0.04f);
+    assert(rms_at_size_of(dragged, release_frame(es)) < 0.04f);
+    es.ds->dp.user.ev += 0.3f;
+    settle(es, true);
+    assert(es.viewport_region_active);
+    es.ds->dp.user.ev -= 0.3f;
 }
 
 static void test_photo_value(EngineState& es)
@@ -248,7 +295,8 @@ int main()
     RUN_TEST(test_masks_match_export);
     RUN_TEST(test_masks_follow_changes);
     RUN_TEST(test_drag_shows_rotated_photo);
-    RUN_TEST(test_rotation_drag_counts_once);
+    RUN_TEST(test_geometry_drag_matches_release);
+    RUN_TEST(test_other_drags_do_not_turn);
 
     es.image.reset();
     cleanup_gpu(es.gpu, es.window);

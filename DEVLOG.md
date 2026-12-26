@@ -13,13 +13,18 @@ related bugs showed while dragging sliders (Bugs 20-22).
   use it too.
 - **Masks are remade** when the scene or the geometry changes: bilinear while
   dragging, Lanczos-3 on release.
-- **CPU preview:** drags show the visible part of the rotated photo. The
-  shortcut that turned the finished picture is gone: it added the new angle to
-  the old one, and turned the masks with it.
-- **Cost:** dragging rotation in the CPU preview now takes about 300 ms per
-  frame in a 1600x1000 view, near the 230-300 ms of any other slider there;
-  the shortcut was much faster, but wrong. In the GPU preview it takes 80 ms
-  with a luminance mask.
+- **CPU preview:** drags show the visible part of the rotated photo.
+- **Dragging rotation or perspective in the CPU preview** turns the finished
+  picture on the GPU, by the difference between the old and the new correction
+  (`build_relative_inverse_homography()`); the old shortcut turned it by the
+  whole new angle. Release gives the exact result. Until then masks turn with
+  the photo, parts that were outside the frame are black, and the picture is
+  resampled twice. Used only if nothing but geometry changed since that picture.
+- **Histogram:** the CPU preview counted all pixels of the last finished picture
+  again on every frame of a drag, though it changes only on release. No more.
+- **Speed**, CPU preview, 16 MP, 1600x1000 view, per frame: rotation 8-9 ms;
+  exposure 28-32 ms with one mask (230 before) and 75 ms with fine details
+  (300 before).
 - **Shapes stay fixed to the frame.** Making them follow the photo was
   considered and dropped: the user rotates first, then edits.
 - **Exports are unchanged** (`golden_exports`).

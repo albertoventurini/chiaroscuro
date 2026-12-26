@@ -103,6 +103,21 @@ void build_inverse_homography(const GeometryParams& params,
     }
 }
 
+void build_relative_inverse_homography(const GeometryParams& from,
+                                       const GeometryParams& to,
+                                       int width, int height,
+                                       float out_mat[3][3])
+{
+    // new output -> source -> old output
+    float to_source[3][3], from_source[3][3], source_to_old[3][3];
+    build_inverse_homography(to, width, height, to_source);
+    build_inverse_homography(from, width, height, from_source);
+    if (invert3x3(from_source, source_to_old))
+        mul3x3(source_to_old, to_source, out_mat);
+    else  // cannot happen: from_source is itself an inverse
+        std::memcpy(out_mat, to_source, sizeof(to_source));
+}
+
 WarpSampler::WarpSampler(const float* data, int width, int height,
                          const GeometryParams& params, WarpQuality quality)
     : data_(data), w_(width), h_(height), identity_(params.is_identity()),

@@ -377,8 +377,8 @@ clarity, structure, fine details or local contrast. Dragging any slider showed
 the photo before rotation. Dragging rotation itself turned the already rotated
 picture again: from 10 to 12 degrees showed 22.
 
-**Fix:** the visible part is taken from the rotated photo, and the shortcut for
-rotation drags is gone.
+**Fix:** the visible part is taken from the rotated photo, and a rotation drag
+turns the finished picture only by the difference in angle.
 
 
 ## Bug 23: Luminance mask vanishes while dragging when its spot is off screen

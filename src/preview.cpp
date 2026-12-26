@@ -441,6 +441,7 @@ static void init_image_state(EngineState& es, const char* file_path)
     if (pi.has_rgb)
         es.upstream.mark_rgb_current(loaded_user);
     es.upstream.scene = pi.mono;
+    es.finished_edit.reset();
 
     // View state
     int orientation = pi.orientation();
@@ -584,9 +585,45 @@ static void remake_photo_masks(EngineState& es)
         if (raw_mono::uses_photo(m)) m.alpha_dirty = true;
 }
 
+// Whether the finished picture differs from the current edit at most by
+// geometry (and crop, which is not part of the picture).
+static bool only_geometry_changed(const EngineState& es)
+{
+    if (!es.finished_edit) return false;
+    EditSnapshot now = capture_snapshot(*es.ds);
+    now.params.geometry = es.finished_edit->params.geometry;
+    now.params.crop = es.finished_edit->params.crop;
+    now.params.crop_aspect = es.finished_edit->params.crop_aspect;
+    return now == *es.finished_edit;
+}
+
+// Quick rotation and perspective while dragging: turn the finished picture
+// from its geometry to the new one.  Its masks turn with it, and what was
+// outside the frame stays black, until release.
+static void turn_finished_picture(EngineState& es)
+{
+    const GeometryParams& from = es.finished_edit->params.geometry;
+    const GeometryParams& to = es.ds->dp.user.geometry;
+    if (from == to) {
+        if (es.gpu.warped_texture) {
+            SDL_ReleaseGPUTexture(es.gpu.device, es.gpu.warped_texture);
+            es.gpu.warped_texture = nullptr;
+        }
+    } else if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device)) {
+        float inv[3][3];
+        raw_mono::build_relative_inverse_homography(from, to, es.gpu.full_w,
+                                                    es.gpu.full_h, inv);
+        dispatch_geometry_warp(es.gpu, cmd, inv, /*use_lanczos=*/false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    es.active_texture = es.gpu.texture;
+    es.viewport_region_active = false;
+}
+
 // The displayed scene was replaced: drop what was derived from it.
 static void on_scene_changed(EngineState& es)
 {
+    es.finished_edit.reset();
     es.ds->dirty = true;
     es.ds->hist_dirty = true;
     es.viewport_cache_valid = false;
@@ -840,6 +877,7 @@ static void reprocess_if_dirty(EngineState& es)
             es.viewport_region_active = false;
             bool first_gpu_frame = !es.gpu_chain_active;
             if (first_gpu_frame) {
+                es.finished_edit.reset();
                 upload_texture(es.gpu, es.upstream.scene.data.data(), false);
                 es.active_texture = es.gpu.texture;
                 es.gpu_chain_active = true;
@@ -1176,7 +1214,9 @@ static void reprocess_if_dirty(EngineState& es)
             }
         } else {
             // CPU fallback path
-            if (es.ds->interacting) {
+            if (es.ds->interacting && only_geometry_changed(es)) {
+                turn_finished_picture(es);
+            } else if (es.ds->interacting) {
                 // Only the visible part, at screen resolution
                 ViewportRegion vr = compute_viewport_region(es.view,
                     es.upstream.scene.width, es.upstream.scene.height);
@@ -1271,6 +1311,7 @@ static void reprocess_if_dirty(EngineState& es)
                                      es.ds->dp.user.gain_ceiling);
 
                 upload_texture(es.gpu, es.working.data.data(), false);
+                es.finished_edit = capture_snapshot(*es.ds);
                 es.active_texture = es.gpu.texture;
                 // Clear GPU warped texture — geometry is baked into the upload
                 if (es.gpu.warped_texture) {
@@ -1314,6 +1355,8 @@ static void reprocess_if_dirty(EngineState& es)
                     for (int i = 0; i < HIST_BINS; ++i)
                         es.ds->hist[i] /= max_val;
             }
+        } else if (es.ds->interacting && !es.gpu_chain_active) {
+            // es.working changes only on release: keep the histogram until then
         } else if (!es.working.data.empty()) {
             // CPU path: compute histogram from es.working (data lives on CPU)
             std::memset(es.ds->hist, 0, sizeof(es.ds->hist));
