@@ -888,18 +888,10 @@ static void reprocess_if_dirty(EngineState& es)
             build_tone_lut(es.lut_atlas, GPU_LUT_SIZE,
                            dp.user.base_curve,
                            dp.black_point, dp.white_point);
-            apply_region_offsets_to_lut(es.lut_atlas, GPU_LUT_SIZE,
-                                       dp.user.parametric);
-            apply_tonal_shift_to_lut(es.lut_atlas, GPU_LUT_SIZE,
-                                            dp.user.tonal_shift);
-            apply_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
-                                  dp.user.contrast);
-            apply_soft_contrast_to_lut(es.lut_atlas, GPU_LUT_SIZE,
-                                       dp.user.soft_contrast);
-            apply_lift_whites_to_lut(es.lut_atlas, GPU_LUT_SIZE,
-                                     dp.user.lift_whites);
-            apply_deepen_blacks_to_lut(es.lut_atlas, GPU_LUT_SIZE,
-                                       dp.user.deepen_blacks);
+            apply_tone_controls_to_lut(es.lut_atlas, GPU_LUT_SIZE,
+                                       dp.user.parametric, dp.user.contrast,
+                                       dp.user.soft_contrast, dp.user.tonal_shift,
+                                       dp.user.lift_whites, dp.user.deepen_blacks);
 
             es.dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
                     / es.upstream.scene.white_level;
@@ -927,18 +919,13 @@ static void reprocess_if_dirty(EngineState& es)
                                dp.user.base_curve,
                                dp.black_point, dp.white_point);
                 ParametricAdjust combined_pa = dp.user.parametric;
-                for (int r = 0; r < NUM_REGIONS; ++r)
+                for (int r = 0; r < NUM_ZONE_GROUPS; ++r)
                     combined_pa[r] += mask.adjustments.parametric[r];
-                apply_region_offsets_to_lut(row, GPU_LUT_SIZE, combined_pa);
-                apply_tonal_shift_to_lut(row, GPU_LUT_SIZE,
-                    dp.user.tonal_shift + mask.adjustments.tonal_shift);
-                apply_contrast_to_lut(row, GPU_LUT_SIZE,
-                                      dp.user.contrast + mask.adjustments.contrast);
-                apply_soft_contrast_to_lut(row, GPU_LUT_SIZE,
-                                           dp.user.soft_contrast + mask.adjustments.soft_contrast);
-                apply_lift_whites_to_lut(row, GPU_LUT_SIZE,
-                    dp.user.lift_whites + mask.adjustments.lift_whites);
-                apply_deepen_blacks_to_lut(row, GPU_LUT_SIZE,
+                apply_tone_controls_to_lut(row, GPU_LUT_SIZE, combined_pa,
+                    dp.user.contrast + mask.adjustments.contrast,
+                    dp.user.soft_contrast + mask.adjustments.soft_contrast,
+                    dp.user.tonal_shift + mask.adjustments.tonal_shift,
+                    dp.user.lift_whites + mask.adjustments.lift_whites,
                     dp.user.deepen_blacks + mask.adjustments.deepen_blacks);
 
                 es.mc.gains[ai].gain = es.dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
@@ -1522,8 +1509,8 @@ static void handle_events(EngineState& es)
                             float scene_val = photo_value(es, col, row);
                             float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
                             float exposed = scene_val * total_gain / es.upstream.scene.white_level;
-                            int region = value_to_region(exposed);
-                            dp.user.parametric[region] += 0.01f * ev.wheel.y;
+                            const int group = tone_readout(dp, exposed).group;
+                            dp.user.parametric[group] += 0.01f * ev.wheel.y;
                             es.ds->dirty = true;
                             es.ds->curve_lut_dirty = true;
                             es.ds->hist_dirty = true;
@@ -2133,12 +2120,11 @@ static void build_imgui_frame(EngineState& es)
                 float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
                 float exposed = std::clamp(scene_val * total_gain / es.upstream.scene.white_level,
                                            0.0f, 1.0f);
-                int region = value_to_region(exposed);
+                const ToneReadout tone = tone_readout(dp, exposed);
                 ImGui::SetNextWindowBgAlpha(0.7f);
                 ImGui::BeginTooltip();
-                ImGui::Text("%.1f%%  %s", exposed * 100.0f,
-                            raw_mono::region_labels[region]);
-                ImGui::TextDisabled("Shift+scroll to adjust");
+                ImGui::Text("Zone %.1f", tone.zone);
+                ImGui::TextDisabled("Shift+scroll: %s", zone_group_names[tone.group]);
                 ImGui::EndTooltip();
             }
         }

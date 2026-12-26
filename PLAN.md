@@ -52,7 +52,7 @@ RAW (LibRaw) or TIFF
   │
   │  Display chain (CPU and GPU twins, cached per module)
   ├─ exposure             auto (zone-based, from the neutral mono) or manual EV
-  ├─ tone curve           preset curve + parametric + contrast controls
+  ├─ tone curve           preset curve + contrast controls, then the four tone sliders
   ├─ fine details / local contrast   local Laplacian, per-zone
   ├─ wavelet CbDL
   ├─ structure, clarity   USM (structure zone-weighted); pixel-scale noise left out by the detail mask
@@ -123,6 +123,22 @@ that does not answer for 5 s as stuck.
   fixed to the frame when these change. Luminance masks and feathering are made
   from the corrected photo; the preview reads only the pixels it needs of it
   (`WarpSampler`).
+- **One definition of the zones** (`include/raw_mono/zones.h`, with a twin for
+  the shaders). Zone n is L* 10n of the finished photo; Shadows 0–II, Darks
+  III–IV, Lights VI–VII, Highlights VIII–X, V the crossover. Neighbours cross
+  over smoothly at 2.5, 5 and 7.5, and the weights add up to 1.
+  - *Tone sliders* come after every other tone control, so they pick and move
+    finished tones; 0.1 is one zone. They fade out at the ends: black and white
+    stay put. Opposite moves never merge tones.
+  - *Structure, Fine Details, Local Contrast* read the zone from the linear
+    tone they work on: only gamma, which the display undoes, comes after. They
+    reach black and white in full.
+  - *Color Tint* uses the grey tone, before the tint darkens it.
+  - *Tone tooltip and Shift+scroll:* the tooltip shows the finished zone and the
+    slider that moves it. *Zone lines in the curve editor* mark the input that
+    prints as each zone, so they move with the curve.
+  - Effects, grain and masks change tones locally after the curve; the tooltip
+    leaves them out. Auto exposure keeps its own exposure zones (stops).
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.
@@ -226,18 +242,11 @@ Image quality:
   (DEVLOG 2026-12-06).
 
 Controls and layout (agreed 2026-12-26; no existing tool is removed):
-- [ ] One definition, in one place in the code, of the zones and of Shadows,
-  Darks, Lights and Highlights, used by Tone, the effects, Color Tint and the
-  tone tooltip. Today the same names mean different tones in each.
-  Confirmed: zones are even steps of lightness in the finished photo (zone n
-  = L* 10n); Shadows 0–II, Darks III–IV, Lights VI–VII, Highlights VIII–X,
-  with V the crossover between Darks and Lights, and smooth overlaps. Changes
-  how existing edits look.
 - [ ] Histogram as a readout: finished tones on the zone scale, clipping
   warnings, a marker for the tone under the pointer, live while dragging. The
-  curve editor moves to Tone, in a collapsed part. Needs the zone definition.
+  curve editor moves to Tone, in a collapsed part.
 - [ ] "Zones" tool, next to the existing tone controls, which all stay.
-  Needs the zone definition. Working mock-up:
+  Uses the shares in `zones.h`. Working mock-up:
   https://claude.ai/artifact/7zi2bTonwF1qhM5JW6KyQs
   - Four group sliders (Shadows, Darks, Lights, Highlights); each opens to
     show its zones, and one button opens all 11. A closed group says how many
@@ -248,9 +257,9 @@ Controls and layout (agreed 2026-12-26; no existing tool is removed):
     returns the zone to it.
   - Unit: zones, not EV (+1 = one zone lighter), range ±1. One EV is less than
     a zone in deep shadows and more than two near white.
-  - Zone shares of each group (judgement call, chosen so that groups alone can
-    never reverse tones): Shadows I .6, II .75, III .25; Darks II .25,
-    III .75, IV 1, V .5; Lights V .5, VI 1, VII .75, VIII .25; Highlights
+  - Zone shares of each group (`zone_group_move_weights()`; judgement call,
+    chosen so that groups alone can never reverse tones): Shadows I .6, II .75,
+    III .25; Darks II .25, III .75, IV 1, V .5; Lights V .5, VI 1, VII .75, VIII .25; Highlights
     VII .25, VIII .75, IX .6. Zones 0 and X move only with their own sliders,
     so black and white stay put.
   - Neighbouring zones keep a minimum distance (0.1 zone in the mock-up), so

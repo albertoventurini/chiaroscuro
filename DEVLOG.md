@@ -1,5 +1,49 @@
 # Development Log
 
+## 2026-12-26 — One definition of zones, Shadows, Darks, Lights and Highlights
+
+The same four names meant different tones in each tool. Structure's "Shadows"
+was centred on L* 38, Color Tint's on L* 9, and the tone sliders' depended on
+the preset, as they picked tones by curve input.
+
+- **Definition** (`zones.h`): zone n is L* 10n of the finished photo. The groups
+  cross over at zones 2.5, 5 and 7.5, and their weights add up to 1.
+- **Tone sliders** now come last in the tone curve, and move in zones instead of
+  square-root units (0.1 = one zone). Darks moves zone IV by one zone with every
+  preset; before, by 0.46 (flat) to 1.06 (high-contrast).
+  - Black and white stay put. Highlights -0.1 used to turn white into zone 9.2.
+  - Shadows -0.1 alone used to press 1.3 zones into one tone (standard preset).
+    Now tones keep at least a tenth of their distance, whatever the moves.
+- **Structure, Fine Details, Local Contrast:** the old Shadows acted mostly on
+  zones II-IV, about where Darks acts now. The old weights added up to 1.3
+  between some groups and 0.35 at white; four equal sliders now equal Amount.
+- **Color Tint** moves least: the centres were already near zones 1, 3, 6 and 9.
+- **Tone tooltip, Shift+scroll, curve editor's zone lines** follow the same
+  definition.
+- **Redscale:** its comment said the curve put each tone on the tint zone of the
+  same name. It ignored the display gamma. The curve is unchanged.
+- **Measured** on the E-M10 sample, new against old, one slider at a time:
+
+  | Tool | PSNR (dB) | Mean change (zones) |
+  |---|---|---|
+  | Tone sliders at 0.1 | 26-33 | 0.08-0.41 |
+  | Structure at 1 | 25-41 | 0.03-0.28 |
+  | Fine Details at 1 | 24-44 | 0.02-0.38 |
+  | Local Contrast at 1 | 19-39 | 0.05-0.82 |
+  | Color Tint 0.6 (RGB) | 36-43 | |
+  | Cyanotype, Platinum-Palladium, Redscale (RGB) | 41-46 | |
+
+- **Local Contrast at full strength** turns dark areas black, with blotchy
+  edges. The old Amount and Shadows did so too; Darks now does, as it now acts
+  on dark tones.
+- **Unchanged:** photos without zone sliders or zone tints. Of 92 golden exports
+  five change: `raw_jpg_sc_display`, `raw_jpg_sc_cli_override` and
+  `tif_jpg_sc_display` (tone sliders and per-zone effects), and
+  `raw_jpg_preset_cyanotype` and `raw_jpg_preset_platinum_palladium` (tint).
+  Their hashes are not re-recorded until the new look is approved.
+- **Tests:** `test_zones`; tone sliders against finished tones for every preset;
+  the tooltip's slider; per-group Structure on the GPU against the CPU.
+
 ## 2026-12-26 — Preview masks are right on rotated photos
 
 With rotation or perspective, the preview built luminance masks and feathering

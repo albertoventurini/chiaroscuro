@@ -597,17 +597,17 @@ static void test_structure_zone_selectivity()
 
 static void test_structure_zone_affects_target()
 {
-    // Midtone structure should affect midtone areas
+    // Darks structure should affect zones III-IV
     int w = 128, h = 64;
-    auto img = make_flat(w, h, 0.3f, 1.0f);  // darks zone (~0.30)
+    auto img = make_flat(w, h, 0.09f, 1.0f);  // zone 3.6
     for (int y = 0; y < h; ++y)
         for (int x = w / 2; x < w; ++x)
-            img.data[y * w + x] = 0.35f;
+            img.data[y * w + x] = 0.12f;
     img.white_level = 1.0f;
     auto before = img;
 
     raw_mono::StructureParams sp;
-    sp.darks = 0.8f;  // darks zone centre = 0.30
+    sp.darks = 0.8f;
     sp.radius = 10.0f;
     raw_mono::apply_structure(img, sp);
 

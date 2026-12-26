@@ -63,11 +63,14 @@ static CurveCanvasResult draw_curve_canvas(
         }
     }
 
-    // Zone boundary lines + labels (skip VIII, IX -- too cramped)
-    for (int z = 0; z <= 10; ++z) {
-        if (z == 8 || z == 9) continue;
-        float zx = canvas_pos.x + log_to_screen(zone_inputs[z], canvas_w);
-        if (zx < canvas_pos.x || zx > canvas_pos.x + canvas_w) continue;
+    // Zones of the finished photo: each line marks the input that the effective
+    // curve prints as that zone, so the lines move with the curve.  A zone the
+    // curve never reaches has no line; a label with no room is left out.
+    float label_end = canvas_pos.x;
+    for (int z = 0; z < NUM_ZONES; ++z) {
+        const float x = input_for_zone(curve_lut, curve_lut_size, static_cast<float>(z));
+        if (x < 0.0f) continue;
+        const float zx = canvas_pos.x + log_to_screen(x, canvas_w);
 
         ImU32 line_col = (z == 5)
             ? IM_COL32(180, 160, 100, 160)   // Zone V: brighter
@@ -79,11 +82,13 @@ static CurveCanvasResult draw_curve_canvas(
                            line_col, thickness);
 
         // Label at bottom
-        ImVec2 text_size = ImGui::CalcTextSize(zone_labels[z]);
-        draw_list->AddText(ImVec2(zx - text_size.x * 0.5f,
-                                  canvas_pos.y + canvas_h - text_size.y - 2),
-                           IM_COL32(140, 140, 140, 180),
-                           zone_labels[z]);
+        const ImVec2 text_size = ImGui::CalcTextSize(zone_names[z]);
+        const float tx = std::clamp(zx - text_size.x * 0.5f, canvas_pos.x,
+                                    canvas_pos.x + canvas_w - text_size.x);
+        if (z > 0 && tx < label_end + 2.0f) continue;
+        label_end = tx + text_size.x;
+        draw_list->AddText(ImVec2(tx, canvas_pos.y + canvas_h - text_size.y - 2),
+                           IM_COL32(140, 140, 140, 180), zone_names[z]);
     }
 
     // 4x4 reference grid
@@ -359,12 +364,10 @@ void draw_histogram_curve_section(DrawState& s)
         build_tone_lut(s.base_lut, CURVE_LUT_SIZE, s.dp.user.base_curve,
                        s.dp.black_point, s.dp.white_point);
         std::memcpy(s.curve_lut, s.base_lut, sizeof(s.curve_lut));
-        apply_region_offsets_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.parametric);
-        apply_tonal_shift_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.tonal_shift);
-        apply_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.contrast);
-        apply_soft_contrast_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.soft_contrast);
-        apply_lift_whites_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.lift_whites);
-        apply_deepen_blacks_to_lut(s.curve_lut, CURVE_LUT_SIZE, s.dp.user.deepen_blacks);
+        const UserParams& u = s.dp.user;
+        apply_tone_controls_to_lut(s.curve_lut, CURVE_LUT_SIZE, u.parametric,
+                                   u.contrast, u.soft_contrast, u.tonal_shift,
+                                   u.lift_whites, u.deepen_blacks);
         s.curve_lut_dirty = false;
     }
 
@@ -784,20 +787,20 @@ void draw_tone_section(DrawState& s, bool mask_mode,
     ImGui::Checkbox("Tone tooltip", &s.show_tone_tooltip);
 
     static const char* region_tooltips[] = {
-        "Adjust the deepest tones.",
-        "Adjust dark midtones.",
-        "Adjust light midtones.",
-        "Adjust the brightest tones."
+        "Zones 0-II of the finished photo. Black stays black. 0.1 is one zone.",
+        "Zones III-IV of the finished photo. 0.1 is one zone.",
+        "Zones VI-VII of the finished photo. 0.1 is one zone.",
+        "Zones VIII-X of the finished photo. White stays white. 0.1 is one zone."
     };
 
-    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
+    for (int r = 0; r < NUM_ZONE_GROUPS; ++r) {
         if (mask_mode && ma) {
-            if (StyledSlider(raw_mono::region_labels[r],
+            if (StyledSlider(zone_group_names[r],
                     &ma->parametric[r], -0.1f, 0.1f, 0.0f, "%+.4f", region_tooltips[r]))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_name + ": Parametric";
         } else {
-            if (StyledSlider(raw_mono::region_labels[r],
+            if (StyledSlider(zone_group_names[r],
                     &s.dp.user.parametric[r], -0.1f, 0.1f, 0.0f, "%+.4f", region_tooltips[r])) {
                 s.dirty = true;
                 s.curve_lut_dirty = true;
@@ -840,14 +843,15 @@ void draw_effects_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
         any_active |= ImGui::IsItemActive();
 
-        static const char* structure_zone_labels[] = { "Shadows##s", "Darks##s", "Lights##s", "Highlights##s" };
+        ImGui::PushID("struct");
         for (int z = 0; z < 4; ++z) {
-            if (StyledSlider(structure_zone_labels[z], &(*sp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
+            if (StyledSlider(zone_group_names[z], &(*sp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
                              "Bias structure strength toward this tonal range."))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Structure" : "Structure";
             any_active |= ImGui::IsItemActive();
         }
+        ImGui::PopID();
 
         if (!mask_mode) {
             if (StyledSlider("Radius##struct", &sp->radius, 5.0f, 20.0f, 10.0f, "%.1f px",
@@ -870,14 +874,15 @@ void draw_effects_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Fine Details" : "Fine Details";
         any_active |= ImGui::IsItemActive();
 
-        static const char* fd_zone_labels[] = { "Shadows##fd", "Darks##fd", "Lights##fd", "Highlights##fd" };
+        ImGui::PushID("fine_det");
         for (int z = 0; z < 4; ++z) {
-            if (StyledSlider(fd_zone_labels[z], &(*fdp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
+            if (StyledSlider(zone_group_names[z], &(*fdp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
                              "Bias fine detail strength toward this tonal range."))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Fine Details" : "Fine Details";
             any_active |= ImGui::IsItemActive();
         }
+        ImGui::PopID();
     }
 
     // Local Contrast (Local Laplacian, coarse pyramid levels)
@@ -892,14 +897,15 @@ void draw_effects_section(DrawState& s, bool mask_mode,
         if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Local Contrast" : "Local Contrast";
         any_active |= ImGui::IsItemActive();
 
-        static const char* lc_zone_labels[] = { "Shadows##lc", "Darks##lc", "Lights##lc", "Highlights##lc" };
+        ImGui::PushID("loc_con");
         for (int z = 0; z < 4; ++z) {
-            if (StyledSlider(lc_zone_labels[z], &(*lcp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
+            if (StyledSlider(zone_group_names[z], &(*lcp)[z], -1.0f, 1.0f, 0.0f, "%+.2f",
                              "Bias local contrast strength toward this tonal range."))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = mask_mode ? mask_name + ": Local Contrast" : "Local Contrast";
             any_active |= ImGui::IsItemActive();
         }
+        ImGui::PopID();
     }
 
     // Wavelet CbDL (Contrast by Detail Levels)
@@ -1305,8 +1311,6 @@ void draw_split_tone_section(DrawState& s, bool mask_mode,
                              MaskAdjustments* ma, const std::string& mask_name,
                              bool& any_active)
 {
-    static const char* zone_labels[] = { "Global", "Shadows", "Darks", "Lights", "Highlights" };
-
     SplitToneParams* st = (mask_mode && ma) ? &ma->split_tone : &s.dp.user.split_tone;
     std::string ctrl_name = (mask_mode && ma)
         ? mask_name + " Color Tint" : std::string("Color Tint");
@@ -1315,7 +1319,7 @@ void draw_split_tone_section(DrawState& s, bool mask_mode,
         ImGui::PushID(z + 3000);
         auto& zone = st->zone(z);
 
-        ImGui::Text("%s", zone_labels[z]);
+        ImGui::TextUnformatted(z == 0 ? "Global" : zone_group_names[z - 1]);
 
         bool hue_changed = HueBar("##hue", &zone.hue, ImGui::GetContentRegionAvail().x, zone.saturation);
         if (hue_changed) {

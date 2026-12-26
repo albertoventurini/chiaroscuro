@@ -2,6 +2,8 @@
 
 #include "raw_mono/jpeg_writer.h"
 #include "raw_mono/demosaic_common.h"
+#include "raw_mono/tone_curve.h"
+#include "raw_mono/zones.h"
 #include "display_processing.h"
 #include "edit_history.h"
 #include "mask.h"
@@ -290,6 +292,19 @@ inline float screen_to_linear(float sx, float curve_w) {
     return std::clamp(0.18f * std::exp2(stops), 0.0f, 1.0f);
 }
 
+// The darkest input that a tone LUT prints as the given zone or lighter, or -1
+// if it never gets there.  Zone 0 has a place only if the LUT reaches black.
+inline float input_for_zone(const float* lut, int size, float zone)
+{
+    const float y = linear_from_zone(zone);
+    if (zone <= 0.0f) return lut[0] <= 0.0f ? 0.0f : -1.0f;
+    if (lut[0] >= y) return lut[0] == y ? 0.0f : -1.0f;
+    for (int i = 1; i < size; ++i)
+        if (lut[i] >= y)
+            return (i - 1 + (y - lut[i - 1]) / (lut[i] - lut[i - 1])) / (size - 1);
+    return -1.0f;
+}
+
 // Convert screen mouse position to a point in the image, in pixels.
 // The point may lie outside the image.
 inline void screen_to_image_point(const ViewState& v, float mx, float my,
@@ -357,18 +372,30 @@ inline void image_norm_to_screen(const ViewState& v, float nx, float ny,
     sy = v.win_h * 0.5f + (disp_y - v.pan_y) * v.zoom;
 }
 
-// Map a linear [0,1] tone value to the nearest parametric region index (0-3).
-inline int value_to_region(float x)
+// Finished tone of an exposed scene value (linear, 1 = white level): its zone
+// after the whole tone curve, and the group whose Tone slider moves it.
+// Effects, coating, grain and masks are not included.
+struct ToneReadout { float zone; int group; };
+
+inline ToneReadout tone_readout(const DisplayParams& dp, float exposed)
 {
-    float log_x = std::log2(std::max(x, 1e-6f) / 0.18f);
-    int best = 0;
-    float best_dist = 1e9f;
-    for (int r = 0; r < raw_mono::NUM_REGIONS; ++r) {
-        float log_c = std::log2(std::max(raw_mono::region_centres[r], 1e-6f) / 0.18f);
-        float d = std::fabs(log_x - log_c);
-        if (d < best_dist) { best_dist = d; best = r; }
-    }
-    return best;
+    constexpr int N = 1024;  // as the preview's own LUT
+    const UserParams& u = dp.user;
+    float lut[N];
+    build_tone_lut(lut, N, u.base_curve, dp.black_point, dp.white_point);
+    apply_tone_controls_to_lut(lut, N, {}, u.contrast, u.soft_contrast,
+                               u.tonal_shift, u.lift_whites, u.deepen_blacks);
+    const float x = std::clamp(exposed, 0.0f, 1.0f) * (N - 1);
+    const int i = std::min(static_cast<int>(x), N - 2);
+    auto zone = [&] {
+        return zone_from_linear(lut[i] + (x - i) * (lut[i + 1] - lut[i]));
+    };
+    // The sliders pick their tones before they move them, so the group must be
+    // read there too.  Read after the move, a tone pushed into the next group
+    // would name a slider that has no hold on it.
+    const int group = zone_group_at(zone());
+    apply_region_offsets_to_lut(lut, N, u.parametric);
+    return { zone(), group };
 }
 
 // --- Function declarations (implemented in separate .cpp files) ---

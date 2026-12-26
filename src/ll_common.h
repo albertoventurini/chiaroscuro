@@ -1,7 +1,7 @@
 #pragma once
 
 #include "raw_mono/local_laplacian.h"
-#include "raw_mono/presets.h"
+#include "raw_mono/zones.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,19 +29,15 @@ inline float remap(float x, float ref, float sigma_r_abs, float alpha)
     }
 }
 
-// Compute effective slider value at a given intensity from ZonedAlpha.
-// Uses the same raised-cosine zone weighting as structure.
+// Effective slider value at a linear, tone-mapped intensity (1 = white), with
+// the group weights of zones.h.
 inline float compute_zoned_slider(const ZonedAlpha& alpha, float intensity)
 {
+    float w[NUM_ZONE_GROUPS];
+    zone_group_weights(zone_from_linear(intensity), w);
     float slider = alpha.global;
-    constexpr float pi = 3.14159265358979f;
-    for (int z = 0; z < 4; ++z) {
-        if (alpha.zones[z] == 0.0f) continue;
-        float dist = std::abs(intensity - structure_zone_centres[z])
-                   / structure_zone_half_width;
-        if (dist < 1.0f)
-            slider += alpha.zones[z] * 0.5f * (1.0f + std::cos(pi * dist));
-    }
+    for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
+        slider += alpha.zones[g] * w[g];
     return std::clamp(slider, -1.0f, 1.0f);
 }
 

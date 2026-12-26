@@ -24,7 +24,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float black_point = 0.0f,
                       float white_point = 1.0f);
 
-// Overload: build LUT from curve, apply region offsets + contrast, then apply per-pixel.
+// Overload: build LUT from curve, apply the tone controls, then apply per-pixel.
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point = 0.0f,
@@ -50,8 +50,9 @@ void apply_contrast_to_lut(float* lut, int size, float contrast);
 // negative compresses it.
 void apply_soft_contrast_to_lut(float* lut, int size, float strength);
 
-// Apply parametric region offsets to a pre-built tone LUT.
-// Uses raised-cosine blending in log domain, enforces monotonicity.
+// Move Shadows, Darks, Lights and Highlights (zones.h) of the finished tones in
+// a tone LUT.  Black and white stay where they are.  Must come after every
+// other control.  Tones keep their order and never merge.
 void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa);
 
 // Apply "deepen blacks" to a pre-built tone LUT.
@@ -63,6 +64,12 @@ void apply_deepen_blacks_to_lut(float* lut, int size, float amount);
 // Pushes highlight tones brighter with y^4 weight function.
 // amount in [0.0, 2.0].
 void apply_lift_whites_to_lut(float* lut, int size, float amount);
+
+// All tone controls, in the one order that preview and export share.
+void apply_tone_controls_to_lut(float* lut, int size, const ParametricAdjust& pa,
+                                float contrast, float soft_contrast,
+                                float tonal_shift, float lift_whites,
+                                float deepen_blacks);
 
 } // namespace raw_mono
 

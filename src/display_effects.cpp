@@ -119,17 +119,16 @@ void apply_structure(MonoImage& img, const StructureParams& params,
     gaussian_blur(img.data.data(), blurred.data(), img.width, img.height, params.radius);
     const std::vector<float> base = usm_base(img, detail_mask);
 
-    constexpr float pi = 3.14159265f;
-
     #pragma omp parallel for schedule(static)
     for (int i = 0; i < n; ++i) {
         float v = img.data[i];
+        // v is linear, but its zone is that of the finished photo: gamma
+        // only encodes it for the display.
+        float w[NUM_ZONE_GROUPS];
+        zone_group_weights(zone_from_linear(v), w);
         float strength = params.global;
-        for (int z = 0; z < 4; ++z) {
-            float dist = std::abs(v - structure_zone_centres[z]) / structure_zone_half_width;
-            if (dist < 1.0f)
-                strength += params[z] * 0.5f * (1.0f + std::cos(pi * dist));
-        }
+        for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
+            strength += params[g] * w[g];
         // Clamp combined strength to [-1, +1] to prevent halo artifacts
         // from excessive USM when global + zone contributions stack up.
         strength = std::clamp(strength, -1.0f, 1.0f);
@@ -280,23 +279,10 @@ static void hsv_to_rgb_cpu(float h, float s, float v,
 void apply_split_tone_rgb(float v, const SplitToneParams& st,
                           float& r, float& g, float& b)
 {
-    constexpr float pi = 3.14159265358979f;
-    const float* c = split_tone_centres;
-
-    // Global, then the four zones.  Neighbours crossfade with a raised cosine:
-    // its slope is 0 at both ends, so no visible band where a fade starts.
-    float weight[5] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-    if (v <= c[0]) {
-        weight[1] = 1.0f;
-    } else if (v >= c[3]) {
-        weight[4] = 1.0f;
-    } else {
-        int i = v < c[1] ? 0 : v < c[2] ? 1 : 2;
-        float t = (v - c[i]) / (c[i + 1] - c[i]);
-        float next = 0.5f - 0.5f * std::cos(pi * t);
-        weight[1 + i] = 1.0f - next;
-        weight[2 + i] = next;
-    }
+    // Global, then the four groups.  The zone is that of the grey tone, before
+    // the tint darkens it: as on a toned print, the tint follows the image.
+    float weight[1 + NUM_ZONE_GROUPS] = { 1.0f };
+    zone_group_weights(zone_from_srgb(v), weight + 1);
 
     // Light each tint takes away from a white pixel, per channel.
     float dr = 0.0f, dg = 0.0f, db = 0.0f, sum = 0.0f;

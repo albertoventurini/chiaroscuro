@@ -2,6 +2,8 @@
 layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 frag_color;
 
+#include "zones.glsl"
+
 layout(set = 2, binding = 0) uniform sampler2D scene_tex;
 layout(set = 2, binding = 1) uniform sampler2D lut_atlas;
 layout(set = 2, binding = 2) uniform sampler2DArray alpha_array;
@@ -53,11 +55,8 @@ vec3 hsv_to_rgb(float h, float s, float v) {
 
 // Same as apply_split_tone_rgb() in display_effects.cpp.
 vec3 apply_split_tone_at(float v, int base) {
-    const vec4 c = vec4(0.10, 0.30, 0.60, 0.85);  // split_tone_centres
-    // Fade into darks, lights and highlights; neighbours add up to 1.
-    vec3 t = clamp((v - c.xyz) / (c.yzw - c.xyz), 0.0, 1.0);
-    vec3 f = 0.5 - 0.5 * cos(3.14159265 * t);
-    float weight[5] = float[5](1.0, 1.0 - f.x, f.x - f.y, f.y - f.z, f.z);
+    vec4 g = zone_group_weights(zone_from_srgb(v));
+    float weight[5] = float[5](1.0, g.x, g.y, g.z, g.w);
 
     vec3 taken = vec3(0.0);  // light each tint takes away from a white pixel
     float sum = 0.0;

@@ -15,11 +15,11 @@ For reference, pure sRGB gamma maps 0.180 (18% gray) to ~0.461. Most presets map
 - Points sorted by input. Output must be monotonically non-decreasing.
 - The LUT builder uses Fritsch-Carlson monotonic cubic interpolation between points.
 
-### Zone system reference
+### Exposure zones
 
-The input values correspond to the Ansel Adams zone system (stop-spaced from Zone V = 18%):
+The input values correspond to the exposure zones of the Ansel Adams zone system (stop-spaced from Zone V = 18%). They describe the scene, before the curve. The zones in the interface are those of the finished photo (`include/raw_mono/zones.h`), a different scale:
 
-| Zone | Linear input | Description |
+| Exposure zone | Linear input | Description |
 |------|-------------|-------------|
 | 0    | 0.000       | Pure black |
 | I    | 0.011       | Near-black, first hint of tone |

@@ -203,9 +203,6 @@ struct FourierBoostParams {
     float white_level;
     float alpha_global;
     float alpha_zones[4];    // vec4 in shader
-    float zone_centres[4];   // vec4 in shader
-    float zone_half_width;
-    float _pad[3];
 };
 
 // Fourier accumulate compute uniform (std140 layout).

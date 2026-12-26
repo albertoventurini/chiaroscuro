@@ -82,12 +82,6 @@ static void test_preset_count()
 // Tone curve control point tests
 // =========================================================================
 
-static void test_zone_inputs_monotonic()
-{
-    for (int i = 1; i < 11; ++i)
-        ASSERT(raw_mono::zone_inputs[i] > raw_mono::zone_inputs[i - 1]);
-}
-
 static void test_all_preset_curves_have_endpoints()
 {
     for (int p = 0; p < raw_mono::num_presets; ++p) {
@@ -209,48 +203,92 @@ static void test_region_adjust_monotonicity()
         ASSERT(lut[i] >= lut[i - 1] - 1e-6f);
 }
 
-static void test_region_adjust_shadow_targeting()
+// Input index whose identity-LUT output is the given zone.
+static int zone_index(float zone, int n)
 {
-    // Shadow slider should lift shadow region, not affect highlights
-    constexpr int N = 4096;
-    float lut[N];
-    build_identity_lut(lut, N);
-
-    raw_mono::ParametricAdjust pa = {};
-    pa.shadows = 0.2f;
-    raw_mono::apply_region_offsets_to_lut(lut, N, pa);
-
-    // Shadow region centre = 0.023 → index ~94
-    int shadow_idx = static_cast<int>(0.023f * (N - 1));
-    float shadow_orig = static_cast<float>(shadow_idx) / (N - 1);
-    ASSERT(lut[shadow_idx] > shadow_orig + 0.05f);
-
-    // Highlight region centre = 0.850 → index ~3481
-    int highlight_idx = static_cast<int>(0.850f * (N - 1));
-    float highlight_orig = static_cast<float>(highlight_idx) / (N - 1);
-    ASSERT(std::fabs(lut[highlight_idx] - highlight_orig) < 0.02f);
+    return static_cast<int>(raw_mono::linear_from_zone(zone) * (n - 1) + 0.5f);
 }
 
-static void test_region_adjust_highlight_targeting()
+// One group moves its own zones by the slider's amount (0.1 = one zone) and
+// leaves the zones of the groups beyond its neighbours alone.
+static void test_region_adjust_targets_its_zones()
 {
-    // Highlight slider should affect highlight region, not shadows
+    using namespace raw_mono;
+    constexpr int N = 65536;
+    std::vector<float> lut(N);
+    for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
+        for (float amount : {-0.05f, 0.05f}) {
+            build_identity_lut(lut.data(), N);
+            ParametricAdjust pa = {};
+            pa[g] = amount;
+            apply_region_offsets_to_lut(lut.data(), N, pa);
+            for (int z = 0; z < NUM_ZONES; ++z) {
+                float w[NUM_ZONE_GROUPS];
+                zone_group_move_weights(static_cast<float>(z), w);
+                const float moved = zone_from_linear(lut[zone_index(z, N)]) - z;
+                ASSERT(std::fabs(moved - 10.0f * amount * w[g]) < 0.01f);
+            }
+        }
+}
+
+static void test_region_adjust_keeps_black_and_white()
+{
     constexpr int N = 4096;
     float lut[N];
-    build_identity_lut(lut, N);
+    for (float amount : {-0.1f, 0.1f}) {
+        build_identity_lut(lut, N);
+        raw_mono::ParametricAdjust pa = {amount, amount, amount, amount};
+        raw_mono::apply_region_offsets_to_lut(lut, N, pa);
+        ASSERT(lut[0] == 0.0f && lut[N - 1] == 1.0f);
+    }
+}
 
-    raw_mono::ParametricAdjust pa = {};
-    pa.highlights = -0.2f;
-    raw_mono::apply_region_offsets_to_lut(lut, N, pa);
+// Full opposite moves of two neighbours leave some distance between tones.
+static void test_region_adjust_never_flattens()
+{
+    using namespace raw_mono;
+    constexpr int N = 65536;
+    std::vector<float> lut(N);
+    for (int g = 0; g + 1 < NUM_ZONE_GROUPS; ++g)
+        for (float amount : {-0.1f, 0.1f}) {
+            build_identity_lut(lut.data(), N);
+            ParametricAdjust pa = {};
+            pa[g] = amount;
+            pa[g + 1] = -amount;
+            apply_region_offsets_to_lut(lut.data(), N, pa);
+            for (int z = 1; z < NUM_ZONES; ++z) {
+                const float a = zone_from_linear(lut[zone_index(z - 1.0f, N)]);
+                const float b = zone_from_linear(lut[zone_index(z, N)]);
+                ASSERT(b - a > 0.09f);
+            }
+            ASSERT(lut[N - 1] == 1.0f);
+        }
+}
 
-    // Highlight region centre = 0.850 → index ~3481
-    int highlight_idx = static_cast<int>(0.850f * (N - 1));
-    float highlight_orig = static_cast<float>(highlight_idx) / (N - 1);
-    ASSERT(lut[highlight_idx] < highlight_orig - 0.05f);
-
-    // Shadow region centre = 0.023 → index ~94
-    int shadow_idx = static_cast<int>(0.023f * (N - 1));
-    float shadow_orig = static_cast<float>(shadow_idx) / (N - 1);
-    ASSERT(std::fabs(lut[shadow_idx] - shadow_orig) < 0.02f);
+// The groups are zones of the finished photo: with any preset and contrast, a
+// tone moves according to where it ends up, not where it came from.
+static void test_region_adjust_follows_finished_tones()
+{
+    using namespace raw_mono;
+    constexpr int N = 1024;
+    for (int p = 0; p < num_presets; ++p)
+        for (float contrast : {-0.3f, 0.0f, 0.3f}) {
+            float before[N], after[N];
+            const FilmPreset& preset = all_presets[p];
+            for (float* lut : {before, after})
+                build_tone_lut(lut, N, preset.curve, preset.black_point,
+                               preset.white_point);
+            ParametricAdjust pa = {};
+            pa.darks = 0.05f;
+            apply_tone_controls_to_lut(before, N, {}, contrast, 0.2f, 0.1f, 0.3f, 0.2f);
+            apply_tone_controls_to_lut(after, N, pa, contrast, 0.2f, 0.1f, 0.3f, 0.2f);
+            for (int i = 0; i < N; ++i) {
+                const float z = zone_from_linear(before[i]);
+                float w[NUM_ZONE_GROUPS];
+                zone_group_move_weights(z, w);
+                ASSERT(std::fabs(zone_from_linear(after[i]) - z - 0.5f * w[1]) < 1e-3f);
+            }
+        }
 }
 
 static void test_region_adjust_via_tone_curve()
@@ -266,7 +304,7 @@ static void test_region_adjust_via_tone_curve()
     raw_mono::apply_tone_curve(img_base, raw_mono::preset_standard.curve);
 
     // Shadow region should be lifted relative to base
-    // Index 6 ≈ input 0.023 (shadow centre)
+    // Index 6 ≈ input 0.023 (deep shadows)
     ASSERT(img.data[6] > img_base.data[6]);
 
     // Output still in [0,1] and monotonic
@@ -293,7 +331,6 @@ int main()
     RUN_TEST(test_preset_count);
 
     std::printf("\n  Tone curve properties:\n");
-    RUN_TEST(test_zone_inputs_monotonic);
     RUN_TEST(test_all_preset_curves_have_endpoints);
     RUN_TEST(test_all_preset_curves_monotonic_input);
     RUN_TEST(test_all_preset_curves_monotonic_output);
@@ -307,8 +344,10 @@ int main()
     std::printf("\n  Region adjustments:\n");
     RUN_TEST(test_region_adjust_identity);
     RUN_TEST(test_region_adjust_monotonicity);
-    RUN_TEST(test_region_adjust_shadow_targeting);
-    RUN_TEST(test_region_adjust_highlight_targeting);
+    RUN_TEST(test_region_adjust_targets_its_zones);
+    RUN_TEST(test_region_adjust_keeps_black_and_white);
+    RUN_TEST(test_region_adjust_never_flattens);
+    RUN_TEST(test_region_adjust_follows_finished_tones);
     RUN_TEST(test_region_adjust_via_tone_curve);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);

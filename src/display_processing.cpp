@@ -148,7 +148,7 @@ const Module display_chain_modules[] = {
                 h = hash_combine(h, hash_float(dp.user.base_curve.points[i].input));
                 h = hash_combine(h, hash_float(dp.user.base_curve.points[i].output));
             }
-            for (int r = 0; r < NUM_REGIONS; ++r)
+            for (int r = 0; r < NUM_ZONE_GROUPS; ++r)
                 h = hash_combine(h, hash_float(dp.user.parametric[r]));
             h = hash_combine(h, hash_float(dp.user.contrast));
             h = hash_combine(h, hash_float(dp.black_point));

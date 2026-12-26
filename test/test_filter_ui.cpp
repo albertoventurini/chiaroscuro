@@ -511,6 +511,40 @@ static void test_sidecar_pixel_sharpen() {
     rmdir(dir);
 }
 
+// Tone tooltip and Shift+scroll: the finished zone, and a slider that really
+// moves it, also after the slider has pushed the tone into the next group.
+static void test_tone_readout() {
+    using namespace raw_mono;
+    DisplayParams dp;
+    dp.user.base_curve = preset_standard.curve;
+    dp.user.soft_contrast = 0.2f;
+    for (float x : {0.01f, 0.02f, 0.03f, 0.09f, 0.18f, 0.4f, 0.8f}) {
+        dp.user.parametric = {};
+        const ToneReadout before = tone_readout(dp, x);
+        assert(before.group == zone_group_at(before.zone));
+        for (int step = 0; step < 10; ++step)
+            dp.user.parametric[tone_readout(dp, x).group] += 0.01f;
+        const ToneReadout after = tone_readout(dp, x);
+        assert(after.group == before.group);
+        assert(after.zone > before.zone + 0.1f);
+    }
+}
+
+// Zone lines of the curve editor sit where the curve prints that zone.
+static void test_input_for_zone() {
+    using namespace raw_mono;
+    float lut[CURVE_LUT_SIZE];
+    build_tone_lut(lut, CURVE_LUT_SIZE, preset_tri_x.curve, 0.02f, 0.99f);
+    assert(input_for_zone(lut, CURVE_LUT_SIZE, 0.0f) < 0.0f);   // black is lifted
+    assert(input_for_zone(lut, CURVE_LUT_SIZE, 10.0f) < 0.0f);  // white is lowered
+    for (float z = 2.0f; z < 9.5f; z += 1.0f) {
+        const float x = input_for_zone(lut, CURVE_LUT_SIZE, z) * (CURVE_LUT_SIZE - 1);
+        const int i = static_cast<int>(x);
+        const float y = lut[i] + (x - i) * (lut[i + 1] - lut[i]);
+        assert(std::fabs(zone_from_linear(y) - z) < 1e-2f);
+    }
+}
+
 int main() {
     std::printf("test_filter_ui\n");
     RUN_TEST(test_default_fusion_is_rcd);
@@ -530,6 +564,8 @@ int main() {
     RUN_TEST(test_chroma_denoise_preserves_neutral_gain);
     RUN_TEST(test_chroma_denoise_preserves_luminance);
     RUN_TEST(test_chroma_denoise_reduces_gain_noise);
+    RUN_TEST(test_tone_readout);
+    RUN_TEST(test_input_for_zone);
     std::printf("All tests passed.\n");
     return 0;
 }

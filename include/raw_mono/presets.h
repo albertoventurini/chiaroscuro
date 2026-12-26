@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "raw_mono/zones.h"
+
 namespace raw_mono {
 
 // ── Tone curve: arbitrary control points ────────────────────────────────
@@ -22,27 +24,19 @@ struct ToneCurve {
     // Points sorted by input. Output must be monotonically non-decreasing.
 };
 
-// ── Parametric adjustments (4 region-based controls) ────────────────────
+// ── Parametric adjustments (one move per tonal group) ───────────────────
 
+// Each value moves a group of zones (zones.h) of the finished photo; 0.1 is
+// one zone lighter.  See apply_region_offsets_to_lut().
 struct ParametricAdjust {
-    float shadows    = 0.0f;  // [-0.1, +0.1]  deep shadows (~3 stops below mid-gray)
-    float darks      = 0.0f;  // [-0.1, +0.1]  dark tones (~1 stop below mid-gray)
-    float lights     = 0.0f;  // [-0.1, +0.1]  light tones (~1 stop above mid-gray)
-    float highlights = 0.0f;  // [-0.1, +0.1]  bright highlights (~2.2 stops above mid-gray)
+    float shadows    = 0.0f;  // [-0.1, +0.1]
+    float darks      = 0.0f;
+    float lights     = 0.0f;
+    float highlights = 0.0f;
 
     // Indexed access for iteration
     float  operator[](int i) const { return (&shadows)[i]; }
     float& operator[](int i)       { return (&shadows)[i]; }
-};
-
-// Tonal regions for parametric adjustments.
-// Each region is a smooth raised-cosine band in log-luminance space.
-// Centres are expressed as linear input values [0,1] normalised to white level.
-inline constexpr int    NUM_REGIONS = 4;
-inline constexpr float  region_centres[NUM_REGIONS] = { 0.023f, 0.090f, 0.360f, 0.850f };
-inline constexpr float  region_half_width = 2.0f; // stops (log2 domain)
-inline constexpr const char* region_labels[NUM_REGIONS] = {
-    "Shadows", "Darks", "Lights", "Highlights"
 };
 
 // ── Split toning ─────────────────────────────────────────────────────────
@@ -52,14 +46,10 @@ struct SplitToneZone {
     float saturation = 0.0f; // 0–1 (0 = no tint)
 };
 
-// Display-space tone where each zone acts alone.  Between two centres one zone
-// fades out as the next fades in, so their weights always add up to 1; shadows
-// hold down to black and highlights up to white.  preview.frag has a copy.
-inline constexpr float split_tone_centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
-
+// The four zones are the tonal groups of zones.h, with zone_group_weights().
 struct SplitToneParams {
     SplitToneZone global;      // the same at every tone, added to the zones
-    SplitToneZone shadows;     // zones: see split_tone_centres
+    SplitToneZone shadows;     // the groups of zones.h
     SplitToneZone darks;
     SplitToneZone lights;
     SplitToneZone highlights;
@@ -147,27 +137,6 @@ struct WaveletCbDLParams {
             if (levels[i] != 0.0f) return false;
         return true;
     }
-};
-
-// Display-space zone centres for per-zone weighting (structure,
-// fine details, local contrast).
-// Zones defined in post-tone-curve [0,1] display space.
-inline constexpr float  structure_zone_centres[4] = { 0.10f, 0.30f, 0.60f, 0.85f };
-inline constexpr float  structure_zone_half_width = 0.25f;
-
-// ── Zone reference marks ────────────────────────────────────────────────
-// Zone input positions (normalised to white_level), kept as UI reference.
-// Zones 0-VII are stop-spaced from Zone V (18% of white).
-// Zones VIII-X are compressed into the remaining highlight region.
-inline constexpr float zone_inputs[11] = {
-    0.000f, 0.011f, 0.023f, 0.045f, 0.090f,  // 0, I, II, III, IV
-    0.180f,                                     // V (middle gray)
-    0.360f, 0.720f, 0.850f, 0.950f, 1.000f     // VI, VII, VIII, IX, X
-};
-
-inline constexpr const char* zone_labels[11] = {
-    "0", "I", "II", "III", "IV", "V",
-    "VI", "VII", "VIII", "IX", "X"
 };
 
 // ── Adaptive denoise (upstream, on RGB) ─────────────────────────────────
@@ -396,10 +365,9 @@ inline constexpr FilmPreset preset_redscale = {
     // Orange filter: the light crosses the film's orange base before it
     // reaches the emulsion, so little blue is recorded.
     "Alternative Processes", "orange",
-    // Tone curve: puts each tonal region on the tint zone of the same name, so
-    // only highlights turn yellow and lights stay orange.  The four middle
-    // points are region_centres -> the tint zone centres (0.10, 0.30, 0.60,
-    // 0.85).  That is close to sRGB gamma x 0.92, which sets the white end.
+    // Tone curve: close to sRGB gamma x 0.92, on top of the display's own
+    // gamma, so the photo is bright before the tint is laid over it.  Yellow
+    // outweighs orange above zone 7.5, an input of about 0.23.
     // Tinting keeps the largest RGB channel equal to the grey value, so the
     // photo looks darker than with a neutral preset, as red and orange are.
     {{{0.000f, 0.00f}, {0.023f, 0.10f}, {0.090f, 0.30f}, {0.360f, 0.60f},

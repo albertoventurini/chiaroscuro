@@ -51,7 +51,7 @@ DisplayParams with_mask_deltas(const DisplayParams& dp, const MaskAdjustments& a
     UserParams& u = out.user;
 
     u.ev += a.ev_offset;
-    for (int r = 0; r < NUM_REGIONS; ++r)
+    for (int r = 0; r < NUM_ZONE_GROUPS; ++r)
         u.parametric[r] += a.parametric[r];
     u.contrast      += a.contrast;
     u.soft_contrast += a.soft_contrast;

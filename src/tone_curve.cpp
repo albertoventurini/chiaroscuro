@@ -126,50 +126,45 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     img.white_level = 1.0f;
 }
 
-// ── Region-based parametric offset (applied to LUT) ─────────────────────
+// ── Moves of the tonal groups (applied to LUT) ──────────────────────────
+//
+// The LUT must already hold the finished tones, that is, every other tone
+// control must have been applied.  The groups are then picked, and moved, on
+// the tones the photographer sees, whatever the exposure, curve and contrast
+// are.  Picking them by curve input instead would only be right for one curve:
+// the same input prints two zones lighter with one preset than with another.
+//
+// The move is made in zones: 0.1 is one zone, an even step of lightness at
+// every tone.
 
 void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa)
 {
-    // Fast path: no adjustments
     bool all_zero = true;
-    for (int r = 0; r < NUM_REGIONS; ++r)
-        if (pa[r] != 0.0f) { all_zero = false; break; }
+    for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
+        if (pa[g] != 0.0f) { all_zero = false; break; }
     if (all_zero) return;
 
-    // Precompute region centres in log domain (stops from zone V / 18%)
-    float log_centres[NUM_REGIONS];
-    for (int r = 0; r < NUM_REGIONS; ++r)
-        log_centres[r] = std::log2(std::max(region_centres[r], 1e-6f) / 0.18f);
+    // Opposite moves of neighbouring groups can press the tones between them
+    // together, or even swap them.  Tones keep at least this share of their
+    // distance, so texture there gets faint but never vanishes.  Judgement
+    // call, the same as agreed for the Zones tool.
+    constexpr float min_spacing = 0.1f;
 
-    constexpr float pi = 3.14159265358979f;
-    float inv_size = 1.0f / (size - 1);
-
+    float prev = 0.0f, prev_moved = 0.0f;  // zones of the entry before
     for (int i = 0; i < size; ++i) {
-        float x = static_cast<float>(i) * inv_size;
-        float log_x = std::log2(std::max(x, 1e-6f) / 0.18f);
-
-        float offset = 0.0f;
-        for (int r = 0; r < NUM_REGIONS; ++r) {
-            float dist = std::fabs(log_x - log_centres[r]) / region_half_width;
-            if (dist < 1.0f) {
-                // Raised cosine: 0.5 * (1 + cos(pi * dist))
-                float weight = 0.5f * (1.0f + std::cos(pi * dist));
-                offset += pa[r] * weight;
-            }
-        }
-
-        // Apply offset in perceptual (sqrt) space so that equal slider
-        // values produce roughly equal perceived brightness changes across
-        // shadows and highlights.
-        float y_perc = std::sqrt(lut[i]);
-        y_perc = std::clamp(y_perc + offset, 0.0f, 1.0f);
-        lut[i] = y_perc * y_perc;
+        const float zone = zone_from_linear(lut[i]);
+        float w[NUM_ZONE_GROUPS];
+        zone_group_move_weights(zone, w);
+        float moved = zone;
+        for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
+            moved += 10.0f * pa[g] * w[g];
+        if (i > 0)
+            moved = std::max(moved, prev_moved + min_spacing * (zone - prev));
+        if (moved != zone)
+            lut[i] = linear_from_zone(moved);
+        prev = zone;
+        prev_moved = moved;
     }
-
-    // Forward monotonicity pass
-    for (int i = 1; i < size; ++i)
-        if (lut[i] < lut[i - 1])
-            lut[i] = lut[i - 1];
 }
 
 // ── Tonal shift (tone-aware brightness) ──────────────────────────
@@ -291,6 +286,19 @@ void apply_lift_whites_to_lut(float* lut, int size, float amount)
             lut[i] = lut[i - 1];
 }
 
+void apply_tone_controls_to_lut(float* lut, int size, const ParametricAdjust& pa,
+                                float contrast, float soft_contrast,
+                                float tonal_shift, float lift_whites,
+                                float deepen_blacks)
+{
+    apply_tonal_shift_to_lut(lut, size, tonal_shift);
+    apply_contrast_to_lut(lut, size, contrast);
+    apply_soft_contrast_to_lut(lut, size, soft_contrast);
+    apply_lift_whites_to_lut(lut, size, lift_whites);
+    apply_deepen_blacks_to_lut(lut, size, deepen_blacks);
+    apply_region_offsets_to_lut(lut, size, pa);
+}
+
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point, float white_point,
@@ -302,12 +310,8 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
 
     build_tone_lut(lut.data(), LUT_SIZE, curve, black_point, white_point);
 
-    apply_region_offsets_to_lut(lut.data(), LUT_SIZE, pa);
-    apply_tonal_shift_to_lut(lut.data(), LUT_SIZE, tonal_shift);
-    apply_contrast_to_lut(lut.data(), LUT_SIZE, contrast);
-    apply_soft_contrast_to_lut(lut.data(), LUT_SIZE, soft_contrast);
-    apply_lift_whites_to_lut(lut.data(), LUT_SIZE, lift_whites);
-    apply_deepen_blacks_to_lut(lut.data(), LUT_SIZE, deepen_blacks);
+    apply_tone_controls_to_lut(lut.data(), LUT_SIZE, pa, contrast, soft_contrast,
+                               tonal_shift, lift_whites, deepen_blacks);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 

@@ -94,7 +94,7 @@ static void test_each_zone_acts_alone_at_its_centre()
         SplitToneParams st;
         st.zone(z) = { 0.0f, 0.5f };  // red: halves green and blue
         for (int c = 1; c <= 4; ++c) {
-            float v = split_tone_centres[c - 1];
+            float v = srgb_from_zone(zone_group_centres[c - 1]);
             RGB o = tint(v, st);
             float other = c == z ? v * 0.5f : v;
             ASSERT(near(o.c[0], v) && near(o.c[1], other) && near(o.c[2], other));

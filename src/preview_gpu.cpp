@@ -1545,11 +1545,8 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
         bp.height = g_pyr.heights[lev];
         bp.white_level = white_level;
         bp.alpha_global = alpha.global;
-        for (int z = 0; z < 4; ++z) {
+        for (int z = 0; z < 4; ++z)
             bp.alpha_zones[z] = alpha.zones[z];
-            bp.zone_centres[z] = structure_zone_centres[z];
-        }
-        bp.zone_half_width = structure_zone_half_width;
         SDL_PushGPUComputeUniformData(cmd, 0, &bp, sizeof(bp));
 
         SDL_DispatchGPUCompute(cp,

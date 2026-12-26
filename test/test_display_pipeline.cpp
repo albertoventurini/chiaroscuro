@@ -238,7 +238,6 @@ static void test_cpu_parametric_shadows()
     apply_display_chain(img_lifted, dp_lifted);
 
     // Shadow region (low input values ~0.023 = zone II) should be brighter
-    // The shadow parametric adjustment center is at region_centres[0]=0.023
     // In a 256-wide ramp, index ~6 corresponds to input 0.023
     int shadow_idx = static_cast<int>(0.023f * 255);
     ASSERT_MSG(img_lifted.data[shadow_idx] > img_base.data[shadow_idx] + 0.01f,
@@ -364,8 +363,8 @@ static void test_cpu_structure_global()
 
 static void test_cpu_structure_zone_select()
 {
-    // Bright patch (0.85) + structure.shadows=1.0 → should barely affect bright pixels
-    // because structure zones weight shadows (centre 0.10) far from 0.85
+    // Bright patch (0.85) + structure.shadows=1.0 → must not affect it: the
+    // Shadows group ends at zone IV
     MonoImage img_no = make_step(128, 64, 0.80f, 0.90f);
     MonoImage img_zs = make_step(128, 64, 0.80f, 0.90f);
 
@@ -384,9 +383,6 @@ static void test_cpu_structure_zone_select()
     apply_display_chain(img_no, dp);
     apply_display_chain(img_zs, dp_zs);
 
-    // The structure zone "shadows" has centre 0.10, half-width 0.25
-    // At toned value ~0.85, distance = |0.85 - 0.10| / 0.25 = 3.0 > 1.0
-    // → zero weight from this zone. So result should be nearly identical.
     float max_diff = 0.0f;
     for (int i = 0; i < 128 * 64; ++i)
         max_diff = std::max(max_diff, std::fabs(img_zs.data[i] - img_no.data[i]));
@@ -932,14 +928,13 @@ struct GPURenderParams {
 };
 
 // Build GPU LUT atlas: row 0 = global, rows 1-4 = per-mask
-// Each row built with build_tone_lut(1024, ...) + region offsets + contrast
+// Each row built with build_tone_lut(1024, ...) + the tone controls
 static void build_gpu_lut_row(float* row, const ToneCurve& curve,
                                const ParametricAdjust& pa, float contrast,
                                float bp, float wp)
 {
     build_tone_lut(row, 1024, curve, bp, wp);
-    apply_region_offsets_to_lut(row, 1024, pa);
-    apply_contrast_to_lut(row, 1024, contrast);
+    apply_tone_controls_to_lut(row, 1024, pa, contrast, 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 struct MaskLUTParams {
@@ -1428,6 +1423,52 @@ static void test_gpu_structure_global()
     assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 5, 0.05f);
 }
 
+// Texture on a ramp from black to white, one group at a time: zones.glsl must
+// pick the same tones as zones.h.
+static void test_gpu_structure_zones()
+{
+    MonoImage scene = make_ramp(gpu.width, gpu.height);
+    for (int y = 0; y < scene.height; ++y)
+        for (int x = 0; x < scene.width; ++x) {
+            float& v = scene.data[y * scene.width + x];
+            v = std::clamp(v * v * (1.0f + 0.8f * std::sin(x * 0.4f) * std::sin(y * 0.4f)),
+                           0.0f, 1.0f);
+        }
+
+    DisplayParams dp;
+    dp.base_gain = 1.0f;
+    dp.user.base_curve = {{{0.0f, 0.0f}, {1.0f, 1.0f}}, 2};
+    dp.black_point = 0.0f;
+    dp.white_point = 1.0f;
+    dp.user.clarity_enabled = false;
+    dp.user.structure.radius = 10.0f;
+    MonoImage plain = scene;
+    apply_display_chain(plain, dp);
+
+    for (int g = 0; g < 4; ++g) {
+        DisplayParams d = dp;
+        d.user.structure[g] = 1.0f;
+        MonoImage cpu = scene;
+        apply_display_chain(cpu, d);
+        int changed = 0;
+        for (size_t i = 0; i < cpu.data.size(); ++i)
+            changed += std::fabs(cpu.data[i] - plain.data[i]) > 3.0f / 255.0f;
+        // The box blur alone puts up to 3 % of the pixels off near the frame's
+        // edge; the group must change far more, or the comparison proves little.
+        ASSERT_MSG(changed > static_cast<int>(cpu.data.size() / 7),
+                   "group " + std::to_string(g) + " changed only "
+                   + std::to_string(changed) + " pixels");
+
+        GPURenderParams rp;
+        rp.gain = 1.0f;
+        rp.structure_enabled = true;
+        rp.structure_zones[g] = 1.0f;
+        rp.structure_sigma = 10.0f;
+        auto gpu_out = render_gpu(scene.data.data(), d, rp);
+        assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 3, 0.04f);
+    }
+}
+
 // Noise (left) and texture (right) with the noise known: usm_base.comp must
 // match detail_mask() + usm_base() on the CPU.
 static void check_gpu_noise_aware(float structure, float clarity)
@@ -1781,6 +1822,7 @@ int main()
         RUN_TEST(test_gpu_contrast);
         RUN_TEST(test_gpu_clarity_step_edge);
         RUN_TEST(test_gpu_structure_global);
+        RUN_TEST(test_gpu_structure_zones);
         RUN_TEST(test_gpu_structure_noise_aware);
         RUN_TEST(test_gpu_clarity_noise_aware);
         RUN_TEST(test_gpu_both_noise_aware);

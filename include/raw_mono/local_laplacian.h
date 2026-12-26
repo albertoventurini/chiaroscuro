@@ -25,7 +25,7 @@ void local_laplacian_enhance(MonoImage& img,
                               const LocalLaplacianParams& params = {});
 
 // Per-zone tonal alpha specification for display-chain Local Laplacian.
-// Zone centres and raised-cosine weighting match structure_zone_centres.
+// The zones are the tonal groups of zones.h, with zone_group_weights().
 struct ZonedAlpha {
     float global   = 0.0f;             // base slider value (0 = identity)
     float zones[4] = {0, 0, 0, 0};    // additive per-zone modifier (slider space)
