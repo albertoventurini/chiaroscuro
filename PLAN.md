@@ -225,6 +225,50 @@ Image quality:
 - [ ] Handheld burst merge, from the research in `scripts/burst_*`
   (DEVLOG 2026-12-06).
 
+Controls and layout (agreed 2026-12-26; no existing tool is removed):
+- [ ] One definition, in one place in the code, of the zones and of Shadows,
+  Darks, Lights and Highlights, used by Tone, the effects, Color Tint and the
+  tone tooltip. Today the same names mean different tones in each.
+  Confirmed: zones are even steps of lightness in the finished photo (zone n
+  = L* 10n); Shadows 0–II, Darks III–IV, Lights VI–VII, Highlights VIII–X,
+  with V the crossover between Darks and Lights, and smooth overlaps. Changes
+  how existing edits look.
+- [ ] Histogram as a readout: finished tones on the zone scale, clipping
+  warnings, a marker for the tone under the pointer, live while dragging. The
+  curve editor moves to Tone, in a collapsed part. Needs the zone definition.
+- [ ] "Zones" tool, next to the existing tone controls, which all stay.
+  Needs the zone definition. Working mock-up:
+  https://claude.ai/artifact/7zi2bTonwF1qhM5JW6KyQs
+  - Four group sliders (Shadows, Darks, Lights, Highlights); each opens to
+    show its zones, and one button opens all 11. A closed group says how many
+    of its zones are fine-tuned.
+  - A zone's move = its share of the group moves + its own fine-tuning, stored
+    separately (4 + 11 values), so moving or resetting a group keeps the
+    fine-tuning. A tick on the zone slider marks the groups' part; right-click
+    returns the zone to it.
+  - Unit: zones, not EV (+1 = one zone lighter), range ±1. One EV is less than
+    a zone in deep shadows and more than two near white.
+  - Zone shares of each group (judgement call, chosen so that groups alone can
+    never reverse tones): Shadows I .6, II .75, III .25; Darks II .25,
+    III .75, IV 1, V .5; Lights V .5, VI 1, VII .75, VIII .25; Highlights
+    VII .25, VIII .75, IX .6. Zones 0 and X move only with their own sliders,
+    so black and white stay put.
+  - Neighbouring zones keep a minimum distance (0.1 zone in the mock-up), so
+    tones never swap order; a zone that is held back shows its value in amber.
+  - Pointing at a zone or group name shows its tones in the photo.
+- [ ] Colour filter and hue mixer in one section.
+- [ ] Red filter: darken blue much more. Today a typical blue sky gets only
+  about 0.4 EV darker, and pure blue slightly brighter. Check noise and edges.
+- [ ] Channel Weights: no jump when leaving neutral. Equal weights now mean
+  "no filter" (Rec.709), so the first small change switches to a plain average
+  of R, G and B. Neutral should be the Rec.709 weights themselves.
+- [ ] Effects: each tool in its own expandable part, Amount visible, zone
+  sliders folded; hide LLF Mode (debug).
+- [ ] Split Processing into Lens & Shake (lens correction, shake removal),
+  Noise (adaptive denoise, denoise) and Sharpening (capture, pixel); Dehaze
+  moves to Effects. Every tool gets the same expandable header: checkbox,
+  name, short status. Debug View no longer depends on adaptive denoise.
+
 Creative controls:
 - [ ] Halation / glow (salvaged from the rejected Spektrafilm ADR).
 - [ ] Vignette.
