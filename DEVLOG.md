@@ -30,8 +30,8 @@ black than near white.
   CPU within 0.0001 zones.
 - **Golden exports:** of 92, this changes `raw_jpg_fine_details`,
   `raw_jpg_local_contrast`, `raw_jpg_sc_display`, `raw_jpg_sc_cli_override` and
-  `tif_jpg_sc_display`, all of which use these effects. Hashes are not
-  re-recorded until the new look is approved.
+  `tif_jpg_sc_display`, all of which use these effects. Look approved,
+  hashes re-recorded.
 - **Tests:** `test_local_effects` (strength by tone, no black outline; fails on
   the old code), `test_local_effects_gpu` (CPU against GPU).
 
@@ -75,7 +75,7 @@ the preset, as they picked tones by curve input.
   five change: `raw_jpg_sc_display`, `raw_jpg_sc_cli_override` and
   `tif_jpg_sc_display` (tone sliders and per-zone effects), and
   `raw_jpg_preset_cyanotype` and `raw_jpg_preset_platinum_palladium` (tint).
-  Their hashes are not re-recorded until the new look is approved.
+  Look approved, hashes re-recorded.
 - **Tests:** `test_zones`; tone sliders against finished tones for every preset;
   the tooltip's slider; per-group Structure on the GPU against the CPU.
 
