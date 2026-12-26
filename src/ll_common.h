@@ -29,12 +29,21 @@ inline float remap(float x, float ref, float sigma_r_abs, float alpha)
     }
 }
 
-// Effective slider value at a linear, tone-mapped intensity (1 = white), with
-// the group weights of zones.h.
-inline float compute_zoned_slider(const ZonedAlpha& alpha, float intensity)
+// The zoned filters work on lightness, L* scaled to 0..1, not on linear light.
+// The filter compares differences with one threshold (sigma_r) and changes them
+// by an amount that depends only on their size, so equal differences must be
+// equal steps to the eye.  In linear light they are not: the same step is up to
+// 23 times more visible near black than near white, so darks were pushed until
+// they hit black, while lights hardly changed.
+inline float lightness_from_linear(float y) { return 0.1f * zone_from_linear(y); }
+inline float linear_from_lightness(float l) { return linear_from_zone(10.0f * l); }
+
+// Effective slider value at a lightness (0..1), with the group weights of
+// zones.h.
+inline float compute_zoned_slider(const ZonedAlpha& alpha, float lightness)
 {
     float w[NUM_ZONE_GROUPS];
-    zone_group_weights(zone_from_linear(intensity), w);
+    zone_group_weights(10.0f * lightness, w);
     float slider = alpha.global;
     for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
         slider += alpha.zones[g] * w[g];

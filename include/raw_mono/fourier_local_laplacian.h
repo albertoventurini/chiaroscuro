@@ -20,7 +20,7 @@ void fourier_local_laplacian_enhance(MonoImage& img,
 void fourier_local_laplacian_zoned(MonoImage& img,
                                     const ZonedAlpha& alpha,
                                     int level_begin, int level_end,
-                                    float sigma_r = 0.2f,
+                                    float sigma_r = ZONED_SIGMA_R,
                                     int fourier_order = 6);
 
 // Fused variant: applies two zoned passes (fine details + local contrast)
@@ -30,7 +30,7 @@ void fourier_local_laplacian_zoned_fused(
     MonoImage& img,
     const ZonedAlpha& alpha_a, int a_begin, int a_end,
     const ZonedAlpha& alpha_b, int b_begin, int b_end,
-    float sigma_r = 0.2f, int fourier_order = 6);
+    float sigma_r = ZONED_SIGMA_R, int fourier_order = 6);
 
 // Compute Fourier sine coefficients for the Gaussian-derivative remap.
 // Used internally and by the GPU LLF dispatch.

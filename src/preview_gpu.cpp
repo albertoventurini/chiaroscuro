@@ -481,6 +481,11 @@ bool init_gpu_device(PreviewGPU& gpu, SDL_Window* window) {
             usm_base_comp_msl, sizeof(usm_base_comp_msl),
             3, 1, "usm_base");
 
+        gpu.lightness_pipeline = make_pipeline_16x16(
+            lightness_comp_spv, lightness_comp_spv_len,
+            lightness_comp_msl, sizeof(lightness_comp_msl),
+            1, 1, "lightness");
+
         gpu.fourier_sincos_pipeline = make_pipeline_16x16(
             fourier_sincos_comp_spv, fourier_sincos_comp_spv_len,
             fourier_sincos_comp_msl, sizeof(fourier_sincos_comp_msl),
@@ -1418,12 +1423,13 @@ void dispatch_pyramid_upsample(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
 
 void dispatch_fourier_llf(PreviewGPU& gpu,
                           SDL_GPUTexture* src_tex, SDL_GPUTexture* dst_tex,
-                          int w, int h, float white_level,
+                          int w, int h,
                           const ZonedAlpha& alpha_a, int a_begin, int a_end,
                           const ZonedAlpha& alpha_b, int b_begin, int b_end,
                           const float* c_k, const float* omega_k, int K)
 {
-    if (!gpu.pyramid_downsample_pipeline || !gpu.fourier_sincos_pipeline
+    if (!gpu.pyramid_downsample_pipeline || !gpu.lightness_pipeline
+        || !gpu.fourier_sincos_pipeline
         || !gpu.fourier_accumulate_pipeline)
         return;
 
@@ -1442,7 +1448,7 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
 
     // Allocate pyramids
     GPUPyramid g_pyr, l_out_pyr, cos_pyr, sin_pyr, scratch_pyr, scratch2_pyr;
-    create_gpu_pyramid(gpu, g_pyr, w, h, levels, src_tex);
+    create_gpu_pyramid(gpu, g_pyr, w, h, levels);
     create_gpu_pyramid(gpu, l_out_pyr, w, h, levels);
     create_gpu_pyramid(gpu, cos_pyr, w, h, levels);
     create_gpu_pyramid(gpu, sin_pyr, w, h, levels);
@@ -1469,7 +1475,26 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
     if (!cmd) goto cleanup;
 
-    // ── Step 1: Build Gaussian pyramid of input ──
+    // ── Step 1: Build Gaussian pyramid of the input's lightness ──
+    {
+        SDL_GPUStorageTextureReadWriteBinding rw = {};
+        rw.texture = g_pyr.levels[0];
+        rw.cycle = true;
+
+        SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+        SDL_BindGPUComputePipeline(cp, gpu.lightness_pipeline);
+
+        SDL_GPUTextureSamplerBinding samp = {src_tex, gpu.sampler};
+        SDL_BindGPUComputeSamplers(cp, 0, &samp, 1);
+
+        LightnessParams lp = {};
+        lp.width = w;
+        lp.height = h;
+        SDL_PushGPUComputeUniformData(cmd, 0, &lp, sizeof(lp));
+
+        SDL_DispatchGPUCompute(cp, (w + 15) / 16, (h + 15) / 16, 1);
+        SDL_EndGPUComputePass(cp);
+    }
     dispatch_pyramid_downsample_chain(gpu, cmd, g_pyr);
 
     // ── Step 2: Initialize L_out from original Laplacian ──
@@ -1543,7 +1568,6 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
         FourierBoostParams bp = {};
         bp.width = g_pyr.widths[lev];
         bp.height = g_pyr.heights[lev];
-        bp.white_level = white_level;
         bp.alpha_global = alpha.global;
         for (int z = 0; z < 4; ++z)
             bp.alpha_zones[z] = alpha.zones[z];
@@ -1571,7 +1595,7 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
             SDL_BindGPUComputePipeline(cp, gpu.fourier_sincos_pipeline);
 
             SDL_GPUTextureSamplerBinding samps[1] = {};
-            samps[0].texture = src_tex;
+            samps[0].texture = g_pyr.levels[0];
             samps[0].sampler = gpu.sampler;
             SDL_BindGPUComputeSamplers(cp, 0, samps, 1);
 
@@ -1681,7 +1705,6 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
         PyramidReconstructParams rp = {};
         rp.width = lw;
         rp.height = lh;
-        rp.white_level = white_level;
         rp.is_final = (lev == 0) ? 1.0f : 0.0f;
         SDL_PushGPUComputeUniformData(cmd, 0, &rp, sizeof(rp));
 
@@ -1701,7 +1724,7 @@ void dispatch_fourier_llf(PreviewGPU& gpu,
     }
 
 cleanup:
-    release_gpu_pyramid(gpu, g_pyr, true);   // skip level 0 (src_tex, not ours)
+    release_gpu_pyramid(gpu, g_pyr, false);
     release_gpu_pyramid(gpu, l_out_pyr, false);
     release_gpu_pyramid(gpu, cos_pyr, false);
     release_gpu_pyramid(gpu, sin_pyr, false);
@@ -1821,6 +1844,7 @@ void cleanup_gpu(PreviewGPU& gpu, SDL_Window* window) {
     if (gpu.display_chain_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.display_chain_pipeline);
     if (gpu.pyramid_downsample_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.pyramid_downsample_pipeline);
     if (gpu.pyramid_upsample_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.pyramid_upsample_pipeline);
+    if (gpu.lightness_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.lightness_pipeline);
     if (gpu.fourier_sincos_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_sincos_pipeline);
     if (gpu.fourier_init_laplacian_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_init_laplacian_pipeline);
     if (gpu.fourier_boost_pipeline) SDL_ReleaseGPUComputePipeline(gpu.device, gpu.fourier_boost_pipeline);

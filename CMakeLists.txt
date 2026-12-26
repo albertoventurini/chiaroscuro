@@ -366,6 +366,27 @@ target_include_directories(test_zones PRIVATE
 
 add_test(NAME zones COMMAND test_zones)
 
+add_executable(test_local_effects
+    test/test_local_effects.cpp
+    src/display_effects.cpp
+    src/gaussian_blur.cpp
+    src/pyramid.cpp
+    src/local_laplacian.cpp
+    src/fast_local_laplacian.cpp
+    src/fourier_local_laplacian.cpp
+)
+
+target_include_directories(test_local_effects PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(test_local_effects PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+add_test(NAME local_effects COMMAND test_local_effects)
+
 add_executable(test_noise_profile
     test/test_noise_profile.cpp
     src/noise_profile.cpp
@@ -1064,6 +1085,19 @@ if(SDL3_FOUND)
         $<TARGET_PROPERTY:raw-mono,LINK_LIBRARIES>)
     add_test(NAME preview COMMAND test_preview)
     set_tests_properties(preview PROPERTIES LABELS "gpu;slow"
+        ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
+
+    # Like test_preview, but without a photo.
+    add_executable(test_local_effects_gpu
+        test/test_local_effects_gpu.cpp ${PREVIEW_TEST_SOURCES})
+    target_include_directories(test_local_effects_gpu PRIVATE
+        $<TARGET_PROPERTY:raw-mono,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(test_local_effects_gpu PRIVATE
+        $<TARGET_PROPERTY:raw-mono,COMPILE_DEFINITIONS>)
+    target_link_libraries(test_local_effects_gpu PRIVATE
+        $<TARGET_PROPERTY:raw-mono,LINK_LIBRARIES>)
+    add_test(NAME local_effects_gpu COMMAND test_local_effects_gpu)
+    set_tests_properties(local_effects_gpu PROPERTIES LABELS "gpu"
         ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
 
     add_executable(test_compute_dispatch test/test_compute_dispatch.cpp)

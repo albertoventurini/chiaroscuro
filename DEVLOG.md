@@ -1,5 +1,40 @@
 # Development Log
 
+## 2026-12-26 — Fine Details and Local Contrast work on lightness (Bug 24)
+
+At high settings both turned dark areas black, Fine Details with outlines and
+patches. The local Laplacian ran on linear light: it compares differences with
+one threshold, but the same linear step is up to 23 times more visible near
+black than near white.
+
+- **Fix:** the filter runs on L* scaled to 0..1, and the zone weights come from
+  the same value. One conversion around all three variants
+  (`filter_lightness()`); on the GPU a new first pass (`lightness.comp`), and
+  the last pass converts back.
+- **Threshold unchanged at 0.2**, now two zones at every tone. In linear light
+  0.2 was 2.4 zones at middle grey, but 8 in the darks (L* 20) and 0.8 near
+  white. So mids keep about their strength (0.9 times at +1), darks get less and
+  lights more.
+- **Strength by tone**, boost of a texture of half a zone at +1, zones 2 to 8:
+  Fine Details 1.9-4.0 before, 2.2-2.3 now; Local Contrast 1.8-3.9 before,
+  2.3 now.
+- **On the E-M10 sample at Amount +1**, pixels below L* 2 where the
+  surroundings are L* 10-25 / 25-40: Fine Details 29 / 19 % before, 8 / 0.5 %
+  now; Local Contrast 92 / 51 % before, 38 / 1.6 % now. Fine Details, Darks +1:
+  13.5 / 12.5 % before, none now.
+- **Local Contrast's black darks** had the same cause. Its patches on smooth
+  areas do not: they are recorded as Bug 25.
+- **GPU filter (debug option "Fourier"):** it divided finished tones, already
+  0..1, by the sensor's white level, so for RAW files the threshold was far off
+  and every tone counted as Shadows. Gone with the change; it now matches the
+  CPU within 0.0001 zones.
+- **Golden exports:** of 92, this changes `raw_jpg_fine_details`,
+  `raw_jpg_local_contrast`, `raw_jpg_sc_display`, `raw_jpg_sc_cli_override` and
+  `tif_jpg_sc_display`, all of which use these effects. Hashes are not
+  re-recorded until the new look is approved.
+- **Tests:** `test_local_effects` (strength by tone, no black outline; fails on
+  the old code), `test_local_effects_gpu` (CPU against GPU).
+
 ## 2026-12-26 — One definition of zones, Shadows, Darks, Lights and Highlights
 
 The same four names meant different tones in each tool. Structure's "Shadows"

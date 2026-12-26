@@ -4,23 +4,23 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 #include "zones.glsl"
 
 // Pre-compute boost map at a pyramid level.
-// boost = slider_to_boost(compute_zoned_slider(alpha, G[lev] / white_level))
+// boost = slider_to_boost(compute_zoned_slider(alpha, G[lev]))
 
-layout(set = 0, binding = 0) uniform sampler2D g_level;  // Gaussian pyramid level
+layout(set = 0, binding = 0) uniform sampler2D g_level;  // lightness, 0..1
 
 layout(set = 1, binding = 0, r32f) writeonly uniform image2D boost_out;
 
 layout(set = 2, binding = 0) uniform Params {
     int width;
     int height;
-    float white_level;
     float alpha_global;
+    float _pad;
     vec4 alpha_zones;    // .x=shadows, .y=darks, .z=lights, .w=highlights
 };
 
-float compute_zoned_slider(float intensity) {
+float compute_zoned_slider(float lightness) {
     return clamp(alpha_global
-        + dot(alpha_zones, zone_group_weights(zone_from_linear(intensity))),
+        + dot(alpha_zones, zone_group_weights(10.0 * lightness)),
         -1.0, 1.0);
 }
 
@@ -36,9 +36,8 @@ void main() {
 
     vec2 uv = (vec2(gid) + 0.5) / vec2(width, height);
     float g = texture(g_level, uv).r;
-    float g_norm = (white_level > 0.0) ? g / white_level : g;
 
-    float slider = compute_zoned_slider(g_norm);
+    float slider = compute_zoned_slider(g);
     float boost = slider_to_boost(slider);
 
     imageStore(boost_out, gid, vec4(boost, 0.0, 0.0, 0.0));

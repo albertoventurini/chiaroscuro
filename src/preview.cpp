@@ -1114,10 +1114,9 @@ static void reprocess_if_dirty(EngineState& es)
                 if (gpu_llf_available
                     && (!dp.user.fine_details.is_zero() || !dp.user.local_contrast.is_zero())) {
                     static constexpr int FINE_DETAIL_LEVELS = 3;
-                    float sigma_abs = 0.2f * es.upstream.scene.white_level;
                     int K = 6;
                     std::vector<float> c_k, omega_k;
-                    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
+                    compute_fourier_coefficients(ZONED_SIGMA_R, K, c_k, omega_k);
 
                     ZonedAlpha za_fine{};
                     za_fine.global = dp.user.fine_details.global;
@@ -1133,7 +1132,6 @@ static void reprocess_if_dirty(EngineState& es)
                     dispatch_fourier_llf(es.gpu,
                         es.gpu.toned_texture, es.gpu.toned_texture,
                         es.gpu.full_w, es.gpu.full_h,
-                        es.upstream.scene.white_level,
                         za_fine, 1, FINE_DETAIL_LEVELS,
                         za_contrast, FINE_DETAIL_LEVELS, total_levels,
                         c_k.data(), omega_k.data(), K);

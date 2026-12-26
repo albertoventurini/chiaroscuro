@@ -17,7 +17,7 @@ void fast_local_laplacian_enhance(MonoImage& img,
 void fast_local_laplacian_zoned(MonoImage& img,
                                  const ZonedAlpha& alpha,
                                  int level_begin, int level_end,
-                                 float sigma_r = 0.2f,
+                                 float sigma_r = ZONED_SIGMA_R,
                                  int num_samples = 30);
 
 } // namespace raw_mono

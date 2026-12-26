@@ -395,18 +395,38 @@ covered 35 % of the view was empty while dragging.
 
 ## Bug 24: Fine Details crushes dark tones to black
 
+**Status:** Fixed (2026-12-26)
+**Severity:** Medium (artefacts at high settings; preview and export)
+**Location:** `src/display_effects.cpp`, `src/ll_common.h`,
+`dispatch_fourier_llf()` in `src/preview_gpu.cpp`
+
+At +1, dark areas got black outlines and patches; Local Contrast turned them
+black almost completely. The local Laplacian ran on linear light, where a small
+difference is a large visible step in the darks, so it pushed them too far.
+
+**Fix:** both effects run on lightness, L* scaled to 0..1, and take the zone
+weights from it, in all three filter variants and on the GPU. Tests:
+`test_local_effects`, `test_local_effects_gpu`. What is left at high settings
+is Bug 25.
+
+
+## Bug 25: Fine Details and Local Contrast draw contours on smooth areas
+
 **Status:** Open
 **Severity:** Medium (artefacts at high settings; preview and export)
-**Location:** `src/display_effects.cpp`, `apply_fine_details()`;
-`src/local_laplacian.cpp`, `src/fast_local_laplacian.cpp` and their shaders
+**Location:** `src/fast_local_laplacian.cpp`, `remap()` in `src/ll_common.h`
 
-At +1, dark areas get black outlines and patches. The Laplacian filter runs on
-linear light, where a small difference is a large visible step in the darks,
-so it pushes them too far. Not new: Amount and the old Shadows did it too, but
-since the shared zones Darks acts on real dark tones and shows it. Local
-Contrast also turns darks black and blotchy, perhaps for the same reason.
+At +1, smooth areas get steps like contour lines, or specks: on the Olympus
+sample the road, the white sign and the darkest leaves. Older than Bug 24's fix,
+which makes it weaker in the darks and mids but a little stronger in the lights.
+Two causes, told apart by running the variants on the same crop:
 
-**Fix to try:** run the filter on L* (`zone_from_linear()`, back with
-`linear_from_zone()`) and take the zone weights from the same value. In a trial
-export of the Olympus sample at Darks +1 the outlines and patches were gone.
-Overall strength in the lights and the GPU preview were not checked.
+- **Too few tones.** The fast filter works at 30 tones and blends between them.
+  Steps appear where the photo crosses one. With 120 tones they are gone.
+- **No limit on the boost.** The curve is a power below 1, so the smaller a
+  difference, the more it is multiplied, without end: noise and faint gradients
+  most of all. With 120 tones, or the naive filter, this remains as mottling.
+  The Fourier variant's boost is limited (1.6 times at most) and it is clean.
+
+**Fix to try:** limit the boost of small differences (Paris et al. 2011 fade it
+out below a noise level), then use enough tones for the limited curve.

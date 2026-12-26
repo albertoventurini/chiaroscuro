@@ -3,6 +3,7 @@
 #include "raw_mono/fast_local_laplacian.h"
 #include "raw_mono/local_laplacian.h"
 #include "raw_mono/fourier_local_laplacian.h"
+#include "ll_common.h"
 #include "pyramid.h"
 
 #include <algorithm>
@@ -19,6 +20,34 @@ namespace raw_mono {
 
 static constexpr int FINE_DETAIL_LEVELS = 3;  // levels 0-2
 
+// Runs a zoned filter on the lightness of a linear [0, 1] image; ll_common.h
+// says why.  GPU twin: dispatch_fourier_llf().
+template <typename Filter>
+static void filter_lightness(MonoImage& img, Filter&& filter)
+{
+    const size_t n = img.data.size();
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i)
+        img.data[i] = ll_detail::lightness_from_linear(img.data[i]);
+    filter();
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < n; ++i)
+        img.data[i] = ll_detail::linear_from_lightness(img.data[i]);
+}
+
+static void filter_levels(MonoImage& img, const ZonedAlpha& za,
+                          int level_begin, int level_end, int llf_mode)
+{
+    filter_lightness(img, [&] {
+        if (llf_mode == 1)
+            apply_local_laplacian_zoned(img, za, level_begin, level_end);
+        else if (llf_mode == 2)
+            fourier_local_laplacian_zoned(img, za, level_begin, level_end);
+        else
+            fast_local_laplacian_zoned(img, za, level_begin, level_end);
+    });
+}
+
 void apply_fine_details(MonoImage& img, const FineDetailsParams& params,
                         int llf_mode)
 {
@@ -27,12 +56,7 @@ void apply_fine_details(MonoImage& img, const FineDetailsParams& params,
     za.global = params.global;
     for (int z = 0; z < 4; ++z)
         za.zones[z] = params[z];
-    if (llf_mode == 1)
-        apply_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
-    else if (llf_mode == 2)
-        fourier_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
-    else
-        fast_local_laplacian_zoned(img, za, 1, FINE_DETAIL_LEVELS);
+    filter_levels(img, za, 1, FINE_DETAIL_LEVELS, llf_mode);
 }
 
 void apply_local_contrast(MonoImage& img, const LocalContrastParams& params,
@@ -44,12 +68,7 @@ void apply_local_contrast(MonoImage& img, const LocalContrastParams& params,
     for (int z = 0; z < 4; ++z)
         za.zones[z] = params[z];
     int total = auto_levels(img.width, img.height);
-    if (llf_mode == 1)
-        apply_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
-    else if (llf_mode == 2)
-        fourier_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
-    else
-        fast_local_laplacian_zoned(img, za, FINE_DETAIL_LEVELS, total);
+    filter_levels(img, za, FINE_DETAIL_LEVELS, total, llf_mode);
 }
 
 void apply_fine_details_and_local_contrast(MonoImage& img,
@@ -69,9 +88,11 @@ void apply_fine_details_and_local_contrast(MonoImage& img,
             za_contrast.zones[z] = contrast[z];
 
         int total = auto_levels(img.width, img.height);
-        fourier_local_laplacian_zoned_fused(img,
-            za_fine, 1, FINE_DETAIL_LEVELS,
-            za_contrast, FINE_DETAIL_LEVELS, total);
+        filter_lightness(img, [&] {
+            fourier_local_laplacian_zoned_fused(img,
+                za_fine, 1, FINE_DETAIL_LEVELS,
+                za_contrast, FINE_DETAIL_LEVELS, total);
+        });
     } else {
         apply_fine_details(img, fine, llf_mode);
         apply_local_contrast(img, contrast, llf_mode);

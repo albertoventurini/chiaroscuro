@@ -112,6 +112,7 @@ struct PreviewGPU {
     // GPU Fourier LLF compute pipelines
     SDL_GPUComputePipeline* pyramid_downsample_pipeline = nullptr;
     SDL_GPUComputePipeline* pyramid_upsample_pipeline = nullptr;
+    SDL_GPUComputePipeline* lightness_pipeline = nullptr;
     SDL_GPUComputePipeline* fourier_sincos_pipeline = nullptr;
     SDL_GPUComputePipeline* fourier_init_laplacian_pipeline = nullptr;
     SDL_GPUComputePipeline* fourier_boost_pipeline = nullptr;
@@ -191,6 +192,9 @@ struct PyramidDownsampleParams { int src_w, src_h, dst_w, dst_h; };
 // Pyramid upsample compute uniform (std140 layout).
 struct PyramidUpsampleParams { int src_w, src_h, dst_w, dst_h; };
 
+// Linear light to lightness uniform (std140 layout).
+struct LightnessParams { int width, height; float _pad0, _pad1; };
+
 // Fourier sin/cos compute uniform (std140 layout).
 struct FourierSinCosParams { float omega; int width, height; float _pad; };
 
@@ -200,8 +204,8 @@ struct FourierInitLaplacianParams { int width, height; float _pad0, _pad1; };
 // Fourier boost compute uniform (std140 layout).
 struct FourierBoostParams {
     int width, height;
-    float white_level;
     float alpha_global;
+    float _pad;
     float alpha_zones[4];    // vec4 in shader
 };
 
@@ -209,7 +213,7 @@ struct FourierBoostParams {
 struct FourierAccumulateParams { int width, height; float omega, c_k; };
 
 // Pyramid reconstruct compute uniform (std140 layout).
-struct PyramidReconstructParams { int width, height; float white_level, is_final; };
+struct PyramidReconstructParams { int width, height; float is_final, _pad; };
 
 // Histogram compute uniform (std140 layout).
 struct HistogramParams {
@@ -321,13 +325,15 @@ void dispatch_histogram(PreviewGPU& gpu, SDL_GPUCommandBuffer* cmd,
                         SDL_GPUTexture* source_tex, int w, int h);
 
 // Dispatch full GPU Fourier LLF: reads from src_tex, writes result to dst_tex.
-// Both must be R32F at full_w × full_h. Allocates/reuses internal pyramid textures.
+// Both must be R32F at full_w × full_h and hold linear light, 1 = white; the
+// filter itself works on lightness, as on the CPU (display_effects.cpp).
+// Allocates its own pyramid textures.
 // alpha_a/alpha_b are the two zoned alphas (fine details / local contrast).
 // c_k and omega_k are pre-computed Fourier coefficients (K elements each).
 struct ZonedAlpha;  // forward from local_laplacian.h
 void dispatch_fourier_llf(PreviewGPU& gpu,
                           SDL_GPUTexture* src_tex, SDL_GPUTexture* dst_tex,
-                          int w, int h, float white_level,
+                          int w, int h,
                           const ZonedAlpha& alpha_a, int a_begin, int a_end,
                           const ZonedAlpha& alpha_b, int b_begin, int b_end,
                           const float* c_k, const float* omega_k, int K);

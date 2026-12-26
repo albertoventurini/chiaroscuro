@@ -147,8 +147,6 @@ void apply_local_laplacian_zoned(MonoImage& img,
         float g_s = s * step;
 
         // Compute per-zone slider and alpha for this intensity level.
-        // For display-referred data, g_s is in [0, wl] where wl is
-        // typically 1.0.
         float g_norm = (wl > 0.0f) ? g_s / wl : g_s;
         float eff_slider = ll_detail::compute_zoned_slider(alpha, g_norm);
         float eff_alpha = ll_detail::slider_to_alpha(eff_slider);

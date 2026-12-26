@@ -31,15 +31,23 @@ struct ZonedAlpha {
     float zones[4] = {0, 0, 0, 0};    // additive per-zone modifier (slider space)
 };
 
+// Differences up to this share of the lightness range count as detail and are
+// changed; larger ones count as edges and pass.  0.2 is two zones: texture
+// stays within that, and the edges of objects mostly do not.  The exact value
+// is a judgement call.  Being a step of lightness, it means the same at every
+// tone.
+inline constexpr float ZONED_SIGMA_R = 0.2f;
+
 // Apply Local Laplacian with per-zone tonal weighting.
 // Only modifies pyramid levels in [level_begin, level_end).
 // Other levels pass through unchanged.
-// Operates on display-referred [0,1] data (white_level used internally).
+// img holds lightness: L* of the finished photo, scaled so that white_level is
+// L* 100.
 // No-op when effective alpha is ~1.0 for all samples.
 void apply_local_laplacian_zoned(MonoImage& img,
                                   const ZonedAlpha& alpha,
                                   int level_begin, int level_end,
-                                  float sigma_r = 0.2f,
+                                  float sigma_r = ZONED_SIGMA_R,
                                   int num_samples = 30);
 
 } // namespace raw_mono

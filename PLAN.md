@@ -53,7 +53,7 @@ RAW (LibRaw) or TIFF
   │  Display chain (CPU and GPU twins, cached per module)
   ├─ exposure             auto (zone-based, from the neutral mono) or manual EV
   ├─ tone curve           preset curve + contrast controls, then the four tone sliders
-  ├─ fine details / local contrast   local Laplacian, per-zone
+  ├─ fine details / local contrast   local Laplacian on lightness (L*), per-zone
   ├─ wavelet CbDL
   ├─ structure, clarity   USM (structure zone-weighted); pixel-scale noise left out by the detail mask
   ├─ sRGB gamma
@@ -130,15 +130,19 @@ that does not answer for 5 s as stuck.
   - *Tone sliders* come after every other tone control, so they pick and move
     finished tones; 0.1 is one zone. They fade out at the ends: black and white
     stay put. Opposite moves never merge tones.
-  - *Structure, Fine Details, Local Contrast* read the zone from the linear
-    tone they work on: only gamma, which the display undoes, comes after. They
-    reach black and white in full.
+  - *Structure, Fine Details, Local Contrast* read the zone from the tone they
+    work on: only gamma, which the display undoes, comes after. They reach black
+    and white in full.
   - *Color Tint* uses the grey tone, before the tint darkens it.
   - *Tone tooltip and Shift+scroll:* the tooltip shows the finished zone and the
     slider that moves it. *Zone lines in the curve editor* mark the input that
     prints as each zone, so they move with the curve.
   - Effects, grain and masks change tones locally after the curve; the tooltip
     leaves them out. Auto exposure keeps its own exposure zones (stops).
+- **Fine Details and Local Contrast work on lightness**, not on linear light: the
+  filter treats equal differences alike, so they must be equal steps to the
+  eye. The same setting then has the same strength at every tone. Up to two
+  zones (0.2 of the range) count as detail, more as an edge.
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.

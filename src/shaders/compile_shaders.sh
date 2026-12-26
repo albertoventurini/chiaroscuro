@@ -32,6 +32,7 @@ SHADERS=(
     "histogram_comp:histogram.comp:comp"
     "pyramid_downsample_comp:pyramid_downsample.comp:comp"
     "pyramid_upsample_comp:pyramid_upsample.comp:comp"
+    "lightness_comp:lightness.comp:comp"
     "fourier_sincos_comp:fourier_sincos.comp:comp"
     "fourier_init_laplacian_comp:fourier_init_laplacian.comp:comp"
     "fourier_boost_comp:fourier_boost.comp:comp"
