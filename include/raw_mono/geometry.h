@@ -33,6 +33,30 @@ void build_inverse_homography(const GeometryParams& params,
                               int width, int height,
                               float out_mat[3][3]);
 
+enum class WarpQuality { lanczos, bilinear };
+
+// Reads single pixels of a mono image as apply_geometry() (or, with bilinear,
+// apply_geometry_bilinear()) would output them, for callers that need only
+// some of them.  Keeps a pointer to the data.
+class WarpSampler {
+public:
+    WarpSampler(const float* data, int width, int height,
+                const GeometryParams& params,
+                WarpQuality quality = WarpQuality::lanczos);
+    float at(int x, int y) const
+    {
+        return identity_ ? data_[static_cast<size_t>(y) * w_ + x] : warped(x, y);
+    }
+
+private:
+    float warped(int x, int y) const;
+    const float* data_;
+    int w_, h_;
+    bool identity_;
+    WarpQuality quality_;
+    float inv_[3][3] = {};
+};
+
 // Apply geometry transform to a mono image in-place (CPU, Lanczos-3).
 // No-op if params.is_identity().
 void apply_geometry(MonoImage& mono, const GeometryParams& params,

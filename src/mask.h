@@ -1,5 +1,6 @@
 #pragma once
 
+#include "raw_mono/geometry.h"
 #include "raw_mono/presets.h"
 
 #include <memory>
@@ -136,6 +137,12 @@ struct SceneRef {
     const float* data;
     int width, height;
     float white_level;
+    // The mask is made on the photo after this geometry.  Leave it at identity
+    // when `data` is already warped.
+    GeometryParams geometry = {};
+    WarpQuality quality = WarpQuality::lanczos;
+
+    WarpSampler sampler() const { return {data, width, height, geometry, quality}; }
 };
 
 struct MaskAdjustments {
@@ -210,6 +217,9 @@ struct Mask {
     bool alpha_dirty = true;
     std::vector<BrushCache> brush_caches;  // by shape index
 };
+
+// Whether the mask depends on the photo's pixels, not only on its shapes.
+bool uses_photo(const Mask& mask);
 
 struct MaskList {
     std::vector<Mask> masks;

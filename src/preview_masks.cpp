@@ -593,7 +593,7 @@ void draw_mask_overlays(DrawState& s, const ViewState& view,
             overlay_mask.feathering = mask.feathering;
             if (scene) {
                 SceneRef ref{scene->data.data(), scene->width, scene->height,
-                             scene->white_level};
+                             scene->white_level, s.dp.user.geometry};
                 generate_mask_alpha(overlay_mask, grid_w, grid_h, &ref);
             } else {
                 generate_mask_alpha(overlay_mask, grid_w, grid_h);

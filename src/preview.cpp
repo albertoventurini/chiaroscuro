@@ -558,6 +558,32 @@ static void show_status(EngineState& es, std::string text)
     es.needs_render = true;
 }
 
+// Value of a photo pixel as displayed, before exposure: the scene is stored
+// before geometry, so its own pixel there can be another part of the photo.
+static float photo_value(const EngineState& es, int col, int row)
+{
+    const MonoImage& m = es.upstream.scene;
+    return raw_mono::WarpSampler(m.data.data(), m.width, m.height,
+                                 es.ds->dp.user.geometry).at(col, row);
+}
+
+// The photo as masks see it: after geometry, as in the export.
+static SceneRef mask_scene_ref(const EngineState& es)
+{
+    const MonoImage& m = es.upstream.scene;
+    return {m.data.data(), m.width, m.height, m.white_level, es.mask_geometry,
+            es.masks_quick ? raw_mono::WarpQuality::bilinear
+                           : raw_mono::WarpQuality::lanczos};
+}
+
+// Luminance masks and feathering follow the photo's pixels: remake them.
+static void remake_photo_masks(EngineState& es)
+{
+    es.masks_quick = es.ds->interacting;
+    for (Mask& m : es.ds->masks.masks)
+        if (raw_mono::uses_photo(m)) m.alpha_dirty = true;
+}
+
 // The displayed scene was replaced: drop what was derived from it.
 static void on_scene_changed(EngineState& es)
 {
@@ -566,6 +592,7 @@ static void on_scene_changed(EngineState& es)
     es.viewport_cache_valid = false;
     es.display_cache.invalidate();
     es.detail_noise_stale = true;
+    remake_photo_masks(es);
     if (es.gpu_chain_active) {
         upload_texture(es.gpu, es.upstream.scene.data.data(), false);
         es.applied_geometry_gpu = {};  // force geometry re-dispatch
@@ -769,6 +796,13 @@ static void reprocess_if_dirty(EngineState& es)
 
     uint64_t now = SDL_GetTicks();
     if (es.ds->dirty && (now - es.last_process_time >= PROCESS_INTERVAL_MS)) {
+        // After a geometry change, and once more in full quality on release
+        if (dp.user.geometry != es.mask_geometry
+            || (es.masks_quick && !es.ds->interacting)) {
+            es.mask_geometry = dp.user.geometry;
+            remake_photo_masks(es);
+        }
+
         // Histogram always reflects full display chain — recompute whenever dirty
         es.ds->hist_dirty = true;
         es.prev_lut_dirty = es.ds->curve_lut_dirty || es.ds->hist_dirty;
@@ -836,8 +870,7 @@ static void reprocess_if_dirty(EngineState& es)
             es.mc = {};
             es.mc.overlay_idx = -1;
             es.overlay_spare_mask_idx = -1;
-            SceneRef scene_ref{es.upstream.scene.data.data(), es.upstream.scene.width, es.upstream.scene.height,
-                               es.upstream.scene.white_level};
+            const SceneRef scene_ref = mask_scene_ref(es);
 
             float alpha_scale = std::min(1.0f, std::min(
                 float(es.view.win_w) / es.upstream.scene.width,
@@ -1144,94 +1177,64 @@ static void reprocess_if_dirty(EngineState& es)
         } else {
             // CPU fallback path
             if (es.ds->interacting) {
-                // Geometry-only fast path: if only rotation/perspective changed,
-                // skip the entire CPU display chain and just GPU-warp the
-                // existing full-res texture (bilinear, ~1ms).
-                bool geo_changed = (dp.user.geometry != es.applied_geometry_gpu);
+                // Only the visible part, at screen resolution
+                ViewportRegion vr = compute_viewport_region(es.view,
+                    es.upstream.scene.width, es.upstream.scene.height);
 
-                if (geo_changed && es.gpu.texture) {
-                    // Ensure the full-res texture has the scene uploaded
-                    // (it should from the last non-interacting CPU pass)
-                    ensure_warped_texture(es.gpu);
-                    if (!dp.user.geometry.is_identity()) {
-                        float inv[3][3];
-                        raw_mono::build_inverse_homography(dp.user.geometry,
-                                                          es.gpu.full_w, es.gpu.full_h, inv);
-                        SDL_GPUCommandBuffer* warp_cmd = SDL_AcquireGPUCommandBuffer(es.gpu.device);
-                        if (warp_cmd) {
-                            dispatch_geometry_warp(es.gpu, warp_cmd, inv, false);
-                            SDL_SubmitGPUCommandBuffer(warp_cmd);
-                        }
-                    } else if (es.gpu.warped_texture) {
-                        SDL_ReleaseGPUTexture(es.gpu.device, es.gpu.warped_texture);
-                        es.gpu.warped_texture = nullptr;
-                    }
-                    es.applied_geometry_gpu = dp.user.geometry;
-                    es.geometry_lanczos_done = false;
-                    // Use full-res texture + warped overlay with standard UVs
-                    es.active_texture = es.gpu.texture;
-                    es.viewport_region_active = false;
-                    es.dc.bypass = 1.0f;
-                    es.mc = {};
-                    es.mc.overlay_idx = -1;
-                    es.overlay_spare_mask_idx = -1;
-                    es.gpu_chain_active = false;
-                } else {
-                    // Non-geometry change: viewport-based interactive preview
-                    ViewportRegion vr = compute_viewport_region(es.view,
-                        es.upstream.scene.width, es.upstream.scene.height);
-
-                    // Reuse cached extraction if viewport geometry hasn't changed
-                    if (!es.viewport_cache_valid
-                        || !viewport_region_same_geometry(vr, es.cached_viewport_vr)) {
-                        es.cached_viewport_scene = extract_viewport_region(es.upstream.scene, vr);
-                        es.cached_viewport_vr = vr;
-                        es.viewport_cache_valid = true;
-                    }
-
-                    MonoImage vr_working = es.cached_viewport_scene;
-
-                    // Skip grain during interactive preview (position-dependent)
-                    DisplayParams dp_interactive = dp;
-                    dp_interactive.user.grain = {};
-                    // The noise was measured at full resolution; averaging
-                    // pixels removes most of it anyway.
-                    if (vr.out_w != vr.src_w || vr.out_h != vr.src_h)
-                        dp_interactive.detail_noise = {};
-
-                    if (es.ds->masks.has_active_masks()) {
-                        AlphaViewportInfo avp{es.upstream.scene.width, es.upstream.scene.height,
-                                              vr.x0, vr.y0, vr.src_w, vr.src_h};
-                        MonoImage vr_input = vr_working;
-                        vr_working.width = vr_input.width;
-                        vr_working.height = vr_input.height;
-                        vr_working.white_level = vr_input.white_level;
-                        vr_working.data.resize(vr_input.data.size());
-                        apply_display_chain_masked(vr_input, vr_working,
-                                                  dp_interactive, es.ds->masks, &avp);
-                    } else {
-                        apply_display_chain(vr_working, dp_interactive,
-                                            &es.display_cache);
-                    }
-
-                    MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
-
-                    // Debug view: override viewport with visualization
-                    if (es.ds->debug_view > 0 && pi.has_rgb)
-                        apply_debug_view(viewport_buf, es.ds->debug_view,
-                                         pi.base_rgb, es.upstream.gain,
-                                         es.upstream.adaptive_denoise_weight,
-                                         es.upstream.pixel_sharpen_mask,
-                                         es.ds->dp.user.filter_strength,
-                                         es.ds->dp.user.gain_ceiling);
-
-                    ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
-                    upload_texture(es.gpu, viewport_buf.data.data(), true);
-                    es.active_texture = es.gpu.small_texture;
-
-                    es.viewport_region_active = true;
-                    es.active_viewport = vr;
+                // Reuse cached extraction if viewport geometry hasn't changed
+                if (!es.viewport_cache_valid
+                    || !viewport_region_same_geometry(vr, es.cached_viewport_vr)
+                    || es.cached_viewport_geometry != dp.user.geometry) {
+                    es.cached_viewport_scene = extract_viewport_region(
+                        es.upstream.scene, vr, dp.user.geometry);
+                    es.cached_viewport_geometry = dp.user.geometry;
+                    es.cached_viewport_vr = vr;
+                    es.viewport_cache_valid = true;
+                    es.display_cache.invalidate();
                 }
+
+                MonoImage vr_working = es.cached_viewport_scene;
+
+                // Skip grain during interactive preview (position-dependent)
+                DisplayParams dp_interactive = dp;
+                dp_interactive.user.grain = {};
+                // The noise was measured at full resolution; averaging
+                // pixels removes most of it anyway.
+                if (vr.out_w != vr.src_w || vr.out_h != vr.src_h)
+                    dp_interactive.detail_noise = {};
+
+                if (es.ds->masks.has_active_masks()) {
+                    AlphaViewportInfo avp{es.upstream.scene.width, es.upstream.scene.height,
+                                          vr.x0, vr.y0, vr.src_w, vr.src_h};
+                    MonoImage vr_input = vr_working;
+                    vr_working.width = vr_input.width;
+                    vr_working.height = vr_input.height;
+                    vr_working.white_level = vr_input.white_level;
+                    vr_working.data.resize(vr_input.data.size());
+                    apply_display_chain_masked(vr_input, vr_working,
+                                              dp_interactive, es.ds->masks, &avp);
+                } else {
+                    apply_display_chain(vr_working, dp_interactive,
+                                        &es.display_cache);
+                }
+
+                MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
+
+                // Debug view: override viewport with visualization
+                if (es.ds->debug_view > 0 && pi.has_rgb)
+                    apply_debug_view(viewport_buf, es.ds->debug_view,
+                                     pi.base_rgb, es.upstream.gain,
+                                     es.upstream.adaptive_denoise_weight,
+                                     es.upstream.pixel_sharpen_mask,
+                                     es.ds->dp.user.filter_strength,
+                                     es.ds->dp.user.gain_ceiling);
+
+                ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
+                upload_texture(es.gpu, viewport_buf.data.data(), true);
+                es.active_texture = es.gpu.small_texture;
+
+                es.viewport_region_active = true;
+                es.active_viewport = vr;
             } else {
                 es.viewport_region_active = false;
                 es.viewport_cache_valid = false;
@@ -1473,7 +1476,7 @@ static void handle_events(EngineState& es)
                     if (shift) {
                         int col, row;
                         if (screen_to_image_pixel(es.view, mx, my, col, row)) {
-                            float scene_val = es.upstream.scene.data[row * es.upstream.scene.width + col];
+                            float scene_val = photo_value(es, col, row);
                             float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
                             float exposed = scene_val * total_gain / es.upstream.scene.white_level;
                             int region = value_to_region(exposed);
@@ -1557,7 +1560,7 @@ static void handle_events(EngineState& es)
                                     if (screen_to_image_pixel(es.view, btn_x, btn_y, col, row)) {
                                         lum->sample_x = nx;
                                         lum->sample_y = ny;
-                                        lum->target = es.upstream.scene.data[row * es.upstream.scene.width + col];
+                                        lum->target = photo_value(es, col, row);
                                         mask.alpha_dirty = true;
                                         es.ds->dirty = true;
                                         es.ds->history.push(capture_snapshot(*es.ds), mask.name);
@@ -2083,7 +2086,7 @@ static void build_imgui_frame(EngineState& es)
             float my = io.MousePos.y - viewport.y;
             int col, row;
             if (screen_to_image_pixel(es.view, mx, my, col, row)) {
-                float scene_val = es.upstream.scene.data[row * es.upstream.scene.width + col];
+                float scene_val = photo_value(es, col, row);
                 float total_gain = dp.base_gain * std::pow(2.0f, dp.user.ev);
                 float exposed = std::clamp(scene_val * total_gain / es.upstream.scene.white_level,
                                            0.0f, 1.0f);
@@ -2290,8 +2293,7 @@ static bool render_gpu_frame(EngineState& es)
                 } else {
                     int layer = std::min(es.mc.mask_count, 3);
                     bool need_upload = mask.alpha_dirty || es.overlay_spare_mask_idx != mi;
-                    SceneRef scene_ref{es.upstream.scene.data.data(), es.upstream.scene.width, es.upstream.scene.height,
-                                       es.upstream.scene.white_level};
+                    const SceneRef scene_ref = mask_scene_ref(es);
                     float ov_scale = std::min(1.0f, std::min(
                         float(es.view.win_w) / es.upstream.scene.width,
                         float(es.view.win_h) / es.upstream.scene.height));

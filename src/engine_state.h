@@ -70,7 +70,13 @@ struct EngineState {
     // Cached viewport extraction (reused across frames while viewport is stable)
     MonoImage cached_viewport_scene;
     ViewportRegion cached_viewport_vr = {};
+    raw_mono::GeometryParams cached_viewport_geometry;
     bool viewport_cache_valid = false;
+
+    // Geometry the photo-dependent masks were made with, and whether that was
+    // the quick version used while dragging
+    raw_mono::GeometryParams mask_geometry;
+    bool masks_quick = false;
 
     // Display chain intermediate cache (skips expensive modules on downstream changes)
     PipelineCache display_cache;

@@ -335,3 +335,59 @@ Both were applied in pixels of the mask's own grid, which is about window size
 in the preview and full size on export. Edges were much harder in the file.
 
 **Fix:** they are in full-image pixels and scaled to the grid in use.
+
+
+## Bug 20: Luminance masks and feathering ignore rotation in the preview
+
+**Status:** Fixed (2026-12-26)
+**Severity:** High (the preview shows another mask than the export)
+**Location:** `src/preview.cpp`, `src/mask.cpp`
+
+The preview made them on the photo before rotation and perspective, the export
+on the photo after. Alt+click, the tone tooltip and Shift+scroll read the tone
+of the wrong spot in the same way, and Alt+click saves it. On the Olympus sample, 16 clicks per angle: preview and export masks overlapped by
+51 % on average at 1 degree and 25 % at 3 degrees.
+
+**Fix:** they read the photo through `WarpSampler`, which gives the same pixels
+as `apply_geometry()`. Tests: `test_mask`, `test_geometry`, `test_preview`.
+A luminance mask picked on a rotated photo before this fix keeps its saved
+tone: click again if it selects the wrong area.
+
+
+## Bug 21: Preview keeps an old luminance mask or feathering
+
+**Status:** Fixed (2026-12-26)
+**Severity:** Medium
+**Location:** `src/preview.cpp`
+
+Changing the colour filter, rotation or perspective did not remake the masks
+that depend on the photo's pixels.
+
+**Fix:** `remake_photo_masks()`, on every new scene or geometry.
+
+
+## Bug 22: Photo shown unrotated, or rotated twice, while dragging a slider
+
+**Status:** Fixed (2026-12-26)
+**Severity:** Medium
+**Location:** `src/preview.cpp`, `src/viewport_region.cpp`
+
+Only in the CPU preview: fine details or local contrast, or a mask with
+clarity, structure, fine details or local contrast. Dragging any slider showed
+the photo before rotation. Dragging rotation itself turned the already rotated
+picture again: from 10 to 12 degrees showed 22.
+
+**Fix:** the visible part is taken from the rotated photo, and the shortcut for
+rotation drags is gone.
+
+
+## Bug 23: Luminance mask vanishes while dragging when its spot is off screen
+
+**Status:** Open
+**Severity:** Low (right again on release; the export is not affected)
+**Location:** `src/mask.cpp`, `generate_luminance_selection()`
+
+In the CPU preview (see Bug 22), a drag makes the mask only for the visible
+part. When zoomed in with the clicked spot outside it, the search starts from
+the nearest visible pixel instead. On the Olympus sample at 100 %, a mask that
+covered 35 % of the view was empty while dragging.

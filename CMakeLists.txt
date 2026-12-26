@@ -751,6 +751,7 @@ add_test(NAME ca_correct COMMAND test_ca_correct)
 add_executable(test_mask
     test/test_mask.cpp
     src/mask.cpp
+    src/geometry.cpp
     src/gaussian_blur.cpp
     src/guided_filter.cpp
 )
@@ -769,6 +770,7 @@ add_test(NAME mask COMMAND test_mask)
 add_executable(test_mask_composite
     test/test_mask_composite.cpp
     src/mask.cpp
+    src/geometry.cpp
     src/mask_composite.cpp
     src/display_processing.cpp
     src/pixel_sharpen.cpp
@@ -809,6 +811,7 @@ add_executable(test_filter_ui
     src/edit_history.cpp
     src/sidecar.cpp
     src/mask.cpp
+    src/geometry.cpp
     src/demosaic_common.cpp
     src/colour_filter.cpp
     src/hue_mixer.cpp
@@ -865,6 +868,7 @@ add_executable(test_crop
     src/edit_history.cpp
     src/sidecar.cpp
     src/mask.cpp
+    src/geometry.cpp
     src/display_processing.cpp
     src/pixel_sharpen.cpp
     src/noise_estimate.cpp
@@ -921,6 +925,7 @@ add_executable(test_sidecar
     src/edit_history.cpp
     src/sidecar.cpp
     src/mask.cpp
+    src/geometry.cpp
     src/display_processing.cpp
     src/pixel_sharpen.cpp
     src/noise_estimate.cpp
@@ -1015,6 +1020,7 @@ if(SDL3_FOUND)
     src/coating.cpp
     
         src/mask.cpp
+    src/geometry.cpp
         src/mask_composite.cpp
         src/guided_filter.cpp
         src/pyramid.cpp
@@ -1036,6 +1042,21 @@ if(SDL3_FOUND)
     endif()
     add_test(NAME display_pipeline COMMAND test_display_pipeline)
     set_tests_properties(display_pipeline PROPERTIES LABELS "gpu")
+
+    # The window's own code: the app without main(), driven by the test
+    get_target_property(PREVIEW_TEST_SOURCES raw-mono SOURCES)
+    list(REMOVE_ITEM PREVIEW_TEST_SOURCES src/main.cpp src/preview.cpp)
+    add_executable(test_preview test/test_preview.cpp ${PREVIEW_TEST_SOURCES})
+    target_include_directories(test_preview PRIVATE
+        $<TARGET_PROPERTY:raw-mono,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(test_preview PRIVATE
+        $<TARGET_PROPERTY:raw-mono,COMPILE_DEFINITIONS>
+        TEST_RAW_FILE="${TEST_RAW_FILE}")
+    target_link_libraries(test_preview PRIVATE
+        $<TARGET_PROPERTY:raw-mono,LINK_LIBRARIES>)
+    add_test(NAME preview COMMAND test_preview)
+    set_tests_properties(preview PROPERTIES LABELS "gpu;slow"
+        ENVIRONMENT "SDL_VIDEODRIVER=offscreen")
 
     add_executable(test_compute_dispatch test/test_compute_dispatch.cpp)
     target_include_directories(test_compute_dispatch PRIVATE

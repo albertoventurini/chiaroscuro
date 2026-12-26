@@ -700,6 +700,47 @@ static void test_modes_per_shape()
 // Main
 // =========================================================================
 
+// A mask made on the photo before geometry, with the geometry given (preview),
+// is the mask made on the warped photo (export).
+static void test_mask_on_warped_photo()
+{
+    using namespace raw_mono;
+    const int w = 300, h = 200;
+    MonoImage img;
+    img.width = w; img.height = h; img.white_level = 1.0f;
+    img.data.assign(w * h, 0.05f);
+    for (int y = 60; y < 150; ++y)          // a bright box, off centre
+        for (int x = 170; x < 260; ++x) img.data[y * w + x] = 0.6f;
+    GeometryParams g;
+    g.rotation = 8.0f; g.perspective_v = 50.0f;
+    MonoImage warped = img;
+    apply_geometry(warped, g);
+
+    const SceneRef before{img.data.data(), w, h, 1.0f, g};
+    const SceneRef after{warped.data.data(), w, h, 1.0f};
+    const SceneRef ignored{img.data.data(), w, h, 1.0f};
+
+    Mask lum;
+    LuminanceSelectionParams p;
+    p.sample_x = 0.72f; p.sample_y = 0.5f; p.target = 0.6f;
+    lum.shapes.push_back(Shape{p});
+    Mask feathered;
+    feathered.shapes.push_back(Shape{RadialGradientParams{0.6f, 0.4f, 0.15f, 0.1f}});
+    feathered.feathering = 15.0f;
+    ASSERT(uses_photo(lum) && uses_photo(feathered));
+    ASSERT(!uses_photo(Mask{}));
+
+    for (Mask m : {lum, feathered})
+        for (int gw : {300, 120}) {
+            Mask a = m, b = m, c = m;
+            generate_mask_alpha(a, gw, gw * 2 / 3, &before);
+            generate_mask_alpha(b, gw, gw * 2 / 3, &after);
+            generate_mask_alpha(c, gw, gw * 2 / 3, &ignored);
+            ASSERT(a.alpha == b.alpha);
+            ASSERT(a.alpha != c.alpha);     // the geometry matters here
+        }
+}
+
 int main()
 {
     std::printf("test_mask:\n");
@@ -725,6 +766,7 @@ int main()
     RUN_TEST(test_brush_cache_matches_fresh);
     RUN_TEST(test_simplify_stroke);
     RUN_TEST(test_modes_per_shape);
+    RUN_TEST(test_mask_on_warped_photo);
 
     std::printf("\n  %d/%d tests passed.\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

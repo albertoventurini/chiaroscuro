@@ -103,69 +103,96 @@ void build_inverse_homography(const GeometryParams& params,
     }
 }
 
-void apply_geometry(MonoImage& mono, const GeometryParams& params,
-                    const Progress& progress)
+WarpSampler::WarpSampler(const float* data, int width, int height,
+                         const GeometryParams& params, WarpQuality quality)
+    : data_(data), w_(width), h_(height), identity_(params.is_identity()),
+      quality_(quality)
 {
-    if (params.is_identity()) return;
+    if (!identity_)
+        build_inverse_homography(params, width, height, inv_);
+}
 
-    int w = mono.width;
-    int h = mono.height;
-    if (w <= 0 || h <= 0) return;
+float WarpSampler::warped(int ox, int oy) const
+{
+    const int w = w_, h = h_;
+    // Output pixel in normalised UV
+    float ou = (static_cast<float>(ox) + 0.5f) / w;
+    float ov = (static_cast<float>(oy) + 0.5f) / h;
 
-    float inv[3][3];
-    build_inverse_homography(params, w, h, inv);
+    // Map through inverse homography (centred)
+    float cu = ou - 0.5f;
+    float cv = ov - 0.5f;
+    float sw = inv_[2][0] * cu + inv_[2][1] * cv + inv_[2][2];
+    float su = (inv_[0][0] * cu + inv_[0][1] * cv + inv_[0][2]) / sw + 0.5f;
+    float sv = (inv_[1][0] * cu + inv_[1][1] * cv + inv_[1][2]) / sw + 0.5f;
 
+    // Source pixel (continuous)
+    float sx = su * w - 0.5f;
+    float sy = sv * h - 0.5f;
+
+    if (quality_ == WarpQuality::bilinear) {
+        if (sx < -0.5f || sx >= w - 0.5f || sy < -0.5f || sy >= h - 0.5f)
+            return 0.0f;
+
+        int ix = static_cast<int>(std::floor(sx));
+        int iy = static_cast<int>(std::floor(sy));
+        float fx = sx - ix;
+        float fy = sy - iy;
+
+        int x0 = std::clamp(ix, 0, w - 1);
+        int x1 = std::clamp(ix + 1, 0, w - 1);
+        int y0 = std::clamp(iy, 0, h - 1);
+        int y1 = std::clamp(iy + 1, 0, h - 1);
+
+        const float* r0 = data_ + static_cast<size_t>(y0) * w;
+        const float* r1 = data_ + static_cast<size_t>(y1) * w;
+        return (1-fx)*(1-fy)*r0[x0] + fx*(1-fy)*r0[x1]
+             + (1-fx)*fy*r1[x0] + fx*fy*r1[x1];
+    }
+
+    // Bounds check
+    if (sx < -2.0f || sx >= w + 2.0f || sy < -2.0f || sy >= h + 2.0f)
+        return 0.0f;
+
+    // 6x6 Lanczos-3 interpolation
+    int ix = static_cast<int>(std::floor(sx));
+    int iy = static_cast<int>(std::floor(sy));
+    float fx = sx - ix;
+    float fy = sy - iy;
+
+    float sum = 0.0f, wsum = 0.0f;
+    for (int dy = -2; dy <= 3; ++dy) {
+        float wy = lanczos3(static_cast<float>(dy) - fy);
+        int py = std::clamp(iy + dy, 0, h - 1);
+        for (int dx = -2; dx <= 3; ++dx) {
+            float wx = lanczos3(static_cast<float>(dx) - fx);
+            float weight = wx * wy;
+            int px = std::clamp(ix + dx, 0, w - 1);
+            sum += weight * data_[static_cast<size_t>(py) * w + px];
+            wsum += weight;
+        }
+    }
+
+    return (wsum > 1e-6f)
+        ? clamp_to_footprint(sum / wsum, data_, w, 1, w, h, ix, iy)
+        : 0.0f;
+}
+
+static void warp_mono(MonoImage& mono, const GeometryParams& params,
+                      WarpQuality quality, const Progress& progress)
+{
+    const int w = mono.width, h = mono.height;
+    if (params.is_identity() || w <= 0 || h <= 0) return;
+
+    const WarpSampler photo(mono.data.data(), w, h, params, quality);
     std::vector<float> dst(static_cast<size_t>(w) * h);
 
     RowProgress rows(progress, h);
     #pragma omp parallel for schedule(dynamic, 16)
     for (int oy = 0; oy < h; ++oy) {
         if (rows.cancelled()) continue;
-        for (int ox = 0; ox < w; ++ox) {
-            // Output pixel in normalised UV
-            float ou = (static_cast<float>(ox) + 0.5f) / w;
-            float ov = (static_cast<float>(oy) + 0.5f) / h;
-
-            // Map through inverse homography (centred)
-            float cu = ou - 0.5f;
-            float cv = ov - 0.5f;
-            float sw = inv[2][0] * cu + inv[2][1] * cv + inv[2][2];
-            float su = (inv[0][0] * cu + inv[0][1] * cv + inv[0][2]) / sw + 0.5f;
-            float sv = (inv[1][0] * cu + inv[1][1] * cv + inv[1][2]) / sw + 0.5f;
-
-            // Source pixel (continuous)
-            float sx = su * w - 0.5f;
-            float sy = sv * h - 0.5f;
-
-            // Bounds check
-            if (sx < -2.0f || sx >= w + 2.0f || sy < -2.0f || sy >= h + 2.0f) {
-                dst[oy * w + ox] = 0.0f;
-                continue;
-            }
-
-            // 6x6 Lanczos-3 interpolation
-            int ix = static_cast<int>(std::floor(sx));
-            int iy = static_cast<int>(std::floor(sy));
-            float fx = sx - ix;
-            float fy = sy - iy;
-
-            float sum = 0.0f, wsum = 0.0f;
-            for (int dy = -2; dy <= 3; ++dy) {
-                float wy = lanczos3(static_cast<float>(dy) - fy);
-                int py = std::clamp(iy + dy, 0, h - 1);
-                for (int dx = -2; dx <= 3; ++dx) {
-                    float wx = lanczos3(static_cast<float>(dx) - fx);
-                    float weight = wx * wy;
-                    int px = std::clamp(ix + dx, 0, w - 1);
-                    sum += weight * mono.data[py * w + px];
-                    wsum += weight;
-                }
-            }
-
-            dst[oy * w + ox] = (wsum > 1e-6f)
-                ? clamp_to_footprint(sum / wsum, mono.data.data(), w, 1, w, h, ix, iy)
-                : 0.0f;
-        }
+        for (int ox = 0; ox < w; ++ox)
+            dst[static_cast<size_t>(oy) * w + ox] = photo.at(ox, oy);
         rows.row_done();
     }
     progress.check();
@@ -173,61 +200,15 @@ void apply_geometry(MonoImage& mono, const GeometryParams& params,
     mono.data = std::move(dst);
 }
 
+void apply_geometry(MonoImage& mono, const GeometryParams& params,
+                    const Progress& progress)
+{
+    warp_mono(mono, params, WarpQuality::lanczos, progress);
+}
+
 void apply_geometry_bilinear(MonoImage& mono, const GeometryParams& params)
 {
-    if (params.is_identity()) return;
-
-    int w = mono.width;
-    int h = mono.height;
-    if (w <= 0 || h <= 0) return;
-
-    float inv[3][3];
-    build_inverse_homography(params, w, h, inv);
-
-    std::vector<float> dst(static_cast<size_t>(w) * h);
-
-    #pragma omp parallel for schedule(dynamic, 16)
-    for (int oy = 0; oy < h; ++oy) {
-        for (int ox = 0; ox < w; ++ox) {
-            float ou = (static_cast<float>(ox) + 0.5f) / w;
-            float ov = (static_cast<float>(oy) + 0.5f) / h;
-
-            float cu = ou - 0.5f;
-            float cv = ov - 0.5f;
-            float sw = inv[2][0] * cu + inv[2][1] * cv + inv[2][2];
-            float su = (inv[0][0] * cu + inv[0][1] * cv + inv[0][2]) / sw + 0.5f;
-            float sv = (inv[1][0] * cu + inv[1][1] * cv + inv[1][2]) / sw + 0.5f;
-
-            float sx = su * w - 0.5f;
-            float sy = sv * h - 0.5f;
-
-            if (sx < -0.5f || sx >= w - 0.5f || sy < -0.5f || sy >= h - 0.5f) {
-                dst[oy * w + ox] = 0.0f;
-                continue;
-            }
-
-            // Bilinear interpolation
-            int ix = static_cast<int>(std::floor(sx));
-            int iy = static_cast<int>(std::floor(sy));
-            float fx = sx - ix;
-            float fy = sy - iy;
-
-            int x0 = std::clamp(ix, 0, w - 1);
-            int x1 = std::clamp(ix + 1, 0, w - 1);
-            int y0 = std::clamp(iy, 0, h - 1);
-            int y1 = std::clamp(iy + 1, 0, h - 1);
-
-            float v00 = mono.data[y0 * w + x0];
-            float v10 = mono.data[y0 * w + x1];
-            float v01 = mono.data[y1 * w + x0];
-            float v11 = mono.data[y1 * w + x1];
-
-            dst[oy * w + ox] = (1-fx)*(1-fy)*v00 + fx*(1-fy)*v10
-                              + (1-fx)*fy*v01 + fx*fy*v11;
-        }
-    }
-
-    mono.data = std::move(dst);
+    warp_mono(mono, params, WarpQuality::bilinear, {});
 }
 
 void apply_geometry(DemosaicRgbImage& rgb, const GeometryParams& params)

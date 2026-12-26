@@ -372,6 +372,29 @@ static void test_auto_crop_perspective() {
         || crop.right < 1.0f || crop.bottom < 1.0f);
 }
 
+static void test_sampler_matches_warp() {
+    using namespace raw_mono;
+    MonoImage img;
+    img.width = 90; img.height = 60; img.white_level = 1.0f;
+    img.data.resize(90 * 60);
+    for (int i = 0; i < 90 * 60; ++i)
+        img.data[i] = 0.5f + 0.5f * std::sin(i * 0.37f) * std::cos(i * 0.011f);
+    GeometryParams tilted;
+    tilted.rotation = 7.0f; tilted.perspective_v = 60.0f; tilted.perspective_h = -30.0f;
+    for (const GeometryParams& g : {GeometryParams{}, tilted}) {
+        MonoImage sharp = img, quick = img;
+        apply_geometry(sharp, g);
+        apply_geometry_bilinear(quick, g);
+        const WarpSampler s(img.data.data(), 90, 60, g);
+        const WarpSampler q(img.data.data(), 90, 60, g, WarpQuality::bilinear);
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 90; ++x) {
+                assert(s.at(x, y) == sharp.data[y * 90 + x]);
+                assert(q.at(x, y) == quick.data[y * 90 + x]);
+            }
+    }
+}
+
 int main() {
     std::printf("test_geometry:\n");
 
@@ -395,6 +418,7 @@ int main() {
     RUN_TEST(test_rotation_roundtrip_psnr);
     RUN_TEST(test_perspective_v_symmetry);
     RUN_TEST(test_boundary_black);
+    RUN_TEST(test_sampler_matches_warp);
 
     RUN_TEST(test_auto_crop_identity);
     RUN_TEST(test_auto_crop_small_rotation);

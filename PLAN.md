@@ -119,6 +119,10 @@ that does not answer for 5 s as stuck.
 - **Each mask shape has its own mode.** Shapes apply from top to bottom: add
   (maximum), subtract or intersect (minimum), each optionally inverted first.
   The mask's own Invert flips the final result. Feathering and blur come last.
+- **Masks are placed on the photo after rotation and perspective**, and stay
+  fixed to the frame when these change. Luminance masks and feathering are made
+  from the corrected photo; the preview reads only the pixels it needs of it
+  (`WarpSampler`).
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.

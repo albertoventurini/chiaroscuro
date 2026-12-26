@@ -1,5 +1,31 @@
 # Development Log
 
+## 2026-12-26 — Preview masks are right on rotated photos
+
+With rotation or perspective, the preview built luminance masks and feathering
+from the photo before the correction, so they differed from the export; two
+related bugs showed while dragging sliders (Bugs 20-22).
+
+- **One reader for warped pixels:** `WarpSampler` gives single pixels of the
+  photo after geometry. `apply_geometry()` uses it for every pixel, preview
+  masks only at their grid points, so both see the same values without warping
+  the whole photo (1 s at 16 MP). Alt+click, the tone tooltip and Shift+scroll
+  use it too.
+- **Masks are remade** when the scene or the geometry changes: bilinear while
+  dragging, Lanczos-3 on release.
+- **CPU preview:** drags show the visible part of the rotated photo. The
+  shortcut that turned the finished picture is gone: it added the new angle to
+  the old one, and turned the masks with it.
+- **Cost:** dragging rotation in the CPU preview now takes about 300 ms per
+  frame in a 1600x1000 view, near the 230-300 ms of any other slider there;
+  the shortcut was much faster, but wrong. In the GPU preview it takes 80 ms
+  with a luminance mask.
+- **Shapes stay fixed to the frame.** Making them follow the photo was
+  considered and dropped: the user rotates first, then edits.
+- **Exports are unchanged** (`golden_exports`).
+- **Tests:** `test_preview` drives the window's own code without a visible
+  window (needs a GPU); one new test each in `test_mask` and `test_geometry`.
+
 ## 2026-12-25 — Capture sharpen starts on the measured radius
 
 Turning capture sharpen on used a manual 1.00 px radius, whatever had been

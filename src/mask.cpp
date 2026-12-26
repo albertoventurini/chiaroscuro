@@ -149,11 +149,13 @@ void generate_luminance_selection(float* alpha, int w, int h,
         return 1.0f - t * t * (3.0f - 2.0f * t);
     };
 
+    const WarpSampler photo = scene->sampler();
+
     // Sample scene value at alpha grid position (nearest-neighbour mapping)
     auto sample_ev = [&](int ax, int ay) -> float {
         int sc = std::clamp(ax * scene->width / w, 0, scene->width - 1);
         int sr = std::clamp(ay * scene->height / h, 0, scene->height - 1);
-        float pix = scene->data[sr * scene->width + sc];
+        float pix = photo.at(sc, sr);
         return std::log2(std::max(pix * inv_wl, MIN_VAL));
     };
 
@@ -510,6 +512,14 @@ static void generate_shape(float* alpha, int w, int h, const Shape& shape,
             alpha[j] = 1.0f - alpha[j];
 }
 
+bool uses_photo(const Mask& mask)
+{
+    if (mask.feathering > 0.0f) return true;
+    for (const Shape& s : mask.shapes)
+        if (std::holds_alternative<LuminanceSelectionParams>(s.params)) return true;
+    return false;
+}
+
 void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
                          const AlphaViewportInfo* vp)
 {
@@ -580,11 +590,13 @@ void generate_mask_alpha(Mask& mask, int w, int h, const SceneRef* scene,
         // Resample scene luminance to alpha grid resolution
         std::vector<float> guide(w * h);
         float inv_wl = (scene->white_level > 0.0f) ? 1.0f / scene->white_level : 1.0f;
+        const WarpSampler photo = scene->sampler();
+        #pragma omp parallel for schedule(static)
         for (int y = 0; y < h; ++y) {
             int sy = std::clamp(y * scene->height / h, 0, scene->height - 1);
             for (int x = 0; x < w; ++x) {
                 int sx = std::clamp(x * scene->width / w, 0, scene->width - 1);
-                guide[y * w + x] = scene->data[sy * scene->width + sx] * inv_wl;
+                guide[y * w + x] = photo.at(sx, sy) * inv_wl;
             }
         }
 
