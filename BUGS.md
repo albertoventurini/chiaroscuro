@@ -391,3 +391,22 @@ In the CPU preview (see Bug 22), a drag makes the mask only for the visible
 part. When zoomed in with the clicked spot outside it, the search starts from
 the nearest visible pixel instead. On the Olympus sample at 100 %, a mask that
 covered 35 % of the view was empty while dragging.
+
+
+## Bug 24: Fine Details crushes dark tones to black
+
+**Status:** Open
+**Severity:** Medium (artefacts at high settings; preview and export)
+**Location:** `src/display_effects.cpp`, `apply_fine_details()`;
+`src/local_laplacian.cpp`, `src/fast_local_laplacian.cpp` and their shaders
+
+At +1, dark areas get black outlines and patches. The Laplacian filter runs on
+linear light, where a small difference is a large visible step in the darks,
+so it pushes them too far. Not new: Amount and the old Shadows did it too, but
+since the shared zones Darks acts on real dark tones and shows it. Local
+Contrast also turns darks black and blotchy, perhaps for the same reason.
+
+**Fix to try:** run the filter on L* (`zone_from_linear()`, back with
+`linear_from_zone()`) and take the zone weights from the same value. In a trial
+export of the Olympus sample at Darks +1 the outlines and patches were gone.
+Overall strength in the lights and the GPU preview were not checked.
