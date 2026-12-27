@@ -16,8 +16,8 @@ namespace raw_mono {
 
 void fast_local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
 {
-    // No-op when alpha == 1.0 (identity)
-    if (std::abs(params.alpha - 1.0f) < 1e-6f)
+    // No-op without boost
+    if (params.boost == 0.0f)
         return;
 
     const int w = img.width;
@@ -28,13 +28,13 @@ void fast_local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& pa
                        : auto_levels(w, h);
     const int S = params.num_samples;
     const float sigma_r_abs = params.sigma_r * wl;
-    const float alpha = params.alpha;
+    const float boost = params.boost;
     const int enhance_levels = std::min(levels, params.detail_levels);
 
     if (params.verbose) {
-        std::printf("  Fast LLF:   alpha=%.2f, sigma_r=%.2f (abs=%.1f),"
+        std::printf("  Fast LLF:   boost=%.2f, sigma_r=%.2f (abs=%.1f),"
                     " S=%d, levels=%d, enhance=%d\n",
-                    alpha, params.sigma_r, sigma_r_abs, S, levels,
+                    boost, params.sigma_r, sigma_r_abs, S, levels,
                     enhance_levels);
     }
 
@@ -81,12 +81,12 @@ void fast_local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& pa
             // Remap G[lev] around g_s
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < sz; ++i)
-                remapped_fine[i] = ll_detail::remap(G.levels[lev][i], g_s, sigma_r_abs, alpha);
+                remapped_fine[i] = ll_detail::remap(G.levels[lev][i], g_s, sigma_r_abs, boost);
 
             // Remap G[lev+1] around g_s
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < csz; ++i)
-                remapped_coarse[i] = ll_detail::remap(G.levels[lev + 1][i], g_s, sigma_r_abs, alpha);
+                remapped_coarse[i] = ll_detail::remap(G.levels[lev + 1][i], g_s, sigma_r_abs, boost);
 
             // Upsample remapped coarse to fine resolution
             upsample_2x(remapped_coarse.data(), upsampled.data(), cw, ch, lw, lh);
@@ -138,16 +138,15 @@ void fast_local_laplacian_zoned(MonoImage& img,
 
     const float step = wl / (S - 1);
 
-    // Pre-compute per-sample effective alpha and skip flags
-    std::vector<float> eff_alpha(S);
+    // Pre-compute per-sample boost and skip flags
+    std::vector<float> boost(S);
     std::vector<bool>  skip(S);
     bool all_identity = true;
     for (int s = 0; s < S; ++s) {
         float g_s = s * step;
         float g_norm = (wl > 0.0f) ? g_s / wl : g_s;
-        float eff_slider = ll_detail::compute_zoned_slider(alpha, g_norm);
-        eff_alpha[s] = ll_detail::slider_to_alpha(eff_slider);
-        skip[s] = (std::abs(eff_alpha[s] - 1.0f) < 1e-4f);
+        boost[s] = ll_detail::zoned_boost(alpha, g_norm);
+        skip[s] = (std::abs(boost[s]) < 1e-4f);
         if (!skip[s]) all_identity = false;
     }
 
@@ -195,17 +194,17 @@ void fast_local_laplacian_zoned(MonoImage& img,
             if (skip[s]) continue;
 
             const float g_s = s * step;
-            const float a = eff_alpha[s];
+            const float b = boost[s];
 
-            // Remap G[lev] around g_s with per-sample alpha
+            // Remap G[lev] around g_s with per-sample boost
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < sz; ++i)
-                remapped_fine[i] = ll_detail::remap(G.levels[lev][i], g_s, sigma_r_abs, a);
+                remapped_fine[i] = ll_detail::remap(G.levels[lev][i], g_s, sigma_r_abs, b);
 
             // Remap G[lev+1] around g_s
             #pragma omp parallel for schedule(static)
             for (int i = 0; i < csz; ++i)
-                remapped_coarse[i] = ll_detail::remap(G.levels[lev + 1][i], g_s, sigma_r_abs, a);
+                remapped_coarse[i] = ll_detail::remap(G.levels[lev + 1][i], g_s, sigma_r_abs, b);
 
             // Upsample remapped coarse to fine resolution
             upsample_2x(remapped_coarse.data(), upsampled.data(), cw, ch, lw, lh);

@@ -15,8 +15,8 @@ namespace raw_mono {
 
 void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
 {
-    // No-op when alpha == 1.0 (identity)
-    if (std::abs(params.alpha - 1.0f) < 1e-6f)
+    // No-op without boost
+    if (params.boost == 0.0f)
         return;
 
     const int w = img.width;
@@ -27,7 +27,7 @@ void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
                        : auto_levels(w, h);
     const int S = params.num_samples;
     const float sigma_r_abs = params.sigma_r * wl;
-    const float alpha = params.alpha;
+    const float boost = params.boost;
 
     // Only enhance the finest detail levels.  Coarser levels carry
     // tonal structure that should not be modified for capture sharpening
@@ -37,9 +37,9 @@ void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
     const int enhance_levels = std::min(levels, params.detail_levels);
 
     if (params.verbose) {
-        std::printf("  Local Lap:  alpha=%.2f, sigma_r=%.2f (abs=%.1f),"
+        std::printf("  Local Lap:  boost=%.2f, sigma_r=%.2f (abs=%.1f),"
                     " S=%d, levels=%d, enhance=%d\n",
-                    alpha, params.sigma_r, sigma_r_abs, S, levels,
+                    boost, params.sigma_r, sigma_r_abs, S, levels,
                     enhance_levels);
     }
 
@@ -66,7 +66,7 @@ void local_laplacian_enhance(MonoImage& img, const LocalLaplacianParams& params)
         // Remap input image around this intensity level
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < w * h; ++i)
-            remapped[i] = ll_detail::remap(img.data[i], g_s, sigma_r_abs, alpha);
+            remapped[i] = ll_detail::remap(img.data[i], g_s, sigma_r_abs, boost);
 
         // Build Laplacian pyramid of remapped image
         auto L_s = build_laplacian_pyramid(remapped.data(), w, h, levels);
@@ -146,19 +146,18 @@ void apply_local_laplacian_zoned(MonoImage& img,
     for (int s = 0; s < S; ++s) {
         float g_s = s * step;
 
-        // Compute per-zone slider and alpha for this intensity level.
+        // Boost for this intensity level, from the zone sliders.
         float g_norm = (wl > 0.0f) ? g_s / wl : g_s;
-        float eff_slider = ll_detail::compute_zoned_slider(alpha, g_norm);
-        float eff_alpha = ll_detail::slider_to_alpha(eff_slider);
+        float boost = ll_detail::zoned_boost(alpha, g_norm);
 
         // Skip if effectively identity
-        if (std::abs(eff_alpha - 1.0f) < 1e-4f)
+        if (std::abs(boost) < 1e-4f)
             continue;
 
         // Remap input image around this intensity level
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < w * h; ++i)
-            remapped[i] = ll_detail::remap(img.data[i], g_s, sigma_r_abs, eff_alpha);
+            remapped[i] = ll_detail::remap(img.data[i], g_s, sigma_r_abs, boost);
 
         // Build Laplacian pyramid of remapped image
         auto L_s = build_laplacian_pyramid(remapped.data(), w, h, levels);
@@ -181,7 +180,7 @@ void apply_local_laplacian_zoned(MonoImage& img,
     }
 
     // Normalise accumulated coefficients; fall back to original when
-    // no samples contributed (e.g. all skipped due to identity alpha)
+    // no samples contributed (e.g. all skipped due to zero boost)
     for (int lev = lev_begin; lev < lev_end; ++lev) {
         int sz = L_out.widths[lev] * L_out.heights[lev];
         #pragma omp parallel for schedule(static)

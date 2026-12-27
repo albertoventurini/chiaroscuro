@@ -1,5 +1,33 @@
 # Development Log
 
+## 2026-12-27 — Fine Details and Local Contrast without contours (Bug 25)
+
+At high settings smooth areas got contour lines and specks. The curve that
+changes detail was a power below 1: the smaller a difference, the more it was
+multiplied, without end. Noise of 0.02 zones grew 15 times at +1.
+
+- **Curve:** a difference d is now multiplied by
+  `1 + setting * exp(-d^2 / (2 * 0.2^2))` in lightness. +1 doubles small detail,
+  -1 removes it, and edges are left alone. No constant to tune, and well inside
+  the limit (2.24) above which tones would swap their order.
+- **Samples:** the curve is smooth, so the fast filter's 30 tones follow it to
+  0.1 L*. More are not needed.
+- **Fourier variant and GPU:** the series covered differences up to 2.3 times
+  the possible range, so small detail got 2/3 of the boost. It now covers just
+  the range, and six terms are exact to 0.01 L*. All variants now agree.
+- **Strength on the E-M10 sample** at Amount +1 stays: Fine Details multiplies
+  texture in the mids by 1.42 (1.41 before). Pixels below L* 2 where the
+  surroundings are below L* 10: 3 % (19 % before). Settings below 0 smooth more:
+  0.63 at -1 in the mids (0.75 before).
+- **Local Contrast at +1** turns bright areas white more often: at L* 99 and above, 7.7 % of the
+  photo (5.7 % before, 2.0 % without the effect).
+- **Golden exports:** of 92, five change, all of which use these effects:
+  `raw_jpg_fine_details`, `raw_jpg_local_contrast`, `raw_jpg_sc_display`,
+  `raw_jpg_sc_cli_override` and `tif_jpg_sc_display`. Hashes are not re-recorded
+  until the new look is approved.
+- **Tests:** `test_local_effects` also checks the limit of the boost, a plain
+  gradient, and that the variants agree; all three fail on the old code.
+
 ## 2026-12-26 — Fine Details and Local Contrast work on lightness (Bug 24)
 
 At high settings both turned dark areas black, Fine Details with outlines and

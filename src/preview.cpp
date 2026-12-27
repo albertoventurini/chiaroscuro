@@ -1116,7 +1116,7 @@ static void reprocess_if_dirty(EngineState& es)
                     static constexpr int FINE_DETAIL_LEVELS = 3;
                     int K = 6;
                     std::vector<float> c_k, omega_k;
-                    compute_fourier_coefficients(ZONED_SIGMA_R, K, c_k, omega_k);
+                    compute_fourier_coefficients(ZONED_SIGMA_R, 1.0f, K, c_k, omega_k);
 
                     ZonedAlpha za_fine{};
                     za_fine.global = dp.user.fine_details.global;

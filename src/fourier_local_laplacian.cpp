@@ -14,24 +14,18 @@
 
 namespace raw_mono {
 
-// Map our slider value [-1,+1] to GFP boost parameter.
-// Matches the gain of the power-curve remap at delta = sigma_r * 0.5.
-static inline float slider_to_boost(float slider)
-{
-    float alpha = std::pow(2.0f, -1.5f * slider);
-    float target_gain = std::pow(2.0f, 1.0f - alpha);
-    // GFP gain at delta = sigma/2: 1 + boost * exp(-0.125)
-    return (target_gain - 1.0f) / std::exp(-0.125f);
-}
-
-void compute_fourier_coefficients(float sigma, int K,
+void compute_fourier_coefficients(float sigma, float range, int K,
                                    std::vector<float>& c_k,
                                    std::vector<float>& omega_k)
 {
     constexpr float two_pi = 6.28318530717959f;
     constexpr float sqrt_two_pi = 2.50662827463f;
 
-    float T = two_pi * sigma * std::sqrt(2.0f * K + 1.0f);
+    // Differences lie between -range and +range, so that is one period.  Six
+    // terms then give the curve of ll_common.h to within 0.01 L* at a sigma of
+    // 0.2 * range.  A longer period spends the terms on differences that do not
+    // exist: at 4.5 * range, as before, small detail got 2/3 of the boost.
+    const float T = 2.0f * range;
 
     c_k.resize(K);
     omega_k.resize(K);
@@ -49,8 +43,8 @@ void compute_fourier_coefficients(float sigma, int K,
 void fourier_local_laplacian_enhance(MonoImage& img,
                                       const LocalLaplacianParams& params)
 {
-    // Map alpha to boost; no-op when alpha == 1.0
-    if (std::abs(params.alpha - 1.0f) < 1e-6f)
+    // No-op without boost
+    if (params.boost == 0.0f)
         return;
 
     const int w = img.width;
@@ -63,20 +57,18 @@ void fourier_local_laplacian_enhance(MonoImage& img,
     const float sigma_abs = params.sigma_r * wl;
     const int enhance_levels = std::min(levels, params.detail_levels);
 
-    // Compute boost from alpha
-    float alpha_inv_slider = -std::log2(params.alpha) / 1.5f;
-    float boost = slider_to_boost(alpha_inv_slider);
+    const float boost = params.boost;
 
     if (params.verbose) {
-        std::printf("  Fourier LLF: alpha=%.2f -> boost=%.3f, sigma_r=%.2f,"
+        std::printf("  Fourier LLF: boost=%.2f, sigma_r=%.2f,"
                     " K=%d, levels=%d, enhance=%d\n",
-                    params.alpha, boost, params.sigma_r, K, levels,
+                    boost, params.sigma_r, K, levels,
                     enhance_levels);
     }
 
     // Compute Fourier coefficients (fold boost into coefficients)
     std::vector<float> c_k, omega_k;
-    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
+    compute_fourier_coefficients(sigma_abs, wl, K, c_k, omega_k);
     for (int k = 0; k < K; ++k)
         c_k[k] *= boost;
 
@@ -156,7 +148,7 @@ void fourier_local_laplacian_zoned(MonoImage& img,
 
     // Compute Fourier coefficients (without boost — boost varies per pixel)
     std::vector<float> c_k, omega_k;
-    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
+    compute_fourier_coefficients(sigma_abs, wl, K, c_k, omega_k);
 
     // Build Gaussian pyramid of input
     auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);
@@ -171,7 +163,7 @@ void fourier_local_laplacian_zoned(MonoImage& img,
 
     // Pre-compute per-pixel boost map for each active level.
     // boost depends only on G[lev][i], which is the same across all K orders,
-    // so computing it once avoids K-1 redundant pow() calls per pixel.
+    // so it is computed once.
     std::vector<std::vector<float>> boost_maps(lev_end - lev_begin);
     for (int lev = lev_begin; lev < lev_end; ++lev) {
         int sz = G.widths[lev] * G.heights[lev];
@@ -181,8 +173,7 @@ void fourier_local_laplacian_zoned(MonoImage& img,
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < sz; ++i) {
             float g_norm = (wl > 0.0f) ? G.levels[lev][i] / wl : G.levels[lev][i];
-            float slider = ll_detail::compute_zoned_slider(alpha, g_norm);
-            bmap[i] = slider_to_boost(slider);
+            bmap[i] = ll_detail::zoned_boost(alpha, g_norm);
         }
     }
 
@@ -258,7 +249,7 @@ void fourier_local_laplacian_zoned_fused(
 
     // Compute Fourier coefficients (without boost — boost varies per pixel)
     std::vector<float> c_k, omega_k;
-    compute_fourier_coefficients(sigma_abs, K, c_k, omega_k);
+    compute_fourier_coefficients(sigma_abs, wl, K, c_k, omega_k);
 
     // Build Gaussian pyramid of input (once)
     auto G = build_gaussian_pyramid(img.data.data(), w, h, levels);
@@ -286,8 +277,7 @@ void fourier_local_laplacian_zoned_fused(
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < sz; ++i) {
             float g_norm = (wl > 0.0f) ? G.levels[lev][i] / wl : G.levels[lev][i];
-            float slider = ll_detail::compute_zoned_slider(alpha, g_norm);
-            bmap[i] = slider_to_boost(slider);
+            bmap[i] = ll_detail::zoned_boost(alpha, g_norm);
         }
     }
 

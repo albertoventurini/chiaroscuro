@@ -141,8 +141,12 @@ that does not answer for 5 s as stuck.
     leaves them out. Auto exposure keeps its own exposure zones (stops).
 - **Fine Details and Local Contrast work on lightness**, not on linear light: the
   filter treats equal differences alike, so they must be equal steps to the
-  eye. The same setting then has the same strength at every tone. Up to two
-  zones (0.2 of the range) count as detail, more as an edge.
+  eye. The same setting then has the same strength at every tone.
+  - The setting is the boost: +1 doubles the contrast of small detail, -1
+    removes it. It fades out as differences grow past two zones, so edges stay.
+    Small differences are never boosted more than that, or noise and faint
+    gradients would show.
+  - The fast, naive and Fourier variants and the GPU compute the same filter.
 - **32-bit float everywhere inside, 16-bit DNG and 8-bit JPEG out.**
 - **exiv2 for metadata**, so MakerNote, lens and GPS data carry over in one
   step.

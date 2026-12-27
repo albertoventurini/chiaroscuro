@@ -88,7 +88,7 @@ void test_pyramid_roundtrip()
     }
 }
 
-// ── Test 2: Identity (alpha=1.0) ────────────────────────────────────────
+// ── Test 2: Identity (boost=0) ────────────────────────────────────────
 
 void test_identity()
 {
@@ -111,7 +111,7 @@ void test_identity()
     std::vector<float> original = img.data;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 1.0f;
+    params.boost = 0.0f;
     params.sigma_r = 0.2f;
     params.num_samples = 20;
 
@@ -122,7 +122,7 @@ void test_identity()
     for (int i = 0; i < w * h; ++i)
         max_err = std::max(max_err, std::abs(img.data[i] - original[i]));
 
-    // Exact match since alpha=1.0 triggers early exit
+    // Exact match since boost=0 triggers early exit
     if (max_err > 0.0f) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
@@ -172,7 +172,7 @@ void test_enhancement()
     float var_before = local_variance(img.data, 4, 4, 16);
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 0.5f;
+    params.boost = 0.65f;
     params.sigma_r = 0.2f;
     params.num_samples = 40;
 
@@ -221,7 +221,7 @@ void test_no_halo()
             img.data[y * w + x] = (x < 32) ? 0.0f : wl;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 0.25f;  // strong enhancement
+    params.boost = 1.0f;  // strong enhancement
     params.sigma_r = 0.2f;
     params.num_samples = 40;
 
@@ -325,7 +325,7 @@ void test_smoothing()
     float var_before = sum2 / (w * h) - mean * mean;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 2.0f;  // smoothing
+    params.boost = -0.65f;  // smoothing
     params.sigma_r = 0.2f;
     params.num_samples = 30;
 
@@ -362,7 +362,7 @@ void test_zoned_identity()
     int levels = raw_mono::auto_levels(w, h);
     raw_mono::apply_local_laplacian_zoned(img, alpha, 0, levels);
 
-    // All sliders zero → all alphas are 1.0 → every sample is skipped.
+    // All sliders zero → no boost → every sample is skipped.
     // With the W==0 fallback to L_orig, we still go through a pyramid
     // build + reconstruct cycle, so allow for small float round-trip error.
     float max_err = 0.0f;

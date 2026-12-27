@@ -9,24 +9,21 @@
 namespace raw_mono {
 namespace ll_detail {
 
-// Detail enhancement remapping function.
-// Remaps pixel value x around intensity reference ref:
-//   Detail range (|x-ref| <= sigma_r_abs): power-curve compression/expansion
-//   Edge range   (|x-ref| >  sigma_r_abs): linear passthrough
-inline float remap(float x, float ref, float sigma_r_abs, float alpha)
+// The curve that changes detail.  A difference d from the reference tone is
+// multiplied by 1 + boost * exp(-d^2 / (2 sigma^2)): small differences by
+// 1 + boost, larger ones less and less, edges well above sigma not at all.
+//
+// The limit matters.  A power curve, as in the first local Laplacian papers,
+// multiplies a difference more the smaller it is, without end.  It turned noise
+// and faint gradients into specks and contour lines (Bug 25).  This curve is
+// also smooth, so 30 reference tones follow it to 0.1 L*.
+//
+// For boost from -1 to 2.24 (exp(1.5) / 2) the curve never falls, so tones
+// never swap their order.
+inline float remap(float x, float ref, float sigma, float boost)
 {
-    float delta = x - ref;
-    float abs_delta = std::abs(delta);
-
-    if (abs_delta <= sigma_r_abs) {
-        // Detail range: enhance
-        float frac = abs_delta / sigma_r_abs;
-        float enhanced = sigma_r_abs * std::pow(frac, alpha);
-        return ref + std::copysign(enhanced, delta);
-    } else {
-        // Edge range: linear extrapolation beyond sigma_r
-        return ref + std::copysign(sigma_r_abs + (abs_delta - sigma_r_abs), delta);
-    }
+    const float d = x - ref;
+    return x + boost * d * std::exp(-0.5f * d * d / (sigma * sigma));
 }
 
 // The zoned filters work on lightness, L* scaled to 0..1, not on linear light.
@@ -38,9 +35,10 @@ inline float remap(float x, float ref, float sigma_r_abs, float alpha)
 inline float lightness_from_linear(float y) { return 0.1f * zone_from_linear(y); }
 inline float linear_from_lightness(float l) { return linear_from_zone(10.0f * l); }
 
-// Effective slider value at a lightness (0..1), with the group weights of
-// zones.h.
-inline float compute_zoned_slider(const ZonedAlpha& alpha, float lightness)
+// Boost at a lightness (0..1): the sliders, with the group weights of zones.h.
+// The slider is the boost itself: +1 doubles the contrast of small detail, -1
+// removes it.
+inline float zoned_boost(const ZonedAlpha& alpha, float lightness)
 {
     float w[NUM_ZONE_GROUPS];
     zone_group_weights(10.0f * lightness, w);
@@ -48,15 +46,6 @@ inline float compute_zoned_slider(const ZonedAlpha& alpha, float lightness)
     for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
         slider += alpha.zones[g] * w[g];
     return std::clamp(slider, -1.0f, 1.0f);
-}
-
-// Map slider value [-1,+1] to Local Laplacian alpha.
-// slider 0 -> alpha 1.0 (identity)
-// slider +1 -> alpha ~0.354 (strong enhancement)
-// slider -1 -> alpha ~2.83 (smoothing)
-inline float slider_to_alpha(float slider)
-{
-    return std::pow(2.0f, -1.5f * slider);
 }
 
 } // namespace ll_detail

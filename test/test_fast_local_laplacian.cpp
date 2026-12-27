@@ -83,7 +83,7 @@ static raw_mono::MonoImage make_test_image(int w, int h, float wl)
     return img;
 }
 
-// ── Test 1: Identity (alpha=1.0 is exact no-op) ─────────────────────────
+// ── Test 1: Identity (boost=0 is exact no-op) ─────────────────────────
 
 void test_fllf_identity()
 {
@@ -91,7 +91,7 @@ void test_fllf_identity()
     std::vector<float> original = img.data;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 1.0f;
+    params.boost = 0.0f;
     params.num_samples = 20;
 
     raw_mono::fast_local_laplacian_enhance(img, params);
@@ -119,7 +119,7 @@ void test_fllf_vs_naive_enhance()
     auto img_fast  = img_naive;  // exact copy
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 0.5f;
+    params.boost = 0.65f;
     params.sigma_r = 0.2f;
     params.num_samples = 40;
     params.detail_levels = 3;
@@ -135,7 +135,7 @@ void test_fllf_vs_naive_enhance()
     // FLLF is an approximation: remap and Gaussian blur don't commute
     // (the remap is applied to pyramid levels rather than full-res).
     // 30 dB threshold validates correctness; typical values are 30-45 dB
-    // depending on alpha aggressiveness and image content.
+    // depending on the boost and image content.
     if (psnr < 30.0f) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
@@ -211,7 +211,7 @@ void test_fllf_enhances_detail()
     float var_before = local_variance(img.data, 8, 8, 16);
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 0.5f;
+    params.boost = 0.65f;
     params.sigma_r = 0.2f;
     params.num_samples = 40;
 
@@ -245,7 +245,7 @@ void test_fllf_smooths_detail()
     float var_before = sum2 / (w * h) - mean * mean;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 2.0f;  // smoothing
+    params.boost = -0.65f;  // smoothing
     params.sigma_r = 0.2f;
     params.num_samples = 30;
 
@@ -379,7 +379,7 @@ void test_fourier_identity()
     std::vector<float> original = img.data;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 1.0f;  // identity
+    params.boost = 0.0f;  // identity
     params.num_samples = 6;
 
     raw_mono::fourier_local_laplacian_enhance(img, params);
@@ -419,7 +419,7 @@ void test_fourier_enhances_detail()
     float var_before = local_variance(img.data, 8, 8, 16);
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 0.5f;
+    params.boost = 0.65f;
     params.sigma_r = 0.2f;
     params.num_samples = 6;
 
@@ -450,7 +450,7 @@ void test_fourier_smooths_detail()
     float var_before = sum2 / (w * h) - mean * mean;
 
     raw_mono::LocalLaplacianParams params;
-    params.alpha = 2.0f;  // smoothing
+    params.boost = -0.65f;  // smoothing
     params.sigma_r = 0.2f;
     params.num_samples = 6;
 

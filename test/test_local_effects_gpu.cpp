@@ -81,7 +81,7 @@ int main()
     for (int z = 0; z < 4; ++z) { a.zones[z] = fine[z]; b.zones[z] = contrast[z]; }
     const int K = 6;
     std::vector<float> c_k, omega_k;
-    compute_fourier_coefficients(ZONED_SIGMA_R, K, c_k, omega_k);
+    compute_fourier_coefficients(ZONED_SIGMA_R, 1.0f, K, c_k, omega_k);
 
     // Twice: the second time in place, as the app does.
     MonoImage cpu = in;

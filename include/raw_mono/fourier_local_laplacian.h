@@ -7,10 +7,9 @@
 namespace raw_mono {
 
 // Gaussian Fourier Pyramid Local Laplacian filter (Sumiya et al. 2022).
-// Uses Fourier series approximation of a Gaussian-derivative remap function.
-// Different visual character from the power-curve remap used by the naive
-// and FLLF implementations, but avoids the FLLF commutation error because
-// cos/sin pyramids are independent of the remap parameters.
+// Writes the curve of ll_common.h as a Fourier series.  The result is that of
+// the naive filter, without the FLLF commutation error, because cos/sin
+// pyramids are independent of the remap parameters.
 //
 // The num_samples parameter in LocalLaplacianParams controls the Fourier
 // order K (clamped to [2, 12]). Default 6 gives good quality.
@@ -32,9 +31,10 @@ void fourier_local_laplacian_zoned_fused(
     const ZonedAlpha& alpha_b, int b_begin, int b_end,
     float sigma_r = ZONED_SIGMA_R, int fourier_order = 6);
 
-// Compute Fourier sine coefficients for the Gaussian-derivative remap.
+// Fourier sine coefficients of the curve of ll_common.h at boost 1, for tones
+// from 0 to range.
 // Used internally and by the GPU LLF dispatch.
-void compute_fourier_coefficients(float sigma, int K,
+void compute_fourier_coefficients(float sigma, float range, int K,
                                    std::vector<float>& c_k,
                                    std::vector<float>& omega_k);
 

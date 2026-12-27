@@ -406,27 +406,22 @@ difference is a large visible step in the darks, so it pushed them too far.
 
 **Fix:** both effects run on lightness, L* scaled to 0..1, and take the zone
 weights from it, in all three filter variants and on the GPU. Tests:
-`test_local_effects`, `test_local_effects_gpu`. What is left at high settings
-is Bug 25.
+`test_local_effects`, `test_local_effects_gpu`.
 
 
 ## Bug 25: Fine Details and Local Contrast draw contours on smooth areas
 
-**Status:** Open
+**Status:** Fixed (2026-12-27)
 **Severity:** Medium (artefacts at high settings; preview and export)
-**Location:** `src/fast_local_laplacian.cpp`, `remap()` in `src/ll_common.h`
+**Location:** `remap()` in `src/ll_common.h`,
+`compute_fourier_coefficients()` in `src/fourier_local_laplacian.cpp`
 
-At +1, smooth areas get steps like contour lines, or specks: on the Olympus
-sample the road, the white sign and the darkest leaves. Older than Bug 24's fix,
-which makes it weaker in the darks and mids but a little stronger in the lights.
-Two causes, told apart by running the variants on the same crop:
+At +1, smooth areas got steps like contour lines, or specks: on the Olympus
+sample the road, the white sign and the darkest leaves. The curve that changes
+detail was a power below 1, which multiplies a difference more the smaller it
+is, without end: 15 times for noise of 0.02 zones. Its sharp bend was also too
+fine for the 30 tones the fast filter works at, which drew the contours.
 
-- **Too few tones.** The fast filter works at 30 tones and blends between them.
-  Steps appear where the photo crosses one. With 120 tones they are gone.
-- **No limit on the boost.** The curve is a power below 1, so the smaller a
-  difference, the more it is multiplied, without end: noise and faint gradients
-  most of all. With 120 tones, or the naive filter, this remains as mottling.
-  The Fourier variant's boost is limited (1.6 times at most) and it is clean.
-
-**Fix to try:** limit the boost of small differences (Paris et al. 2011 fade it
-out below a noise level), then use enough tones for the limited curve.
+**Fix:** a smooth curve with a limit. The setting is the boost: +1 doubles small
+detail, -1 removes it, and it fades out for larger differences. Tests:
+`test_local_effects`.
