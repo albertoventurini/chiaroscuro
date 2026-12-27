@@ -52,7 +52,7 @@ RAW (LibRaw) or TIFF
   │
   │  Display chain (CPU and GPU twins, cached per module)
   ├─ exposure             auto (zone-based, from the neutral mono) or manual EV
-  ├─ tone curve           preset curve + contrast controls, then the four tone sliders
+  ├─ tone curve           preset curve + contrast controls, the four tone sliders, then Zones
   ├─ fine details / local contrast   local Laplacian on lightness (L*), per-zone
   ├─ wavelet CbDL
   ├─ structure, clarity   USM (structure zone-weighted); pixel-scale noise left out by the detail mask
@@ -127,8 +127,8 @@ that does not answer for 5 s as stuck.
   the shaders). Zone n is L* 10n of the finished photo; Shadows 0–II, Darks
   III–IV, Lights VI–VII, Highlights VIII–X, V the crossover. Neighbours cross
   over smoothly at 2.5, 5 and 7.5, and the weights add up to 1.
-  - *Tone sliders* come after every other tone control, so they pick and move
-    finished tones; 0.1 is one zone. They fade out at the ends: black and white
+  - *Tone sliders* come after every other tone control but Zones, so they pick
+    and move finished tones; 0.1 is one zone. They fade out at the ends: black and white
     stay put. Opposite moves never merge tones.
   - *Structure, Fine Details, Local Contrast* read the zone from the tone they
     work on: only gamma, which the display undoes, comes after. They reach black
@@ -139,6 +139,27 @@ that does not answer for 5 s as stuck.
     prints as each zone, so they move with the curve.
   - Effects, grain and masks change tones locally after the curve; the tooltip
     leaves them out. Auto exposure keeps its own exposure zones (stops).
+- **Zones tool: groups first, single zones after** (`include/raw_mono/zone_moves.h`).
+  Mock-up: https://claude.ai/artifact/7zi2bTonwF1qhM5JW6KyQs
+  - A zone's move = its share of the four group moves + its own fine-tuning,
+    stored separately (4 + 11 values), so moving or resetting a group keeps the
+    fine-tuning. The unit is zones, not EV: one EV is less than a zone in deep
+    shadows and more than two near white. Range ±1 for the total.
+  - Shares are `zone_group_move_weights()`, chosen so that groups alone never
+    reverse tones. Zones 0 and X move only with their own sliders, 0 only up and
+    X only down.
+  - Neighbouring zones stay 0.1 apart (`MIN_TONE_SPACING`, shared with the tone
+    sliders). Zones that collide get the closest ordered placement (isotonic
+    regression), and their achieved value shows in amber.
+  - Between zones the curve is smooth, and keeps at least a tenth of every
+    distance too. A single zone acts up to its neighbours; moved by more than
+    0.6 it presses against one, and tones just beyond move by up to 0.12.
+  - It is the last step of the tone curve, after the tone sliders: the tool
+    promises to move the zones seen in the photo, and the sliders keep acting
+    as they do without it.
+  - In a mask it comes on top of the photo's own setting, with its full range.
+  - Pointing at a zone or group tints its tones in the preview, inside the mask
+    when editing one. A film preset resets the tool, like the tone sliders.
 - **Fine Details and Local Contrast work on lightness**, not on linear light: the
   filter treats equal differences alike, so they must be equal steps to the
   eye. The same setting then has the same strength at every tone.
@@ -253,26 +274,6 @@ Controls and layout (agreed 2026-12-26; no existing tool is removed):
 - [ ] Histogram as a readout: finished tones on the zone scale, clipping
   warnings, a marker for the tone under the pointer, live while dragging. The
   curve editor moves to Tone, in a collapsed part.
-- [ ] "Zones" tool, next to the existing tone controls, which all stay.
-  Uses the shares in `zones.h`. Working mock-up:
-  https://claude.ai/artifact/7zi2bTonwF1qhM5JW6KyQs
-  - Four group sliders (Shadows, Darks, Lights, Highlights); each opens to
-    show its zones, and one button opens all 11. A closed group says how many
-    of its zones are fine-tuned.
-  - A zone's move = its share of the group moves + its own fine-tuning, stored
-    separately (4 + 11 values), so moving or resetting a group keeps the
-    fine-tuning. A tick on the zone slider marks the groups' part; right-click
-    returns the zone to it.
-  - Unit: zones, not EV (+1 = one zone lighter), range ±1. One EV is less than
-    a zone in deep shadows and more than two near white.
-  - Zone shares of each group (`zone_group_move_weights()`; judgement call,
-    chosen so that groups alone can never reverse tones): Shadows I .6, II .75,
-    III .25; Darks II .25, III .75, IV 1, V .5; Lights V .5, VI 1, VII .75, VIII .25; Highlights
-    VII .25, VIII .75, IX .6. Zones 0 and X move only with their own sliders,
-    so black and white stay put.
-  - Neighbouring zones keep a minimum distance (0.1 zone in the mock-up), so
-    tones never swap order; a zone that is held back shows its value in amber.
-  - Pointing at a zone or group name shows its tones in the photo.
 - [ ] Colour filter and hue mixer in one section.
 - [ ] Red filter: darken blue much more. Today a typical blue sky gets only
   about 0.4 EV darker, and pure blue slightly brighter. Check noise and edges.

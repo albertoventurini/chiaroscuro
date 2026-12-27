@@ -945,8 +945,10 @@ static void reprocess_if_dirty(EngineState& es)
             es.mc.mask_count = batch_idx;
             es.mc.use_prev = 0;
 
-            int lut_rows = 1 + batch_idx;
-            upload_lut_atlas(es.gpu, es.lut_atlas, lut_rows);
+            // All rows, also those no mask uses: the upload starts from a new
+            // texture, and filtering row 0 can touch row 1.  Left undefined, it
+            // turned white pixels black.
+            upload_lut_atlas(es.gpu, es.lut_atlas, GPU_LUT_ROWS);
 
             bool need_structure = !dp.user.structure.is_zero();
             bool need_clarity = dp.user.clarity_enabled && dp.user.clarity != 0.0f;

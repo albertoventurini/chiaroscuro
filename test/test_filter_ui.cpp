@@ -511,6 +511,29 @@ static void test_sidecar_pixel_sharpen() {
     rmdir(dir);
 }
 
+// Zones tool: a change is a history state of its own, and choosing a film
+// preset resets the tool, as it does the tone sliders.
+static void test_zones_history_and_preset() {
+    using namespace raw_mono;
+    UserParams saved;
+    saved.zones.groups[0] = 0.5f;
+    saved.parametric.darks = 0.05f;
+    EditSnapshot a, b, m;
+    b.params.zones.fine[7] = 0.1f;
+    assert(a != b);
+    m.masks.resize(1);
+    b = m;
+    b.masks[0].adjustments.zones.groups[1] = 0.1f;
+    assert(m != b);
+
+    Options opts;
+    assert(resolve_user_params(opts, &saved).zones == saved.zones);
+    opts.preset_name = "tri-x";
+    opts.cli_set.insert("preset");
+    const UserParams u = resolve_user_params(opts, &saved);
+    assert(u.zones.is_zero() && u.parametric.darks == 0.0f);
+}
+
 // Tone tooltip and Shift+scroll: the finished zone, and a slider that really
 // moves it, also after the slider has pushed the tone into the next group.
 static void test_tone_readout() {
@@ -564,6 +587,7 @@ int main() {
     RUN_TEST(test_chroma_denoise_preserves_neutral_gain);
     RUN_TEST(test_chroma_denoise_preserves_luminance);
     RUN_TEST(test_chroma_denoise_reduces_gain_noise);
+    RUN_TEST(test_zones_history_and_preset);
     RUN_TEST(test_tone_readout);
     RUN_TEST(test_input_for_zone);
     std::printf("All tests passed.\n");

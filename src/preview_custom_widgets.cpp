@@ -251,16 +251,16 @@ ZoneRowResult ZoneGroupRow(const char* name, const char* zones, const char* note
     if (ImGui::InvisibleButton("head", ImVec2(std::min(head_w, avail_w - val_w - 8.0f), line_h)))
         *open = !*open;
     r.pointed = ImGui::IsItemHovered();
-    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ImGui::SetTooltip("%s", tooltip);
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
-    ImGui::RenderArrow(dl, p, text, *open ? ImGuiDir_Down : ImGuiDir_Right, 0.8f);
+    ImGui::RenderArrow(dl, ImVec2(p.x, p.y + 1.0f), text, *open ? ImGuiDir_Down : ImGuiDir_Right, 0.8f);
     dl->AddText(ImVec2(p.x + line_h, p.y), text, name);
     dl->AddText(ImVec2(p.x + zones_x, p.y), IM_COL32(150, 150, 150, 255), zones);
     dl->AddText(ImVec2(p.x + note_x, p.y), IM_COL32(130, 184, 242, 255), note);
 
     ImGui::SameLine(avail_w - val_w);
     r.changed |= value_text("value", id, value, *value, "%+.2f", false);
+    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", tooltip);
 
     TrackStyle st;
     st.from_zero = true;
@@ -289,8 +289,6 @@ ZoneRowResult ZoneRow(const char* name, float tone, float* value, float groups,
     ImGui::SetCursorScreenPos(a);
     ImGui::InvisibleButton("patch", ImVec2(PATCH_W, PATCH_H));
     r.pointed = ImGui::IsItemHovered();
-    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-        ImGui::SetTooltip("%s", tooltip);
     const int grey = static_cast<int>(tone * 255.0f + 0.5f);
     dl->AddRectFilled(a, b, IM_COL32(grey, grey, grey, 255), 2.0f);
     dl->AddRect(a, b, IM_COL32(80, 80, 80, 255), 2.0f);
@@ -302,7 +300,7 @@ ZoneRowResult ZoneRow(const char* name, float tone, float* value, float groups,
     TrackStyle st;
     st.thumb_r = 6.0f;
     st.row_h = ROW_H;
-    st.width = avail_w - INDENT - PATCH_W - value_w - 12.0f;
+    st.width = avail_w - INDENT - PATCH_W - value_w - 18.0f;
     st.from_zero = true;
     st.mark = groups;
     st.show_mark = true;
@@ -311,8 +309,10 @@ ZoneRowResult ZoneRow(const char* name, float tone, float* value, float groups,
     r.reset = r.changed && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
     r.active = ImGui::IsItemActive();
 
-    ImGui::SetCursorScreenPos(ImVec2(p.x + avail_w - value_w, p.y + (ROW_H - line_h) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(p.x + avail_w - value_w - 10.0f, p.y + (ROW_H - line_h) * 0.5f));
     r.changed |= value_text("value", id, value, achieved, "%+.2f", held);
+    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", tooltip);
 
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + ROW_H));
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
@@ -357,7 +357,7 @@ int ZoneStrip(int count, const char* const* names, const float* before,
     }
     ImGui::PopID();
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h));
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
     return clicked;
 }
 

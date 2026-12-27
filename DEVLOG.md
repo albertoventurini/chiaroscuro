@@ -1,5 +1,32 @@
 # Development Log
 
+## 2026-12-27 — Zones tool
+
+A tool that makes zones of the finished photo lighter or darker: four group
+sliders for a quick start, each opening to its zones. Next to the existing tone
+controls, which are unchanged. Design in `PLAN.md`.
+
+- **Curve** (`zone_moves.h`): wanted moves at the 11 zones, the closest ordered
+  placement (pool adjacent violators on `position - 0.1 n`), then a cubic with
+  the slopes of Fritsch-Butland on the moves, limited as in Fritsch-Carlson. The
+  mock-up's straight lines would show as kinks. An average of the neighbouring
+  slopes, as in the curve editor, would make tones next to a raised zone darker.
+- **One spacing rule:** the constant 0.1 is now shared with the tone sliders.
+- **Interface:** strip of patches before and after, tick at the groups' part,
+  amber where held, right-click to go back, "All Zones" and "Reset". Each slider
+  is its own history step. The tint is drawn by the preview shader only.
+- **Everywhere else:** sidecar (`zones`), masks, `--zones shadows=-0.2,VII=0.5`.
+  Film presets reset it.
+- **Tests:** `test_zone_moves` (neutral is bit-identical, order and spacing for
+  random settings, closest placement, groups never reverse tones, fine-tuning
+  survives), CPU against GPU, sidecar, history, five new golden exports. The 92
+  existing hashes did not change.
+- **Bug found on screen, older than the tool:** the preview could turn white
+  areas black after any tone change. Only the used rows of the tone table were
+  uploaded into a new texture, and filtering the first row could touch the
+  undefined second. Seen with the software renderer; exports were not affected.
+  All rows are now uploaded.
+
 ## 2026-12-27 — Fine Details and Local Contrast without contours (Bug 25)
 
 At high settings smooth areas got contour lines and specks. The curve that

@@ -29,7 +29,8 @@ struct ZoneRowResult {
 
 // One group: arrow, name, its zones and a note, all one button that toggles
 // *open; under them a slider from -1 to +1 that is filled from zero.
-// Right-click on the slider sets 0.
+// Right-click on the slider sets 0.  The tooltip is on the number: pointing at
+// the name shows its tones in the photo, which a tooltip would cover.
 ZoneRowResult ZoneGroupRow(const char* name, const char* zones, const char* note,
                            bool* open, float* value, const char* tooltip);
 
