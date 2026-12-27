@@ -23,8 +23,8 @@ multiplied, without end. Noise of 0.02 zones grew 15 times at +1.
   photo (5.7 % before, 2.0 % without the effect).
 - **Golden exports:** of 92, five change, all of which use these effects:
   `raw_jpg_fine_details`, `raw_jpg_local_contrast`, `raw_jpg_sc_display`,
-  `raw_jpg_sc_cli_override` and `tif_jpg_sc_display`. Hashes are not re-recorded
-  until the new look is approved.
+  `raw_jpg_sc_cli_override` and `tif_jpg_sc_display`. Look approved, hashes
+  re-recorded.
 - **Tests:** `test_local_effects` also checks the limit of the boost, a plain
   gradient, and that the variants agree; all three fail on the old code.
 
