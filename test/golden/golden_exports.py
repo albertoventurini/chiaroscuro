@@ -230,6 +230,18 @@ SC_BRUSH["strokes"] = [
     {"size": 0.05, "softness": 0.3, "strength": 1.0, "erase": True,
      "points": "0.5,0.1 0.5,0.9"}]
 
+ZONES = {"groups": [0.3, 0.0, -0.4, 0.0],
+         "fine": [0, 0, 0, 0.4, 0, 0, 0, 0, 0, 0, -0.3]}
+SC_ZONES = sidecar({"zones": ZONES})
+SC_ZONES_MASK = sidecar({"zones": ZONES}, masks=[
+    {"name": "sky", "enabled": True, "inverted": False,
+     "shapes": [{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5,
+                 "y1": 0.6, "feather": 0.5}],
+     "adjustments": {"zones": {
+         "groups": [0, 0, -0.8, -0.5],
+         "fine": [0, 0, 0, 0, 0, -0.3, 0, 0, 0, 0, 0]}},
+     "blur": 0.0, "feathering": 0.0}])
+
 SC_FILTER = sidecar({"filter_name": "custom",
                     "filter_weights": [1.5, 1.0, 0.4]})
 
@@ -326,6 +338,11 @@ def build_cases():
     add("raw_jpg_tonal_shift", "raw", "jpg", ["--tonal-shift", "0.3"])
     add("raw_jpg_lift_whites", "raw", "jpg", ["--lift-whites", "0.5"])
     add("raw_jpg_deepen_blacks", "raw", "jpg", ["--deepen-blacks", "0.5"])
+    add("raw_jpg_zones_group", "raw", "jpg", ["--zones", "shadows=0.5"])
+    add("raw_jpg_zones", "raw", "jpg",
+        ["--zones", "shadows=-0.2,lights=0.4,VII=-0.5"])
+    # Asks for more than there is room for: V and VI are held back
+    add("raw_jpg_zones_held", "raw", "jpg", ["--zones", "V=1,VI=-1,0=0.5"])
     add("raw_jpg_clarity", "raw", "jpg", ["--clarity", "0.5"])
     add("raw_jpg_clarity_radius", "raw", "jpg",
         ["--clarity", "0.5", "--clarity-radius", "30"], base="raw_jpg_clarity")
@@ -360,6 +377,11 @@ def build_cases():
         "gain_ceiling": 1.3,
         "hue_mix": [0.5, 0.0, 0.0, 1.0, 0.0, -1.5, 0.0, 0.0]}),
         base="raw_dng_default")
+
+    # Zones tool, globally and on top of that in a mask
+    add("raw_jpg_sc_zones", "raw", "jpg", sc=SC_ZONES)
+    add("raw_jpg_sc_zones_mask", "raw", "jpg", sc=SC_ZONES_MASK,
+        base="raw_jpg_sc_zones")
 
     # TIFF input: small, so slow algorithms are affordable here
     add("tif_dng_default", "tif", "dng")

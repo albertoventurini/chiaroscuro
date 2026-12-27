@@ -58,6 +58,7 @@ DisplayParams with_mask_deltas(const DisplayParams& dp, const MaskAdjustments& a
     u.tonal_shift   += a.tonal_shift;
     u.lift_whites   += a.lift_whites;
     u.deepen_blacks += a.deepen_blacks;
+    out.mask_zones = a.zones;
 
     u.clarity += a.clarity;
     if (a.clarity_radius != 60.0f)

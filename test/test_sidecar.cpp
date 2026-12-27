@@ -57,6 +57,8 @@ static UserParams all_non_default_params() {
     up.tonal_shift = -0.2f;
     up.lift_whites = 0.4f;
     up.deepen_blacks = 0.6f;
+    for (int g = 0; g < NUM_ZONE_GROUPS; ++g) up.zones.groups[g] = 0.2f * g - 0.3f;
+    for (int n = 0; n < NUM_ZONES; ++n) up.zones.fine[n] = 0.07f * n - 0.4f;
     up.clarity = 0.35f;
     up.clarity_enabled = true;
     up.clarity_radius = 33.0f;
@@ -160,6 +162,8 @@ static std::vector<MaskSnapshot> all_shape_masks() {
     a.tonal_shift = 0.05f;
     a.lift_whites = 0.3f;
     a.deepen_blacks = 0.4f;
+    a.zones.groups[2] = -0.7f;
+    a.zones.fine[10] = -0.25f;
     a.clarity = 0.25f;
     a.clarity_radius = 45.0f;
     a.structure = {0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 12.0f};

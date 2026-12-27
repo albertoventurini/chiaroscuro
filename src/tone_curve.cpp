@@ -129,7 +129,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
 // ── Moves of the tonal groups (applied to LUT) ──────────────────────────
 //
 // The LUT must already hold the finished tones, that is, every other tone
-// control must have been applied.  The groups are then picked, and moved, on
+// control but the Zones tool must have been applied.  The groups are then picked, and moved, on
 // the tones the photographer sees, whatever the exposure, curve and contrast
 // are.  Picking them by curve input instead would only be right for one curve:
 // the same input prints two zones lighter with one preset than with another.
@@ -145,11 +145,7 @@ void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& p
     if (all_zero) return;
 
     // Opposite moves of neighbouring groups can press the tones between them
-    // together, or even swap them.  Tones keep at least this share of their
-    // distance, so texture there gets faint but never vanishes.  Judgement
-    // call, the same as agreed for the Zones tool.
-    constexpr float min_spacing = 0.1f;
-
+    // together, or even swap them: MIN_TONE_SPACING stops that.
     float prev = 0.0f, prev_moved = 0.0f;  // zones of the entry before
     for (int i = 0; i < size; ++i) {
         const float zone = zone_from_linear(lut[i]);
@@ -159,12 +155,37 @@ void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& p
         for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
             moved += 10.0f * pa[g] * w[g];
         if (i > 0)
-            moved = std::max(moved, prev_moved + min_spacing * (zone - prev));
+            moved = std::max(moved, prev_moved + MIN_TONE_SPACING * (zone - prev));
         if (moved != zone)
             lut[i] = linear_from_zone(moved);
         prev = zone;
         prev_moved = moved;
     }
+}
+
+// ── Zones tool (applied to LUT) ─────────────────────────────────────────
+//
+// It comes after the four tone sliders.  The tool promises to move the zones
+// that are seen in the photo, so it has to work on what every other control
+// has left.  The other way round, a zone moved here could end up in another
+// group and be moved again, by a slider that was set for other tones; and the
+// tone sliders would act differently than they do without the tool.
+
+void apply_zone_moves_to_lut(float* lut, int size, const ZoneMoves& zones)
+{
+    if (zones.is_zero()) return;
+
+    const ZoneMap map(zones);
+    for (int i = 0; i < size; ++i) {
+        const float zone = zone_from_linear(lut[i]);
+        const float moved = map(zone);
+        if (moved != zone)
+            lut[i] = linear_from_zone(moved);
+    }
+
+    // The map keeps the order; this only takes out rounding.
+    for (int i = 1; i < size; ++i)
+        lut[i] = std::max(lut[i], lut[i - 1]);
 }
 
 // ── Tonal shift (tone-aware brightness) ──────────────────────────
@@ -289,7 +310,7 @@ void apply_lift_whites_to_lut(float* lut, int size, float amount)
 void apply_tone_controls_to_lut(float* lut, int size, const ParametricAdjust& pa,
                                 float contrast, float soft_contrast,
                                 float tonal_shift, float lift_whites,
-                                float deepen_blacks)
+                                float deepen_blacks, const ZoneMoves& zones)
 {
     apply_tonal_shift_to_lut(lut, size, tonal_shift);
     apply_contrast_to_lut(lut, size, contrast);
@@ -297,13 +318,15 @@ void apply_tone_controls_to_lut(float* lut, int size, const ParametricAdjust& pa
     apply_lift_whites_to_lut(lut, size, lift_whites);
     apply_deepen_blacks_to_lut(lut, size, deepen_blacks);
     apply_region_offsets_to_lut(lut, size, pa);
+    apply_zone_moves_to_lut(lut, size, zones);
 }
 
 void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       const ParametricAdjust& pa, float contrast,
                       float black_point, float white_point,
                       float soft_contrast, float tonal_shift,
-                      float lift_whites, float deepen_blacks)
+                      float lift_whites, float deepen_blacks,
+                      const ZoneMoves& zones)
 {
     constexpr int LUT_SIZE = 65536;
     std::vector<float> lut(LUT_SIZE);
@@ -311,7 +334,7 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
     build_tone_lut(lut.data(), LUT_SIZE, curve, black_point, white_point);
 
     apply_tone_controls_to_lut(lut.data(), LUT_SIZE, pa, contrast, soft_contrast,
-                               tonal_shift, lift_whites, deepen_blacks);
+                               tonal_shift, lift_whites, deepen_blacks, zones);
 
     float scale = (LUT_SIZE - 1) / img.white_level;
 

@@ -158,6 +158,25 @@ static raw_mono::ParametricAdjust parametric_from_json(const json& j) {
     return p;
 }
 
+static json zones_to_json(const raw_mono::ZoneParams& p) {
+    return {
+        {"groups", std::vector<float>(std::begin(p.groups), std::end(p.groups))},
+        {"fine",   std::vector<float>(std::begin(p.fine), std::end(p.fine))}
+    };
+}
+
+static raw_mono::ZoneParams zones_from_json(const json& j) {
+    raw_mono::ZoneParams p;
+    auto read = [&j](const char* key, float* out, size_t n) {
+        if (!j.contains(key) || !j[key].is_array()) return;
+        for (size_t i = 0; i < n && i < j[key].size(); ++i)
+            out[i] = j[key][i].get<float>();
+    };
+    read("groups", p.groups, raw_mono::NUM_ZONE_GROUPS);
+    read("fine", p.fine, raw_mono::NUM_ZONES);
+    return p;
+}
+
 static json structure_to_json(const raw_mono::StructureParams& s) {
     return {
         {"global",     s.global},
@@ -351,6 +370,7 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"tonal_shift", up.tonal_shift},
         {"lift_whites",    up.lift_whites},
         {"deepen_blacks",  up.deepen_blacks},
+        {"zones",          zones_to_json(up.zones)},
         {"clarity",         up.clarity},
         {"clarity_enabled", up.clarity_enabled},
         {"clarity_radius",  up.clarity_radius},
@@ -425,6 +445,7 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("tonal_shift")) up.tonal_shift = j["tonal_shift"].get<float>();
     if (j.contains("lift_whites"))    up.lift_whites    = j["lift_whites"].get<float>();
     if (j.contains("deepen_blacks"))  up.deepen_blacks  = j["deepen_blacks"].get<float>();
+    if (j.contains("zones"))          up.zones          = zones_from_json(j["zones"]);
     if (j.contains("clarity"))         up.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_enabled")) up.clarity_enabled = j["clarity_enabled"].get<bool>();
     else                               up.clarity_enabled = (up.clarity != 0.0f);
@@ -687,6 +708,7 @@ static json mask_adjustments_to_json(const raw_mono::MaskAdjustments& ma) {
         {"tonal_shift", ma.tonal_shift},
         {"lift_whites",    ma.lift_whites},
         {"deepen_blacks",  ma.deepen_blacks},
+        {"zones",          zones_to_json(ma.zones)},
         {"clarity",        ma.clarity},
         {"clarity_radius", ma.clarity_radius},
         {"structure",      structure_to_json(ma.structure)},
@@ -707,6 +729,7 @@ static raw_mono::MaskAdjustments mask_adjustments_from_json(const json& j) {
     if (j.contains("tonal_shift")) ma.tonal_shift = j["tonal_shift"].get<float>();
     if (j.contains("lift_whites"))    ma.lift_whites     = j["lift_whites"].get<float>();
     if (j.contains("deepen_blacks"))  ma.deepen_blacks   = j["deepen_blacks"].get<float>();
+    if (j.contains("zones"))          ma.zones           = zones_from_json(j["zones"]);
     if (j.contains("clarity"))        ma.clarity         = j["clarity"].get<float>();
     if (j.contains("clarity_radius")) ma.clarity_radius  = j["clarity_radius"].get<float>();
     if (j.contains("structure"))       ma.structure       = structure_from_json(j["structure"]);

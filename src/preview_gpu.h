@@ -23,8 +23,13 @@ struct ZoneHighlightParams {
     float zone_hi;
     float enabled;
     float _pad;
+    // Zones tool: tint finished tones from tint_lo to tint_hi (zones)
+    float tint_lo;
+    float tint_hi;
+    float tint_enabled;  // >0.5 = on
+    float tint_layer;    // only inside this alpha layer; < 0 = everywhere
 };
-static_assert(sizeof(ZoneHighlightParams) == 16, "ZoneHighlightParams must be 16 bytes");
+static_assert(sizeof(ZoneHighlightParams) == 32, "ZoneHighlightParams must be 32 bytes");
 
 // Display chain uniform data for GPU-side tone mapping.
 struct DisplayChainParams {

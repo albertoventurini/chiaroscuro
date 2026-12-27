@@ -931,10 +931,10 @@ struct GPURenderParams {
 // Each row built with build_tone_lut(1024, ...) + the tone controls
 static void build_gpu_lut_row(float* row, const ToneCurve& curve,
                                const ParametricAdjust& pa, float contrast,
-                               float bp, float wp)
+                               float bp, float wp, const ZoneMoves& zones)
 {
     build_tone_lut(row, 1024, curve, bp, wp);
-    apply_tone_controls_to_lut(row, 1024, pa, contrast, 0.0f, 0.0f, 0.0f, 0.0f);
+    apply_tone_controls_to_lut(row, 1024, pa, contrast, 0.0f, 0.0f, 0.0f, 0.0f, zones);
 }
 
 struct MaskLUTParams {
@@ -942,6 +942,7 @@ struct MaskLUTParams {
     ParametricAdjust parametric;
     float contrast;
     float bp, wp;
+    ZoneMoves zones = {};
 };
 
 static std::vector<uint8_t> render_gpu(
@@ -959,11 +960,13 @@ static std::vector<uint8_t> render_gpu(
     // Build and upload LUT atlas
     std::vector<float> lut_atlas(1024 * 5, 0.0f);
     build_gpu_lut_row(lut_atlas.data(), dp.user.base_curve, dp.user.parametric,
-                      dp.user.contrast, dp.black_point, dp.white_point);
+                      dp.user.contrast, dp.black_point, dp.white_point,
+                      dp.zone_moves());
     for (int i = 0; i < rp.mask_count && mask_luts; ++i) {
         build_gpu_lut_row(lut_atlas.data() + (i + 1) * 1024,
                           mask_luts[i].curve, mask_luts[i].parametric,
-                          mask_luts[i].contrast, mask_luts[i].bp, mask_luts[i].wp);
+                          mask_luts[i].contrast, mask_luts[i].bp, mask_luts[i].wp,
+                          mask_luts[i].zones);
     }
     upload_texture_data(gpu.lut_tex, 1024, 5, lut_atlas.data(), gpu.lut_tbuf);
 
@@ -1345,6 +1348,43 @@ static void test_gpu_parametric_shadows()
 
     auto gpu_out = render_gpu(scene.data.data(), dp, rp);
     assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 2, 0.01f);
+}
+
+// Zones tool, also on top of itself in a mask.
+static void test_gpu_zones()
+{
+    MonoImage scene = make_ramp(gpu.width, gpu.height);
+    DisplayParams dp;
+    dp.base_gain = 1.0f;
+    dp.user.base_curve = preset_standard.curve;
+    dp.user.clarity_enabled = false;
+    dp.user.structure = {};
+    dp.user.zones.groups[0] = 0.6f;
+    dp.user.zones.groups[2] = -0.8f;
+    dp.user.zones.fine[0] = 0.3f;
+    dp.user.zones.fine[5] = 1.0f;  // held back by VI
+    dp.user.zones.fine[9] = -0.7f;
+
+    MonoImage cpu = scene;
+    apply_display_chain(cpu, dp);
+    GPURenderParams rp;
+    rp.gain = 1.0f;
+    auto gpu_out = render_gpu(scene.data.data(), dp, rp);
+    assert_images_close(gpu_out, cpu.data.data(), gpu.width, gpu.height, 2, 0.01f);
+
+    DisplayParams in_mask = dp;
+    in_mask.mask_zones.groups[1] = -1.0f;
+    in_mask.mask_zones.fine[8] = 0.9f;
+    MonoImage cpu_mask = scene;
+    apply_display_chain(cpu_mask, in_mask);
+    rp.mask_count = 1;
+    rp.mask_gains[0] = 1.0f;
+    MaskLUTParams mlut{dp.user.base_curve, {}, 0.0f, dp.black_point, dp.white_point,
+                       in_mask.zone_moves()};
+    const std::vector<float> alpha(scene.data.size(), 1.0f);
+    const float* alpha_ptr = alpha.data();
+    gpu_out = render_gpu(scene.data.data(), dp, rp, &mlut, &alpha_ptr);
+    assert_images_close(gpu_out, cpu_mask.data.data(), gpu.width, gpu.height, 2, 0.01f);
 }
 
 static void test_gpu_contrast()
@@ -1819,6 +1859,7 @@ int main()
         RUN_TEST(test_gpu_exposure_boost);
         RUN_TEST(test_gpu_s_curve);
         RUN_TEST(test_gpu_parametric_shadows);
+        RUN_TEST(test_gpu_zones);
         RUN_TEST(test_gpu_contrast);
         RUN_TEST(test_gpu_clarity_step_edge);
         RUN_TEST(test_gpu_structure_global);

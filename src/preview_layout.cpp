@@ -27,6 +27,7 @@ void draw_hue_mixer_section(DrawState& s, bool& any_active);
 void draw_preset_section(DrawState& s);
 void draw_basic_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_tone_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_zones_section(DrawState& s, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_effects_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_noise_character_section(DrawState& s, bool& any_active);
 void draw_grain_section(DrawState& s, bool& any_active);
@@ -366,6 +367,7 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
         bool was_interacting = s.interacting;
         s.interacting = false;
         bool any_active = false;
+        s.zone_tint = {-1, -1};    // set again below while a zone or group is pointed at
         s.hue_overlay_band = -1;   // set again below while a band slider is hovered
 
         // Determine mask editing mode
@@ -403,6 +405,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
                 if (StyledSection("Tone", false)) {
                     draw_tone_section(s, mask_mode, ma, mask_name, any_active);
                 }
+                if (StyledSection("Zones", false)) {
+                    draw_zones_section(s, ma, mask_name, any_active);
+                }
                 if (StyledSection("Effects", false)) {
                     draw_effects_section(s, mask_mode, ma, mask_name, any_active);
                 }
@@ -426,6 +431,9 @@ ViewportRect draw_layout(DrawState& s, int scene_w, int scene_h)
             }
             if (StyledSection("Tone", false)) {
                 draw_tone_section(s, false, nullptr, "", any_active);
+            }
+            if (StyledSection("Zones", false)) {
+                draw_zones_section(s, nullptr, "", any_active);
             }
             if (StyledSection("Effects", false)) {
                 draw_effects_section(s, false, nullptr, "", any_active);

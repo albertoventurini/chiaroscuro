@@ -4,6 +4,8 @@
 #include "raw_mono/hue_mixer.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <cstdlib>
@@ -89,6 +91,11 @@ static void print_help(const char* prog)
 "                               Positive: lift shadows. Negative: darken highlights.\n"
 "  --lift-whites <amount>       Push highlights brighter (0.0 to 2.0, default: 0)\n"
 "  --deepen-blacks <amount>     Push shadows darker (0.0 to 2.0, default: 0)\n"
+"  --zones <name=move,...>      Zones tool: make tones of the finished photo\n"
+"                               lighter (+) or darker (-), in zones (-1..1).\n"
+"                               Groups: shadows, darks, lights, highlights;\n"
+"                               fine-tuning of one zone: 0 I II ... X;\n"
+"                               e.g. shadows=-0.2,lights=0.4,VII=-0.5\n"
 "\n"
 "LOCAL CONTRAST:\n"
 "  --fine-details <amount>      Fine detail enhancement (-1.0 to +1.0, halo-free)\n"
@@ -379,6 +386,19 @@ int parse_numeric_edit(std::string_view arg, int argc, char* argv[], int& i,
     return 0;
 }
 
+// The setting behind a name of --zones: a group, or the fine-tuning of a zone.
+float* find_zone_setting(raw_mono::ZoneParams& p, std::string_view name)
+{
+    for (int g = 0; g < raw_mono::NUM_ZONE_GROUPS; ++g) {
+        std::string group = raw_mono::zone_group_names[g];
+        group[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(group[0])));
+        if (name == group) return &p.groups[g];
+    }
+    for (int n = 0; n < raw_mono::NUM_ZONES; ++n)
+        if (name == raw_mono::zone_names[n]) return &p.fine[n];
+    return nullptr;
+}
+
 } // namespace
 
 // ── Argument parsing ─────────────────────────────────────────────────────
@@ -594,6 +614,36 @@ bool parse_args(int argc, char* argv[], Options& opts)
                 u.channel_brightness[1] = b1;
                 u.channel_brightness[2] = b2;
             });
+            continue;
+        }
+        if (arg == "--zones") {
+            const char* val = next_arg(argc, argv, i, "--zones");
+            if (!val) return false;
+            raw_mono::ZoneParams zones;
+            std::string_view rest(val);
+            while (!rest.empty()) {
+                const size_t comma = rest.find(',');
+                const std::string_view item = rest.substr(0, comma);
+                rest = comma == std::string_view::npos ? std::string_view{}
+                                                       : rest.substr(comma + 1);
+                const size_t eq = item.find('=');
+                float* target = eq == std::string_view::npos
+                    ? nullptr : find_zone_setting(zones, item.substr(0, eq));
+                char* end = nullptr;
+                const std::string num(eq == std::string_view::npos ? "" : item.substr(eq + 1));
+                const float move = num.empty() ? 0.0f : std::strtof(num.c_str(), &end);
+                if (!target || num.empty() || *end != '\0'
+                    || !(std::fabs(move) <= raw_mono::MAX_ZONE_MOVE)) {
+                    std::fprintf(stderr, "Error: --zones expects name=move pairs,"
+                                 " moves from -1 to 1, e.g. shadows=-0.2,VII=0.5;"
+                                 " names: shadows, darks, lights, highlights,"
+                                 " 0, I, II ... X (got '%.*s').\n",
+                                 static_cast<int>(item.size()), item.data());
+                    return false;
+                }
+                *target = move;
+            }
+            opts.edit([zones](U& u) { u.zones = zones; });
             continue;
         }
         if (arg == "--hue-mix") {

@@ -280,8 +280,8 @@ static void test_region_adjust_follows_finished_tones()
                                preset.white_point);
             ParametricAdjust pa = {};
             pa.darks = 0.05f;
-            apply_tone_controls_to_lut(before, N, {}, contrast, 0.2f, 0.1f, 0.3f, 0.2f);
-            apply_tone_controls_to_lut(after, N, pa, contrast, 0.2f, 0.1f, 0.3f, 0.2f);
+            apply_tone_controls_to_lut(before, N, {}, contrast, 0.2f, 0.1f, 0.3f, 0.2f, {});
+            apply_tone_controls_to_lut(after, N, pa, contrast, 0.2f, 0.1f, 0.3f, 0.2f, {});
             for (int i = 0; i < N; ++i) {
                 const float z = zone_from_linear(before[i]);
                 float w[NUM_ZONE_GROUPS];

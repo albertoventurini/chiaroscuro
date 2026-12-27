@@ -3,6 +3,7 @@
 
 #include "raw_mono/bayer_to_mono.h"
 #include "raw_mono/presets.h"
+#include "raw_mono/zone_moves.h"
 
 namespace raw_mono {
 
@@ -32,7 +33,8 @@ void apply_tone_curve(MonoImage& img, const ToneCurve& curve,
                       float soft_contrast = 0.0f,
                       float tonal_shift = 0.0f,
                       float lift_whites = 0.0f,
-                      float deepen_blacks = 0.0f);
+                      float deepen_blacks = 0.0f,
+                      const ZoneMoves& zones = {});
 
 // Apply tonal shift to a pre-built tone LUT.
 // Tone-aware brightness: positive lifts shadows, negative darkens highlights.
@@ -52,7 +54,7 @@ void apply_soft_contrast_to_lut(float* lut, int size, float strength);
 
 // Move Shadows, Darks, Lights and Highlights (zones.h) of the finished tones in
 // a tone LUT.  Black and white stay where they are.  Must come after every
-// other control.  Tones keep their order and never merge.
+// other control but the Zones tool.  Tones keep their order and never merge.
 void apply_region_offsets_to_lut(float* lut, int size, const ParametricAdjust& pa);
 
 // Apply "deepen blacks" to a pre-built tone LUT.
@@ -65,11 +67,15 @@ void apply_deepen_blacks_to_lut(float* lut, int size, float amount);
 // amount in [0.0, 2.0].
 void apply_lift_whites_to_lut(float* lut, int size, float amount);
 
+// Zones tool: move the zones of the finished tones in a tone LUT.  Must come
+// last.  Tones keep their order and never merge.
+void apply_zone_moves_to_lut(float* lut, int size, const ZoneMoves& zones);
+
 // All tone controls, in the one order that preview and export share.
 void apply_tone_controls_to_lut(float* lut, int size, const ParametricAdjust& pa,
                                 float contrast, float soft_contrast,
                                 float tonal_shift, float lift_whites,
-                                float deepen_blacks);
+                                float deepen_blacks, const ZoneMoves& zones);
 
 } // namespace raw_mono
 

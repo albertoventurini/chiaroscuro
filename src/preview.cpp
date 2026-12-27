@@ -891,7 +891,8 @@ static void reprocess_if_dirty(EngineState& es)
             apply_tone_controls_to_lut(es.lut_atlas, GPU_LUT_SIZE,
                                        dp.user.parametric, dp.user.contrast,
                                        dp.user.soft_contrast, dp.user.tonal_shift,
-                                       dp.user.lift_whites, dp.user.deepen_blacks);
+                                       dp.user.lift_whites, dp.user.deepen_blacks,
+                                       dp.zone_moves());
 
             es.dc.gain = dp.base_gain * std::pow(2.0f, dp.user.ev)
                     / es.upstream.scene.white_level;
@@ -926,7 +927,8 @@ static void reprocess_if_dirty(EngineState& es)
                     dp.user.soft_contrast + mask.adjustments.soft_contrast,
                     dp.user.tonal_shift + mask.adjustments.tonal_shift,
                     dp.user.lift_whites + mask.adjustments.lift_whites,
-                    dp.user.deepen_blacks + mask.adjustments.deepen_blacks);
+                    dp.user.deepen_blacks + mask.adjustments.deepen_blacks,
+                    zone_moves(mask.adjustments.zones, dp.zone_moves()));
 
                 es.mc.gains[ai].gain = es.dc.gain * std::pow(2.0f, mask.adjustments.ev_offset);
                 es.mc.gains[ai].has_split_tone = mask.adjustments.split_tone.is_active() ? 1.0f : 0.0f;
@@ -2177,6 +2179,37 @@ static void build_imgui_frame(EngineState& es)
     ImGui::Render();
 }
 
+// The layer of the alpha texture that holds a mask: its own if the display
+// chain uses the mask, else a spare one, filled here.
+static int mask_alpha_layer(EngineState& es, int mi)
+{
+    auto& masks = es.ds->masks.masks;
+    int slot = 0;
+    for (int mj = 0; mj < static_cast<int>(masks.size()) && slot < es.mc.mask_count; ++mj) {
+        auto& m2 = masks[mj];
+        if (!m2.enabled || m2.shapes.empty() || m2.adjustments.is_zero()) continue;
+        if (mj == mi) return slot;
+        slot++;
+    }
+
+    Mask& mask = masks[mi];
+    const int layer = std::min(es.mc.mask_count, 3);
+    const bool need_upload = mask.alpha_dirty || es.overlay_spare_mask_idx != mi;
+    const SceneRef scene_ref = mask_scene_ref(es);
+    const float ov_scale = std::min(1.0f, std::min(
+        float(es.view.win_w) / es.upstream.scene.width,
+        float(es.view.win_h) / es.upstream.scene.height));
+    const int ov_w = std::max(1, int(es.upstream.scene.width * ov_scale));
+    const int ov_h = std::max(1, int(es.upstream.scene.height * ov_scale));
+    generate_mask_alpha(mask, ov_w, ov_h, &scene_ref);
+    if (need_upload) {
+        ensure_alpha_texture(es.gpu, ov_w, ov_h);
+        upload_alpha_layer(es.gpu, mask.alpha.data(), layer);
+        es.overlay_spare_mask_idx = mi;
+    }
+    return layer;
+}
+
 // Acquire swapchain, render image quad, ImGui overlay.
 // Returns false if the window cannot take a frame yet: try again later.
 static bool render_gpu_frame(EngineState& es)
@@ -2240,6 +2273,41 @@ static bool render_gpu_frame(EngineState& es)
             SDL_SetGPUScissor(pass, &scissor);
         }
 
+        // Before the textures are bound: a mask layer may need a new one.
+        ZoneHighlightParams zh = {};
+        // Zones tool: tint the tones of the zone under the pointer.  Zones are
+        // those the sliders act on, before the tool's own move, so the tint
+        // looks for them where the tool has put them.
+        const int selected = es.ds->masks.selected;
+        const bool in_mask = es.ds->mask_mode && selected >= 0
+            && selected < static_cast<int>(es.ds->masks.masks.size());
+        const bool tint = es.ds->zone_tint.first >= 0 && !es.ds->crop_mode;
+        if (tint) {
+            ZoneMoves moves = dp.zone_moves();
+            if (in_mask)
+                moves = zone_moves(es.ds->masks.masks[selected].adjustments.zones, moves);
+            const ZoneMap map(moves);
+            const ZoneRange r = es.ds->zone_tint;
+            zh.tint_enabled = 1.0f;
+            zh.tint_lo = r.first == 0 ? -1.0f : map(r.first - 0.5f);
+            zh.tint_hi = r.last == NUM_ZONES - 1 ? 11.0f : map(r.last + 0.5f);
+            // A mask's sliders act only inside the mask.
+            zh.tint_layer = in_mask ? static_cast<float>(mask_alpha_layer(es, selected))
+                                    : -1.0f;
+        }
+
+        // Update overlay_idx.  Not together with the zone tint: two tints on
+        // top of each other cannot be read.
+        if (es.gpu_chain_active) {
+            es.mc.overlay_idx = -1;
+            for (int mi = 0; !tint && mi < static_cast<int>(es.ds->masks.masks.size()); ++mi) {
+                auto& mask = es.ds->masks.masks[mi];
+                if (!mask.show_overlay || mask.shapes.empty()) continue;
+                es.mc.overlay_idx = mask_alpha_layer(es, mi);
+                break;
+            }
+        }
+
         SDL_BindGPUGraphicsPipeline(pass, es.gpu.pipeline);
 
         SDL_GPUBufferBinding vb_bind = {};
@@ -2267,7 +2335,6 @@ static bool render_gpu_frame(EngineState& es)
         ts_binds[6].sampler = es.gpu.sampler;
         SDL_BindGPUFragmentSamplers(pass, 0, ts_binds, 7);
 
-        ZoneHighlightParams zh = {};
         if (es.ds->zone_highlight_enabled && es.ds->hovered_zone >= 0) {
             if (es.ds->hovered_zone < dp.user.base_curve.num_points) {
                 float in_lo = dp.user.base_curve.points[es.ds->hovered_zone].input;
@@ -2297,46 +2364,6 @@ static bool render_gpu_frame(EngineState& es)
         }
         es.dc.viewport_w = viewport.w;
         es.dc.viewport_h = viewport.h;
-
-        // Update overlay_idx
-        if (es.gpu_chain_active) {
-            es.mc.overlay_idx = -1;
-            for (int mi = 0; mi < static_cast<int>(es.ds->masks.masks.size()); ++mi) {
-                auto& mask = es.ds->masks.masks[mi];
-                if (!mask.show_overlay || mask.shapes.empty()) continue;
-
-                int found_layer = -1;
-                {
-                    int slot = 0;
-                    for (int mj = 0; mj < static_cast<int>(es.ds->masks.masks.size()) && slot < es.mc.mask_count; ++mj) {
-                        auto& m2 = es.ds->masks.masks[mj];
-                        if (!m2.enabled || m2.shapes.empty() || m2.adjustments.is_zero()) continue;
-                        if (mj == mi) { found_layer = slot; break; }
-                        slot++;
-                    }
-                }
-                if (found_layer >= 0) {
-                    es.mc.overlay_idx = found_layer;
-                } else {
-                    int layer = std::min(es.mc.mask_count, 3);
-                    bool need_upload = mask.alpha_dirty || es.overlay_spare_mask_idx != mi;
-                    const SceneRef scene_ref = mask_scene_ref(es);
-                    float ov_scale = std::min(1.0f, std::min(
-                        float(es.view.win_w) / es.upstream.scene.width,
-                        float(es.view.win_h) / es.upstream.scene.height));
-                    int ov_w = std::max(1, int(es.upstream.scene.width * ov_scale));
-                    int ov_h = std::max(1, int(es.upstream.scene.height * ov_scale));
-                    generate_mask_alpha(mask, ov_w, ov_h, &scene_ref);
-                    if (need_upload) {
-                        ensure_alpha_texture(es.gpu, ov_w, ov_h);
-                        upload_alpha_layer(es.gpu, mask.alpha.data(), layer);
-                        es.overlay_spare_mask_idx = mi;
-                    }
-                    es.mc.overlay_idx = layer;
-                }
-                break;
-            }
-        }
 
         // Populate toning UBO: global (zones 0-4) + per-mask (zones 5-24)
         std::memset(&es.st, 0, sizeof(es.st));

@@ -37,6 +37,7 @@ static void apply_preset(UserParams& u, const FilmPreset& p)
 {
     u.base_curve      = p.curve;
     u.parametric      = ParametricAdjust{};
+    u.zones           = {};
     u.clarity         = p.clarity;
     u.clarity_enabled = (p.clarity != 0.0f);
     u.clarity_radius  = p.clarity_radius;
@@ -157,13 +158,17 @@ const Module display_chain_modules[] = {
             h = hash_combine(h, hash_float(dp.user.tonal_shift));
             h = hash_combine(h, hash_float(dp.user.lift_whites));
             h = hash_combine(h, hash_float(dp.user.deepen_blacks));
+            const ZoneMoves zones = dp.zone_moves();
+            for (int n = 0; n < NUM_ZONES; ++n)
+                h = hash_combine(h, hash_float(zones[n]));
             return h;
         },
         [](MonoImage& w, const DisplayParams& dp, const std::vector<float>*) {
             apply_tone_curve(w, dp.user.base_curve, dp.user.parametric,
                              dp.user.contrast, dp.black_point, dp.white_point,
                              dp.user.soft_contrast, dp.user.tonal_shift,
-                             dp.user.lift_whites, dp.user.deepen_blacks);
+                             dp.user.lift_whites, dp.user.deepen_blacks,
+                             dp.zone_moves());
         },
     },
     // 2: Fine Details

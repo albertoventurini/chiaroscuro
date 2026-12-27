@@ -14,6 +14,9 @@ layout(set = 2, binding = 6) uniform sampler2D structure_blurred_tex;
 
 layout(set = 3, binding = 0) uniform ZoneHighlight {
     float zone_lo, zone_hi, enabled, _pad0;
+    // Zones tool: tint finished tones from tint_lo to tint_hi (zones).
+    float tint_lo, tint_hi, tint_enabled;
+    float tint_layer;   // only inside this alpha layer; < 0 = everywhere
 };
 
 layout(set = 3, binding = 1) uniform DisplayChain {
@@ -127,6 +130,17 @@ void main() {
         final_color = rgb_result;
     } else {
         final_color = apply_split_tone(v);
+    }
+
+    // Tones of the zone under the pointer.  Preview only: exports do not run
+    // this shader.  The edges fade over a tenth of a zone, against jaggies.
+    if (tint_enabled > 0.5) {
+        float zone = zone_from_srgb(v);
+        float a = smoothstep(tint_lo - 0.05, tint_lo + 0.05, zone)
+                * (1.0 - smoothstep(tint_hi - 0.05, tint_hi + 0.05, zone));
+        if (tint_layer >= 0.0)
+            a *= texture(alpha_array, vec3(texcoord, tint_layer)).r;
+        final_color = mix(final_color, vec3(0.29, 0.6, 1.0), 0.6 * a);
     }
 
     // Mask overlay (red tint for selected mask)

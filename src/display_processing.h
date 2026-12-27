@@ -7,6 +7,7 @@
 #include "raw_mono/hue_mixer.h"
 #include "raw_mono/presets.h"
 #include "raw_mono/pixel_sharpen.h"
+#include "raw_mono/zone_moves.h"
 
 #include <string>
 
@@ -30,6 +31,7 @@ struct UserParams {
     float tonal_shift         = 0.0f;   // -1.0 to +1.0, tone-aware brightness
     float lift_whites     = 0.0f;   // 0.0 to 2.0, push highlights brighter (LUT modifier)
     float deepen_blacks   = 0.0f;   // 0.0 to 2.0, push shadows darker (LUT modifier)
+    ZoneParams zones;               // Zones tool: moves of single zones and of the groups
     float clarity         = 0.0f;
     bool  clarity_enabled = false;  // derived from clarity != 0 on load
     float clarity_radius  = 60.0f;
@@ -82,8 +84,15 @@ struct DisplayParams {
     DetailNoise detail_noise;    // of the linear scene; keeps Structure and
                                  // Clarity from boosting noise (not valid =
                                  // every pixel counts as detail)
+    ZoneParams mask_zones;       // Zones setting of the mask being rendered, on
+                                 // top of user.zones (with_mask_deltas)
     int llf_mode         = 0;    // DEBUG: 0=FLLF, 1=naive, 2=Fourier
     UserParams user;
+
+    ZoneMoves zone_moves() const
+    {
+        return raw_mono::zone_moves(mask_zones, raw_mono::zone_moves(user.zones));
+    }
 };
 
 // The edit to render: the saved edit (or, without one, the preset), then

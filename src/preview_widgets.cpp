@@ -12,6 +12,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -367,7 +368,8 @@ void draw_histogram_curve_section(DrawState& s)
         const UserParams& u = s.dp.user;
         apply_tone_controls_to_lut(s.curve_lut, CURVE_LUT_SIZE, u.parametric,
                                    u.contrast, u.soft_contrast, u.tonal_shift,
-                                   u.lift_whites, u.deepen_blacks);
+                                   u.lift_whites, u.deepen_blacks,
+                                   s.dp.zone_moves());
         s.curve_lut_dirty = false;
     }
 
@@ -644,6 +646,7 @@ void draw_preset_section(DrawState& s)
                 s.current_preset = std::string(p.name);
                 s.dp.user.base_curve = p.curve;
                 s.dp.user.parametric = {};
+                s.dp.user.zones = {};
                 s.dp.user.contrast = 0.0f;
                 s.dp.user.clarity = p.clarity;
                 s.dp.user.clarity_enabled = (p.clarity != 0.0f);
@@ -808,6 +811,143 @@ void draw_tone_section(DrawState& s, bool mask_mode,
             if (ImGui::IsItemActive()) s.last_active_control = "Parametric";
         }
         any_active |= ImGui::IsItemActive();
+    }
+}
+
+// Zones tool: the four groups, and the zones of each when it is open.  With
+// `ma` it edits the setting of a mask, which comes on top of the photo's own.
+void draw_zones_section(DrawState& s, MaskAdjustments* ma,
+                        const std::string& mask_name, bool& any_active)
+{
+    ZoneParams& p = ma ? ma->zones : s.dp.user.zones;
+    const std::string prefix = ma ? mask_name + ": Zones" : "Zones";
+    bool* open = s.zone_group_open;
+    // A slider shows two decimals; a smaller difference is none.
+    auto differs = [](float a, float b) { return std::fabs(a - b) >= 0.005f; };
+    auto tuned = [&](int n) { return differs(p.fine[n], 0.0f); };
+
+    const ZoneMoves below = ma ? zone_moves(s.dp.user.zones) : ZoneMoves{};
+    const ZoneMap below_map(below), map(zone_moves(p, below));
+
+    // A change that is not a drag is a step of its own in the history; a drag
+    // is recorded on release.
+    auto touched = [&](const std::string& what, bool active) {
+        s.dirty = true;
+        s.hist_dirty = true;
+        if (!ma) s.curve_lut_dirty = true;
+        if (!active) {
+            s.history.push_step(capture_snapshot(s), what);
+            s.sidecar_save_pending = true;
+        }
+    };
+    // Not while the button is held: a drag must show the actual result.
+    auto point_at = [&](ZoneRange r) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) s.zone_tint = r;
+    };
+
+    // Buttons
+    const bool all = std::all_of(open, open + NUM_ZONE_GROUPS, [](bool o) { return o; });
+    if (ImGui::Button(all ? "Hide Zones##zones" : "All Zones##zones"))
+        std::fill(open, open + NUM_ZONE_GROUPS, !all);
+    ImGui::SameLine();
+    const bool zero = p.is_zero();
+    if (zero) ImGui::BeginDisabled();
+    if (ImGui::Button("Reset##zones")) {
+        p = {};
+        touched(prefix + " Reset", false);
+    }
+    if (zero) ImGui::EndDisabled();
+    ImGui::Spacing();
+
+    // Strip
+    float before[NUM_ZONES], after[NUM_ZONES];
+    for (int n = 0; n < NUM_ZONES; ++n) {
+        before[n] = srgb_from_zone(static_cast<float>(n));
+        after[n] = srgb_from_zone(map.at_zone(n));
+    }
+    int pointed = -1;
+    const int clicked = ZoneStrip(NUM_ZONES, zone_names, before, after, &pointed);
+    if (pointed >= 0) point_at({pointed, pointed});
+    if (clicked == 5) {  // V lies between Darks and Lights
+        const bool show = !(open[1] && open[2]);
+        open[1] = open[2] = show;
+    }
+    for (int g = 0; g < NUM_ZONE_GROUPS; ++g)
+        if (clicked >= zone_group_ranges[g].first && clicked <= zone_group_ranges[g].last)
+            open[g] = !open[g];
+
+    std::string held;
+    auto zone_row = [&](int n) {
+        const ZoneMoveRange range = zone_move_range(n, below[n]);
+        const float share = zone_group_share(p, n);
+        const float wanted = zone_move(p, n, below[n]);
+        const float achieved = map.at_zone(n) - below_map.at_zone(n);
+        float value = wanted;
+        const ZoneRowResult r = ZoneRow(
+            zone_names[n], before[n], &value, std::clamp(share, range.lo, range.hi),
+            differs(achieved, wanted) ? achieved : wanted, differs(achieved, wanted),
+            "Lighter (+) or darker (-), in zones. The tick is the part that comes "
+            "from the groups; right-click on the slider returns to it.");
+        const std::string name = prefix + " " + zone_names[n];
+        if (r.changed) {
+            p.fine[n] = r.reset ? 0.0f : std::clamp(value, range.lo, range.hi) - share;
+            touched(name, r.active);
+        }
+        if (r.active) s.last_active_control = name;
+        any_active |= r.active;
+        if (r.pointed) point_at({n, n});
+    };
+
+    static const char* group_zones[NUM_ZONE_GROUPS] = {"0-II", "III-IV", "VI-VII", "VIII-X"};
+    static const char* group_tips[NUM_ZONE_GROUPS] = {
+        "Lighter (+) or darker (-), in zones. Black stays black.",
+        "Lighter (+) or darker (-), in zones.",
+        "Lighter (+) or darker (-), in zones.",
+        "Lighter (+) or darker (-), in zones. White stays white."
+    };
+    for (int g = 0; g < NUM_ZONE_GROUPS; ++g) {
+        const ZoneRange zones = zone_group_ranges[g];
+        int count = 0;
+        for (int n = zones.first; n <= zones.last; ++n) count += tuned(n);
+        char note[32] = "";
+        if (count > 0 && !open[g])
+            std::snprintf(note, sizeof(note), "%d fine-tuned", count);
+
+        const ZoneRowResult r = ZoneGroupRow(zone_group_names[g], group_zones[g], note,
+                                             &open[g], &p.groups[g], group_tips[g]);
+        const std::string name = prefix + " " + zone_group_names[g];
+        if (r.changed) touched(name, r.active);
+        if (r.active) s.last_active_control = name;
+        any_active |= r.active;
+        if (r.pointed) point_at(zones);
+
+        if (open[g]) {
+            if (g == 2) zone_row(5);
+            for (int n = zones.first; n <= zones.last; ++n) zone_row(n);
+            if (count > 0) {
+                char label[64];
+                std::snprintf(label, sizeof(label), "Clear Fine-Tuning##zones_%d", g);
+                ImGui::Indent(14.0f);
+                if (ImGui::SmallButton(label)) {
+                    std::fill(p.fine + zones.first, p.fine + zones.last + 1, 0.0f);
+                    touched(name + " Cleared", false);
+                }
+                ImGui::Unindent(14.0f);
+            }
+        }
+        // V belongs to no group: first inside Lights when that is open, else
+        // after Darks, when Darks is open or V is fine-tuned.
+        if (g == 1 && !open[2] && (open[1] || tuned(5))) zone_row(5);
+        ImGui::Spacing();
+    }
+
+    for (int n = 0; n < NUM_ZONES; ++n)
+        if (differs(map.at_zone(n) - below_map.at_zone(n), zone_move(p, n, below[n])))
+            held += (held.empty() ? "" : ", ") + std::string(zone_names[n]);
+    if (!held.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.7f, 0.2f, 1.0f));
+        ImGui::TextWrapped("Held back to keep the tones in order: %s", held.c_str());
+        ImGui::PopStyleColor();
     }
 }
 

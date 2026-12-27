@@ -366,6 +366,14 @@ target_include_directories(test_zones PRIVATE
 
 add_test(NAME zones COMMAND test_zones)
 
+add_executable(test_zone_moves test/test_zone_moves.cpp src/tone_curve.cpp)
+
+target_include_directories(test_zone_moves PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+add_test(NAME zone_moves COMMAND test_zone_moves)
+
 add_executable(test_local_effects
     test/test_local_effects.cpp
     src/display_effects.cpp

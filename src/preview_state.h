@@ -209,6 +209,8 @@ struct DrawState {
     float hue_pick_s = 0;                   // colour weight at the point
     float hue_pick_start_ev[raw_mono::kHueBands] = {};
     float hue_pick_start_y = 0;             // mouse y at drag start (screen px)
+    bool zone_group_open[NUM_ZONE_GROUPS] = {};  // Zones tool: groups showing their zones
+    ZoneRange zone_tint{-1, -1};            // zones pointed at in the Zones tool: tint them
     int hue_overlay_band = -1;              // band slider hovered, button up: tint its area
 
     // Edit history
@@ -384,7 +386,7 @@ inline ToneReadout tone_readout(const DisplayParams& dp, float exposed)
     float lut[N];
     build_tone_lut(lut, N, u.base_curve, dp.black_point, dp.white_point);
     apply_tone_controls_to_lut(lut, N, {}, u.contrast, u.soft_contrast,
-                               u.tonal_shift, u.lift_whites, u.deepen_blacks);
+                               u.tonal_shift, u.lift_whites, u.deepen_blacks, {});
     const float x = std::clamp(exposed, 0.0f, 1.0f) * (N - 1);
     const int i = std::min(static_cast<int>(x), N - 2);
     auto zone = [&] {
@@ -395,6 +397,7 @@ inline ToneReadout tone_readout(const DisplayParams& dp, float exposed)
     // would name a slider that has no hold on it.
     const int group = zone_group_at(zone());
     apply_region_offsets_to_lut(lut, N, u.parametric);
+    apply_zone_moves_to_lut(lut, N, dp.zone_moves());
     return { zone(), group };
 }
 
@@ -424,6 +427,7 @@ void draw_filter_section(DrawState& s, float slider_w, bool& any_active);
 void draw_preset_section(DrawState& s, float slider_w);
 void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_zones_section(DrawState& s, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_history_panel(DrawState& s);

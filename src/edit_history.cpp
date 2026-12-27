@@ -80,6 +80,7 @@ static bool operator==(const MaskAdjustments& a, const MaskAdjustments& b) {
         && a.tonal_shift == b.tonal_shift
         && a.lift_whites == b.lift_whites
         && a.deepen_blacks == b.deepen_blacks
+        && a.zones == b.zones
         && a.clarity == b.clarity
         && a.clarity_radius == b.clarity_radius
         && a.structure == b.structure
@@ -119,6 +120,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.tonal_shift == b.tonal_shift
         && a.lift_whites == b.lift_whites
         && a.deepen_blacks == b.deepen_blacks
+        && a.zones == b.zones
         && a.clarity == b.clarity
         && a.clarity_enabled == b.clarity_enabled
         && a.clarity_radius == b.clarity_radius

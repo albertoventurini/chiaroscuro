@@ -579,7 +579,8 @@ void draw_mask_overlays(DrawState& s, const ViewState& view,
 
         // Alpha overlay tint — GPU handles it pixel-perfect when active;
         // ImGui grid fallback for CPU path only.
-        if (mask.show_overlay && !mask.shapes.empty() && !gpu_chain_active) {
+        if (mask.show_overlay && !mask.shapes.empty() && !gpu_chain_active
+            && s.zone_tint.first < 0) {  // the Zones tool shows its own tint
             constexpr int OVERLAY_MAX = 100;  // max grid cells per axis
             int grid_w = std::min(OVERLAY_MAX, view.img_w);
             int grid_h = std::min(OVERLAY_MAX, view.img_h);
