@@ -1,5 +1,18 @@
 # Development Log
 
+## 2026-12-28 — Zones: no false "Held back" while dragging
+
+Dragging any Zones slider showed "Held back to keep the tones in order", though
+no zones collided. The panel worked out where zones end up before the sliders
+were drawn, and then compared that old result with the new setting. The result
+is now worked out again as soon as a slider changes. Only the note and the amber
+numbers were wrong; the photo was not affected.
+
+- **Test:** `test_zones_ui` drags each group slider with a simulated mouse, for
+  the photo and for a mask, and reads the panel's text. It fails on the old code.
+- **Buttons removed:** "All Zones" / "Hide Zones" and "Reset". Groups open and
+  close on their own arrow or on the strip; a right-click puts a slider back.
+
 ## 2026-12-27 — Zones tool
 
 A tool that makes zones of the finished photo lighter or darker: four group

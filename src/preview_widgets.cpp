@@ -827,11 +827,15 @@ void draw_zones_section(DrawState& s, MaskAdjustments* ma,
     auto tuned = [&](int n) { return differs(p.fine[n], 0.0f); };
 
     const ZoneMoves below = ma ? zone_moves(s.dp.user.zones) : ZoneMoves{};
-    const ZoneMap below_map(below), map(zone_moves(p, below));
+    const ZoneMap below_map(below);
+    ZoneMap map(zone_moves(p, below));
 
     // A change that is not a drag is a step of its own in the history; a drag
     // is recorded on release.
     auto touched = [&](const std::string& what, bool active) {
+        // What is drawn next compares the setting with its result: both must
+        // be new, or every drag looks as if zones were held back.
+        map = ZoneMap(zone_moves(p, below));
         s.dirty = true;
         s.hist_dirty = true;
         if (!ma) s.curve_lut_dirty = true;
@@ -844,20 +848,6 @@ void draw_zones_section(DrawState& s, MaskAdjustments* ma,
     auto point_at = [&](ZoneRange r) {
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) s.zone_tint = r;
     };
-
-    // Buttons
-    const bool all = std::all_of(open, open + NUM_ZONE_GROUPS, [](bool o) { return o; });
-    if (ImGui::Button(all ? "Hide Zones##zones" : "All Zones##zones"))
-        std::fill(open, open + NUM_ZONE_GROUPS, !all);
-    ImGui::SameLine();
-    const bool zero = p.is_zero();
-    if (zero) ImGui::BeginDisabled();
-    if (ImGui::Button("Reset##zones")) {
-        p = {};
-        touched(prefix + " Reset", false);
-    }
-    if (zero) ImGui::EndDisabled();
-    ImGui::Spacing();
 
     // Strip
     float before[NUM_ZONES], after[NUM_ZONES];
