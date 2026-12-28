@@ -43,7 +43,7 @@ bool shake_active(const UserParams& u)
 Key make_rgb_key(const UserParams& u, double adapt_gen, double denoise_gen,
                  double shake_gen)
 {
-    const bool haze = u.dehaze_strength > 0.0f, shake = shake_gen > 0;
+    const bool haze = u.dehaze_active(), shake = shake_gen > 0;
     return {adapt_gen, denoise_gen, shake_gen,
             shake ? u.shake_strength : 0.0f, shake ? u.shake_grain : 0.0f,
             haze ? u.dehaze_strength : 0.0f, haze ? u.dehaze_distance : 0.0f};
@@ -153,7 +153,6 @@ void UpstreamState::invalidate()
     mix_key.clear();
     filter_key.clear();
     sharpen_key.clear();
-    adaptive_denoise_weight.clear();
 }
 
 void UpstreamState::mark_rgb_current(const raw_mono::UserParams& u)
@@ -220,23 +219,18 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
     {
         const bool active = pi.has_rgb && u.adaptive_denoise.is_active();
         Key k = make_adapt_key(u);
-        const bool need_weight = h.debug_masks && active
-                              && st.adaptive_denoise_weight.empty();
-        if (k != st.adapt_key || need_weight) {
+        if (k != st.adapt_key) {
             if (interacting) {
                 r.pending = true;
             } else {
                 st.adapt_key.clear();   // redone if cancelled below
-                st.adaptive_denoise_weight.clear();
                 st.adapted = {};
                 if (active && rgb_source) {
                     begin(WorkStep::adaptive_denoise);
                     StepTimer t{"Adaptive denoise", h.log_timing};
                     st.adapted = pi.pre_dehaze_rgb;
-                    raw_mono::adaptive_denoise_rgb(
-                        st.adapted, u.adaptive_denoise,
-                        h.debug_masks ? &st.adaptive_denoise_weight : nullptr,
-                        h.progress);
+                    raw_mono::adaptive_denoise_rgb(st.adapted, u.adaptive_denoise,
+                                                   nullptr, h.progress);
                 }
                 st.adapt_key = std::move(k);
                 st.adapt_gen += 1;
@@ -372,7 +366,7 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
             if (interacting) {
                 r.pending = true;
             } else {
-                if (u.dehaze_strength > 0.0f) begin(WorkStep::dehaze);
+                if (u.dehaze_active()) begin(WorkStep::dehaze);
                 else h.progress.check();
                 st.rgb_key.clear();
                 pi.base_rgb = source;
@@ -386,7 +380,7 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
                     replace_luminance(pi.base_rgb, pi.filter_neutral, lum);
                     pi.filter_neutral = std::move(lum);
                 }
-                if (u.dehaze_strength > 0.0f) {
+                if (u.dehaze_active()) {
                     StepTimer t{"Dehaze", h.log_timing};
                     raw_mono::dehaze_rgb(pi.base_rgb, u.dehaze_strength,
                                          u.dehaze_distance, h.progress);
@@ -534,12 +528,10 @@ UpstreamResult run_steps(UpstreamState& st, ProcessedImage& pi,
         raw_mono::capture_sharpen(st.scene, capture_sharpen_params(u, pi),
                                   h.progress);
     }
-    st.pixel_sharpen_mask.clear();
     if (pixel_sharpen_on) {
         begin(WorkStep::pixel_sharpen);
         StepTimer t{"Pixel sharpen", h.log_timing};
-        raw_mono::pixel_sharpen(st.scene, u.pixel_sharpen_amount,
-                                h.debug_masks ? &st.pixel_sharpen_mask : nullptr,
+        raw_mono::pixel_sharpen(st.scene, u.pixel_sharpen_amount, nullptr,
                                 h.progress);
     }
     st.sharpen_key = std::move(sk);

@@ -84,6 +84,8 @@ static bool slider_track(const char* label, float* value, float min, float max,
 {
     bool changed = false;
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    // Paler while the slider is disabled
+    auto col32 = [](int r, int g, int b, int a) { return ImGui::GetColorU32(IM_COL32(r, g, b, a)); };
     const float avail_w = st.width > 0.0f ? st.width : ImGui::GetContentRegionAvail().x;
     constexpr float TRACK_H = 4.0f;         // track thickness
     const float track_pad   = st.thumb_r;   // so the thumb doesn't clip
@@ -107,25 +109,25 @@ static bool slider_track(const char* label, float* value, float min, float max,
                           ImVec2(x_of(v) + half_w, center_y + TRACK_H + 1.0f), col);
     };
 
-    const ImU32 track_col = IM_COL32(80, 80, 80, 200);
-    const ImU32 track_hi  = IM_COL32(90, 140, 200, 230);
+    const ImU32 track_col = col32(80, 80, 80, 200);
+    const ImU32 track_hi  = col32(90, 140, 200, 230);
     float thumb_x = x_of(*value);
 
     if (st.from_zero) {
         const float mark = st.show_mark ? st.mark : 0.0f;
         bar(track_x0, track_x1, track_col);
-        bar(x_of(0.0f), x_of(mark), IM_COL32(72, 101, 138, 255));
-        bar(x_of(mark), thumb_x, st.show_mark ? IM_COL32(130, 184, 242, 255) : track_hi);
-        tick(0.0f, 0.5f, IM_COL32(160, 160, 160, 140));
+        bar(x_of(0.0f), x_of(mark), col32(72, 101, 138, 255));
+        bar(x_of(mark), thumb_x, st.show_mark ? col32(130, 184, 242, 255) : track_hi);
+        tick(0.0f, 0.5f, col32(160, 160, 160, 140));
         if (st.show_mark)
-            tick(mark, 1.0f, IM_COL32(130, 184, 242, 255));
+            tick(mark, 1.0f, col32(130, 184, 242, 255));
     } else {
         // Filled portion (left of thumb), unfilled portion (right of thumb)
         bar(track_x0, thumb_x, track_hi);
         bar(thumb_x, track_x1, track_col);
         // Default-value tick mark
         if (default_value >= min && default_value <= max)
-            tick(default_value, 0.5f, IM_COL32(160, 160, 160, 140));
+            tick(default_value, 0.5f, col32(160, 160, 160, 140));
     }
 
     // Invisible button for interaction
@@ -152,9 +154,9 @@ static bool slider_track(const char* label, float* value, float min, float max,
     }
 
     // Thumb circle, where the value is now
-    ImU32 thumb_col = active  ? IM_COL32(255, 255, 255, 255)
-                    : hovered ? IM_COL32(220, 220, 220, 255)
-                              : IM_COL32(190, 190, 190, 255);
+    ImU32 thumb_col = active  ? col32(255, 255, 255, 255)
+                    : hovered ? col32(220, 220, 220, 255)
+                              : col32(190, 190, 190, 255);
     dl->AddCircleFilled(ImVec2(x_of(*value), center_y), st.thumb_r, thumb_col);
     return changed;
 }
@@ -181,6 +183,7 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
     }
 
     float avail_w = ImGui::GetContentRegionAvail().x;
+    const float indent_x = ImGui::GetCursorPosX() - ImGui::GetStyle().WindowPadding.x;
 
     // --- Row 1: label (left) + value (right) ---
     {
@@ -192,7 +195,7 @@ static bool styled_slider_impl(const char* label, float* value, float min, float
         ImGui::TextUnformatted(display_label);
         if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
             ImGui::SetTooltip("%s", tooltip);
-        ImGui::SameLine(avail_w - val_text_w);
+        ImGui::SameLine(indent_x + avail_w - val_text_w);
 
         // Value on the right.  Amber when outside the slider's visual range.
         changed |= value_text(label, id, value, *value, format,
@@ -383,6 +386,100 @@ bool StyledSection(const char* label, bool default_open)
 
     ImGui::PopStyleColor(3);
     return open;
+}
+
+float ToggleSwitchWidth() { return std::floor(ImGui::GetTextLineHeight() * 1.75f); }
+
+bool ToggleSwitch(const char* id, bool* on)
+{
+    const float h = ImGui::GetTextLineHeight(), w = ToggleSwitchWidth();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
+    if (clicked) *on = !*on;
+    const bool hovered = ImGui::IsItemHovered();
+    const ImU32 track = *on ? (hovered ? IM_COL32(80, 146, 216, 255) : IM_COL32(63, 127, 196, 255))
+                            : (hovered ? IM_COL32(110, 110, 110, 255) : IM_COL32(90, 90, 90, 255));
+    const ImU32 knob = *on ? IM_COL32(255, 255, 255, 255) : IM_COL32(196, 196, 196, 255);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float r = h * 0.5f;
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(track), r);
+    dl->AddCircleFilled(ImVec2(*on ? p.x + w - r : p.x + r, p.y + r), r - 2.0f,
+                        ImGui::GetColorU32(knob));
+    return clicked;
+}
+
+ToolHeaderResult ToolHeader(const char* label, bool* on, const ToolHeaderInfo& info)
+{
+    ImGui::PushID(label);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (info.section) {   // as StyledSection
+        const ImVec2 l = ImGui::GetCursorScreenPos();
+        dl->AddLine(l, ImVec2(l.x + width, l.y), IM_COL32(255, 255, 255, 20), 1.0f);
+        ImGui::Spacing();
+    }
+
+    ImGuiStorage* storage = ImGui::GetStateStorage();
+    const ImGuiID open_id = ImGui::GetID("open");
+    ToolHeaderResult r{storage->GetBool(open_id, false)};
+
+    const float line_h = ImGui::GetTextLineHeight();
+    const float row_h = ImGui::GetFrameHeight() + (info.section ? 0.0f : 4.0f);
+    const float pad = info.section ? ImGui::GetStyle().FramePadding.x : 5.0f;
+    const float text_y = (row_h - line_h) * 0.5f;
+    const float switch_x = pad + line_h + 3.0f;
+    const float name_x = switch_x + ToggleSwitchWidth() + 7.0f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+
+    // Background below the parts, once it is known whether they are hovered
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    bool clicked = ImGui::InvisibleButton("arrow", ImVec2(switch_x - 2.0f, row_h));
+    bool hovered = ImGui::IsItemHovered();
+    bool held = ImGui::IsItemActive();
+    ImGui::SetCursorScreenPos(ImVec2(p.x + name_x - 4.0f, p.y));
+    clicked |= ImGui::InvisibleButton("name", ImVec2(std::max(1.0f, width - name_x + 4.0f), row_h));
+    hovered |= ImGui::IsItemHovered();
+    held |= ImGui::IsItemActive();
+    if (info.tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", info.tooltip);
+    if (clicked) r.open = !r.open;
+
+    // What is on can always be switched off.
+    ImGui::SetCursorScreenPos(ImVec2(p.x + switch_x, p.y + text_y));
+    ImGui::BeginDisabled(!info.available && !*on);
+    if (ToggleSwitch("switch", on)) {
+        r.toggled = true;
+        r.open = *on;
+    }
+    ImGui::EndDisabled();
+    storage->SetBool(open_id, r.open);
+
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+    const float arrow = info.section ? 1.0f : 0.8f;   // as a section's own
+    ImGui::RenderArrow(dl, ImVec2(p.x + pad, p.y + text_y + (info.section ? 0.0f : 1.0f)), text,
+                       r.open ? ImGuiDir_Down : ImGuiDir_Right, arrow);
+    // Drawn as items, so that they are part of the window's text.
+    ImGui::SetCursorScreenPos(ImVec2(p.x + name_x, p.y + text_y));
+    ImGui::TextUnformatted(label);
+    const float name_end = name_x + ImGui::CalcTextSize(label).x + 6.0f;
+    const float status_x = std::max(name_end, width - 6.0f - ImGui::CalcTextSize(info.status).x);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + status_x, p.y + text_y));
+    ImGui::PushStyleColor(ImGuiCol_Text, info.busy ? IM_COL32(130, 184, 242, 255)
+                                                   : IM_COL32(165, 165, 165, 255));
+    ImGui::TextUnformatted(info.status);
+    ImGui::PopStyleColor();
+
+    dl->ChannelsSetCurrent(0);
+    const int g = (info.section ? 46 : 56) + (held ? 6 : hovered ? 12 : 0);
+    dl->AddRectFilled(p, ImVec2(p.x + width, p.y + row_h), IM_COL32(g, g, g, 255),
+                      ImGui::GetStyle().FrameRounding);
+    dl->ChannelsMerge();
+
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(width, row_h));
+    ImGui::PopID();
+    return r;
 }
 
 static ImU32 hue_to_rgb_col(float h, float s) {

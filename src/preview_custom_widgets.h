@@ -48,6 +48,29 @@ int ZoneStrip(int count, const char* const* names, const float* before,
 // Returns true if section is open.
 bool StyledSection(const char* label, bool default_open = true);
 
+// On/off switch, one text line high.  Returns true if clicked.
+bool ToggleSwitch(const char* id, bool* on);
+float ToggleSwitchWidth();
+
+// ── Tool header ──
+
+struct ToolHeaderInfo {
+    const char* status  = "";       // short state, right-aligned
+    bool busy           = false;    // the status is progress: highlight it
+    bool available      = true;     // false: cannot be switched on
+    const char* tooltip = nullptr;  // on the name
+    bool section        = false;    // the tool is a panel section of its own
+};
+struct ToolHeaderResult {
+    bool open;                      // draw the tool's controls
+    bool toggled = false;           // *on has just changed
+};
+
+// One row for every tool: arrow, on/off switch, name, status.  Arrow, name and
+// status open or close the tool; the switch turns it on and opens it, or turns
+// it off and closes it.  Starts closed.
+ToolHeaderResult ToolHeader(const char* label, bool* on, const ToolHeaderInfo& info);
+
 // Horizontal rainbow hue bar. Click/drag to select hue.
 // hue: 0–360 degrees. Returns true if value changed.
 bool HueBar(const char* label, float* hue, float width, float saturation = 1.0f);

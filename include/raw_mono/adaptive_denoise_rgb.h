@@ -18,7 +18,7 @@ namespace raw_mono {
 // were when detail_protect = 1.  Chroma is denoised by the same per-pixel weight.
 //
 // If weight_out is non-null it receives the per-pixel denoise weight
-// (0 = untouched, 1 = fully denoised), for the preview's debug view.
+// (0 = untouched, 1 = fully denoised), for the tests.
 void adaptive_denoise_rgb(DemosaicRgbImage& rgb,
                           const AdaptiveDenoiseParams& params,
                           std::vector<float>* weight_out = nullptr,

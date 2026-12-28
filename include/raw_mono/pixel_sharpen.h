@@ -53,7 +53,7 @@ std::vector<float> detail_mask(const MonoImage& img);
 //
 // No-op when amount <= 0; amount is clamped to PIXEL_SHARPEN_MAX.  If
 // mask_out is non-null it receives the detail mask (all 1 when the noise
-// could not be estimated), for the preview's debug view.
+// could not be estimated), for the tests.
 void pixel_sharpen(MonoImage& img, float amount,
                    std::vector<float>* mask_out = nullptr,
                    const Progress& progress = {});

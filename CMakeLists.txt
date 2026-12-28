@@ -1130,6 +1130,27 @@ if(SDL3_FOUND)
         $<TARGET_PROPERTY:raw-mono,LINK_LIBRARIES>)
     add_test(NAME zones_ui COMMAND test_zones_ui)
 
+    add_executable(test_tools_ui
+        test/test_tools_ui.cpp
+        src/preview_widgets.cpp
+        src/preview_custom_widgets.cpp
+        src/edit_history.cpp
+        src/tone_curve.cpp
+        src/hue_mixer.cpp
+        src/gaussian_blur.cpp
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+    )
+    target_include_directories(test_tools_ui PRIVATE
+        $<TARGET_PROPERTY:raw-mono,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(test_tools_ui PRIVATE
+        $<TARGET_PROPERTY:raw-mono,COMPILE_DEFINITIONS>)
+    target_link_libraries(test_tools_ui PRIVATE
+        $<TARGET_PROPERTY:raw-mono,LINK_LIBRARIES>)
+    add_test(NAME tools_ui COMMAND test_tools_ui)
+
     add_executable(test_compute_dispatch test/test_compute_dispatch.cpp)
     target_include_directories(test_compute_dispatch PRIVATE
         ${CMAKE_SOURCE_DIR}/src

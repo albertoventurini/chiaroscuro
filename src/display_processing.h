@@ -65,8 +65,10 @@ struct UserParams {
     bool  shake_enabled       = false;   // undo camera shake
     float shake_strength      = 1.0f;    // 0.0–1.0 (0 = as shot)
     float shake_grain         = 0.5f;    // 0.0–1.0, share of the noise put back
-    float dehaze_strength     = 0.0f;    // 0.0–1.0 (0 = off)
+    bool  dehaze_enabled      = false;   // master toggle for dehaze
+    float dehaze_strength     = 0.0f;    // 0.0–1.0 (applied when enabled)
     float dehaze_distance     = 0.2f;    // 0.0–1.0 (depth limit)
+    bool dehaze_active() const { return dehaze_enabled && dehaze_strength > 0.0f; }
     bool  lens_correction     = false;   // LensFun profiled correction (default off)
     GeometryParams geometry;
     AdaptiveDenoiseParams adaptive_denoise;

@@ -57,7 +57,6 @@ struct UpstreamHooks {
     // usable and the next update redoes what was lost.
     raw_mono::Progress progress;
 
-    bool debug_masks = false;   // keep the denoise and sharpen masks
     bool need_hue_field = false;  // keep the hue field even with the mixer at zero
     bool log_timing  = false;   // print each step's time
 };
@@ -65,15 +64,13 @@ struct UpstreamHooks {
 struct UpstreamState {
     raw_mono::MonoImage scene;        // output: the mono before geometry
 
-    // Intermediates, kept for incremental updates and the debug views
+    // Intermediates, kept for incremental updates
     raw_mono::DemosaicRgbImage adapted;  // after adaptive denoise; empty = off
     raw_mono::MonoImage denoised;     // before dehaze; empty when denoise is off
     raw_mono::ShakeRemoval shake;     // kept while switched off, to compare
     std::vector<float> gain;          // strength-1 gain map; empty = neutral
     std::vector<float> mix;           // hue mixer gain; empty = off
     raw_mono::HueField hue_field;     // hue and colour strength of base_rgb
-    std::vector<float> adaptive_denoise_weight;
-    std::vector<float> pixel_sharpen_mask;
 
     // The source (pre_dehaze_rgb or filter_neutral) changed: rerun all.
     void invalidate();

@@ -482,7 +482,7 @@ bool parse_args(int argc, char* argv[], Options& opts)
                     i++;
                 }
             }
-            opts.edit([v](U& u) { u.dehaze_strength = v; });
+            opts.edit([v](U& u) { u.dehaze_enabled = (v > 0.0f); u.dehaze_strength = v; });
             continue;
         }
 

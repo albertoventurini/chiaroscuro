@@ -99,6 +99,7 @@ static UserParams all_non_default_params() {
     up.shake_enabled = true;
     up.shake_strength = 0.65f;
     up.shake_grain = 0.35f;
+    up.dehaze_enabled = true;
     up.dehaze_strength = 0.45f;
     up.dehaze_distance = 0.6f;
     up.lens_correction = true;
@@ -255,8 +256,7 @@ static void test_every_saved_field_is_exercised() {
         }
     }
     // Keys written only when active must be present too.
-    for (const char* k : {"split_tone", "adaptive_denoise", "film_grain",
-                          "coating", "crop", "crop_aspect", "geometry"}) {
+    for (const char* k : {"split_tone", "crop", "crop_aspect", "geometry"}) {
         if (!pa.contains(k)) {
             std::printf("\n    optional params key '%s' missing", k);
             ok = false;
@@ -265,6 +265,46 @@ static void test_every_saved_field_is_exercised() {
     assert(ok);
     std::remove(sidecar_path(a.c_str()).c_str());
     std::remove(sidecar_path(d.c_str()).c_str());
+}
+
+// A tool that is switched off keeps its settings, also in the file.
+static void test_switched_off_tools_keep_settings() {
+    UserParams up = all_non_default_params();
+    up.dehaze_enabled = false;
+    up.adaptive_denoise.enabled = false;
+    up.grain.enabled = false;
+    up.coating.enabled = false;
+    std::string a = tmp_base();
+    Options opts;
+    save_sidecar(a.c_str(), opts, history_with(up, {}));
+    const UserParams got =
+        load_sidecar(a.c_str(), opts).history.entries[1].snapshot.params;
+    assert(!got.dehaze_enabled && got.dehaze_strength == up.dehaze_strength);
+    assert(!got.adaptive_denoise.enabled
+           && got.adaptive_denoise.smooth_denoise == up.adaptive_denoise.smooth_denoise);
+    assert(!got.grain.enabled && got.grain.amount == up.grain.amount);
+    assert(!got.coating.enabled && got.coating.amount == up.coating.amount);
+    std::remove(sidecar_path(a.c_str()).c_str());
+}
+
+// Edits from before dehaze had a switch: on if its amount is above 0.
+static void test_old_dehaze_loads_as_on() {
+    for (float strength : {0.0f, 0.4f}) {
+        UserParams up;
+        up.dehaze_strength = strength;
+        std::string a = tmp_base();
+        Options opts;
+        save_sidecar(a.c_str(), opts, history_with(up, {}));
+        const std::string file = sidecar_path(a.c_str());
+        json j = json::parse(read_file(file));
+        j["history"]["entries"][1]["params"].erase("dehaze_enabled");
+        std::ofstream(file) << j.dump();
+        const UserParams got =
+            load_sidecar(a.c_str(), opts).history.entries[1].snapshot.params;
+        assert(got.dehaze_enabled == (strength > 0.0f));
+        assert(got.dehaze_strength == strength);
+        std::remove(file.c_str());
+    }
 }
 
 // Changing any one saved setting must count as an edit.  Otherwise the history
@@ -440,6 +480,8 @@ int main() {
     std::printf("test_sidecar\n");
     RUN_TEST(test_round_trip_is_lossless);
     RUN_TEST(test_every_saved_field_is_exercised);
+    RUN_TEST(test_switched_off_tools_keep_settings);
+    RUN_TEST(test_old_dehaze_loads_as_on);
     RUN_TEST(test_every_saved_field_makes_history);
     RUN_TEST(test_pipeline_section_round_trip);
     RUN_TEST(test_strokes_are_written_once);

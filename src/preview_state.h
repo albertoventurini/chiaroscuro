@@ -11,9 +11,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 struct Options;  // forward
+enum class WorkStep;    // upstream.h
 
 // Forward declarations for types used as pointers only
 struct SDL_Window;
@@ -162,6 +164,7 @@ struct DrawState {
     bool is_loading = false;   // true while async file load is in progress
     std::string job_label;      // background work in progress; empty = none
     float job_fraction = 0.0f; // of the step, 0..1
+    std::optional<WorkStep> edit_step;  // slow edit step that is running, not an export's
     std::string status_text;    // result of the last export, shown for a while
     bool dirty = true;
     bool curve_lut_dirty = true;
@@ -226,6 +229,8 @@ struct DrawState {
     bool gpu_llf = true;             // use GPU Fourier LLF when available
     std::string current_filter;
 
+    bool has_colour = true;          // the source has RGB
+
     // Lens correction status (from pipeline)
     bool lens_correction_available = false;
     bool no_shake_found = false;     // looked for camera shake; there is none
@@ -246,8 +251,6 @@ struct DrawState {
     bool crop_drag_interior = false;
     float crop_drag_start_mx = 0, crop_drag_start_my = 0;
     CropRect crop_drag_start;
-    // Debug view mode (0=Normal, 1=Gain Map, 2=Cb, 3=Cr)
-    int debug_view = 0;
 
     // Layout state
     bool mask_mode = false;
@@ -428,7 +431,12 @@ void draw_preset_section(DrawState& s, float slider_w);
 void draw_basic_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_zones_section(DrawState& s, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
-void draw_effects_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_effects_section(DrawState& s, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
+void draw_grain_section(DrawState& s, bool& any_active);
+void draw_coating_section(DrawState& s, bool& any_active);
+void draw_lens_shake_section(DrawState& s, bool& any_active);
+void draw_noise_section(DrawState& s, bool& any_active);
+void draw_sharpening_section(DrawState& s, bool& any_active);
 void draw_split_tone_section(DrawState& s, float slider_w, bool mask_mode, MaskAdjustments* ma, const std::string& mask_name, bool& any_active);
 void draw_history_panel(DrawState& s);
 

@@ -1,5 +1,6 @@
 #include "preview_state.h"
 #include "preview_custom_widgets.h"
+#include "upstream.h"
 
 #if HAS_PREVIEW
 
@@ -15,6 +16,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
+#include <string>
 
 namespace raw_mono {
 
@@ -24,6 +27,78 @@ static void WidgetTooltip(const char* text)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         ImGui::SetTooltip("%s", text);
 }
+
+// ── Tools with a header ──
+
+struct ToolOptions {
+    std::optional<WorkStep> step;     // its slow step, for the progress
+    const char* unavailable = nullptr;  // short reason why it cannot work here
+    const char* tooltip = nullptr;
+    bool section = false;
+};
+
+// Header of a tool.  `setting` is its status while on.
+static ToolHeaderResult tool_header(DrawState& s, const char* label, bool* on,
+                                    const std::string& setting, const ToolOptions& o = {})
+{
+    ToolHeaderInfo info;
+    std::string status = !*on ? "off" : setting;
+    if (o.unavailable) {
+        status = o.unavailable;
+    } else if (*on && o.step && s.edit_step == o.step) {
+        status = std::to_string(static_cast<int>(s.job_fraction * 100.0f)) + "%";
+        info.busy = true;
+    }
+    info.status = status.c_str();
+    info.available = !o.unavailable;
+    info.tooltip = o.tooltip;
+    info.section = o.section;
+    return ToolHeader(label, on, info);
+}
+
+// A tool was switched on or off, or an option in it was changed.
+static void tool_changed(DrawState& s, const char* what)
+{
+    s.dirty = true;
+    s.hist_dirty = true;
+    s.history.push(capture_snapshot(s), what);
+    s.sidecar_save_pending = true;
+}
+
+// The controls of an open tool: indented, and greyed out while it is off.
+struct ToolBody {
+    explicit ToolBody(bool enabled)
+    {
+        ImGui::Indent(INDENT);
+        ImGui::BeginDisabled(!enabled);
+    }
+    ~ToolBody()
+    {
+        ImGui::EndDisabled();
+        ImGui::Unindent(INDENT);
+    }
+    ToolBody(const ToolBody&) = delete;
+    static constexpr float INDENT = 12.0f;
+};
+
+static void tool_note(const char* text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(165, 165, 165, 255));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+}
+
+static std::string format_setting(const char* format, float value)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), format, value);
+    return buf;
+}
+
+static constexpr const char* NEEDS_COLOUR = "needs colour";
+static constexpr const char* NEEDS_COLOUR_NOTE =
+    "Works only on files with colour. This one is black and white.";
 
 // Draw the curve canvas (histogram, zone lines, curves, control points)
 // and handle mouse interaction (add/drag/delete points).
@@ -945,15 +1020,51 @@ void draw_effects_section(DrawState& s, bool mask_mode,
                           MaskAdjustments* ma, const std::string& mask_name,
                           bool& any_active)
 {
-    // Clarity: checkbox + slider (global only)
+    // Dehaze and Clarity: whole photo only
     if (!mask_mode) {
-        if (ImGui::Checkbox("Clarity", &s.dp.user.clarity_enabled)) {
-            s.dirty = true;
-            s.history.push(capture_snapshot(s), "Clarity");
-            s.sidecar_save_pending = true;
+        UserParams& u = s.dp.user;
+        ToolOptions o;
+        o.step = WorkStep::dehaze;
+        o.unavailable = s.has_colour ? nullptr : NEEDS_COLOUR;
+        o.tooltip = "Remove atmospheric haze using Dark Channel Prior.\n"
+                    "Operates on the RGB intermediate before B&W conversion.";
+        const ToolHeaderResult dehaze = tool_header(
+            s, "Dehaze", &u.dehaze_enabled, format_setting("%.2f", u.dehaze_strength), o);
+        if (dehaze.toggled) {
+            if (u.dehaze_enabled && u.dehaze_strength <= 0.0f)
+                u.dehaze_strength = 0.5f;   // as --dehaze without a number
+            tool_changed(s, "Dehaze");
         }
-        if (s.dp.user.clarity_enabled) {
-            if (StyledSlider("Amount##clarity", &s.dp.user.clarity, -1.0f, 1.0f, 0.0f, "%+.2f",
+        if (dehaze.open) {
+            ToolBody body(u.dehaze_enabled);
+            if (!s.has_colour) {
+                tool_note(NEEDS_COLOUR_NOTE);
+            } else {
+                if (StyledSlider("Amount##dehaze", &u.dehaze_strength, 0.0f, 1.0f, 0.0f, "%.2f",
+                                 "How much haze to remove.")) {
+                    s.dirty = true;
+                    s.hist_dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = "Dehaze";
+                any_active |= ImGui::IsItemActive();
+
+                if (StyledSlider("Distance##dehaze", &u.dehaze_distance, 0.0f, 1.0f, 0.2f, "%.2f",
+                                 "Limits depth of haze removal.\n"
+                                 "Lower values affect only nearby haze; higher values dehaze distant regions.")) {
+                    s.dirty = true;
+                    s.hist_dirty = true;
+                }
+                if (ImGui::IsItemActive()) s.last_active_control = "Dehaze Distance";
+                any_active |= ImGui::IsItemActive();
+            }
+        }
+
+        const ToolHeaderResult clarity = tool_header(
+            s, "Clarity", &u.clarity_enabled, format_setting("%+.2f", u.clarity));
+        if (clarity.toggled) tool_changed(s, "Clarity");
+        if (clarity.open) {
+            ToolBody body(u.clarity_enabled);
+            if (StyledSlider("Amount##clarity", &u.clarity, -1.0f, 1.0f, 0.0f, "%+.2f",
                              "Large-scale local contrast. Positive adds punch, negative softens."))
                 s.dirty = true;
             if (ImGui::IsItemActive()) s.last_active_control = "Clarity";
@@ -1078,80 +1189,18 @@ void draw_effects_section(DrawState& s, bool mask_mode,
     }
 }
 
-void draw_noise_character_section(DrawState& s, bool& any_active)
-{
-    auto& ad = s.dp.user.adaptive_denoise;
-
-    if (ImGui::Checkbox("Enabled##nc", &ad.enabled)) {
-        s.dirty = true;
-        s.history.push(capture_snapshot(s), "Adaptive Denoise");
-        s.sidecar_save_pending = true;
-    }
-
-    if (!ad.enabled) return;
-
-    if (StyledSlider("Smooth Areas##ad", &ad.smooth_denoise, 0.0f, 1.0f, 0.80f, "%.2f",
-                     "How much noise is removed in flat regions such as sky."))
-        s.dirty = true;
-    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
-    any_active |= ImGui::IsItemActive();
-
-    if (StyledSlider("Shadows##ad", &ad.shadow_denoise, 0.0f, 1.0f, 0.30f, "%.2f",
-                     "Extra noise reduction in dark areas."))
-        s.dirty = true;
-    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
-    any_active |= ImGui::IsItemActive();
-
-    if (StyledSlider("Shadow Range##ad", &ad.shadow_threshold, 0.0f, 1.0f, 0.25f, "%.2f",
-                     "Luminance below which shadow denoise kicks in."))
-        s.dirty = true;
-    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
-    any_active |= ImGui::IsItemActive();
-
-    if (StyledSlider("Detail Protect##ad", &ad.detail_protect, 0.0f, 1.0f, 1.00f, "%.2f",
-                     "Protection for textured regions. 1 = texture left untouched."))
-        s.dirty = true;
-    if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
-    any_active |= ImGui::IsItemActive();
-
-    if (ImGui::TreeNode("Detection##ad")) {
-        if (StyledSlider("Structure Scale##ad", &ad.structure_radius, 1.0f, 8.0f, 3.0f, "%.1f",
-                         "Analysis window for detecting detail; also the margin\n"
-                         "of untouched noise kept around edges."))
-            s.dirty = true;
-        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
-        any_active |= ImGui::IsItemActive();
-
-        if (StyledSlider("Detail Threshold##ad", &ad.detail_threshold, 0.2f, 4.0f, 1.0f, "%.2f",
-                         "Detail-to-noise ratio treated as texture\n"
-                         "(lower = more areas protected)."))
-            s.dirty = true;
-        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
-        any_active |= ImGui::IsItemActive();
-
-        ImGui::TreePop();
-    }
-
-    // Debug view selector
-    ImGui::Spacing();
-    ImGui::TextDisabled("Debug View");
-    const char* view_items[] = {"Normal", "Gain Map", "Cb", "Cr", "Denoise Mask",
-                                "Sharpen Mask"};
-    if (ImGui::Combo("##debug_view", &s.debug_view, view_items, 6))
-        s.dirty = true;
-}
-
 void draw_grain_section(DrawState& s, bool& any_active)
 {
     auto& g = s.dp.user.grain;
 
-    if (ImGui::Checkbox("Enabled##grain", &g.enabled)) {
-        s.dirty = true;
-        s.history.push(capture_snapshot(s), "Film Grain");
-        s.sidecar_save_pending = true;
-    }
+    ToolOptions o;
+    o.section = true;
+    const ToolHeaderResult tool = tool_header(s, "Film Grain", &g.enabled,
+                                              format_setting("%.2f", g.amount), o);
+    if (tool.toggled) tool_changed(s, "Film Grain");
 
-    if (g.enabled) {
+    if (tool.open) {
+        ToolBody body(g.enabled);
         if (StyledSlider("Amount##grain", &g.amount, 0.0f, 1.0f, 0.35f, "%.2f",
                          "How far the grain departs from the clean image. "
                          "Fewer, larger-effect particles at high values: "
@@ -1192,14 +1241,20 @@ void draw_coating_section(DrawState& s, bool& any_active)
 {
     auto& c = s.dp.user.coating;
 
-    if (ImGui::Checkbox("Enabled##coating", &c.enabled)) {
-        s.dirty = true;
-        s.history.push(capture_snapshot(s), "Coating Unevenness");
-        s.sidecar_save_pending = true;
+    constexpr float DEFAULT_AMOUNT = 0.35f;
+    ToolOptions o;
+    o.section = true;
+    const ToolHeaderResult tool = tool_header(s, "Coating Unevenness", &c.enabled,
+                                              format_setting("%.2f", c.amount), o);
+    if (tool.toggled) {
+        // Switched on with no amount: nothing would happen
+        if (c.enabled && c.amount <= 0.0f) c.amount = DEFAULT_AMOUNT;
+        tool_changed(s, "Coating Unevenness");
     }
 
-    if (c.enabled) {
-        if (StyledSlider("Amount##coating", &c.amount, 0.0f, 1.0f, 0.35f, "%.2f",
+    if (tool.open) {
+        ToolBody body(c.enabled);
+        if (StyledSlider("Amount##coating", &c.amount, 0.0f, 1.0f, DEFAULT_AMOUNT, "%.2f",
                          "Density variation strength. Higher = more uneven coating."))
             s.dirty = true;
         if (ImGui::IsItemActive()) s.last_active_control = "Coating Unevenness";
@@ -1214,164 +1269,208 @@ void draw_coating_section(DrawState& s, bool& any_active)
     }
 }
 
-void draw_upstream_section(DrawState& s, bool& any_active)
+void draw_lens_shake_section(DrawState& s, bool& any_active)
 {
+    UserParams& u = s.dp.user;
 #ifdef HAS_LENSFUN
-    // Lens correction checkbox
-    if (ImGui::Checkbox("Lens Correction", &s.dp.user.lens_correction)) {
-        s.dirty = true;
-        s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Lens Correction");
-        s.sidecar_save_pending = true;
-    }
-    if (!s.lens_correction_available) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(no profile)");
-    } else if (!s.lens_profile_info.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%s)", s.lens_profile_info.c_str());
+    {
+        ToolOptions o;
+        o.step = WorkStep::lens_correction;
+        o.unavailable = !s.has_colour ? NEEDS_COLOUR
+                      : !s.lens_correction_available ? "no profile" : nullptr;
+        const ToolHeaderResult tool = tool_header(s, "Lens Correction", &u.lens_correction,
+                                                  "on", o);
+        if (tool.toggled) tool_changed(s, "Lens Correction");
+        if (tool.open) {
+            ToolBody body(u.lens_correction);
+            if (!s.has_colour)
+                tool_note(NEEDS_COLOUR_NOTE);
+            else if (!s.lens_correction_available)
+                tool_note("There is no correction data for this lens.");
+            else
+                tool_note(("Profile: " + s.lens_profile_info).c_str());
+        }
     }
 #endif
 
     // Shake removal
-    if (ImGui::Checkbox("Shake Removal", &s.dp.user.shake_enabled)) {
-        if (s.dp.user.shake_enabled && s.dp.user.shake_strength <= 0.0f)
-            s.dp.user.shake_strength = 1.0f;
-        s.dirty = true;
-        s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Shake Removal");
-        s.sidecar_save_pending = true;
+    ToolOptions o;
+    o.step = WorkStep::shake;
+    o.tooltip = "Measure how the camera moved during the exposure and undo the blur.\n"
+                "For camera shake, not for moving subjects or missed focus.\n"
+                "Takes up to a minute; a photo without shake is left as it is.";
+    const ToolHeaderResult tool = tool_header(
+        s, "Shake Removal", &u.shake_enabled,
+        s.no_shake_found ? "no shake" : format_setting("%.2f", u.shake_strength), o);
+    if (tool.toggled) {
+        if (u.shake_enabled && u.shake_strength <= 0.0f)
+            u.shake_strength = 1.0f;
+        tool_changed(s, "Shake Removal");
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Measure how the camera moved during the exposure and undo the blur.\n"
-                          "For camera shake, not for moving subjects or missed focus.\n"
-                          "Takes up to a minute; a photo without shake is left as it is.");
-    if (s.dp.user.shake_enabled && s.no_shake_found) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(no shake found)");
+    if (!tool.open) return;
+    ToolBody body(u.shake_enabled);
+    if (s.no_shake_found) {
+        tool_note("No camera shake was found. The photo is left as it is.");
+        return;
     }
-    if (s.dp.user.shake_enabled && !s.no_shake_found) {
-        if (StyledSlider("Strength##shake", &s.dp.user.shake_strength, 0.0f, 1.0f, 1.0f, "%.2f",
-                         "How much of the correction to apply. 0 = as shot.")) {
-            s.dirty = true;
-            s.hist_dirty = true;
-        }
-        if (ImGui::IsItemActive()) s.last_active_control = "Shake Removal Strength";
-        any_active |= ImGui::IsItemActive();
-
-        if (StyledSlider("Grain##shake", &s.dp.user.shake_grain, 0.0f, 1.0f, 0.5f, "%.2f",
-                         "Share of the photo's own noise to put back.\n"
-                         "Undoing the blur removes noise too; without any, the photo can look too smooth.")) {
-            s.dirty = true;
-            s.hist_dirty = true;
-        }
-        if (ImGui::IsItemActive()) s.last_active_control = "Shake Removal Grain";
-        any_active |= ImGui::IsItemActive();
-    }
-
-    // Dehaze
-    if (StyledSlider("Dehaze", &s.dp.user.dehaze_strength, 0.0f, 1.0f, 0.0f, "%.2f",
-                     "Remove atmospheric haze using Dark Channel Prior.\n"
-                     "Operates on the RGB intermediate before B&W conversion.")) {
+    if (StyledSlider("Strength##shake", &s.dp.user.shake_strength, 0.0f, 1.0f, 1.0f, "%.2f",
+                     "How much of the correction to apply. 0 = as shot.")) {
         s.dirty = true;
         s.hist_dirty = true;
     }
-    if (ImGui::IsItemActive()) s.last_active_control = "Dehaze";
+    if (ImGui::IsItemActive()) s.last_active_control = "Shake Removal Strength";
     any_active |= ImGui::IsItemActive();
 
-    if (s.dp.user.dehaze_strength > 0.0f) {
-        if (StyledSlider("Distance##dehaze", &s.dp.user.dehaze_distance, 0.0f, 1.0f, 0.2f, "%.2f",
-                         "Limits depth of haze removal.\n"
-                         "Lower values affect only nearby haze; higher values dehaze distant regions.")) {
-            s.dirty = true;
-            s.hist_dirty = true;
-        }
-        if (ImGui::IsItemActive()) s.last_active_control = "Dehaze Distance";
-        any_active |= ImGui::IsItemActive();
-    }
-
-    // Denoise toggle
-    if (ImGui::Checkbox("Denoise", &s.dp.user.denoise_enabled)) {
-        if (s.dp.user.denoise_enabled && s.dp.user.denoise_strength <= 0.0f)
-            s.dp.user.denoise_strength = 1.0f;
+    if (StyledSlider("Grain##shake", &s.dp.user.shake_grain, 0.0f, 1.0f, 0.5f, "%.2f",
+                     "Share of the photo's own noise to put back.\n"
+                     "Undoing the blur removes noise too; without any, the photo can look too smooth.")) {
         s.dirty = true;
         s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Denoise");
-        s.sidecar_save_pending = true;
     }
-    if (s.dp.user.denoise_enabled) {
-        if (ImGui::TreeNode("Denoise Settings")) {
-            if (StyledSlider("Strength##denoise", &s.dp.user.denoise_strength, 0.01f, 2.0f, 1.0f, "%.2f",
-                             "Noise reduction intensity. Higher = smoother but may lose fine detail.")) {
+    if (ImGui::IsItemActive()) s.last_active_control = "Shake Removal Grain";
+    any_active |= ImGui::IsItemActive();
+}
+
+void draw_noise_section(DrawState& s, bool& any_active)
+{
+    UserParams& u = s.dp.user;
+    auto& ad = u.adaptive_denoise;
+
+    ToolOptions o;
+    o.step = WorkStep::adaptive_denoise;
+    o.unavailable = s.has_colour ? nullptr : NEEDS_COLOUR;
+    const ToolHeaderResult adaptive = tool_header(
+        s, "Adaptive Denoise", &ad.enabled, format_setting("%.2f", ad.smooth_denoise), o);
+    if (adaptive.toggled) tool_changed(s, "Adaptive Denoise");
+    if (adaptive.open && !s.has_colour) {
+        ToolBody body(ad.enabled);
+        tool_note(NEEDS_COLOUR_NOTE);
+    } else if (adaptive.open) {
+        ToolBody body(ad.enabled);
+        if (StyledSlider("Smooth Areas##ad", &ad.smooth_denoise, 0.0f, 1.0f, 0.80f, "%.2f",
+                         "How much noise is removed in flat regions such as sky."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Shadows##ad", &ad.shadow_denoise, 0.0f, 1.0f, 0.30f, "%.2f",
+                         "Extra noise reduction in dark areas."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Shadow Range##ad", &ad.shadow_threshold, 0.0f, 1.0f, 0.25f, "%.2f",
+                         "Luminance below which shadow denoise kicks in."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        if (StyledSlider("Detail Protect##ad", &ad.detail_protect, 0.0f, 1.0f, 1.00f, "%.2f",
+                         "Protection for textured regions. 1 = texture left untouched."))
+            s.dirty = true;
+        if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        if (ImGui::TreeNode("Detection##ad")) {
+            if (StyledSlider("Structure Scale##ad", &ad.structure_radius, 1.0f, 8.0f, 3.0f, "%.1f",
+                             "Analysis window for detecting detail; also the margin\n"
+                             "of untouched noise kept around edges."))
                 s.dirty = true;
-                s.hist_dirty = true;
-            }
-            if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
+            if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
             any_active |= ImGui::IsItemActive();
 
-            const char* denoise_mode_labels[] = { "Wavelet", "BM3D", "BM3D (CPU)" };
-            int mode_idx = 0;
-            if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::bm3d_gpu) mode_idx = 1;
-            else if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::bm3d) mode_idx = 2;
-            if (ImGui::Combo("Algorithm##denoise", &mode_idx, denoise_mode_labels, 3)) {
-                static constexpr raw_mono::DenoiseMode mode_map[] = {
-                    raw_mono::DenoiseMode::wavelet,
-                    raw_mono::DenoiseMode::bm3d_gpu,
-                    raw_mono::DenoiseMode::bm3d,
-                };
-                s.dp.user.denoise_mode = mode_map[mode_idx];
+            if (StyledSlider("Detail Threshold##ad", &ad.detail_threshold, 0.2f, 4.0f, 1.0f, "%.2f",
+                             "Detail-to-noise ratio treated as texture\n"
+                             "(lower = more areas protected)."))
                 s.dirty = true;
-                s.hist_dirty = true;
-                s.history.push(capture_snapshot(s), "denoise_mode");
-                s.sidecar_save_pending = true;
-            }
-            WidgetTooltip("Wavelet is fast. BM3D uses GPU compute. BM3D (CPU) is a CPU fallback.");
-
-            if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::wavelet) {
-                if (ImGui::Checkbox("Edge-aware##denoise", &s.dp.user.denoise_edge_aware)) {
-                    s.dirty = true;
-                    s.hist_dirty = true;
-                    s.history.push(capture_snapshot(s), "denoise_edge_aware");
-                    s.sidecar_save_pending = true;
-                }
-                WidgetTooltip("Preserves sharp edges during noise reduction. Disable for faster processing.");
-            }
+            if (ImGui::IsItemActive()) s.last_active_control = "Adaptive Denoise";
+            any_active |= ImGui::IsItemActive();
 
             ImGui::TreePop();
         }
     }
 
+    static const char* mode_labels[] = { "Wavelet", "BM3D", "BM3D (CPU)" };
+    static const char* mode_status[] = { "Wavelet", "BM3D", "BM3D CPU" };
+    int mode_idx = 0;
+    if (u.denoise_mode == raw_mono::DenoiseMode::bm3d_gpu) mode_idx = 1;
+    else if (u.denoise_mode == raw_mono::DenoiseMode::bm3d) mode_idx = 2;
+    o = {};
+    o.step = WorkStep::denoise;
+    const ToolHeaderResult denoise = tool_header(
+        s, "Denoise", &u.denoise_enabled,
+        mode_status[mode_idx] + format_setting(" %.2f", u.denoise_strength), o);
+    if (denoise.toggled) {
+        if (u.denoise_enabled && u.denoise_strength <= 0.0f)
+            u.denoise_strength = 1.0f;
+        tool_changed(s, "Denoise");
+    }
+    if (denoise.open) {
+        ToolBody body(u.denoise_enabled);
+        if (StyledSlider("Strength##denoise", &s.dp.user.denoise_strength, 0.01f, 2.0f, 1.0f, "%.2f",
+                         "Noise reduction intensity. Higher = smoother but may lose fine detail.")) {
+            s.dirty = true;
+            s.hist_dirty = true;
+        }
+        if (ImGui::IsItemActive()) s.last_active_control = "Denoise";
+        any_active |= ImGui::IsItemActive();
+
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Algorithm").x
+                                - ImGui::GetStyle().ItemInnerSpacing.x);
+        if (ImGui::Combo("Algorithm##denoise", &mode_idx, mode_labels, 3)) {
+            static constexpr raw_mono::DenoiseMode mode_map[] = {
+                raw_mono::DenoiseMode::wavelet,
+                raw_mono::DenoiseMode::bm3d_gpu,
+                raw_mono::DenoiseMode::bm3d,
+            };
+            s.dp.user.denoise_mode = mode_map[mode_idx];
+            tool_changed(s, "denoise_mode");
+        }
+        WidgetTooltip("Wavelet is fast. BM3D uses GPU compute. BM3D (CPU) is a CPU fallback.");
+
+        if (s.dp.user.denoise_mode == raw_mono::DenoiseMode::wavelet) {
+            if (ImGui::Checkbox("Edge-aware##denoise", &s.dp.user.denoise_edge_aware)) {
+                tool_changed(s, "denoise_edge_aware");
+            }
+            WidgetTooltip("Preserves sharp edges during noise reduction. Disable for faster processing.");
+        }
+    }
+}
+
+void draw_sharpening_section(DrawState& s, bool& any_active)
+{
+    UserParams& u = s.dp.user;
+
     // Capture sharpen: Richardson-Lucy deconvolution of the capture blur
-    auto& u = s.dp.user;
-    auto sharpen_changed = [&](const char* what) {
-        s.dirty = true;
-        s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), what);
-        s.sidecar_save_pending = true;
-    };
+    const bool have_auto = s.auto_sharpen_sigma > 0.0f;
+    const float auto_radius = have_auto ? s.auto_sharpen_sigma
+                                        : raw_mono::AUTO_RADIUS_FALLBACK;
+    float radius = u.sharpen_auto ? auto_radius : u.sharpen_sigma;
     auto sharpen_slider_active = [&]() {
         if (ImGui::IsItemActive()) s.last_active_control = "Capture Sharpen";
         any_active |= ImGui::IsItemActive();
     };
-    if (ImGui::Checkbox("Capture Sharpen", &u.sharpen_enabled)) {
+    ToolOptions o;
+    o.step = WorkStep::capture_sharpen;
+    o.tooltip = "Undoes the blur added at capture (lens, anti-aliasing filter, "
+                "pixel size, demosaicing) by Richardson-Lucy deconvolution. "
+                "Unlike Structure or Clarity it restores detail rather than "
+                "adding contrast. Noise-adaptive like Pixel Sharpen: areas "
+                "with no detail beyond noise are left alone.";
+    const ToolHeaderResult capture = tool_header(
+        s, "Capture Sharpen", &u.sharpen_enabled,
+        format_setting(u.sharpen_auto ? "%.2f px auto" : "%.2f px", radius), o);
+    if (capture.toggled) {
         // Turned on with no radius: nothing would happen
         if (u.sharpen_enabled && u.sharpen_sigma <= 0.0f)
             u.sharpen_auto = true;
-        sharpen_changed("Capture Sharpen");
+        tool_changed(s, "Capture Sharpen");
     }
-    WidgetTooltip("Undoes the blur added at capture (lens, anti-aliasing filter, "
-                  "pixel size, demosaicing) by Richardson-Lucy deconvolution. "
-                  "Unlike Structure or Clarity it restores detail rather than "
-                  "adding contrast. Noise-adaptive like Pixel Sharpen: areas "
-                  "with no detail beyond noise are left alone.");
-    if (u.sharpen_enabled) {
+    if (capture.open) {
+        ToolBody body(u.sharpen_enabled);
         // One slider for both modes: under auto it shows the measured radius,
         // which is also its default. Moving it sets a manual radius;
         // resetting it (right-click) goes back to auto.
-        const bool have_auto = s.auto_sharpen_sigma > 0.0f;
-        const float auto_radius = have_auto ? s.auto_sharpen_sigma
-                                            : raw_mono::AUTO_RADIUS_FALLBACK;
-        float radius = u.sharpen_auto ? auto_radius : u.sharpen_sigma;
         const bool radius_changed = StyledSlider(
             "Radius##sharpen", &radius, 0.2f, 1.5f, auto_radius,
             u.sharpen_auto ? "%.2f px (auto)" : "%.2f px",
@@ -1390,7 +1489,7 @@ void draw_upstream_section(DrawState& s, bool& any_active)
             s.dirty = true;
             s.hist_dirty = true;
             // A drag is recorded on release; a reset has no release.
-            if (!ImGui::IsItemActive()) sharpen_changed("Capture Sharpen");
+            if (!ImGui::IsItemActive()) tool_changed(s, "Capture Sharpen");
         }
         sharpen_slider_active();
 
@@ -1414,17 +1513,17 @@ void draw_upstream_section(DrawState& s, bool& any_active)
         sharpen_slider_active();
     }
 
-    // Pixel sharpen toggle
-    if (ImGui::Checkbox("Pixel Sharpen", &s.dp.user.pixel_sharpen_enabled)) {
-        s.dirty = true;
-        s.hist_dirty = true;
-        s.history.push(capture_snapshot(s), "Pixel Sharpen");
-        s.sidecar_save_pending = true;
-    }
-    WidgetTooltip("Crisps the finest, pixel-level detail after demosaicing. "
-                  "Noise-adaptive: areas with no detail beyond noise (sky, smooth "
-                  "tones) are left alone. Debug View > Sharpen Mask shows where it acts.");
-    if (s.dp.user.pixel_sharpen_enabled) {
+    o = {};
+    o.step = WorkStep::pixel_sharpen;
+    o.tooltip = "Crisps the finest, pixel-level detail after demosaicing. "
+                "Noise-adaptive: areas with no detail beyond noise (sky, smooth "
+                "tones) are left alone.";
+    const ToolHeaderResult pixel = tool_header(
+        s, "Pixel Sharpen", &u.pixel_sharpen_enabled,
+        format_setting("%.2f", u.pixel_sharpen_amount), o);
+    if (pixel.toggled) tool_changed(s, "Pixel Sharpen");
+    if (pixel.open) {
+        ToolBody body(u.pixel_sharpen_enabled);
         if (StyledSlider("Amount##pixel_sharpen", &s.dp.user.pixel_sharpen_amount,
                          0.0f, raw_mono::PIXEL_SHARPEN_MAX, raw_mono::PIXEL_SHARPEN_DEFAULT, "%.2f",
                          "Strength of the 3x3 sharpen on detail. High values make "

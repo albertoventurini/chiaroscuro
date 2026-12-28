@@ -253,80 +253,6 @@ static void hue_pick_drag(DrawState& ds, float screen_y)
     ds.hist_dirty = true;
 }
 
-// Apply debug view: overwrite working image with a visualization.
-// Writes display-referred [0,1] sRGB values directly (post-display-chain).
-static void apply_debug_view(MonoImage& working, int debug_view,
-                             const DemosaicRgbImage& base_rgb,
-                             const std::vector<float>& gain_map,
-                             const std::vector<float>& denoise_weight,
-                             const std::vector<float>& sharpen_mask,
-                             float filter_strength,
-                             float gain_ceiling)
-{
-    if (debug_view <= 0 || base_rgb.data.empty()) return;
-
-    const int w = base_rgb.width;
-    const int h = base_rgb.height;
-    const size_t n = static_cast<size_t>(w) * h;
-    const float wl = base_rgb.white_level;
-    constexpr float kr = 0.2126f, kg = 0.7152f, kb = 0.0722f;
-
-    working.width = w;
-    working.height = h;
-    working.white_level = 1.0f;
-    working.data.resize(n);
-
-    if (debug_view == 1 && !gain_map.empty()) {
-        // Gain map: 1.0 = mid-grey (0.5), >1 brighter, <1 darker.
-        // Apply strength then ceiling so the visualisation matches the
-        // gain that actually multiplies the mono pixel downstream.
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < n; ++i) {
-            float g = raw_mono::shaped_gain(gain_map[i], filter_strength,
-                                            gain_ceiling);
-            working.data[i] = std::clamp(g * 0.5f, 0.0f, 1.0f);
-        }
-    } else if (debug_view == 4) {
-        // Denoise mask: white = fully denoised, black = untouched.
-        const bool have = denoise_weight.size() == n;
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < n; ++i)
-            working.data[i] = have ? denoise_weight[i] : 0.0f;
-    } else if (debug_view == 5) {
-        // Sharpen mask: white = full pixel sharpen, black = untouched.
-        const bool have = sharpen_mask.size() == n;
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < n; ++i)
-            working.data[i] = have ? sharpen_mask[i] : 0.0f;
-    } else if (debug_view == 2 || debug_view == 3) {
-        // Cb or Cr: auto-scale to fill display range
-        // First pass: find min/max chroma value
-        float c_min = 1e30f, c_max = -1e30f;
-        for (size_t i = 0; i < n; ++i) {
-            float r = base_rgb.data[i * 3 + 0];
-            float g = base_rgb.data[i * 3 + 1];
-            float b = base_rgb.data[i * 3 + 2];
-            float y = kr * r + kg * g + kb * b;
-            float c = (debug_view == 2) ? (b - y) : (r - y);
-            c_min = std::min(c_min, c);
-            c_max = std::max(c_max, c);
-        }
-        float c_range = std::max(c_max - c_min, 1e-6f);
-        float c_inv = 1.0f / c_range;
-
-        // Second pass: normalize to [0,1]
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < n; ++i) {
-            float r = base_rgb.data[i * 3 + 0];
-            float g = base_rgb.data[i * 3 + 1];
-            float b = base_rgb.data[i * 3 + 2];
-            float y = kr * r + kg * g + kb * b;
-            float c = (debug_view == 2) ? (b - y) : (r - y);
-            working.data[i] = (c - c_min) * c_inv;
-        }
-    }
-}
-
 // Compute crop dimensions and center in display space (orientation-aware).
 static void crop_display_dims(const ViewState& v, const CropRect& c,
                               float& dw, float& dh, float& dcx, float& dcy)
@@ -417,6 +343,7 @@ static void init_image_state(EngineState& es, const char* file_path)
 
     // Filter state
     es.ds->filter_interactive = pi.has_rgb;
+    es.ds->has_colour = pi.has_rgb;
     es.ds->current_filter = es.ds->dp.user.filter_name;
 
     // Initialize edit history
@@ -724,12 +651,15 @@ static void handle_jobs(EngineState& es)
         if (es.export_job)
             es.ds->job_label = "Exporting: " + es.ds->job_label;
         es.ds->job_fraction = job->fraction();
+        if (es.export_job) es.ds->edit_step.reset();
+        else es.ds->edit_step = job->step();
         if (now - es.last_progress_draw >= REDRAW_MS) {
             es.last_progress_draw = now;
             es.needs_render = true;
         }
     } else if (!es.ds->job_label.empty()) {
         es.ds->job_label.clear();
+        es.ds->edit_step.reset();
         es.needs_render = true;
     }
     if (!es.ds->status_text.empty() && now >= es.status_until) {
@@ -764,7 +694,6 @@ static void update_scene(EngineState& es)
                               const raw_mono::Progress& progress) {
         raw_mono::chroma_denoise_rgb_gpu(rgb, strength, progress);
     };
-    hooks.debug_masks = true;
     hooks.need_hue_field = es.ds->hue_pick_mode || es.ds->hue_overlay_band >= 0;
     hooks.log_timing = true;
 
@@ -1249,15 +1178,6 @@ static void reprocess_if_dirty(EngineState& es)
 
                 MonoImage viewport_buf = trim_viewport_padding(vr_working, vr);
 
-                // Debug view: override viewport with visualization
-                if (es.ds->debug_view > 0 && pi.has_rgb)
-                    apply_debug_view(viewport_buf, es.ds->debug_view,
-                                     pi.base_rgb, es.upstream.gain,
-                                     es.upstream.adaptive_denoise_weight,
-                                     es.upstream.pixel_sharpen_mask,
-                                     es.ds->dp.user.filter_strength,
-                                     es.ds->dp.user.gain_ceiling);
-
                 ensure_viewport_texture(es.gpu, viewport_buf.width, viewport_buf.height);
                 upload_texture(es.gpu, viewport_buf.data.data(), true);
                 es.active_texture = es.gpu.small_texture;
@@ -1290,14 +1210,6 @@ static void reprocess_if_dirty(EngineState& es)
                     es.working = scene_for_chain;
                     apply_display_chain(es.working, dp_release);
                 }
-                // Debug view: override working image with visualization
-                if (es.ds->debug_view > 0 && pi.has_rgb)
-                    apply_debug_view(es.working, es.ds->debug_view,
-                                     pi.base_rgb, es.upstream.gain,
-                                         es.upstream.adaptive_denoise_weight,
-                                         es.upstream.pixel_sharpen_mask,
-                                     es.ds->dp.user.filter_strength,
-                                     es.ds->dp.user.gain_ceiling);
 
                 upload_texture(es.gpu, es.working.data.data(), false);
                 es.finished_edit = capture_snapshot(*es.ds);

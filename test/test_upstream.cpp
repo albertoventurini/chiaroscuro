@@ -137,6 +137,7 @@ ProcessedImage make_gray_image()
 UserParams busy_edit()
 {
     UserParams u;
+    u.dehaze_enabled = true;
     u.dehaze_strength = 0.3f;
     u.dehaze_distance = 0.2f;
     u.denoise_enabled = true;
@@ -183,6 +184,7 @@ std::vector<Edit> all_edits()
         {"shake_enabled",        [](UserParams& u) { u.shake_enabled = true; }},
         {"shake_strength",       [](UserParams& u) { u.shake_enabled = true; u.shake_strength = 0.4f; }},
         {"shake_grain",          [](UserParams& u) { u.shake_enabled = true; u.shake_grain = 0.0f; }},
+        {"dehaze_enabled",       [](UserParams& u) { u.dehaze_enabled = false; }},
         {"dehaze_strength",      [](UserParams& u) { u.dehaze_strength = 0.6f; }},
         {"dehaze_distance",      [](UserParams& u) { u.dehaze_distance = 0.6f; }},
         {"adaptive.enabled",     [](UserParams& u) { u.adaptive_denoise.enabled = false; }, true},
@@ -322,7 +324,7 @@ static void test_edit_sequence_matches_fresh_render()
 }
 
 // Mid-drag, the scene is built from the previous slow-step results; after
-// release it is complete.  Also: the debug masks don't change the image.
+// release it is complete.
 static void test_drag_then_release()
 {
     const ProcessedImage src = make_rgb_image();
@@ -330,22 +332,18 @@ static void test_drag_then_release()
     u.adaptive_denoise.enabled = true;
     ProcessedImage pi = src;
     UpstreamState st;
-    UpstreamHooks dbg;
-    dbg.debug_masks = true;
-    update_upstream(st, pi, u, false, dbg);
+    update_upstream(st, pi, u, false);
     assert(same(st.scene, fresh(src, u)));
-    assert(!st.adaptive_denoise_weight.empty());
-    assert(!st.pixel_sharpen_mask.empty());
 
     u.denoise_strength = 0.2f;
-    UpstreamResult r = update_upstream(st, pi, u, true, dbg);
+    UpstreamResult r = update_upstream(st, pi, u, true);
     assert(r.pending);
-    r = update_upstream(st, pi, u, false, dbg);
+    r = update_upstream(st, pi, u, false);
     assert(!r.pending && r.scene_changed);
     assert(same(st.scene, fresh(src, u)));
 
     // Nothing changed: nothing reruns.
-    r = update_upstream(st, pi, u, false, dbg);
+    r = update_upstream(st, pi, u, false);
     assert(!r.pending && !r.scene_changed && !r.gain_changed);
 }
 
@@ -455,6 +453,7 @@ static void check_order(bool adaptive)
 {
     const ProcessedImage src = make_rgb_image();
     UserParams u;
+    u.dehaze_enabled = true;
     u.dehaze_strength = 0.6f;
     u.dehaze_distance = 0.5f;
     u.denoise_enabled = true;
@@ -491,6 +490,17 @@ static void test_filter_reads_denoised_rgb()
     preview_edit(st, pi, u);
     assert(st.gain != gain);
     assert(pi.base_rgb.data == src.pre_dehaze_rgb.data);
+}
+
+// Switched off, dehaze keeps its amount but does nothing.
+static void test_dehaze_off_is_amount_zero()
+{
+    const ProcessedImage src = make_rgb_image();
+    UserParams off = busy_edit(), zero = busy_edit();
+    off.dehaze_enabled = false;
+    zero.dehaze_strength = 0.0f;
+    assert(same(fresh(src, off), fresh(src, zero)));
+    assert(!same(fresh(src, off), fresh(src, busy_edit())));
 }
 
 // Dehaze comes after denoise, so its slider does not rerun denoise.
@@ -1239,7 +1249,8 @@ int main(int argc, char** argv)
         RUN_TEST(test_mark_rgb_current);
         RUN_TEST(test_denoise_runs_before_dehaze);
         RUN_TEST(test_filter_reads_denoised_rgb);
-        RUN_TEST(test_dehaze_does_not_rerun_denoise);
+        RUN_TEST(test_dehaze_off_is_amount_zero);
+    RUN_TEST(test_dehaze_does_not_rerun_denoise);
         RUN_TEST(test_shake_removal);
         RUN_TEST(test_grayscale_source);
         RUN_TEST(test_render_mono_is_upstream_then_geometry);

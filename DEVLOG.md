@@ -1,5 +1,29 @@
 # Development Log
 
+## 2026-12-28 — Processing split into Lens & Shake, Noise and Sharpening
+
+The Processing section mixed unrelated tools, each laid out in its own way, and
+Adaptive Denoise sat elsewhere. Now there are three sections: Lens & Shake (lens
+correction, shake removal), Noise (adaptive denoise, denoise) and Sharpening
+(capture, pixel). Dehaze is in Effects.
+
+- **One header** for these tools, Clarity, Film Grain and Coating Unevenness:
+  arrow, on/off switch, name, and a short status (`off`, the main setting,
+  progress, or why the tool can do nothing). Rules in `PLAN.md`.
+- **Dehaze has a switch**, saved as `dehaze_enabled`. Off keeps the amount. Older
+  edits load as on if their amount is above 0. First switched on, it starts at
+  0.50, as `--dehaze` does.
+- **Settings of switched-off tools are saved.** Adaptive Denoise, Film Grain and
+  Coating Unevenness lost theirs when the photo was closed while they were off.
+- **Coating Unevenness** starts at 0.35 when switched on with amount 0; before,
+  the switch did nothing until the slider was moved.
+- **Debug View removed**, with the masks kept only for it. It showed nothing
+  unless Fine Details or Local Contrast was in use, because the GPU preview
+  skipped it.
+- **Tests:** `test_tools_ui` clicks through every tool with a simulated mouse and
+  reads the panel's text. `test_sidecar` and `test_upstream` cover the new
+  setting.
+
 ## 2026-12-28 — Zones: no false "Held back" while dragging
 
 Dragging any Zones slider showed "Held back to keep the tones in order", though

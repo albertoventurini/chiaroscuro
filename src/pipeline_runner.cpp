@@ -435,7 +435,7 @@ static void apply_load_rgb_steps(raw_mono::DemosaicRgbImage& rgb,
         if (!quiet)
             std::printf("  Adaptive denoise RGB: %lld ms\n", ms(t0));
     }
-    if (user.dehaze_strength > 0.0f) {
+    if (user.dehaze_active()) {
         auto t0 = clock::now();
         raw_mono::dehaze_rgb(rgb, user.dehaze_strength, user.dehaze_distance);
         if (!quiet)

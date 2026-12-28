@@ -159,6 +159,7 @@ static bool operator==(const UserParams& a, const UserParams& b) {
         && a.shake_enabled == b.shake_enabled
         && a.shake_strength == b.shake_strength
         && a.shake_grain == b.shake_grain
+        && a.dehaze_enabled == b.dehaze_enabled
         && a.dehaze_strength == b.dehaze_strength
         && a.dehaze_distance == b.dehaze_distance
         && a.lens_correction == b.lens_correction

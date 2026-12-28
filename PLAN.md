@@ -160,6 +160,18 @@ that does not answer for 5 s as stuck.
   - In a mask it comes on top of the photo's own setting, with its full range.
   - Pointing at a zone or group tints its tones in the preview, inside the mask
     when editing one. A film preset resets the tool, like the tone sliders.
+- **One header for every tool with an on/off setting** (`ToolHeader()` in
+  `src/preview_custom_widgets.cpp`): arrow, switch, name, short status. Dehaze
+  and Clarity (in Effects), Film Grain, Coating Unevenness, Lens & Shake (lens
+  correction, shake removal), Noise (adaptive denoise, denoise), Sharpening
+  (capture, pixel).
+  - A switch, not a checkbox: options inside a tool, such as Edge-aware, are
+    checkboxes, and on/off should look different.
+  - The status makes a closed tool readable: `off`, its main setting, progress
+    while it runs, or why it can do nothing (`no profile`, `no shake`, `needs
+    colour`).
+  - Switching on opens the tool, switching off closes it. Off keeps the
+    settings, in the sidecar too; an open tool that is off shows them greyed out.
 - **Fine Details and Local Contrast work on lightness**, not on linear light: the
   filter treats equal differences alike, so they must be equal steps to the
   eye. The same setting then has the same strength at every tone.
@@ -270,7 +282,7 @@ Image quality:
 - [ ] Handheld burst merge, from the research in `scripts/burst_*`
   (DEVLOG 2026-12-06).
 
-Controls and layout (agreed 2026-12-26; no existing tool is removed):
+Controls and layout (agreed 2026-12-26):
 - [ ] Histogram as a readout: finished tones on the zone scale, clipping
   warnings, a marker for the tone under the pointer, live while dragging. The
   curve editor moves to Tone, in a collapsed part.
@@ -280,12 +292,12 @@ Controls and layout (agreed 2026-12-26; no existing tool is removed):
 - [ ] Channel Weights: no jump when leaving neutral. Equal weights now mean
   "no filter" (Rec.709), so the first small change switches to a plain average
   of R, G and B. Neutral should be the Rec.709 weights themselves.
-- [ ] Effects: each tool in its own expandable part, Amount visible, zone
-  sliders folded; hide LLF Mode (debug).
-- [ ] Split Processing into Lens & Shake (lens correction, shake removal),
-  Noise (adaptive denoise, denoise) and Sharpening (capture, pixel); Dehaze
-  moves to Effects. Every tool gets the same expandable header: checkbox,
-  name, short status. Debug View no longer depends on adaptive denoise.
+- [ ] Effects: each tool in its own expandable part, with the shared tool
+  header, Amount visible, zone sliders folded; hide LLF Mode (debug).
+- [ ] On/off switch, in the shared tool header, for the ten tools that have
+  none: Structure, Fine Details, Local Contrast, Wavelet Detail Levels, Color
+  Tint, Basic, Color Filters, Hue Mixer, Tone, Zones. Off keeps the settings.
+  To decide: what off means in a mask.
 
 Creative controls:
 - [ ] Halation / glow (salvaged from the rejected Spektrafilm ADR).

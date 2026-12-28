@@ -403,18 +403,17 @@ static json user_params_to_json(const raw_mono::UserParams& up) {
         {"shake_enabled",      up.shake_enabled},
         {"shake_strength",     up.shake_strength},
         {"shake_grain",        up.shake_grain},
+        {"dehaze_enabled",     up.dehaze_enabled},
         {"dehaze_strength",    up.dehaze_strength},
         {"dehaze_distance",    up.dehaze_distance},
         {"lens_correction",    up.lens_correction}
     };
     if (up.split_tone.is_active())
         j["split_tone"] = split_tone_to_json(up.split_tone);
-    if (up.adaptive_denoise.is_active())
-        j["adaptive_denoise"] = adaptive_denoise_to_json(up.adaptive_denoise);
-    if (up.grain.is_active())
-        j["film_grain"] = grain_to_json(up.grain);
-    if (up.coating.is_active())
-        j["coating"] = coating_to_json(up.coating);
+    // Also while switched off, so that a tool keeps its settings
+    j["adaptive_denoise"] = adaptive_denoise_to_json(up.adaptive_denoise);
+    j["film_grain"] = grain_to_json(up.grain);
+    j["coating"] = coating_to_json(up.coating);
     if (!up.crop.is_full()) {
         j["crop"] = {
             {"left",   up.crop.left},
@@ -522,6 +521,8 @@ static raw_mono::UserParams user_params_from_json(const json& j) {
     if (j.contains("shake_strength"))    up.shake_strength     = j["shake_strength"].get<float>();
     if (j.contains("shake_grain"))       up.shake_grain        = j["shake_grain"].get<float>();
     if (j.contains("dehaze_strength"))   up.dehaze_strength    = j["dehaze_strength"].get<float>();
+    if (j.contains("dehaze_enabled"))    up.dehaze_enabled     = j["dehaze_enabled"].get<bool>();
+    else                                 up.dehaze_enabled     = (up.dehaze_strength > 0.0f);
     if (j.contains("dehaze_distance"))   up.dehaze_distance    = j["dehaze_distance"].get<float>();
     if (j.contains("lens_correction"))   up.lens_correction    = j["lens_correction"].get<bool>();
     if (j.contains("split_tone"))        up.split_tone         = split_tone_from_json(j["split_tone"]);
